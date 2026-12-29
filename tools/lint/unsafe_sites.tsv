@@ -32,10 +32,8 @@ crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	`console_ctrl_ha
 crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	`set` and `signal` are valid for the call.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	sigaction with a null new action only reads the disposition; signal only changes the disposition	keep	OS, FFI or allocator call
 crates/tsrs_core/src/allocator.rs	init_mimalloc	block	boundary	PR_SET_THP_DISABLE takes integer arguments only and changes nothing but this process's THP flag.	keep	OS, FFI or allocator call
-crates/tsrs_core/src/arena.rs	Arena::bump	block	core-allocator	The non-null chunk contains the aligned allocation,	keep	Layout limits and the check against the original cursor exclude both overflows. The allocation stays in a non-null chunk.
 crates/tsrs_core/src/arena.rs	Arena::dispose	block	core-allocator	The region registered these initialized values once.	keep	Each entry belongs to the region, stays initialized during reuse and runs once.
 crates/tsrs_core/src/arena.rs	Arena::dispose	block	core-allocator	the used part of a chunk of this region; nothing may use it any more.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
-crates/tsrs_core/src/arena.rs	Arena::new_chunk_at	block	core-allocator	one past the end of the allocation.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/arena.rs	Slab::drop	block	core-allocator	from `os_chunk` with this size. All chunks and the TLS owner are gone.	keep	Arc owns the allocator pointer through the last chunk and thread cursor. Only Drop releases the allocation.
 crates/tsrs_core/src/arena.rs	Slab::drop	block	core-allocator	from `slab_base` with this layout. All chunks and the TLS owner are gone.	keep	Arc owns the allocator pointer through the last chunk and thread cursor. Only Drop releases the allocation.
 crates/tsrs_core/src/arena.rs	Storage::alloc_slice_copy	block	core-allocator	fresh memory for `src.len()` items; `T: Copy`.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
@@ -75,7 +73,7 @@ crates/tsrs_core/src/reserve.rs	release_chunk	fn	core-allocator	The pointer must
 crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	a fresh anonymous mapping with no access at a hint; nothing else refers to it.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	the mapping just made, unused.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/sigmask.rs	restore_in_child	block	boundary	between fork and exec the closure calls only sigemptyset, sigaddset and sigprocmask, which are	keep	OS, FFI or allocator call
-crates/tsrs_core/src/utf8.rs	into_string	block	logic	the bytes were validated above and have not been modified.	keep	from_utf8_unchecked after validation, or deliberate WTF-8
+crates/tsrs_core/src/utf8.rs	try_string	block	logic	the bytes were validated above and have not been modified.	keep	from_utf8_unchecked after validation, or deliberate WTF-8
 crates/tsrs_execute/src/sys.rs	exit_on_broken_pipe	block	boundary	signal and raise take integer arguments only; the default action of SIGPIPE ends the process.	keep	libc call with plain-data arguments
 crates/tsrs_execute/src/tsc/compile.rs	format_local_time_03_04_05_pm	block	boundary	`libc::tm` is C integers (and, on some platforms, a nullable `char *`), for which all zeros is valid.	keep	libc call with plain-data arguments
 crates/tsrs_execute/src/tsc/compile.rs	format_local_time_03_04_05_pm	block	boundary	both pointers are to live locals; localtime_r reads `secs` and writes only into `tm`.	keep	libc call with plain-data arguments
@@ -113,7 +111,6 @@ crates/tsrs_fswatch/src/kqueue.rs	KqueueBackend::run_loop	block	boundary	`events
 crates/tsrs_fswatch/src/kqueue.rs	kevent_register	block	boundary	one valid change, no event list.	keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/kqueue.rs	new_kevent	block	boundary	`kevent` is a plain C struct; all-zero is a valid value.	keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/kqueue.rs	raise_open_file_limit	block	boundary	`name` is NUL-terminated; `max_files` and `len` are live out-parameters of the sizes given.	keep	OS, FFI or allocator call
-crates/tsrs_vfs/src/internal/internal.rs	decode_bytes	block	logic	simdutf8 validated every byte, and s has not been modified since validation.	keep	from_utf8_unchecked after validation, or deliberate WTF-8
 crates/tsrs_vfs/src/osvfs/os.rs	is_reserved_name	block	boundary	`p` is a NUL-terminated UTF-16 string that outlives the call, which only reads it.	keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/host.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/host.rs	call	block	boundary	the host reads `arg.len()` bytes at `arg.as_ptr()` during the call and keeps no reference to them.	keep	OS, FFI or allocator call

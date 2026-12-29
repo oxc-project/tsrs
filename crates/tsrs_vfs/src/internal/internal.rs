@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::borrow::Cow;
 
 use rustc_hash::FxHashSet;
@@ -43,9 +45,7 @@ pub struct IoDirEntry {
 
 // ValidPath is fs.ValidPath.
 pub fn valid_path(name: &str) -> bool {
-    if tsrs_core::utf8::basic::from_utf8(name.as_bytes()).is_err() {
-        return false;
-    }
+    // Rust paths already satisfy the UTF-8 precondition of fs.ValidPath.
     if name == "." {
         // special case
         return true;
@@ -238,12 +238,7 @@ pub fn decode_bytes(mut s: Vec<u8>) -> String {
 
     // Go strings may hold arbitrary bytes; Rust strings must be UTF-8, so
     // invalid sequences are replaced with U+FFFD.
-    if tsrs_core::utf8::basic::from_utf8(&s).is_ok() {
-        // SAFETY: simdutf8 validated every byte, and s has not been modified since validation.
-        unsafe { String::from_utf8_unchecked(s) }
-    } else {
-        String::from_utf8_lossy(&s).into_owned()
-    }
+    tsrs_core::utf8::into_string_lossy(s)
 }
 
 fn decode_utf16(s: &[u8], big_endian: bool) -> String {

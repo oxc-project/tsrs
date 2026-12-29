@@ -50,7 +50,6 @@ use std::alloc::Layout;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
-use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 
@@ -371,44 +370,43 @@ impl Arena {
     }
 
     #[inline]
-    fn alloc_layout(&self, layout: Layout) -> NonNull<u8> {
+    fn alloc_layout(&self, layout: Layout) -> *mut u8 {
         let ptr = self.bump(layout);
         #[cfg(any(debug_assertions, feature = "checked-cells"))]
         if self.is_region && crate::ptr::shared_check::enabled() {
-            audit::observe(&self.audit, ptr.addr().get(), layout.size());
+            audit::observe(&self.audit, ptr.addr(), layout.size());
         }
         #[cfg(feature = "shared-graph")]
         if self.is_region && crate::sharedgraph::on_seed_thread() {
             crate::sharedgraph::ranges::observe(
                 self.seed.get_or_init(crate::sharedgraph::ranges::owner),
-                ptr.addr().get(),
-                ptr.addr().get() + layout.size(),
+                ptr.addr(),
+                ptr.addr() + layout.size(),
             );
         }
         ptr
     }
 
     #[inline]
-    fn bump(&self, layout: Layout) -> NonNull<u8> {
+    fn bump(&self, layout: Layout) -> *mut u8 {
         let ptr = self.ptr.get();
         let mask = layout.align() - 1;
         let aligned = ptr.addr().wrapping_add(mask) & !mask;
         let next = aligned.wrapping_add(layout.size());
-        // Layout bounds padding and size by isize::MAX each. At most one
-        // wrap is possible, so comparing with the original cursor catches
-        // overflow in either the alignment step or the size addition.
-        if next <= self.end.get().addr() && next >= ptr.addr() {
+        // Layout rounds size up to alignment within isize::MAX. Hence
+        // size + mask fits in isize::MAX. Compressed chunks reside entirely
+        // in the low half of the address space (checked when installed).
+        // A plain-pointer cursor can be higher and must also check wrap.
+        if next <= self.end.get().addr() && (cfg!(compressed_ptrs) || next >= ptr.addr()) {
             self.ptr.set(ptr.with_addr(next));
-            // SAFETY: The non-null chunk contains the aligned allocation,
-            // or ends at the aligned cursor for a zero-length slice.
-            return unsafe { NonNull::new_unchecked(ptr.with_addr(aligned)) };
+            return ptr.with_addr(aligned);
         }
         self.alloc_layout_slow(layout)
     }
 
     #[cold]
     #[inline(never)]
-    fn alloc_layout_slow(&self, layout: Layout) -> NonNull<u8> {
+    fn alloc_layout_slow(&self, layout: Layout) -> *mut u8 {
         let prev = self.end.get().addr() - self.start.get().addr();
         let need =
             layout.size().checked_add(layout.align()).expect("arena allocation size overflow");
@@ -461,8 +459,10 @@ impl Arena {
             graph.add_chunk(base.addr(), size);
         }
         self.start.set(base);
-        // SAFETY: one past the end of the allocation.
-        self.end.set(unsafe { base.add(size) });
+        let end = base.wrapping_add(size);
+        #[cfg(compressed_ptrs)]
+        assert!(isize::try_from(end.addr()).is_ok());
+        self.end.set(end);
         self.ptr.set(base);
         self.capacity.set(self.capacity.get() + size);
         if let (Some(region), true) = (&self.region, self.registered) {
@@ -560,7 +560,7 @@ impl Arena {
     /// Every handle needs a distinct address inside a chunk. A zero-byte
     /// allocation can otherwise point one past the compressed reservation.
     #[inline]
-    fn alloc_value<T>(&self, layout: Layout) -> NonNull<T> {
+    fn alloc_value<T>(&self, layout: Layout) -> *mut T {
         let layout = if std::mem::size_of::<T>() == 0 {
             Layout::from_size_align(1, layout.align()).expect("valid alignment").pad_to_align()
         } else {
@@ -622,9 +622,9 @@ impl<'owner> Storage<'owner> {
             let p = arena.alloc_value::<T>(p_layout::<T>());
             // SAFETY: fresh, aligned, exclusively owned memory for one `T`.
             unsafe {
-                p.as_ptr().write(value);
-                register(arena, p.as_ptr());
-                Allocation(&*p.as_ptr())
+                p.write(value);
+                register(arena, p);
+                Allocation(&*p)
             }
         })
     }
@@ -635,8 +635,8 @@ impl<'owner> Storage<'owner> {
             let p = arena.alloc_layout(Layout::for_value(src)).cast::<T>();
             // SAFETY: fresh memory for `src.len()` items; `T: Copy`.
             unsafe {
-                std::ptr::copy_nonoverlapping(src.as_ptr(), p.as_ptr(), src.len());
-                std::slice::from_raw_parts(p.as_ptr(), src.len())
+                std::ptr::copy_nonoverlapping(src.as_ptr(), p, src.len());
+                std::slice::from_raw_parts(p, src.len())
             }
         })
     }
@@ -647,19 +647,17 @@ impl<'owner> Storage<'owner> {
     }
 
     #[inline]
-    fn write_records<T: Send>(self, items: Vec<T>) -> &'owner [T] {
+    fn write_records<T: Send>(self, mut items: Vec<T>) -> &'owner [T] {
         let len = items.len();
         self.access(|arena| {
             let p = arena.alloc_value::<T>(Layout::array::<T>(len).expect("arena slice layout"));
-            let mut items = std::mem::ManuallyDrop::new(items);
             // SAFETY: the items move into fresh memory; the vector's buffer is freed without dropping them.
             unsafe {
-                std::ptr::copy_nonoverlapping(items.as_ptr(), p.as_ptr(), len);
+                std::ptr::copy_nonoverlapping(items.as_ptr(), p, len);
                 items.set_len(0);
-                std::mem::ManuallyDrop::drop(&mut items);
                 // As for alloc_with, register before forming any references.
-                arena.track_drop(p.as_ptr(), len);
-                std::slice::from_raw_parts(p.as_ptr(), len)
+                arena.track_drop(p, len);
+                std::slice::from_raw_parts(p, len)
             }
         })
     }

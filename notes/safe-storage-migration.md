@@ -1,5 +1,43 @@
 # Safe storage migration
 
+## Allocation cursor and owned UTF-8 decoding
+
+The cursor computes aligned addresses within the current chunk. It
+checks for overflow when plain pointers can reach the high half of the
+address space. Compressed chunks check their upper bound once at setup.
+This removes two unchecked pointer operations. A moved vector releases
+its original buffer through ordinary drop. The virtual filesystem now
+reuses the core UTF-8 validator and no longer scans a Rust string to
+decide whether it is a valid UTF-8 path.
+
+I compared the shared arena build with these changes on nine projects.
+Each mode had a warmup and four measured runs. All four builds ran in
+balanced order on the same M3 Max, using the release settings and counters
+described under the grouped store. Instructions use a single checker,
+RSS and elapsed time the default checker count. Across the 360 runs the
+output and status matched. The allocator and decoder changed medians by
+−0.07% instructions, +0.16% peak RSS and −0.17% elapsed time. The measured
+prototype used the strict decoder's error before replacing malformed
+bytes. The final path skips that extra scan on invalid input.
+
+The three core integration runs passed 235, 225 and 239 cases in default,
+plain and shared modes. The filesystem passed 97 cases in each mode.
+Strict-provenance Miri passed the 58 arena and pointer cases with the
+same slab exception described below. Linux and WebAssembly cross-checks
+passed.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.89 / 71.83 (−0.08%) | 2088.9 / 2085.6 (−0.16%) | 902.1 / 900.6 (−0.17%) |
+| xstate-main | 5.47 / 5.47 (−0.07%) | 220.4 / 220.7 (+0.16%) | 121.5 / 121.0 (−0.44%) |
+| webpack | 9.42 / 9.41 (−0.11%) | 413.6 / 417.9 (+1.04%) | 150.1 / 150.2 (+0.09%) |
+| Compiler | 1.51 / 1.52 (+0.20%) | 74.3 / 74.3 (+0.09%) | 64.5 / 64.2 (−0.44%) |
+| Compiler-Unions | 2.50 / 2.49 (−0.27%) | 79.1 / 79.3 (+0.21%) | 90.9 / 90.8 (−0.08%) |
+| supabase-studio | 40.59 / 40.58 (−0.04%) | 1386.1 / 1390.1 (+0.29%) | 835.4 / 829.0 (−0.77%) |
+| mikro-orm | 37.76 / 37.74 (−0.05%) | 1409.9 / 1422.3 (+0.88%) | 619.5 / 625.0 (+0.89%) |
+| drizzle-orm | 1.51 / 1.51 (−0.07%) | 92.2 / 92.3 (+0.11%) | 46.0 / 46.0 (+0.07%) |
+| date-fns | 2.87 / 2.87 (−0.16%) | 134.4 / 134.3 (−0.08%) | 115.7 / 114.7 (−0.87%) |
+
 ## Project checker ownership
 
 All 28 language service acquisitions now borrow a checker in a callback.

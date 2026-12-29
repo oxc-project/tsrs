@@ -5,15 +5,27 @@ use std::string::FromUtf8Error;
 
 pub use simdutf8::{basic, compat};
 
-/// Validates UTF-8 without copying the owned buffer, preserving the standard error on invalid input.
+/// The caller chooses how to handle invalid input without first locating the error.
 #[inline]
-pub fn into_string(bytes: Vec<u8>) -> Result<String, FromUtf8Error> {
+fn try_string(bytes: Vec<u8>) -> Result<String, Vec<u8>> {
     if basic::from_utf8(&bytes).is_ok() {
         // SAFETY: the bytes were validated above and have not been modified.
         Ok(unsafe { String::from_utf8_unchecked(bytes) })
     } else {
-        String::from_utf8(bytes)
+        Err(bytes)
     }
+}
+
+/// Validates UTF-8 without copying the owned buffer, preserving the standard error on invalid input.
+#[inline]
+pub fn into_string(bytes: Vec<u8>) -> Result<String, FromUtf8Error> {
+    try_string(bytes).or_else(String::from_utf8)
+}
+
+/// Reuse the owned buffer for valid text and replace malformed sequences on error.
+#[inline]
+pub fn into_string_lossy(bytes: Vec<u8>) -> String {
+    try_string(bytes).unwrap_or_else(|bytes| String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Borrows valid UTF-8 and preserves the standard replacement behavior for invalid sequences.

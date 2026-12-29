@@ -2979,33 +2979,14 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             object_flags &= !ObjectFlags::WeakTypeMemo;
         }
         t.set_object_flags(object_flags);
-        let data = t.as_structured_type();
-        // The missing record already reads as empty. Keep the writes
-        // below for a reset or a present (even empty) symbol table.
-        if members.is_none()
-            && call_signatures.is_empty()
-            && construct_signatures.is_empty()
-            && index_infos.is_empty()
-            && !data.has_member_storage()
-        {
-            return;
-        }
-        data.set_members(self.db, members);
-        // A new lazy layout starts without a member table. Clear any
-        // previously materialized properties on a base-type cycle reset.
-        data.set_properties(
+        t.as_structured_type().set_layout(
             self.db,
-            members.map(|table| alloc_vec(&self.db.data, self.get_named_members(Some(table)))),
+            members,
+            |table| self.get_named_members(Some(table)),
+            call_signatures,
+            construct_signatures,
+            index_infos,
         );
-        let signatures = if call_signatures.is_empty() {
-            alloc_slice(&self.db.data, construct_signatures)
-        } else if construct_signatures.is_empty() {
-            alloc_slice(&self.db.data, call_signatures)
-        } else {
-            alloc_vec(&self.db.data, [call_signatures, construct_signatures].concat())
-        };
-        data.set_signatures(self.db, signatures, call_signatures.len());
-        data.set_index_infos(self.db, alloc_slice(&self.db.data, index_infos));
     }
 
     // checker.go:25638

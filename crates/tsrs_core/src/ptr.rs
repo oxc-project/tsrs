@@ -2,7 +2,8 @@
 //!
 //! `P<'db, T>` is a copyable borrow of a record. Allocation requires a graph
 //! or a region and every handle keeps the owner's lifetime. A reference
-//! obtained through `get` also borrows the handle.
+//! obtained through `get` also borrows the handle. Consuming a copy with
+//! `into_ref` recovers the shared borrow of the allocation.
 //! Equality, hashing and ordering are by identity, like Go pointers. With compressed pointers (the default on
 //! unix, `cfg(compressed_ptrs)`) a `P<T>` is a 32-bit handle: the value's offset in 8-byte units from the one
 //! reserved range every arena allocates from (`reserve`). Handles are position independent: nothing that stores a
@@ -248,10 +249,16 @@ impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
 }
 
 #[cfg(not(compressed_ptrs))]
-impl<T: ?Sized> ArenaPtr<'_, T> {
+impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
     /// Borrow the value through this handle.
     #[inline]
     pub fn get(&self) -> &T {
+        self.into_ref()
+    }
+
+    /// Recover the original shared borrow. It cannot outlive the allocation's owner.
+    #[inline]
+    pub fn into_ref(self) -> &'owner T {
         self.0
     }
 
@@ -271,10 +278,19 @@ impl<T: ?Sized> ArenaPtr<'_, T> {
 }
 
 #[cfg(compressed_ptrs)]
-impl<T: ?Sized> ArenaPtr<'_, T> {
+impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
     /// Borrow the value through this handle.
     #[inline]
     pub fn get(&self) -> &T
+    where
+        T: Sized,
+    {
+        self.into_ref()
+    }
+
+    /// Recover the original shared borrow. It cannot outlive the allocation's owner.
+    #[inline]
+    pub fn into_ref(self) -> &'owner T
     where
         T: Sized,
     {

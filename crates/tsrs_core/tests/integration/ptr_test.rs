@@ -25,6 +25,18 @@ fn identity_and_mutation() {
 }
 
 #[test]
+fn field_borrow_survives_replacing_the_published_handle() {
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
+    let first = P::new(db, [37u32, 41]);
+    let slot = Cell::new(Some(first));
+    let field = &slot.get().unwrap().into_ref()[1];
+    slot.set(Some(P::new(db, [43, 47])));
+    assert!(std::ptr::eq(field, &raw const first[1]));
+    assert_eq!(*field, 41);
+    assert_eq!(slot.get().unwrap()[1], 47);
+}
+
+#[test]
 fn pointer_pair_keeps_both_referents_through_publication() {
     type Pair<'a> = PointerPair<'a, u16, u64>;
     let db = &tsrs_core::arena::GraphArena::<()>::new(4096);

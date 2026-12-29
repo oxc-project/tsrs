@@ -72,7 +72,9 @@ contributing `impl` blocks to the same type.
 Go objects with identity can form cycles. Store these objects in an owning graph
 and give callers a copyable `tsrs_core::P<'db, T>`. Each handle borrows the graph.
 Copying the handle preserves the borrow. Both `p.get()` and dereferencing borrow
-the handle. Equality, hashing and ordering use object identity.
+the handle. Use `p.into_ref()` to recover the original shared reference when a
+caller needs to borrow a field for the lifetime of the graph. Equality, hashing
+and ordering use object identity.
 
 Choose the lifetime by what needs to read the result.
 

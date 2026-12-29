@@ -2140,9 +2140,8 @@ pub struct ConstrainedType<'db, 'cx> {
 // `IntersectionRare`), and
 // `try_as_constrained_type()` is None for structured types.
 //
-// Go now keeps members and properties inline, with optional signatures, index infos, and abstract-construct cache
-// in a cold extra record. Rust keeps all resolved members in one `StructuredMembers` record allocated on first write.
-// Many remain unresolved as unqueried union/intersection members, carrying one pointer instead of 48 bytes.
+// Allocate the member table and property cache on first write. Many union or intersection
+// constituents are never queried. A type only needs extra storage for signatures or index infos.
 // Reads of an absent record return the zero values (nil members, empty slices, count 0).
 #[derive(Default)]
 #[repr(C)]
@@ -2160,9 +2159,8 @@ pub(crate) struct StructuredMembers<'db, 'cx> {
     // For a lazy layout the list is absent until all slots were visited.
     // Some(&[]) means resolution finished without a single value member.
     properties: OvOptionThinSliceCell<'cx, P<'db, Symbol<'db>>>,
-    signatures: ThinSliceCell<'cx, P<'cx, Signature<'db, 'cx>>>, // Signatures (call + construct)
-    // Without an extra record all signatures are calls and there are no index infos.
-    extra: tsrs_core::SharedCell<Option<P<'cx, StructuredMembersExtra<'db, 'cx>>>>,
+    // An optional immutable snapshot holds calls, constructors and index infos.
+    extra: OvExact<Option<P<'cx, StructuredMembersExtra<'db, 'cx>>>>,
 }
 
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
@@ -2172,43 +2170,104 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     assert!(
         std::mem::size_of::<StructuredMembers>()
-            == if tsrs_core::COMPRESSED_PTRS { 24 } else { 32 }
+            == if tsrs_core::COMPRESSED_PTRS { 16 } else { 24 }
     );
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<StructuredMembers>() == 32);
+    assert!(std::mem::size_of::<StructuredMembers>() == 20);
 };
 
-struct StructuredMembersExtra<'db, 'cx> {
-    index_infos: ThinSliceCell<'cx, P<'cx, IndexInfo<'db, 'cx>>>,
-    call_signature_count: CountCell,
+// Publish the signatures, their split point and index infos together. The common
+// single-call case returns a slice borrowing the field of the immutable record.
+enum StructuredMembersExtra<'db, 'cx> {
+    Call(P<'cx, Signature<'db, 'cx>>),
+    Other(P<'cx, SignatureLists<'db, 'cx>>),
+}
+
+struct SignatureLists<'db, 'cx> {
+    signatures: ThinSlice<'cx, P<'cx, Signature<'db, 'cx>>>,
+    index_infos: ThinSlice<'cx, P<'cx, IndexInfo<'db, 'cx>>>,
+    call_count: usize,
 }
 
 impl<'db: 'cx, 'cx> StructuredMembers<'db, 'cx> {
-    #[inline]
-    fn init_extra(
+    fn replace_extra(
         &self,
         db: crate::CheckerDb<'db, 'cx>,
-        index_infos: &'cx [P<'cx, IndexInfo<'db, 'cx>>],
+        signatures: &'cx [P<'cx, Signature<'db, 'cx>>],
         call_count: usize,
+        index_infos: &'cx [P<'cx, IndexInfo<'db, 'cx>>],
     ) {
-        let extra = P::new(
-            &db.data,
-            StructuredMembersExtra {
-                index_infos: ThinSliceCell::new(db, index_infos),
-                call_signature_count: CountCell::default(),
-            },
-        );
-        extra.call_signature_count.set(call_count);
-        self.extra.set(Some(extra));
+        debug_assert!(call_count <= signatures.len());
+        self.extra.set(match (signatures, index_infos, call_count) {
+            ([], [], _) => None,
+            ([call], [], 1) => Some(P::new(&db.data, StructuredMembersExtra::Call(*call))),
+            _ => {
+                let all = P::new(
+                    &db.data,
+                    SignatureLists {
+                        signatures: ThinSlice::new(&db.data, signatures),
+                        index_infos: ThinSlice::new(&db.data, index_infos),
+                        call_count,
+                    },
+                );
+                Some(P::new(&db.data, StructuredMembersExtra::Other(all)))
+            }
+        });
+    }
+
+    #[inline]
+    fn read_extra(
+        &self,
+    ) -> (&'cx [P<'cx, Signature<'db, 'cx>>], usize, &'cx [P<'cx, IndexInfo<'db, 'cx>>]) {
+        match self.extra.get().map(P::into_ref) {
+            None => (&[], 0, &[]),
+            Some(StructuredMembersExtra::Call(call)) => (std::slice::from_ref(call), 1, &[]),
+            Some(StructuredMembersExtra::Other(all)) => {
+                (all.signatures.get(), all.call_count, all.index_infos.get())
+            }
+        }
     }
 }
 
 impl<'db: 'cx, 'cx> StructuredType<'db, 'cx> {
-    #[inline]
-    pub(crate) fn has_member_storage(&self) -> bool {
-        self.resolved.get().is_some()
+    /// Publish the member table before collecting properties. Resolving an
+    /// alias can re-enter the checker and request a member of this type.
+    pub(crate) fn set_layout(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        members: Option<P<'db, SymbolTable<'db>>>,
+        named: impl FnOnce(P<'db, SymbolTable<'db>>) -> Vec<P<'db, Symbol<'db>>>,
+        calls: &[P<'cx, Signature<'db, 'cx>>],
+        constructs: &[P<'cx, Signature<'db, 'cx>>],
+        indices: &[P<'cx, IndexInfo<'db, 'cx>>],
+    ) {
+        if members.is_none()
+            && calls.is_empty()
+            && constructs.is_empty()
+            && indices.is_empty()
+            && self.resolved.get().is_none()
+        {
+            return;
+        }
+        let resolved = self.resolved_for_write(db);
+        resolved.members.set(members);
+        // Clear previously computed properties on a base-type cycle reset.
+        resolved.properties.set(&db.data, members.map(|m| alloc_vec(&db.data, named(m))));
+        if let ([call], [], []) = (calls, constructs, indices) {
+            resolved.extra.set(Some(P::new(&db.data, StructuredMembersExtra::Call(*call))));
+            return;
+        }
+        let signatures = if calls.is_empty() {
+            alloc_slice(&db.data, constructs)
+        } else if constructs.is_empty() {
+            alloc_slice(&db.data, calls)
+        } else {
+            alloc_vec(&db.data, [calls, constructs].concat())
+        };
+        let indices = alloc_slice(&db.data, indices);
+        resolved.replace_extra(db, signatures, calls.len(), indices);
     }
 
     #[inline]
@@ -2255,10 +2314,15 @@ impl<'db: 'cx, 'cx> StructuredType<'db, 'cx> {
     ) {
         self.resolved_for_write(db).properties.set(&db.data, properties);
     }
-    /// Call signatures followed by construct signatures.
+    #[inline]
+    fn extra(
+        &self,
+    ) -> (&'cx [P<'cx, Signature<'db, 'cx>>], usize, &'cx [P<'cx, IndexInfo<'db, 'cx>>]) {
+        self.resolved.get().map_or((&[], 0, &[]), |r| r.read_extra())
+    }
     #[inline]
     pub(crate) fn signatures(&self) -> &'cx [P<'cx, Signature<'db, 'cx>>] {
-        self.resolved.get().map_or(&[], |r| r.signatures.get())
+        self.extra().0
     }
     #[inline]
     pub(crate) fn set_signatures(
@@ -2267,18 +2331,13 @@ impl<'db: 'cx, 'cx> StructuredType<'db, 'cx> {
         signatures: &'cx [P<'cx, Signature<'db, 'cx>>],
         call_count: usize,
     ) {
-        debug_assert!(call_count <= signatures.len());
         let resolved = self.resolved_for_write(db);
-        resolved.signatures.set(db, signatures);
-        if let Some(extra) = resolved.extra.get() {
-            extra.call_signature_count.set(call_count);
-        } else if call_count != signatures.len() {
-            resolved.init_extra(db, &[], call_count);
-        }
+        let indices = resolved.read_extra().2;
+        resolved.replace_extra(db, signatures, call_count, indices);
     }
     #[inline]
     pub(crate) fn index_infos(&self) -> &'cx [P<'cx, IndexInfo<'db, 'cx>>] {
-        self.resolved.get().and_then(|r| r.extra.get()).map_or(&[], |extra| extra.index_infos.get())
+        self.extra().2
     }
     #[inline]
     pub(crate) fn set_index_infos(
@@ -2287,21 +2346,14 @@ impl<'db: 'cx, 'cx> StructuredType<'db, 'cx> {
         index_infos: &'cx [P<'cx, IndexInfo<'db, 'cx>>],
     ) {
         let resolved = self.resolved_for_write(db);
-        if let Some(extra) = resolved.extra.get() {
-            extra.index_infos.set(db, index_infos);
-        } else if !index_infos.is_empty() {
-            resolved.init_extra(db, index_infos, resolved.signatures.get().len());
-        }
+        let (signatures, count, _) = resolved.read_extra();
+        resolved.replace_extra(db, signatures, count, index_infos);
     }
     #[inline]
     fn signature_lists(
         &self,
     ) -> (&'cx [P<'cx, Signature<'db, 'cx>>], &'cx [P<'cx, Signature<'db, 'cx>>]) {
-        let Some(resolved) = self.resolved.get() else {
-            return (&[], &[]);
-        };
-        let signatures = resolved.signatures.get();
-        let count = resolved.extra.get().map_or(signatures.len(), |e| e.call_signature_count.get());
+        let (signatures, count, _) = self.extra();
         signatures.split_at(count)
     }
     #[inline]

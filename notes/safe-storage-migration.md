@@ -1,5 +1,46 @@
 # Safe storage migration
 
+## Immutable signature lists
+
+A resolved member record now takes 16 bytes with compressed handles
+(previously 24), 24 with native 64-bit pointers (previously 32), and
+20 with 32-bit pointers (previously 32) outside shared graph mode.
+It only allocates a signature record when there are calls, constructs
+or indices. Publish the table before resolving aliases for the property
+list. Replace the signature slice, its call count and the index infos
+together. A single call can borrow its field directly for the owner's
+lifetime. Replacing the published handle leaves earlier slices valid.
+
+The table shows the prior layout, the immutable list without the
+single-call case, and the final layout. From the first to the last
+the medians changed by −0.12% in instructions, −0.12% in peak RSS and
++0.19% in elapsed time. Specializing the single call changed those
+medians by +0.01%, −0.49% and −0.42% relative to the middle build.
+This isolated comparison used the nine projects and release settings
+of the parser comparison, with 288 matching invocations across four
+builds. A fourth variant that only combined layout writes saved 0.04%
+instructions but used 0.13% more peak RSS and 0.49% more time.
+
+On the combined tree all 101 lifetime and trait probes in each pointer
+mode behaved as expected. All 14 pointer integration cases passed Miri
+with strict provenance. The default, shared graph and plain pointer
+integration selections passed 663, 645 and 631 cases respectively, with
+four ignored in the default selection. All 260 regressions passed. Three
+compiler modes matched their known differences on 15,854 cases apiece.
+The Linux, Windows and WebAssembly cross checks passed.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.35 / 72.22 / 72.29 (−0.08% / +0.10%) | 2083.3 / 2095.5 / 2080.8 (−0.12% / −0.70%) | 992.6 / 968.9 / 980.7 (−1.20% / +1.22%) |
+| xstate-main | 5.47 / 5.45 / 5.46 (−0.27% / +0.04%) | 220.3 / 220.0 / 218.9 (−0.63% / −0.49%) | 119.8 / 119.9 / 119.1 (−0.55% / −0.61%) |
+| webpack | 9.43 / 9.42 / 9.41 (−0.19% / −0.10%) | 408.3 / 412.3 / 410.8 (+0.63% / −0.35%) | 147.1 / 149.0 / 146.9 (−0.11% / −1.38%) |
+| Compiler | 1.51 / 1.52 / 1.51 (−0.12% / −0.26%) | 74.3 / 74.7 / 74.2 (−0.18% / −0.68%) | 62.3 / 63.2 / 63.9 (+2.48% / +1.14%) |
+| Compiler-Unions | 2.49 / 2.49 / 2.49 (−0.05% / +0.01%) | 79.3 / 79.3 / 79.4 (+0.11% / +0.06%) | 91.4 / 94.0 / 93.4 (+2.18% / −0.58%) |
+| supabase-studio | 40.62 / 40.56 / 40.58 (−0.10% / +0.04%) | 1373.6 / 1376.0 / 1368.9 (−0.34% / −0.52%) | 833.3 / 832.9 / 841.2 (+0.95% / +0.99%) |
+| mikro-orm | 37.59 / 37.69 / 37.53 (−0.16% / −0.44%) | 1405.3 / 1409.8 / 1388.1 (−1.22% / −1.54%) | 605.0 / 602.2 / 616.1 (+1.84% / +2.30%) |
+| drizzle-orm | 1.51 / 1.51 / 1.51 (+0.39% / +0.46%) | 92.1 / 92.1 / 92.2 (+0.03% / +0.03%) | 47.0 / 47.3 / 47.1 (+0.19% / −0.42%) |
+| date-fns | 2.87 / 2.87 / 2.86 (−0.46% / −0.36%) | 134.6 / 134.6 / 135.0 (+0.23% / +0.24%) | 123.0 / 124.2 / 123.2 (+0.13% / −0.86%) |
+
 ## Checking syntax and typed reference targets
 
 The checker tests whether a diagnostic is possible before walking from a

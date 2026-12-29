@@ -352,7 +352,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return false;
         }
         !(signatures.iter().any(|&sig| {
-            !(sig.min_argument_count.get() == 0
+            !(sig.min_argument_count() == 0
                 && !signature_has_rest_parameter(sig)
                 && sig.parameters().len() < self.get_decorator_argument_count(decorator, sig))
         }))

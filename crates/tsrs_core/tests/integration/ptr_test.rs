@@ -266,3 +266,59 @@ fn published_links_borrow_their_record_owner() {
     assert_eq!(link.get().flags(), 4);
     assert_eq!(link.get().indirect(), Some(table));
 }
+
+#[test]
+fn typed_pairs_keep_their_variant_and_their_owners() {
+    use tsrs_core::arena::GraphArena;
+    type Pair<'a, 'b> = PackedPair<'a, 'b, u8, u16, u32, u64>;
+
+    let file = GraphArena::<()>::new(4096);
+    let symbol = P::new(&file, 4u8);
+    let checker = GraphArena::<()>::new(4096);
+    let mapper = P::new(&checker, 5u16);
+    let ty = P::new(&checker, 6u32);
+    let name = P::new(&checker, 7u32);
+    let extra = P::new(&checker, 8u64);
+    assert!(matches!(Pair::default().unpack(), PairValue::Primary(None, None)));
+    for (left, right) in
+        [(None, None), (None, Some(mapper)), (Some(symbol), None), (Some(symbol), Some(mapper))]
+    {
+        let value = Pair::pack(PairValue::Primary(left, right)).unwrap();
+        let PairValue::Primary(a, b) = value.unpack() else { panic!("expected primary pair") };
+        assert_eq!((a, b), (left, right));
+    }
+    for (left, right) in
+        [(None, None), (None, Some(name)), (Some(ty), None), (Some(ty), Some(name))]
+    {
+        let value = Pair::pack(PairValue::Secondary(left, right)).unwrap();
+        let PairValue::Secondary(a, b) = value.unpack() else { panic!("expected secondary pair") };
+        assert_eq!((a, b), (left, right));
+    }
+    let PairValue::Indirect(tail) = Pair::indirect(extra).unpack() else {
+        panic!("expected indirect handle")
+    };
+    assert_eq!(*tail, 8);
+}
+
+#[cfg(compressed_ptrs)]
+#[test]
+fn typed_pairs_accept_wide_indirect_handles_without_truncation() {
+    type Pair<'a> = PackedPair<'a, 'a, u32, u32, u32, u32>;
+    if !crate::isolated::in_child(
+        "ptr_test::typed_pairs_accept_wide_indirect_handles_without_truncation",
+    ) {
+        return;
+    }
+    // Move the next allocation past the high bit without touching the
+    // intervening pages. The child exits with the reservation intact.
+    let _padding = tsrs_core::reserve::alloc_chunk(1 << 34, false);
+    let arena = tsrs_core::arena::GraphArena::<()>::new(4096);
+    let wide = P::new(&arena, 42u32);
+    assert!(Pair::pack(PairValue::Primary(None, Some(wide))).is_none());
+    assert!(Pair::pack(PairValue::Secondary(None, Some(wide))).is_none());
+    let primary = Pair::pack(PairValue::Primary(Some(wide), None)).unwrap();
+    assert!(matches!(primary.unpack(), PairValue::Primary(Some(p), None) if *p == 42));
+    let secondary = Pair::pack(PairValue::Secondary(Some(wide), None)).unwrap();
+    assert!(matches!(secondary.unpack(), PairValue::Secondary(Some(p), None) if *p == 42));
+    assert!(matches!(Pair::indirect(wide).unpack(), PairValue::Indirect(p) if *p == 42));
+}

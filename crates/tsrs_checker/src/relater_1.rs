@@ -3713,8 +3713,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> usize {
         let strong_arity_for_untyped_js = flags & MinArgumentCountFlags::StrongArityForUntypedJS;
         let void_is_non_optional = flags & MinArgumentCountFlags::VoidIsNonOptional;
-        if !void_is_non_optional.is_empty() || signature.resolved_min_argument_count.get().is_none()
-        {
+        if !void_is_non_optional.is_empty() || signature.resolved_min_argument_count().is_none() {
             let mut min_argument_count = None;
             if signature_has_rest_parameter(signature) {
                 let rest_type = self
@@ -3753,9 +3752,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 }
                 min_argument_count = i;
             }
-            signature.resolved_min_argument_count.set(Some(min_argument_count));
+            signature.set_resolved_min_argument_count(self.db, min_argument_count);
+            return min_argument_count;
         }
-        signature.resolved_min_argument_count.get().unwrap()
+        signature.resolved_min_argument_count().unwrap()
     }
 
     // relater.go:1782

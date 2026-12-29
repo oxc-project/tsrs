@@ -736,6 +736,9 @@ pub use header::HeaderLink;
 mod link;
 pub use link::TaggedLink;
 #[forbid(unsafe_code)]
+mod packed_pair;
+pub use packed_pair::{PackedPair, PairValue};
+#[forbid(unsafe_code)]
 mod pair;
 pub use pair::PointerPair;
 

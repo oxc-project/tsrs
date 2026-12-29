@@ -1,5 +1,43 @@
 # Safe storage migration
 
+## Smaller signature and value-link records
+
+A signature stores the common argument counts inline. The cached minimum
+uses zero for an unresolved count and reserves the last code for the wide
+form. Large values use the same 32-bit representations as before in the
+rare fields. This reduces a signature from 48 to 40 bytes with compressed
+pointers and from 72 to 64 bytes with plain pointers on 64-bit hosts.
+The less common tail grows by eight bytes.
+
+A value link usually needs either a target and mapper or two types.
+The active pair and its lifetimes are preserved by `PackedPair`. A wide
+second handle or a link that needs additional fields uses a typed tail.
+The first handle and the tail pointer keep all 32 bits. A fork copies
+the tail before writing. The ordinary compressed link now uses 12 bytes.
+The plain implementation holds the corresponding Rust enum.
+
+I measured both changes independently against the same parser build
+(`9b1323138`) on the [nine-project workload](#nine-project-comparisons).
+The signature change moved median instructions by +0.03%, peak RSS by
+−0.06% and elapsed time by −0.21%. The value links moved those medians
+by +0.05%, −0.90% and +0.30%. Peak RSS fell on seven and eight of nine
+projects respectively. The latter change on VS Code reduced instructions
+by 0.67%, RSS by 1.19% and elapsed time by 0.62%. The table gives the
+parser build, signatures alone and value links alone. The two percentages
+compare the last build with each of the first two in turn.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 73.28 / 73.28 / 72.79 (−0.67% / −0.67%) | 2147.5 / 2137.3 / 2121.8 (−1.19% / −0.72%) | 902.4 / 900.5 / 896.8 (−0.62% / −0.41%) |
+| xstate-main | 5.55 / 5.55 / 5.55 (−0.15% / −0.04%) | 224.1 / 224.0 / 222.1 (−0.90% / −0.84%) | 121.6 / 121.3 / 122.3 (+0.54% / +0.79%) |
+| webpack | 9.53 / 9.53 / 9.53 (+0.05% / −0.00%) | 427.5 / 427.5 / 423.5 (−0.93% / −0.92%) | 148.5 / 155.8 / 151.9 (+2.27% / −2.52%) |
+| Compiler | 1.53 / 1.53 / 1.53 (+0.13% / +0.10%) | 75.2 / 75.2 / 74.9 (−0.33% / −0.29%) | 61.3 / 61.1 / 61.5 (+0.30% / +0.68%) |
+| Compiler-Unions | 2.52 / 2.52 / 2.52 (+0.09% / +0.05%) | 79.7 / 79.5 / 79.7 (−0.06% / +0.16%) | 89.9 / 93.1 / 91.5 (+1.75% / −1.77%) |
+| supabase-studio | 41.00 / 41.01 / 41.02 (+0.05% / +0.04%) | 1419.6 / 1416.9 / 1404.9 (−1.04% / −0.85%) | 826.0 / 884.6 / 843.6 (+2.12% / −4.64%) |
+| mikro-orm | 38.36 / 38.52 / 38.56 (+0.50% / +0.10%) | 1449.6 / 1448.5 / 1408.7 (−2.82% / −2.75%) | 645.8 / 602.3 / 629.1 (−2.58% / +4.45%) |
+| drizzle-orm | 1.52 / 1.53 / 1.53 (+0.07% / −0.09%) | 92.1 / 92.3 / 92.2 (+0.12% / −0.12%) | 49.0 / 47.5 / 45.6 (−6.91% / −4.10%) |
+| date-fns | 2.91 / 2.90 / 2.91 (−0.01% / +0.25%) | 134.8 / 134.9 / 134.1 (−0.46% / −0.58%) | 120.6 / 121.8 / 116.4 (−3.50% / −4.45%) |
+
 ## No-emit watch and build diagnostics
 
 A watch session and a build keep a file graph across programs. Putting the

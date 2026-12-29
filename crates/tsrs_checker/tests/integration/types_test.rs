@@ -374,3 +374,62 @@ fn synthetic_types_reject_foreign_slot_with_same_index() {
     let foreign = seed.insert(t);
     fork.get(foreign);
 }
+
+#[test]
+fn signature_arity_retains_full_width_at_inline_boundaries() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+    for n in [0, 1, 65_533, 65_534, 65_535, 65_536, 1_000_000, u32::MAX as usize - 1] {
+        let sig = Signature::new_with_arity(db, n);
+        assert_eq!(sig.min_argument_count(), n);
+        assert_eq!(sig.resolved_min_argument_count(), None);
+        assert_eq!(sig.rare.tail().is_none(), n < 65_535);
+        for resolved in [n, 3, 65_535, 100_000, 0] {
+            sig.set_resolved_min_argument_count(db, resolved);
+            assert_eq!(sig.resolved_min_argument_count(), Some(resolved));
+            assert_eq!(sig.min_argument_count(), n);
+        }
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn wide_symbol_links_keep_both_pairs_when_cloned() {
+    if !tsrs_core::COMPRESSED_PTRS
+        || !crate::isolated::in_child("types_test::wide_symbol_links_keep_both_pairs_when_cloned")
+    {
+        return;
+    }
+    // Reserve virtual space in this process without writing the intervening
+    // pages. Both second handles will need the high bit used for the tag.
+    let _padding = tsrs_core::arena::RecordArena::<()>::new(1 << 34);
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config);
+    let a = Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    let b = Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
+    let target = Symbol::new(db, SymbolFlags::Property, "p");
+    let mapper = new_simple_type_mapper(&tsrs_checker::MapperPool::new(db), a, b);
+    assert!(b.to_bits() >= 1 << 34);
+    assert!(mapper.to_bits() >= 1 << 34);
+
+    for synthetic_first in [false, true] {
+        let links = ValueSymbolLinks::default();
+        if synthetic_first {
+            links.set_containing_type(db, Some(a));
+            links.set_name_type(db, Some(b));
+            assert_eq!(fields(&links), (None, None, Some(a), Some(b), None));
+        }
+        links.set_target(db, Some(target));
+        links.set_mapper(db, Some(mapper));
+        if !synthetic_first {
+            assert_eq!(fields(&links), (Some(target), Some(mapper), None, None, None));
+            links.set_name_type(db, Some(b));
+            links.set_containing_type(db, Some(a));
+        }
+        let fork = links.clone();
+        fork.set_target(db, None);
+        fork.set_name_type(db, None);
+        assert_eq!(fields(&fork), (None, Some(mapper), Some(a), None, None));
+        assert_eq!(fields(&links), (Some(target), Some(mapper), Some(a), Some(b), None));
+    }
+}

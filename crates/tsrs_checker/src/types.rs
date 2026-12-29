@@ -305,28 +305,25 @@ pub struct SignatureId(pub u32);
 #[derive(Default)]
 pub struct ValueSymbolLinks<'db, 'cx> {
     pub(crate) resolved_type: Cell<Option<P<'cx, Type<'db, 'cx>>>>,
-    fields: Cell<ValueSymbolFields<'db, 'cx>>,
+    fields: Cell<PackedFields<'db, 'cx>>,
 }
 
-#[derive(Clone, Copy)]
-#[repr(u8)]
-enum ValueSymbolFields<'db, 'cx> {
-    Plain {
-        mapper: Option<P<'cx, TypeMapper<'db, 'cx>>>,
-        target: Option<P<'db, Symbol<'db>>>,
-    },
-    Synthetic {
-        containing_type: Option<P<'cx, Type<'db, 'cx>>>,
-        name_type: Option<P<'cx, Type<'db, 'cx>>>,
-    },
-    Tail(P<'cx, ValueSymbolLinksTail<'db, 'cx>>),
-}
-
-impl Default for ValueSymbolFields<'_, '_> {
-    fn default() -> Self {
-        Self::Plain { target: None, mapper: None }
-    }
-}
+type ValueSymbolFields<'db, 'cx> = tsrs_core::ptr::PairValue<
+    'db,
+    'cx,
+    Symbol<'db>,
+    TypeMapper<'db, 'cx>,
+    Type<'db, 'cx>,
+    ValueSymbolLinksTail<'db, 'cx>,
+>;
+type PackedFields<'db, 'cx> = tsrs_core::ptr::PackedPair<
+    'db,
+    'cx,
+    Symbol<'db>,
+    TypeMapper<'db, 'cx>,
+    Type<'db, 'cx>,
+    ValueSymbolLinksTail<'db, 'cx>,
+>;
 
 #[derive(Default)]
 struct ValueSymbolLinksTail<'db, 'cx> {
@@ -347,7 +344,7 @@ const _: () = {
 };
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(
-    std::mem::size_of::<ValueSymbolLinks>() == if tsrs_core::COMPRESSED_PTRS { 16 } else { 32 }
+    std::mem::size_of::<ValueSymbolLinks>() == if tsrs_core::COMPRESSED_PTRS { 12 } else { 32 }
 );
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(
@@ -361,15 +358,16 @@ const _: () = assert!(std::mem::size_of::<ValueSymbolLinksTail>() == 24);
 impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
     #[inline]
     pub(crate) fn synthetic(
+        db: crate::CheckerDb<'db, 'cx>,
         containing_type: P<'cx, Type<'db, 'cx>>,
         name_type: P<'cx, Type<'db, 'cx>>,
     ) -> Self {
         Self {
             resolved_type: Cell::new(None),
-            fields: Cell::new(ValueSymbolFields::Synthetic {
-                containing_type: Some(containing_type),
-                name_type: Some(name_type),
-            }),
+            fields: Cell::new(Self::packed(
+                db,
+                ValueSymbolFields::Secondary(Some(containing_type), Some(name_type)),
+            )),
         }
     }
 
@@ -386,7 +384,7 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
         name_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> Self {
         let fields = if let Some(name_type) = name_type {
-            ValueSymbolFields::Tail(P::new(
+            ValueSymbolFields::Indirect(P::new(
                 &db.data,
                 ValueSymbolLinksTail {
                     db: Some(db),
@@ -398,9 +396,40 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
             ))
         } else {
             escape_mapper(mapper);
-            ValueSymbolFields::Plain { target: Some(target), mapper: Some(mapper) }
+            ValueSymbolFields::Primary(Some(target), Some(mapper))
         };
-        Self { resolved_type: Cell::new(None), fields: Cell::new(fields) }
+        Self { resolved_type: Cell::new(None), fields: Cell::new(Self::packed(db, fields)) }
+    }
+
+    #[inline]
+    fn packed(
+        db: crate::CheckerDb<'db, 'cx>,
+        value: ValueSymbolFields<'db, 'cx>,
+    ) -> PackedFields<'db, 'cx> {
+        PackedFields::pack(value)
+            .unwrap_or_else(|| PackedFields::indirect(Self::new_tail(db, value)))
+    }
+
+    // A write to another field and a pair with a wide second handle
+    // both need the same transition to full-sized storage.
+    #[inline(never)]
+    fn new_tail(
+        db: crate::CheckerDb<'db, 'cx>,
+        value: ValueSymbolFields<'db, 'cx>,
+    ) -> P<'cx, ValueSymbolLinksTail<'db, 'cx>> {
+        let mut tail = ValueSymbolLinksTail { db: Some(db), ..Default::default() };
+        match value {
+            ValueSymbolFields::Primary(target, mapper) => {
+                tail.target = tsrs_core::SharedCell::new(target);
+                tail.mapper = MapperCell::new(mapper);
+            }
+            ValueSymbolFields::Secondary(containing_type, name_type) => {
+                tail.containing_type = tsrs_core::SharedCell::new(containing_type);
+                tail.name_type = tsrs_core::SharedCell::new(name_type);
+            }
+            ValueSymbolFields::Indirect(tail) => return tail,
+        }
+        P::new(&db.data, tail)
     }
 
     #[inline]
@@ -408,44 +437,41 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
         &self,
         db: crate::CheckerDb<'db, 'cx>,
     ) -> P<'cx, ValueSymbolLinksTail<'db, 'cx>> {
-        if let ValueSymbolFields::Tail(tail) = self.fields.get() {
+        let fields = self.fields.get().unpack();
+        if let ValueSymbolFields::Indirect(tail) = fields {
             return tail;
         }
-        let tail = P::new(&db.data, ValueSymbolLinksTail { db: Some(db), ..Default::default() });
-        tail.target.set(self.target());
-        tail.mapper.set(self.mapper());
-        tail.containing_type.set(self.containing_type());
-        tail.name_type.set(self.name_type());
-        self.fields.set(ValueSymbolFields::Tail(tail));
+        let tail = Self::new_tail(db, fields);
+        self.fields.set(PackedFields::indirect(tail));
         tail
     }
 
     #[inline]
     pub fn target(&self) -> Option<P<'db, Symbol<'db>>> {
-        match self.fields.get() {
-            ValueSymbolFields::Plain { target, .. } => target,
-            ValueSymbolFields::Synthetic { .. } => None,
-            ValueSymbolFields::Tail(tail) => tail.target.get(),
+        match self.fields.get().unpack() {
+            ValueSymbolFields::Primary(target, _) => target,
+            ValueSymbolFields::Secondary(..) => None,
+            ValueSymbolFields::Indirect(tail) => tail.target.get(),
         }
     }
 
     #[inline]
     pub fn set_target(&self, db: crate::CheckerDb<'db, 'cx>, target: Option<P<'db, Symbol<'db>>>) {
-        match self.fields.get() {
-            ValueSymbolFields::Plain { mapper, .. } => {
-                self.fields.set(ValueSymbolFields::Plain { target, mapper });
+        match self.fields.get().unpack() {
+            ValueSymbolFields::Primary(_, mapper) => {
+                self.fields.set(Self::packed(db, ValueSymbolFields::Primary(target, mapper)));
             }
-            ValueSymbolFields::Synthetic { .. } if target.is_none() => {}
+            ValueSymbolFields::Secondary(..) if target.is_none() => {}
             _ => self.tail_for_write(db).target.set(target),
         }
     }
 
     #[inline]
     pub fn mapper(&self) -> Option<P<'cx, TypeMapper<'db, 'cx>>> {
-        match self.fields.get() {
-            ValueSymbolFields::Plain { mapper, .. } => mapper,
-            ValueSymbolFields::Synthetic { .. } => None,
-            ValueSymbolFields::Tail(tail) => tail.mapper.get(),
+        match self.fields.get().unpack() {
+            ValueSymbolFields::Primary(_, mapper) => mapper,
+            ValueSymbolFields::Secondary(..) => None,
+            ValueSymbolFields::Indirect(tail) => tail.mapper.get(),
         }
     }
 
@@ -455,24 +481,24 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
         db: crate::CheckerDb<'db, 'cx>,
         mapper: Option<P<'cx, TypeMapper<'db, 'cx>>>,
     ) {
-        match self.fields.get() {
-            ValueSymbolFields::Plain { target, .. } => {
+        match self.fields.get().unpack() {
+            ValueSymbolFields::Primary(target, _) => {
                 if let Some(m) = mapper {
                     escape_mapper(m);
                 }
-                self.fields.set(ValueSymbolFields::Plain { target, mapper });
+                self.fields.set(Self::packed(db, ValueSymbolFields::Primary(target, mapper)));
             }
-            ValueSymbolFields::Synthetic { .. } if mapper.is_none() => {}
+            ValueSymbolFields::Secondary(..) if mapper.is_none() => {}
             _ => self.tail_for_write(db).mapper.set(mapper),
         }
     }
 
     #[inline]
     pub fn containing_type(&self) -> Option<P<'cx, Type<'db, 'cx>>> {
-        match self.fields.get() {
-            ValueSymbolFields::Plain { .. } => None,
-            ValueSymbolFields::Synthetic { containing_type, .. } => containing_type,
-            ValueSymbolFields::Tail(tail) => tail.containing_type.get(),
+        match self.fields.get().unpack() {
+            ValueSymbolFields::Primary(..) => None,
+            ValueSymbolFields::Secondary(containing_type, _) => containing_type,
+            ValueSymbolFields::Indirect(tail) => tail.containing_type.get(),
         }
     }
 
@@ -482,21 +508,21 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
         db: crate::CheckerDb<'db, 'cx>,
         containing_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) {
-        let name_type = match self.fields.get() {
-            ValueSymbolFields::Plain { .. } if containing_type.is_none() => return,
-            ValueSymbolFields::Plain { target: None, mapper: None } => None,
-            ValueSymbolFields::Synthetic { name_type, .. } => name_type,
+        let name_type = match self.fields.get().unpack() {
+            ValueSymbolFields::Primary(..) if containing_type.is_none() => return,
+            ValueSymbolFields::Primary(None, None) => None,
+            ValueSymbolFields::Secondary(_, name_type) => name_type,
             _ => return self.tail_for_write(db).containing_type.set(containing_type),
         };
-        self.fields.set(ValueSymbolFields::Synthetic { containing_type, name_type });
+        self.fields.set(Self::packed(db, ValueSymbolFields::Secondary(containing_type, name_type)));
     }
 
     #[inline]
     pub fn name_type(&self) -> Option<P<'cx, Type<'db, 'cx>>> {
-        match self.fields.get() {
-            ValueSymbolFields::Plain { .. } => None,
-            ValueSymbolFields::Synthetic { name_type, .. } => name_type,
-            ValueSymbolFields::Tail(tail) => tail.name_type.get(),
+        match self.fields.get().unpack() {
+            ValueSymbolFields::Primary(..) => None,
+            ValueSymbolFields::Secondary(_, name_type) => name_type,
+            ValueSymbolFields::Indirect(tail) => tail.name_type.get(),
         }
     }
 
@@ -506,19 +532,19 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
         db: crate::CheckerDb<'db, 'cx>,
         name_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) {
-        let containing_type = match self.fields.get() {
-            ValueSymbolFields::Plain { .. } if name_type.is_none() => return,
-            ValueSymbolFields::Plain { target: None, mapper: None } => None,
-            ValueSymbolFields::Synthetic { containing_type, .. } => containing_type,
+        let containing_type = match self.fields.get().unpack() {
+            ValueSymbolFields::Primary(..) if name_type.is_none() => return,
+            ValueSymbolFields::Primary(None, None) => None,
+            ValueSymbolFields::Secondary(containing_type, _) => containing_type,
             _ => return self.tail_for_write(db).name_type.set(name_type),
         };
-        self.fields.set(ValueSymbolFields::Synthetic { containing_type, name_type });
+        self.fields.set(Self::packed(db, ValueSymbolFields::Secondary(containing_type, name_type)));
     }
 
     #[inline]
     pub fn write_type(&self) -> Option<P<'cx, Type<'db, 'cx>>> {
-        match self.fields.get() {
-            ValueSymbolFields::Tail(tail) => tail.write_type.get(),
+        match self.fields.get().unpack() {
+            ValueSymbolFields::Indirect(tail) => tail.write_type.get(),
             _ => None,
         }
     }
@@ -529,7 +555,7 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
         db: crate::CheckerDb<'db, 'cx>,
         t: Option<P<'cx, Type<'db, 'cx>>>,
     ) {
-        if t.is_some() || matches!(self.fields.get(), ValueSymbolFields::Tail(_)) {
+        if t.is_some() || matches!(self.fields.get().unpack(), ValueSymbolFields::Indirect(_)) {
             self.tail_for_write(db).write_type.set(t);
         }
     }
@@ -3610,7 +3636,7 @@ impl<'db: 'cx, 'cx> ConditionalType<'db, 'cx> {
 
 bitflags! {
     #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
-    pub struct SignatureFlags: u32 {
+    pub struct SignatureFlags: u16 {
         const None = 0;
         // Propagating flags
         const HasRestParameter = 1 << 0; // Indicates last parameter is rest parameter
@@ -3640,8 +3666,11 @@ bitflags! {
 pub struct Signature<'db, 'cx> {
     pub id: tsrs_core::SharedCell<SignatureId>,
     pub flags: tsrs_core::SharedCell<SignatureFlags>,
-    pub(crate) min_argument_count: CountCell,
-    pub(crate) resolved_min_argument_count: OptionalCountCell,
+    // Keep ordinary arities inline. A very large parameter list stores
+    // its full counts in the tail instead of truncating either result.
+    min_argument_count: u16,
+    resolved_min_argument_count: OvExact<u16>,
+    no_type_predicate: OvExact<bool>,
     pub(crate) declaration: tsrs_core::SharedCell<Option<P<'db, Node<'db>>>>,
     pub(crate) parameters: ThinSliceCell<'cx, P<'db, Symbol<'db>>>,
     pub resolved_return_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
@@ -3656,11 +3685,11 @@ pub struct Signature<'db, 'cx> {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<Signature>() == if tsrs_core::COMPRESSED_PTRS { 48 } else { 72 });
+    assert!(std::mem::size_of::<Signature>() == if tsrs_core::COMPRESSED_PTRS { 40 } else { 64 });
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<Signature>() == 52);
+    assert!(std::mem::size_of::<Signature>() == 44);
 };
 
 #[derive(Default)]
@@ -3669,25 +3698,26 @@ pub struct SignatureRare<'db, 'cx> {
     this_parameter: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>,
     isolated_signature_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
     composite: tsrs_core::SharedCell<Option<P<'cx, CompositeSignature<'db, 'cx>>>>,
+    large_min: CountCell,
+    large_resolved_min: OptionalCountCell,
     resolved_type_predicate: OvCell<Option<P<'cx, TypePredicate<'db, 'cx>>>>, // never the checker's `noTypePredicate`
 }
 
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     assert!(
-        std::mem::size_of::<SignatureRare>() == if tsrs_core::COMPRESSED_PTRS { 24 } else { 40 }
+        std::mem::size_of::<SignatureRare>() == if tsrs_core::COMPRESSED_PTRS { 32 } else { 48 }
     );
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<SignatureRare>() == 28);
+    assert!(std::mem::size_of::<SignatureRare>() == 36);
 };
 
-/// A signature can resolve to the checker's sentinel before any other tail fields are needed.
+/// Less common signature fields are allocated only on demand.
 #[derive(Default)]
 pub struct SignatureRareWord<'db, 'cx> {
     tail: OvExact<Option<P<'cx, SignatureRare<'db, 'cx>>>>,
-    no_type_predicate: OvExact<bool>,
 }
 
 impl<'db: 'cx, 'cx> SignatureRareWord<'db, 'cx> {
@@ -3748,7 +3778,7 @@ impl<'db: 'cx, 'cx> Signature<'db, 'cx> {
         &self,
         no_type_predicate: P<'cx, TypePredicate<'db, 'cx>>,
     ) -> Option<P<'cx, TypePredicate<'db, 'cx>>> {
-        if self.rare.no_type_predicate.get() {
+        if self.no_type_predicate.get() {
             return Some(no_type_predicate);
         }
         self.rare.tail()?.resolved_type_predicate.get()
@@ -3762,7 +3792,7 @@ impl<'db: 'cx, 'cx> Signature<'db, 'cx> {
         no_type_predicate: P<'cx, TypePredicate<'db, 'cx>>,
     ) {
         let none = predicate == Some(no_type_predicate);
-        self.rare.no_type_predicate.set(none);
+        self.no_type_predicate.set(none);
         let stored = if none { None } else { predicate };
         if stored.is_some() || self.rare.tail().is_some() {
             self.rare_for_write(db).resolved_type_predicate.set(stored);
@@ -3820,7 +3850,39 @@ impl<'db: 'cx, 'cx> Signature<'db, 'cx> {
     }
     #[inline]
     pub fn min_argument_count(&self) -> usize {
-        self.min_argument_count.get()
+        match self.min_argument_count {
+            u16::MAX => self.rare.tail().unwrap().large_min.get(),
+            n => n as usize,
+        }
+    }
+
+    pub fn new_with_arity(db: crate::CheckerDb<'db, 'cx>, min: usize) -> Self {
+        let signature =
+            Self { min_argument_count: u16::try_from(min).unwrap_or(u16::MAX), ..Self::default() };
+        if signature.min_argument_count == u16::MAX {
+            signature.rare_for_write(db).large_min.set(min);
+        }
+        signature
+    }
+
+    #[inline]
+    pub fn resolved_min_argument_count(&self) -> Option<usize> {
+        match self.resolved_min_argument_count.get() {
+            0 => None,
+            u16::MAX => self.rare.tail().unwrap().large_resolved_min.get(),
+            n => Some(usize::from(n - 1)),
+        }
+    }
+
+    #[inline]
+    pub fn set_resolved_min_argument_count(&self, db: crate::CheckerDb<'db, 'cx>, min: usize) {
+        let code = if min < usize::from(u16::MAX - 1) {
+            (min + 1) as u16
+        } else {
+            self.rare_for_write(db).large_resolved_min.set(Some(min));
+            u16::MAX
+        };
+        self.resolved_min_argument_count.set(code);
     }
 }
 
@@ -4030,8 +4092,8 @@ impl Clone for TypeNodeLinks<'_, '_> {
 
 impl Clone for ValueSymbolLinks<'_, '_> {
     fn clone(&self) -> Self {
-        let fields = match self.fields.get() {
-            ValueSymbolFields::Tail(src) => {
+        let fields = match self.fields.get().unpack() {
+            ValueSymbolFields::Indirect(src) => {
                 let db = src.db.unwrap();
                 let tail =
                     P::new(&db.data, ValueSymbolLinksTail { db: Some(db), ..Default::default() });
@@ -4040,9 +4102,9 @@ impl Clone for ValueSymbolLinks<'_, '_> {
                 tail.write_type.set(src.write_type.get());
                 tail.name_type.set(src.name_type.get());
                 tail.containing_type.set(src.containing_type.get());
-                ValueSymbolFields::Tail(tail)
+                PackedFields::indirect(tail)
             }
-            inline => inline,
+            _ => self.fields.get(),
         };
         Self { resolved_type: self.resolved_type.clone(), fields: Cell::new(fields) }
     }
@@ -4067,7 +4129,8 @@ fn ov_symbol_table<'db: 'cx, 'cx>(
     table
 }
 
-tsrs_core::shared_flags!(ObjectFlags, SignatureFlags);
+tsrs_core::shared_flags!(ObjectFlags);
+tsrs_core::shared_scalar!(SignatureFlags);
 tsrs_core::shared_scalar!(SignatureId);
 impl tsrs_core::frozen::SharedValue for TypeTail<'_, '_> {
     tsrs_core::shared_fallback!(@body);

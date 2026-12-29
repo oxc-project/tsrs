@@ -3172,7 +3172,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> P<'cx, Signature<'db, 'cx>> {
         self.signature_count += 1;
         crate::sitecount::hit("signature", "");
-        let sig = self.db.record(Signature::default());
+        let sig = self.db.record(Signature::new_with_arity(self.db, min_argument_count));
         sig.id.set(SignatureId(self.signature_count));
         sig.flags.set(flags);
         sig.declaration.set(declaration);
@@ -3181,8 +3181,6 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         sig.set_this_parameter(self.db, this_parameter);
         sig.resolved_return_type.set(resolved_return_type);
         sig.set_resolved_type_predicate(self.db, resolved_type_predicate, self.no_type_predicate);
-        sig.min_argument_count.set(min_argument_count);
-        sig.resolved_min_argument_count.set(None);
         sig
     }
 

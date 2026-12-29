@@ -116,7 +116,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             sig.parameters.get(),
             None,
             None,
-            sig.min_argument_count.get(),
+            sig.min_argument_count(),
         );
         if sig.type_parameters_option().is_some_and(<[_]>::is_empty) {
             result.set_type_parameters(self.db, Some(&[]));
@@ -2231,7 +2231,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             &parameters,
             None, /*resolvedReturnType*/
             None, /*resolvedTypePredicate*/
-            sig.min_argument_count.get(),
+            sig.min_argument_count(),
         );
         result.target.set(Some(sig));
         result.mapper.set(Some(m));
@@ -2797,7 +2797,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 | if is_readonly { CheckFlags::Readonly } else { CheckFlags::None }
                 | if strip_optional { CheckFlags::StripOptional } else { CheckFlags::None },
         );
-        self.value_symbol_links.insert_new(prop, ValueSymbolLinks::synthetic(t, prop_name_type));
+        self.value_symbol_links
+            .insert_new(prop, ValueSymbolLinks::synthetic(self.db, t, prop_name_type));
         self.mapped_symbol_links.insert_new(
             prop,
             MappedSymbolLinks {
@@ -3524,7 +3525,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             param_mapper,
             is_union,
         );
-        let min_arg_count = left.min_argument_count.get().max(right.min_argument_count.get());
+        let min_arg_count = left.min_argument_count().max(right.min_argument_count());
         let result = self.new_signature(
             flags,
             declaration,

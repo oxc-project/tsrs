@@ -1,5 +1,74 @@
 # Safe storage migration
 
+## Remembering apparent type decisions
+
+Two spare bytes next to the type's payload tag say whether the type
+already is its apparent or reduced apparent type. Both answers depend
+on the immutable type flags and the mapped bit at construction. A
+debug assertion checks the mapped bit on every object flags update.
+Lazy object flags and the payload remain in their existing locations.
+The shared typed record label still validates its discriminator and
+retains a boolean as its default metadata type.
+
+Four unstripped release builds with full symbols ran in rotating order
+on the M3 Max. Against the packed borrow build the median changes were
+−0.13% instructions, +0.01% RSS and +0.54% time. Against the original
+`9cb24ea7c20d` they were +2.27%, −1.86% and +4.64%. Each mode had a
+warmup, with two single-checker runs for instructions and four default
+runs for RSS and time. All 320 invocations matched in output and status.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.25 → 72.64 (+0.54%) | 2053.7 → 2050.4 (−0.16%) | 908.8 → 917.4 (+0.96%) |
+| xstate-main | 5.48 → 5.47 (−0.07%) | 217.6 → 218.0 (+0.16%) | 124.0 → 121.4 (−2.13%) |
+| webpack | 9.44 → 9.43 (−0.11%) | 402.6 → 403.5 (+0.23%) | 149.8 → 148.8 (−0.67%) |
+| Compiler | 1.51 → 1.51 (−0.22%) | 73.2 → 72.8 (−0.47%) | 61.3 → 63.2 (+2.99%) |
+| Compiler-Unions | 2.52 → 2.52 (−0.14%) | 78.0 → 78.3 (+0.36%) | 91.4 → 92.3 (+0.99%) |
+| supabase-studio | 38.45 → 38.35 (−0.25%) | 1352.6 → 1354.2 (+0.12%) | 787.1 → 798.4 (+1.43%) |
+| mikro-orm | 38.08 → 38.01 (−0.17%) | 1384.3 → 1392.9 (+0.62%) | 628.6 → 629.4 (+0.13%) |
+| drizzle-orm | 5.47 → 5.46 (−0.09%) | 453.1 → 444.8 (−1.83%) | 158.1 → 157.1 (−0.64%) |
+| date-fns | 4.24 → 4.24 (−0.09%) | 168.0 → 167.5 (−0.33%) | 130.2 → 134.1 (+3.00%) |
+| sentry | 75.16 → 75.00 (−0.22%) | 1935.1 → 1933.2 (−0.10%) | 1177.4 → 1148.0 (−2.49%) |
+
+In a longer comparison the median changes were −0.11% instructions,
+−0.17% peak RSS and +0.03% elapsed time. The instruction reduction
+repeated on all six projects. The three builds rotated through one warmup
+per mode, six single-checker and twelve default runs each. Output and
+status matched across all 360 invocations.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.21 → 72.10 (−0.15%) | 2052.9 → 2052.0 (−0.04%) | 936.7 → 941.7 (+0.53%) |
+| webpack | 9.43 → 9.42 (−0.08%) | 403.7 → 403.3 (−0.09%) | 151.4 → 149.9 (−0.97%) |
+| Compiler-Unions | 2.52 → 2.52 (−0.10%) | 77.9 → 78.0 (+0.17%) | 92.1 → 93.3 (+1.30%) |
+| supabase-studio | 38.40 → 38.36 (−0.12%) | 1354.9 → 1351.3 (−0.26%) | 813.0 → 853.0 (+4.92%) |
+| mikro-orm | 38.08 → 38.01 (−0.19%) | 1393.7 → 1388.4 (−0.38%) | 631.5 → 627.8 (−0.59%) |
+| drizzle-orm | 5.47 → 5.46 (−0.11%) | 457.3 → 455.5 (−0.40%) | 160.7 → 159.9 (−0.48%) |
+
+The editor and API cases used four to seven rounds after warmup.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 1.765 → 1.762 (−0.14%) | 47.23 → 47.36 (+0.26%) | 202.9 → 200.8 (−1.05%) |
+| 400, large | 2.746 → 2.746 (−0.00%) | 67.44 → 67.88 (+0.65%) | 220.9 → 218.1 (−1.24%) |
+| 2,000, large | 13.037 → 13.032 (−0.04%) | 71.52 → 71.91 (+0.56%) | 1036.9 → 1005.6 (−3.03%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.601 → 1.603 (+0.11%) | 17.80 → 17.80 (+0.00%) | 150.1 → 149.4 (−0.47%) |
+| 80 × 600 | 1.598 → 1.597 (−0.05%) | 20.06 → 20.05 (−0.08%) | 113.5 → 113.8 (+0.30%) |
+| 60 × 1,200 | 2.284 → 2.284 (+0.02%) | 23.78 → 23.78 (+0.00%) | 149.1 → 149.6 (+0.28%) |
+| 120 × 250 with library | 2.742 → 2.738 (−0.16%) | 80.39 → 80.03 (−0.45%) | 209.6 → 203.1 (−3.10%) |
+| 2,500 × 100 | 11.058 → 11.051 (−0.06%) | 17.69 → 17.70 (+0.04%) | 1085.0 → 1093.7 (+0.80%) |
+
+The compiler run passed 1,083 Rust cases with four ignored and 262
+poisoned regression cases. Each of the three modes covered 15,854
+compiler variants. There were three known differences in checked mode,
+three with forced lazy declarations and five in fast mode. FourSlash
+passed 4,243 cases with 408 skipped. All 11 typed record cases passed
+strict-provenance Miri under both Stacked and Tree Borrows in compressed,
+poisoned and plain builds.
+
 ## Reusing slice padding in the compressed arena
 
 Each compressed record already needs an eight-byte boundary. The

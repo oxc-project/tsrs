@@ -539,24 +539,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// 1.8G times on the 38k-file codebase, where the out-of-line body spent most of its instructions on its frame.
     #[inline]
     pub fn get_apparent_type(&mut self, t: P<'cx, Type<'db, 'cx>>) -> P<'cx, Type<'db, 'cx>> {
-        const SLOW: TypeFlags = TypeFlags::Instantiable
-            .union(TypeFlags::Intersection)
-            .union(TypeFlags::StringLike)
-            .union(TypeFlags::NumberLike)
-            .union(TypeFlags::BigIntLike)
-            .union(TypeFlags::BooleanLike)
-            .union(TypeFlags::ESSymbolLike)
-            .union(TypeFlags::NonPrimitive)
-            .union(TypeFlags::Index)
-            .union(TypeFlags::Unknown);
-        if !t.flags().intersects(SLOW) {
-            if !t.object_flags().intersects(ObjectFlags::Mapped) {
-                return t;
-            }
-            // The answer that `get_apparent_type_of_mapped_type` keeps.
-            if let Some(apparent) = t.as_mapped_type().resolved_apparent_type.get() {
-                return apparent;
-            }
+        if t.already_apparent() {
+            return t;
         }
         self.get_apparent_type_worker(t)
     }
@@ -1147,10 +1131,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         // type reduction both before and after obtaining the apparent type. For example, given a type parameter
         // 'T extends A | B', the type 'T & X' becomes 'A & X | B & X' after obtaining the apparent type, and
         // that type may need further reduction to remove empty intersections.
-        if t.flags().intersects(TypeFlags::Object)
-            && (!t.object_flags().intersects(ObjectFlags::Mapped)
-                || t.as_mapped_type().resolved_apparent_type.get() == Some(t))
-        {
+        if t.already_reduced_apparent() {
             // Neither reduces nor has a different apparent type.
             return t;
         }

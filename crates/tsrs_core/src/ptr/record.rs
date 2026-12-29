@@ -241,14 +241,14 @@ impl<S: Family, H: Send, L: Label + Send, D: Send + Sync> Block<S, H, L, D> {
     }
 }
 
-/// A concrete one-byte discriminator and an immutable flag.
+/// A concrete one-byte discriminator and immutable metadata.
 /// Validate the discriminator against the payload path at construction.
 #[repr(C)]
-pub struct Choice<T> {
+pub struct Choice<T, F = bool> {
     pub kind: T,
-    pub flag: bool,
+    pub flag: F,
 }
-impl<T: zerocopy::IntoBytes + zerocopy::Immutable> Label for Choice<T> {
+impl<T: zerocopy::IntoBytes + zerocopy::Immutable, F> Label for Choice<T, F> {
     #[inline]
     fn with_tag(self, tag: u8) -> Self {
         assert_eq!(self.tag(), tag, "wrong record variant");

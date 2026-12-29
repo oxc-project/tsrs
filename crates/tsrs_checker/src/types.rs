@@ -1406,7 +1406,42 @@ pub(crate) mod payload {
             ),
         );
     }
-    type Label = record::Choice<TypeDataTag>;
+    // Three frequently read decisions fit beside the discriminator without
+    // changing the type header. All depend only on initial flags. In particular
+    // the mapped bit, unlike the reference bit, never changes after creation.
+    pub struct Properties {
+        pub(super) distributed: bool,
+        pub(super) apparent: bool,
+        pub(super) reduced_apparent: bool,
+    }
+    impl Properties {
+        #[inline]
+        pub(super) fn new(
+            flags: TypeFlags,
+            object: ObjectFlags,
+            distribution: &Distribution,
+        ) -> Self {
+            const SLOW: TypeFlags = TypeFlags::Instantiable
+                .union(TypeFlags::Intersection)
+                .union(TypeFlags::StringLike)
+                .union(TypeFlags::NumberLike)
+                .union(TypeFlags::BigIntLike)
+                .union(TypeFlags::BooleanLike)
+                .union(TypeFlags::ESSymbolLike)
+                .union(TypeFlags::NonPrimitive)
+                .union(TypeFlags::Index)
+                .union(TypeFlags::Unknown);
+
+            let plain = !object.intersects(ObjectFlags::Mapped);
+            Self {
+                distributed: distribution.0,
+                apparent: plain && !flags.intersects(SLOW),
+                reduced_apparent: plain && flags.intersects(TypeFlags::Object),
+            }
+        }
+    }
+
+    type Label = record::Choice<TypeDataTag, Properties>;
     pub type Header<'db, 'cx> = record::Record<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label>;
     pub type Block<'db, 'cx, D> = record::Block<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label, D>;
 
@@ -1468,7 +1503,7 @@ macro_rules! type_payloads {
                         alias: Default::default(),
                         symbol: Default::default(),
                     };
-                    let label = tsrs_core::ptr::record::Choice { kind:Self::TAG, flag:distributed.0 };
+                    let label = tsrs_core::ptr::record::Choice { kind:Self::TAG, flag:payload::Properties::new(flags,object_flags,&distributed) };
                     let block=Self::PATH.pack(fields,label,self);
                     $(if let Some(batches) = _batches {
                         let header=block.allocate_batch(&batches.$slot,||payload::Block::<Self>::writer(db));
@@ -1492,7 +1527,11 @@ macro_rules! type_payloads {
             #[inline]
             pub fn data_tag(&self)->TypeDataTag { self.0.label().kind }
             #[inline]
-            pub(crate) fn is_distributed(&self)->bool {self.0.label().flag}
+            pub(crate) fn is_distributed(&self)->bool {self.0.label().flag.distributed}
+            #[inline]
+            pub(crate) fn already_apparent(&self)->bool {self.0.label().flag.apparent}
+            #[inline]
+            pub(crate) fn already_reduced_apparent(&self)->bool {self.0.label().flag.reduced_apparent}
         }
     };
 }
@@ -1603,6 +1642,10 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
 
     #[inline]
     pub(crate) fn set_object_flags(&self, flags: ObjectFlags) {
+        debug_assert_eq!(
+            self.object_flags().intersects(ObjectFlags::Mapped),
+            flags.intersects(ObjectFlags::Mapped)
+        );
         if tsrs_core::sharedgraph::frozen(self) {
             tsrs_core::sharedgraph::set_id_word_frozen(
                 std::ptr::from_ref(&self.object_flags).addr(),

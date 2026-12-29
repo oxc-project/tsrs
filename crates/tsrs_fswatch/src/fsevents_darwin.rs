@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::fsevents_darwin_ffi::{
     FsEventStream, FsEventsCallbackPayload, StreamCallback, StreamStartError,
-    create_and_start_stream, fs_events_get_current_event_id, new_stream_callback, teardown_stream,
+    create_and_start_stream, fs_events_get_current_event_id, new_stream_callback,
 };
 use crate::pathcompare::ComparisonPath;
 use crate::watcher::{
@@ -63,7 +63,6 @@ pub struct FseventsState {
 
 pub struct FseventsStream {
     pub stream: Mutex<Option<FsEventStream>>,
-    pub cb: Mutex<Option<Box<StreamCallback>>>,
 }
 
 // ----- the watcherImpl -------------------------------------------------------
@@ -270,14 +269,11 @@ impl FsEventsBackend {
         if paths.is_empty() {
             return Ok(None);
         }
-        let Some(mut cb) = new_stream_callback(watches) else {
+        let Some(cb) = new_stream_callback(watches) else {
             return Err(stream_start_error(StreamStartError::StreamCreateNull));
         };
-        let stream = create_and_start_stream(paths, &mut cb).map_err(stream_start_error)?;
-        Ok(Some(Arc::new(FseventsStream {
-            stream: Mutex::new(Some(stream)),
-            cb: Mutex::new(Some(cb)),
-        })))
+        let stream = create_and_start_stream(paths, cb).map_err(stream_start_error)?;
+        Ok(Some(Arc::new(FseventsStream { stream: Mutex::new(Some(stream)) })))
     }
 }
 
@@ -350,11 +346,9 @@ fn stop_fs_events_streams(streams: &[Arc<FseventsStream>]) {
 
 // fsevents_darwin.go:373
 fn stop_fs_events_stream(state: &FseventsStream) {
-    let Some(stream) = state.stream.lock().unwrap().take() else {
-        return;
-    };
-    let mut cb = state.cb.lock().unwrap().take();
-    teardown_stream(stream, cb.as_mut());
+    // Release the lock before waiting for any callbacks still running.
+    let stream = state.stream.lock().unwrap().take();
+    drop(stream);
 }
 
 impl WatcherImpl for FsEventsBackend {
@@ -434,12 +428,7 @@ impl WatcherImpl for FsEventsBackend {
 
 // fsevents_darwin.go:467
 // fsEventsCallback processes a batch of FSEvents (on the stream's serial dispatch queue thread).
-pub(crate) fn fs_events_callback(cb: &StreamCallback, payload: &FsEventsCallbackPayload) {
-    if payload.is_empty() {
-        return;
-    }
-
-    let num_events = payload.num_events;
+pub(crate) fn fs_events_callback(cb: &StreamCallback, payload: &FsEventsCallbackPayload<'_>) {
     let watches = &cb.watches;
     let mut touched: Vec<Arc<DirWatch>> = Vec::new();
     let mut touched_set: FxHashSet<DwKey> = FxHashSet::default();
@@ -451,10 +440,7 @@ pub(crate) fn fs_events_callback(cb: &StreamCallback, payload: &FsEventsCallback
 
     let mut first_file: Option<String> = None;
     let mut burst = false;
-    for i in 0..num_events {
-        let flag = payload.flag(i);
-        let event_id = payload.id(i);
-        let path = payload.path_nfc(i);
+    for (flag, event_id, path) in payload.events() {
         if path.is_empty() {
             continue;
         }

@@ -1,5 +1,30 @@
 # Safe storage migration
 
+## macOS watcher ownership
+
+A running stream owns the callback passed to CoreServices. The single
+stream destructor stops and invalidates delivery, drains the serial
+queue and releases the stream while the callback is still alive. The
+last callback owner releases the queue, including on setup failure.
+Only a non-null CoreFoundation result can acquire a destructor. The
+classifier receives the flags and event IDs as borrowed slices.
+
+This follows the [FSEvents lifecycle](https://developer.apple.com/library/archive/documentation/Darwin/Conceptual/FSEvents_ProgGuide/UsingtheFSEventsFramework/UsingtheFSEventsFramework.html)
+and the pinned Go backend's queue drain. The stream and queue handles
+remain opaque pointers. No compiler allocation uses those handles.
+The inventory has 126 sites. The two remaining manual thread-safety
+implementations are for the packed slice.
+
+The root replacement case verifies that the old callback is released
+even if its slot is kept alive. Running an all-core write storm and the
+write-settling deadline in separate processes at the same time failed
+the deadline on three of three runs of both the previous and new
+watcher. The parent now serializes the isolated cases, preserving the
+write count, CPU load and deadlines. The final three normal runs passed
+all 57 cases each. The 10,000-file load case also exhibited native
+event loss on its own on both builds. Neither a priority increase nor
+an ASCII conversion shortcut fixed that. Both experiments were dropped.
+
 ## Union and intersection cache ownership
 
 A checker now publishes a union or intersection's optional rare data

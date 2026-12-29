@@ -7,7 +7,7 @@ use tsrs_fswatch::fsevents_darwin::{
     FLAG_KERNEL_DROPPED, FLAG_MUST_SCAN_SUB_DIRS, FLAG_USER_DROPPED, FSEVENTS_MAX_ROOT_STREAMS,
     FsEventsBackend, new_fs_events_backend,
 };
-use tsrs_fswatch::fsevents_darwin_ffi::{dispatch_test_event, teardown_stream};
+use tsrs_fswatch::fsevents_darwin_ffi::dispatch_test_event;
 use tsrs_fswatch::pathcompare::BytePathComparer;
 use tsrs_fswatch::watcher::{DirWatch, ERR_OVERFLOW, WatcherImpl};
 
@@ -62,7 +62,14 @@ fn each_root_gets_its_own_stream_up_to_the_limit_and_the_rest_share() {
     );
     backend.subscribe(&same_root).unwrap();
     assert_eq!(stream_counts(&backend), (FSEVENTS_MAX_ROOT_STREAMS, 3, 1));
+
+    // Replacing a stream retires its callback even if a client still
+    // holds the slot. The replacement keeps the other watch live.
+    let old = Arc::clone(&backend.mu.lock().unwrap().root_streams[&dirs[0]]);
+    let callback = Arc::downgrade(old.stream.lock().unwrap().as_ref().unwrap().callback());
     backend.close_watch(&watches[0]).unwrap();
+    assert!(old.stream.lock().unwrap().is_none());
+    assert!(callback.upgrade().is_none());
     assert_eq!(stream_counts(&backend), (FSEVENTS_MAX_ROOT_STREAMS, 3, 1));
     backend.close_watch(&same_root).unwrap();
     assert_eq!(stream_counts(&backend), (FSEVENTS_MAX_ROOT_STREAMS - 1, 3, 1));
@@ -119,9 +126,9 @@ fn a_drop_under_one_root_does_not_overflow_another() {
     let callbacks: Vec<_> = streams
         .iter()
         .map(|stream| {
-            let mut cb = stream.cb.lock().unwrap().take().unwrap();
             let native = stream.stream.lock().unwrap().take().unwrap();
-            teardown_stream(native, Some(&mut cb));
+            let cb = Arc::clone(native.callback());
+            drop(native);
             cb
         })
         .collect();

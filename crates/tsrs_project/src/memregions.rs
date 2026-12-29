@@ -1,22 +1,12 @@
-// Memory regions of the language server (docs/LSP.md "Memory plan for a long-lived server"; not in Go, where the GC
-// frees a program version and everything only it refers to).
-//
-// A program version owns:
-// - the active loader and configuration regions, retained by the compiler;
-// - the base region: the full build's region, shared by every version cloned from it (`UpdateProgram` hands the
-//   shared processed-file data to the next version);
-// - a share of the full build's loader regions (`tsrs_compiler::ProgramRegions`), which also hold the symlink cache;
-// - the regions of its source files (each parsed file version has one, see parsecache.rs);
-// - through its checker pool, the checkers' regions.
-//
+//! A session owns the file, configuration and program graphs. A new program
+//! can share records with earlier versions. Cache references track which
+//! versions are in use. The checker pool manages its own records and leases.
 
 use tsrs_compiler::Program;
-use tsrs_core::arena::Region;
 
-/// The compiler captures these owners before publishing the program.
-pub fn log_program_region(program: &Program<'_>, region: &Region) {
+pub fn log_program(program: &Program<'_>) {
     log_region(|| {
-        format!("program {program:p}: created (region {} KiB)", region.allocated_bytes() >> 10)
+        format!("program {program:p}: created ({} source files)", program.source_files().len())
     });
 }
 

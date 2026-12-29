@@ -1,5 +1,49 @@
 # Safe storage migration
 
+## Language server program construction
+
+The project no longer creates and enters a scratch region for each
+program build. In an instrumented pass of the 205 project cases,
+all 362 builds, including updates, reserved 64 KiB apiece and used
+zero bytes there. Those reservations were temporary and did not
+all coexist. The same pass after removal logged the same number of
+builds. `TSRS_REGION_LOG=1` now records the source file count instead.
+File versions, configurations, retained program records and checker
+leases keep their existing owners. The session still owns old syntax
+when the parse cache evicts an entry.
+
+I used a two-file strict TypeScript project with a numeric type alias
+and made 400 incremental changes to one initializer, alternating
+strings and numbers. Each version, including the initial state,
+requested a diagnostic report and a hover. All 802 replies matched
+the pinned Go server on the diagnostic code, message, severity, source,
+ranges and hover contents.
+
+I compared unstripped release builds of `100d3e758` and the region
+removal, using a warmup per build, alternating order and the default
+server configuration. The table gives medians for the whole server
+process including startup and shutdown. At 400 edits, 27 of 48 pairs
+used fewer instructions, 32 used less memory and 18 finished sooner.
+The two rounds of 12 and 36 pairs differed in the direction of the
+wall time change (+1.11% and −0.24%). At 800 edits, nine of 18 pairs
+used fewer instructions, eleven used less memory and nine finished
+sooner. This removes an unused allocation scope. The change does
+little to the overall cost of a session.
+
+| Edits | Pairs | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 400 | 48 | 2.8065 / 2.8060 | 117.98 / 117.91 | 230.18 / 230.61 |
+| 800 | 18 | 5.4227 / 5.4222 | 190.05 / 189.95 | 437.74 / 437.47 |
+
+The compiler, project, API, language service and LSP suites passed
+684 cases with four ignored. Two file watchers failed and three socket
+cases stalled in the sandbox. All 80 LSP cases passed when run with
+local watcher and socket access. The shared graph and plain pointer
+runs passed 668 and 654 cases. The rebuilt Fourslash server passed
+4,243 groups with 408 skipped. Node API passed 1,178, with four skipped,
+two TODOs and the same three soft differences in profiling and oversized
+transport frames.
+
 ## Reserving storage for sequential checker links
 
 A group maps 128 IDs to initialized values. At the ninth insertion the

@@ -34,7 +34,6 @@ use crate::watch::{
     ALL_WATCH_KINDS, PatternsAndIgnored, WatchedFiles, create_resolution_lookup_glob_mapper,
     new_watched_files, new_watched_files_for_paths,
 };
-use tsrs_core::arena::Region;
 
 const INFERRED_PROJECT_NAME: &str = "/dev/null/inferred"; // lowercase so toPath is a no-op regardless of settings
 const SYNTHETIC_PROJECT_PREFIX: &str = "/dev/null/synthetic/";
@@ -670,12 +669,6 @@ impl<'db> Project<'db> {
 
         // Create the command line, potentially augmented with typing files
         let command_line = self.get_command_line_with_typings_files(db);
-        // Memory regions: what the new program version allocates lives in its own region (memregions.rs). The
-        // command line above is memoized in the project and outlives the program, so it is made before. Building
-        // allocates mostly in the loader's regions (programregions.rs) and the files' own, and a first chunk over a
-        // quarter of a slab would take a slab of its own: 1 MiB of the compressed-pointer range per program (#1357).
-        let region = Region::new(64 << 10);
-        let region_scope = region.enter();
         let reuse = !self.dirty_file_path.0.is_empty()
             && self
                 .program
@@ -769,10 +762,9 @@ impl<'db> Project<'db> {
         }
 
         new_program_result.bind_source_files();
-        drop(region_scope);
 
         let checker_pool = pool_slot.lock().unwrap().take();
-        crate::memregions::log_program_region(&new_program_result, &region);
+        crate::memregions::log_program(&new_program_result);
         CreateProgramResult { program: new_program_result, update_kind, checker_pool }
     }
 

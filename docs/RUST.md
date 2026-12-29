@@ -65,17 +65,21 @@ An upgrade is a pull request of its own:
 
 ## Source checks
 
-`tools/lint/source.mjs` (CI: the `lint` job; after Bun's `test/internal/source-lints/`) checks seven things
+Compiler libraries forbid unsafe code at the crate root. Libraries that implement the allocator,
+platform bindings or native transports deny unsafe code by default and mark their exceptions with
+`#[expect(unsafe_code, reason = "...")]`. Keep the exception on the function that crosses the
+boundary or on the module implementing the boundary. Each operation still needs its safety argument.
+
+`tools/lint/source.mjs` (CI: the `lint` job; after Bun's `test/internal/source-lints/`) checks six things
 clippy cannot express:
 
-- **`unsafe impl Send` / `Sync`.** `tools/lint/send_sync.tsv` lists all of them (31 on 2026-10-10). Adding or removing
+- **`unsafe impl Send` / `Sync`.** `tools/lint/send_sync.tsv` lists all of them. Adding or removing
   one fails until `tools/lint/source.mjs --update` records it, so every new cross-thread escape is a reviewed line in a
-  diff. Sharing `P<T>` now requires `T: Sync`. Check any hidden payload as well as the header, and verify
+  diff. Sharing `P<'db, T>` requires `T: Sync`. Check any hidden payload as well as the header, and verify
   that the region outlives all readers (PORTING.md, "Threading").
 - **Weakened atomic orderings.** A `Relaxed`, `Acquire`, `Release` or `AcqRel` needs a `//` comment on its line or in
   the three lines above saying why the ordering is enough (Bun: "default to seq_cst and comment any weakened
-  ordering"). `tools/lint/atomics.tsv` counts the ones without a comment per file (79 in 24 files on 2026-10-10); a file may not
-  go above its count.
+  ordering"). `tools/lint/atomics.tsv` limits the number of uncommented orderings per file.
 - **Reusing arena records.** Keep an initialized record in its original allocator and use a private,
   typed token to identify it. Only a completed operation may return a token. Escaped and frozen
   records stay live. The allocator keeps the original destructor. The checkpoint and rewind
@@ -84,11 +88,11 @@ clippy cannot express:
   the lifetime of cached file indexes.
 - **Every `unsafe` site and lifetime escape.** `tools/lint/unsafe_sites.tsv` lists each `unsafe` block, `unsafe fn`,
   `unsafe impl`, `unsafe extern`, `Box::leak`, `Box::from_raw`, `mem::forget`, `transmute` and `assume_static`
-  (498 on 2026-10-21), keyed by file, enclosing item, kind and the first line of its `SAFETY` comment (not by line
-  number), with a class (`boundary`, `core-allocator`, `ownership`, `logic`, `test`), a verdict (`keep`,
-  `safe-api-possible`, `defect-risk`, `unknown`) and a note that `--update` preserves. A site that appears or
-  disappears fails until `--update` records it; a new row starts with the verdict `unknown` and the check names it
-  until someone classifies it. The classification and its findings are in `notes/unsafe-audit.md` (issue #646).
+  keyed by file, enclosing item, kind and the first line of its `SAFETY` comment. The inventory tracks
+  a class (`boundary`, `core-allocator`, `ownership`, `logic`, `test`), a verdict (`keep`,
+  `safe-api-possible`, `defect-risk`) and a note. Run `tools/lint/source.mjs --update` after adding or removing
+  a site. It preserves existing reviews. New rows start with `unknown` and fail the check until reviewed.
+  See `notes/unsafe-audit.md` (issue #646) and `notes/safe-storage-migration.md`.
 - **Test layout.** Each crate has one test binary, `tests/integration/main.rs`, so `cargo test` compiles no unit-test
   harness per crate. A `[lib]` or `[[bin]]` without `test = false`, a `.rs` file directly under `tests/` (unless the
   crate's test target has `harness = false`), and `#[test]`, `#[cfg(test)]` or `cfg!(test)` in `src` fail: with

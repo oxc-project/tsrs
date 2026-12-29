@@ -74,16 +74,11 @@ pub struct Statistics {
 // The number `ps -o rss=` prints, read without starting `ps` (about 2 ms and a process spawn at the end of every
 // `--extendedDiagnostics` run): the resident pages of /proc/self/statm, which is where Linux `ps` reads it.
 #[cfg(target_os = "linux")]
-fn memory_used_bytes() -> u64 {
-    let statm = tsrs_core::utf8::read_to_string("/proc/self/statm").unwrap_or_default();
-    let pages = statm.split_whitespace().nth(1).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    // SAFETY: sysconf has no preconditions.
-    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    pages * page_size.max(0) as u64
-}
+use tsrs_core::memsplit::resident_bytes as memory_used_bytes;
 
 /// Current resident memory in bytes, or zero if `proc_pidinfo` fails.
 #[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "queries process memory through proc_pidinfo")]
 pub fn memory_used_bytes() -> u64 {
     // SAFETY: proc_taskinfo is plain integers, for which all zeroes is a valid value.
     let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };

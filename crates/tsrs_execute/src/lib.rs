@@ -1,3 +1,4 @@
+#![deny(unsafe_code)]
 // The compiler graph now includes the concrete checker payloads in its Send and Sync proofs.
 #![recursion_limit = "256"]
 

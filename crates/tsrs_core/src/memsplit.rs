@@ -201,6 +201,7 @@ pub fn note_own_stack() {
 }
 
 #[cfg(target_os = "linux")]
+#[expect(unsafe_code, reason = "queries the current thread stack through pthreads")]
 fn own_stack_resident() -> Option<usize> {
     // SAFETY: pthread_getattr_np fills the attribute object for the calling thread; it is destroyed after use.
     unsafe {
@@ -221,10 +222,21 @@ fn own_stack_resident() -> Option<usize> {
     None
 }
 
+/// The OS page size used for resident memory accounting and page reclamation.
+#[cfg(unix)]
+pub fn page_size() -> usize {
+    static PAGE_SIZE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *PAGE_SIZE.get_or_init(|| {
+        let size = rustix::param::page_size();
+        if size.is_power_of_two() { size } else { 4096 }
+    })
+}
+
 /// Resident bytes of the whole pages inside `start .. start + len` (`mincore`).
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "samples resident pages through mincore")]
 pub fn resident(start: usize, len: usize) -> usize {
-    let page = rustix::param::page_size();
+    let page = page_size();
     let s = start.next_multiple_of(page);
     let e = (start + len) & !(page - 1);
     if e <= s {
@@ -513,6 +525,7 @@ pub fn process_memory() -> usize {
 }
 
 #[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "queries Mach task statistics")]
 fn read_process_memory() -> usize {
     unsafe extern "C" {
         #[link_name = "mach_task_self_"]
@@ -538,9 +551,15 @@ fn read_process_memory() -> usize {
 
 #[cfg(target_os = "linux")]
 fn read_process_memory() -> usize {
+    resident_bytes() as usize
+}
+
+/// Resident bytes as reported by Linux in the second field of /proc/self/statm.
+#[cfg(target_os = "linux")]
+pub fn resident_bytes() -> u64 {
     let statm = crate::utf8::read_to_string("/proc/self/statm").unwrap_or_default();
-    let pages: usize = statm.split_whitespace().nth(1).and_then(|v| v.parse().ok()).unwrap_or(0);
-    pages * rustix::param::page_size()
+    let pages: u64 = statm.split_whitespace().nth(1).and_then(|v| v.parse().ok()).unwrap_or(0);
+    pages * page_size() as u64
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 // tsc as a WebAssembly module (wasm32-wasip1) over a host file system: notes/wasm-build.md has the design and the
 // numbers, npm/tsrs-wasm the JS host.
 //
@@ -10,6 +12,7 @@
 // REQUEST_* bits. A panic prints Rust's message on stderr and exits with status 5 (native tsrs's status for a panicked
 // driver thread). A trap (shadow-stack overflow, allocation failure) never returns here; the JS host maps it to 5 too.
 
+#[cfg_attr(target_family = "wasm", expect(unsafe_code, reason = "imports the host filesystem ABI"))]
 mod host;
 mod json;
 mod sys;
@@ -81,6 +84,7 @@ fn run_with_output(request: &[u8], out: Box<dyn Write + Send>) -> (i32, Vec<u8>)
 }
 
 #[cfg(target_family = "wasm")]
+#[expect(unsafe_code, reason = "exports stable WebAssembly entry point names")]
 mod abi {
     use std::cell::RefCell;
 

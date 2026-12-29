@@ -1,4 +1,6 @@
-#[cfg(all(feature = "mimalloc", not(any(miri, target_family = "wasm"))))]
+#![forbid(unsafe_code)]
+
+#[cfg(not(any(miri, target_family = "wasm")))]
 #[global_allocator]
 static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 

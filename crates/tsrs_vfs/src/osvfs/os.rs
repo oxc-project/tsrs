@@ -352,6 +352,7 @@ fn is_local(path: &str) -> bool {
 
 // isReservedName (internal/filepathlite) reports if name is a Windows reserved device name.
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "asks Windows to classify a device name")]
 fn is_reserved_name(name: &str) -> bool {
     // Device names can have arbitrary trailing characters following a dot or colon.
     let mut base = name;

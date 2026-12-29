@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // The `tsrs-test` harness (src/main.rs is its command line), a library so the integration tests can call it.
 
 pub mod baseline;

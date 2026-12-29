@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // Go internal/ipc and internal/jsonrpc: the JSON-RPC connection the compiler drives a content mapper process over
 // (notes/contentmappers.md). Only what contentmapper/hostimpl.go uses is ported: the JSON-RPC protocol over a
 // read/write stream, the async connection (concurrent calls, incoming requests answered by a Handler, termination on

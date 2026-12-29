@@ -26,6 +26,10 @@ pub fn blocked_by_process(signals: &[i32]) {
     not(unix),
     expect(clippy::needless_pass_by_ref_mut, reason = "only Unix has signal masks to restore")
 )]
+#[cfg_attr(
+    unix,
+    expect(unsafe_code, reason = "pre-exec signal handling uses the POSIX signal mask API")
+)]
 pub fn restore_in_child(command: &mut std::process::Command) {
     #[cfg(unix)]
     {

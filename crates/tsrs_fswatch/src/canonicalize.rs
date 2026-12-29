@@ -36,6 +36,7 @@ impl PlatformWatcher {
 // canonicalize_darwin.go:27
 // path_comparer_for_path queries an existing path's volume. Errors are returned to
 // the caller; a failed query must not silently enable or disable native folding.
+#[expect(unsafe_code, reason = "asks pathconf about volume case sensitivity")]
 fn path_comparer_for_path(path: &str) -> Result<PathComparer, Error> {
     // _PC_CASE_SENSITIVE from sys/unistd.h. Query the watched volume rather
     // than assuming every volume mounted on macOS is case-insensitive.

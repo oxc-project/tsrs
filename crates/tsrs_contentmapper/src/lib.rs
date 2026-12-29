@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // Go `internal/contentmapper`, the host half (notes/contentmappers.md): host.go (the errors, the transform result
 // types, and the Project and Host interfaces), hostimpl.go (the process host: project leases, response decoding and
 // position normalization), protocol_generated.go (the protocol types, generated from the content mapper schema by

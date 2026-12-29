@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Port of `internal/modulespecifiers`: computes the module specifiers (`"./foo"`, `"pkg/sub"`) the checker's node
 //! builder prints in `import("…")` type names. Non-function declarations are hand-ported in types.rs (including the
 //! host trait); the functions of compare.go, preferences.go, specifiers.go and util.go are ported by hand.

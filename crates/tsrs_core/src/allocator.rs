@@ -1,45 +1,14 @@
 //! Startup and heap huge-page policy shared by the binaries that use mimalloc as their global allocator.
 
 #[cfg(all(target_os = "linux", not(miri)))]
-#[doc(hidden)]
-pub use libc as __libc;
-
-#[cfg(all(target_os = "linux", not(miri)))]
-use std::sync::{
-    OnceLock,
-    atomic::{AtomicBool, Ordering},
-};
-
-#[cfg(all(target_os = "linux", not(miri)))]
-static HEAP_THP_HOOK: OnceLock<fn()> = OnceLock::new();
-
-#[cfg(all(target_os = "linux", not(miri)))]
-static HEAP_THP_ENABLED: AtomicBool = AtomicBool::new(false);
-
-/// Default size of the initial 4 KiB-backed mimalloc starter arena (MiB) before `main`.
-///
-/// Small and medium builds fit inside this 4 KiB starter arena (zero extra huge-page RSS, zero slowdown); larger
-/// one-shot builds naturally spill past it into 2 MiB transparent-huge-page arenas.
-pub const STARTER_ARENA_MIB: usize = 256;
-
-/// Registers the binary's hook that switches mimalloc's subsequent arenas (`Arena 1+`) to transparent huge pages.
-#[cfg(all(target_os = "linux", not(miri)))]
-pub fn set_heap_thp_hook(hook: fn()) {
-    let _ = HEAP_THP_HOOK.set(hook);
-}
-
-/// Switches future mimalloc arenas (`Arena 1+`) to transparent huge pages at most once per process.
-///
-/// Sets `allow_thp = 2` with a 1 GiB arena reserve unless `TSRS_HUGE_HEAP_PAGES=0` is set. Watch, LSP, API, test
-/// and other binaries do not call this, so they stay on 4 KiB heap pages. Explicit `MIMALLOC_ALLOW_THP` overrides
-/// always win because `mi_option_set_default` never overrides an environment variable.
-pub fn enable_huge_heap_pages() {
-    #[cfg(all(target_os = "linux", not(miri)))]
-    if std::env::var_os("TSRS_HUGE_HEAP_PAGES").is_none_or(|v| v != "0")
-        && let Some(hook) = HEAP_THP_HOOK.get()
-        && !HEAP_THP_ENABLED.swap(true, Ordering::SeqCst)
-    {
-        hook();
+#[expect(unsafe_code, reason = "restores Linux huge page policy through prctl")]
+pub fn init_mimalloc() {
+    // mimalloc-safe's `no_thp` feature sets `allow_thp = 0`, which disables THP for the whole process in
+    // `_mi_prim_mem_init`. Keep that allocator option to avoid huge-page amplification on its heap, but
+    // restore THP for the arena's `MADV_HUGEPAGE` chunks (notes/mem-no-thp.md). An explicit environment
+    // override keeps mimalloc's choice.
+    if std::env::var_os("MIMALLOC_ALLOW_THP").is_some() {
+        return;
     }
 }
 

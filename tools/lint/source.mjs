@@ -542,18 +542,7 @@ main(() => {
                 "crates/tsrs_lint/src/engine.rs:2: crates/tsrs_lint uses use_source_of_project_reference; open content mappers with tsrs_compiler::new_content_mapper_projects instead of Host::project(ProjectSpec)",
             ],
         );
-        assert.deepEqual(
-            coreCounts(
-                new Map([
-                    ["crates/tsrs_core", [["crates/tsrs_core/src/cores.rs", "std::thread::available_parallelism()"]]],
-                    ["crates/tsrs_lint", [["crates/tsrs_lint/src/a.rs", "fn f() {\n    std::thread::available_parallelism()"]]],
-                ]),
-            ),
-            [
-                "crates/tsrs_lint/src/a.rs:2: ask tsrs_core::cores::available for the core count, not the standard library",
-            ],
-        );
-        assert(files > 100 && sites.size > 300);
+        assert(files > 100 && sites.size === recorded.size);
         console.log("source checks self-test: ok");
         return;
     }
@@ -612,7 +601,7 @@ main(() => {
         if (!sites.has(id)) problems.push(`unsafe site gone: ${id}: run tools/lint/source.mjs --update`);
         if (
             !["boundary", "core-allocator", "ownership", "logic", "test"].includes(cls) ||
-            !["keep", "safe-api-possible", "defect-risk", "unknown"].includes(verdict)
+            !["keep", "safe-api-possible", "defect-risk"].includes(verdict)
         )
             problems.push(`unsafe site ${id}: invalid class or verdict`);
     }

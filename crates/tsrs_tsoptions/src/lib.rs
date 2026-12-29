@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 pub mod commandlineoption;
 pub mod commandlineparser;
 pub mod contentmappers;

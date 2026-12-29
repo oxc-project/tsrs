@@ -1,5 +1,32 @@
 # Safe storage migration
 
+## Crate boundaries and native calls
+
+All 38 libraries and all three binary roots under `crates/` set a Rust
+safety lint. The 31 libraries without native or allocator code and both
+tooling binaries forbid unsafe code. The seven mixed libraries and the
+CLI binary deny it and name the allocator modules and native interfaces
+where it is expected. The source check requires a review after adding an
+inventory entry. Its self-check no longer assumes more than 300 sites.
+There are 118 reviewed entries, 32 in allocator and pointer internals and
+86 at library or platform boundaries. The inventory counts source sites,
+not the implementations of dependencies or macro expansions.
+
+Unix memory accounting and the reservation now share a cached
+[page size](https://docs.rs/rustix/1.1.6/rustix/param/fn.page_size.html).
+The Linux reporter and retirement heuristic also share the resident page
+reader. The parent watchdog uses the
+[process existence check](https://docs.rs/rustix/1.1.6/rustix/process/fn.test_kill_process.html)
+and still treats a permission error as a live parent. A local stdio run
+stayed active with a live parent and cancelled after a child used as its
+parent ID exited.
+
+The core, CLI, API transport, execute and VFS integration runs passed 598
+cases. Both strict Clippy runs, source checks and script checks passed.
+Linux, Windows and WebAssembly cross-checks denied warnings. The Windows
+CLI was type-checked with the system allocator and without building the
+native mimalloc library. These were compile checks on macOS.
+
 ## Owned UTF-8 conversion
 
 The standard library now validates an owned buffer and takes it over in

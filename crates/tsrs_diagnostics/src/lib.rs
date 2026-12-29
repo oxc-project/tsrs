@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Diagnostic messages (Go `internal/diagnostics`).
 //!
 //! Every Go message variable is a `pub static` with a `SCREAMING_SNAKE_CASE` identifier, re-exported at the crate

@@ -313,11 +313,8 @@ pub unsafe fn release_chunk(p: *mut u8, size: usize) {
     CHUNKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).put(off, size);
 }
 
-/// The system page size (16 KiB on Apple silicon, 4 KiB on most Linux machines).
 #[cfg(unix)]
-pub fn page_size() -> usize {
-    rustix::param::page_size()
-}
+pub use crate::memsplit::page_size;
 
 /// Gives the memory of the whole pages inside `p .. p + len` (part of a chunk from `alloc_chunk`) back to the
 /// system without returning the range: it is never handed out again, so no later object gets the address of

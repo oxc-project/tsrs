@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 // Miri (which cannot run mimalloc) and `system-alloc` builds (sanitizers, which see only the system allocator's
 // blocks) keep the system allocator.
 #[cfg(not(any(feature = "system-alloc", miri)))]
@@ -27,6 +29,7 @@ unsafe extern "C" fn memmove(
 
 // TSRS_MEM_SPLIT (tsrs_core::memsplit): mimalloc's view of its heap, every page of every thread.
 #[cfg(not(feature = "system-alloc"))]
+#[expect(unsafe_code, reason = "enumerates native heap areas through mimalloc")]
 fn mimalloc_heap_stats() -> tsrs_core::memsplit::HeapStats {
     extern "C" fn visit(
         _heap: *const mimalloc_safe::ffi::mi_heap_t,
@@ -64,6 +67,7 @@ fn mimalloc_heap_stats() -> tsrs_core::memsplit::HeapStats {
 }
 
 #[cfg(not(feature = "system-alloc"))]
+#[expect(unsafe_code, reason = "requests collection through mimalloc")]
 fn mimalloc_collect(force: bool) {
     // SAFETY: collects the calling thread's heap; no arguments to get wrong.
     #[cfg(not(miri))]

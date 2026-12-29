@@ -38,6 +38,10 @@ fn lock() -> std::sync::MutexGuard<'static, State> {
 /// Call it before the process starts any other thread: threads inherit the signal mask, and a thread that does not
 /// block the signals would take them with their default action. Child processes inherit it too; the spawns restore
 /// the mask the process started with (`tsrs_core::sigmask`), as Go's do.
+#[cfg_attr(
+    any(unix, windows),
+    expect(unsafe_code, reason = "registers OS signal and console handlers")
+)]
 pub fn notify_interrupts() {
     #[cfg(unix)]
     {
@@ -104,6 +108,7 @@ pub fn notify_interrupts() {
     clippy::infinite_loop,
     reason = "Windows ends the process once the handler returns from a close, logoff or shutdown event"
 )]
+#[expect(unsafe_code, reason = "implements the Windows console callback ABI")]
 unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> windows_sys::core::BOOL {
     use windows_sys::Win32::System::Console::{
         CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
@@ -192,6 +197,7 @@ pub fn run_with_signals(
 /// Go `osutil.ExitWithSignal` (`signal_unix.go`): terminates with `sig`, falling back to an exit code if the signal is
 /// ignored or cannot terminate the process.
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "restores and raises a POSIX signal")]
 pub fn exit_with_signal(sig: i32) -> ! {
     // signal.Reset: SIGINT gets back the disposition the process started with, SIGTERM its default (Go keeps its own
     // handler for SIGTERM, which then dies from the signal).

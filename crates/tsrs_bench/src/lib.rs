@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod snapshot;
 
 use std::sync::{Arc, Mutex};

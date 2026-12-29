@@ -135,12 +135,13 @@ const PROCESS_ALIVE_SUPPORTED: bool = true;
 // other error indicates the process is gone.
 #[cfg(unix)]
 fn is_process_alive(pid: i64) -> bool {
-    let Some(pid) =
-        i32::try_from(pid).ok().filter(|&pid| pid > 0).and_then(rustix::process::Pid::from_raw)
-    else {
+    use rustix::process::{Pid, test_kill_process};
+
+    let Ok(raw @ 1..) = i32::try_from(pid) else {
         return false;
     };
-    matches!(rustix::process::test_kill_process(pid), Ok(()) | Err(rustix::io::Errno::PERM))
+    let pid = Pid::from_raw(raw).expect("positive process ID");
+    matches!(test_kill_process(pid), Ok(()) | Err(rustix::io::Errno::PERM))
 }
 
 // isprocessalive_other.go (the Windows variant, isprocessalive_windows.go, is not ported).

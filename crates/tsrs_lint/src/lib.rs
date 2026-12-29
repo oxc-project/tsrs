@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 //! Native type-aware linting on the tsrs AST and checker.
 
 pub mod cli;

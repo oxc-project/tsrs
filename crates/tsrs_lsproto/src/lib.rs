@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // Go internal/lsp/lsproto and internal/jsonrpc (docs/LSP.md).
 
 pub mod baseproto;

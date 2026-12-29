@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 #[global_allocator]
 static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 

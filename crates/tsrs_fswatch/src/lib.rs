@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 // Port of Go `internal/fswatch` (itself a Go port of @parcel/watcher): in-process filesystem watching with
 // FSEvents and kqueue (macOS / BSD), inotify (Linux) and ReadDirectoryChangesW (Windows). Not ported:
 // `fanotify_linux.go` (Linux uses inotify, the same fallback Go takes on kernels without fanotify),
@@ -9,8 +11,10 @@ pub mod event;
 #[cfg(target_os = "macos")]
 pub mod fsevents_darwin;
 #[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "owns the CoreServices stream and callback")]
 pub mod fsevents_darwin_ffi;
 #[cfg(target_os = "linux")]
+#[expect(unsafe_code, reason = "manages inotify descriptors and events")]
 mod inotify_linux;
 #[cfg(any(
     target_os = "macos",
@@ -19,6 +23,7 @@ mod inotify_linux;
     target_os = "netbsd",
     target_os = "dragonfly"
 ))]
+#[expect(unsafe_code, reason = "manages kqueue descriptors and events")]
 pub mod kqueue;
 pub mod pathcompare;
 pub mod pathkey;

@@ -150,6 +150,7 @@ impl Drop for ContentMapperCloser {
 }
 
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "formats system time through localtime_r")]
 fn format_local_time_03_04_05_pm(t: std::time::SystemTime) -> String {
     let secs = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as _);
     // SAFETY: `libc::tm` is C integers (and, on some platforms, a nullable `char *`), for which all zeros is valid.

@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // Go `internal/testutil/contentmappertest`: realistic content mapper implementations used by tests. The spawner
 // serves them in-process over an in-memory connection, selecting the implementation by the command the mapper
 // package declares (`exec`), so that tests exercise the content mapper host and its JSON-RPC connection without a

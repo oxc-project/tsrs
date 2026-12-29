@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 //! Transport for the tsgo-compatible programmatic API (`tsrs --api [--async]`).
 //!
 //! Ported from microsoft/TypeScript at the commit pinned in the workspace Cargo.toml

@@ -505,7 +505,10 @@ impl<'db> PackedStr<'db> {
         #[cfg(target_pointer_width = "64")]
         return Self(PackedSlice::new(db, text.as_bytes()));
         #[cfg(target_pointer_width = "32")]
-        return Self(text);
+        {
+            let _ = db;
+            Self(text)
+        }
     }
 }
 
@@ -568,7 +571,10 @@ impl<'db, T> ThinSlice<'db, T> {
         #[cfg(target_pointer_width = "64")]
         return Self::pack(items, |s| &db.local().alloc_slice(std::slice::from_ref(&s))[0]);
         #[cfg(target_pointer_width = "32")]
-        return Self(items);
+        {
+            let _ = db;
+            Self(items)
+        }
     }
 }
 

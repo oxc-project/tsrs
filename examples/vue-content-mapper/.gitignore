@@ -7,3 +7,4 @@ samples/
 
 /bench-results.json
 /bench-driver.json
+/split-output/

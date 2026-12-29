@@ -7,7 +7,8 @@ import { options } from "./vite.config.mjs";
 import assert from "node:assert/strict";
 
 const stock = process.argv.includes("--stock");
-const base = stock ? "baseline" : "prepared";
+const split = process.argv.includes("--split");
+const base = stock ? "baseline" : split ? "split-output" : "prepared";
 mkdirSync(base, { recursive: true });
 const inputs = new Map();
 const counts = new Map();
@@ -24,7 +25,7 @@ function capture(fileName, content, { text, ...metadata }, passes) {
 const plugin = stock
   ? vue()
   : vue({
-      compiler: (await import("./compiler.mjs")).compiler(capture),
+      compiler: (await import("./compiler.mjs")).compiler(capture, split ? "split" : "formatted"),
     });
 const pre = {
   name: "verify-vue-module",
@@ -37,7 +38,10 @@ const pre = {
     inputs.set(file, code);
     const path = base + "/" + basename(file) + ".ts";
     if (stock) writeFileSync(path, code);
-    else assert.ok(readFileSync(path, "utf8") === code, "Unexpected Vite module text");
+    else if (split) {
+      assert.doesNotMatch(code, /__VLS_/);
+      writeFileSync(base + "/" + basename(file) + ".runtime.ts", code);
+    } else assert.ok(readFileSync(path, "utf8") === code, "Unexpected Vite module text");
     // Leave the module unchanged for Oxc and Rolldown.
   },
 };
@@ -69,7 +73,12 @@ if (!stock) {
     ],
     {
       encoding: "utf8",
-      env: { ...process.env, TS_CONTENT_MAPPER_DEBUG: "1", VUE_REQUIRE_PREPARED: "1" },
+      env: {
+        ...process.env,
+        TS_CONTENT_MAPPER_DEBUG: "1",
+        VUE_REQUIRE_PREPARED: "1",
+        VUE_SPLIT_OUTPUT: split ? "1" : "0",
+      },
       maxBuffer: 16 * 1024 * 1024,
     },
   );
@@ -87,12 +96,23 @@ if (!stock) {
     if (method === "transform") pending.set(id, params.fileName);
     if (pending.has(id) && result?.text) {
       const file = pending.get(id);
-      assert.ok(inputs.get(file) === result.text, "Different module in tsrs and Vite for " + file);
+      if (split) {
+        assert.ok(inputs.get(file) !== result.text);
+        assert.equal(result.text, readFileSync(base + "/" + basename(file) + ".ts", "utf8"));
+        assert(!result.supplemental?.length);
+      } else
+        assert.ok(
+          inputs.get(file) === result.text,
+          "Different module in tsrs and Vite for " + file,
+        );
       confirmed.add(file);
     }
   }
   assert.equal(confirmed.size, inputs.size, "Missing mapper response");
-  console.log("Identical Vite and tsrs inputs:", confirmed.size);
+  console.log(
+    split ? "Distinct runtime and check modules:" : "Identical Vite and tsrs inputs:",
+    confirmed.size,
+  );
   if (checker.status !== 0) process.exit(checker.status ?? 1);
 }
 if (process.argv.includes("--check")) process.exit(0);

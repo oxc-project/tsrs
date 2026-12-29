@@ -36,8 +36,13 @@ const data = {
 };
 
 async function measure(cwd, mode, size, warmup) {
-  const shared = mode === "shared" || driver;
-  const env = { ...process.env, VUE_REQUIRE_PREPARED: shared ? "1" : "0" };
+  const shared = ["shared", "split", "overlap"].includes(mode) || driver;
+  const env = {
+    ...process.env,
+    VUE_REQUIRE_PREPARED: shared ? "1" : "0",
+    VUE_WAIT_PREPARED: mode === "overlap" ? "1" : "0",
+    VUE_SPLIT_OUTPUT: "0",
+  };
   delete env.TS_CONTENT_MAPPER_DEBUG;
   const before = new Set(readdirSync("/proc"));
   const sessions = new Map();
@@ -92,6 +97,7 @@ async function measure(cwd, mode, size, warmup) {
       const lines = output.split(/\r?\n/);
       const count = lines.filter((l) => l.endsWith(".vue")).length;
       assert.equal(count, size, "tsrs must load all SFCs");
+      assert(!lines.some((l) => /\.vue\.\d+\.ts$/.test(l)), "Unexpected supplemental TS");
       diagnostics = Object.fromEntries(
         lines
           .filter((l) =>
@@ -118,8 +124,8 @@ async function measure(cwd, mode, size, warmup) {
   try {
     if (driver) {
       // Include the original driver's trace, assertions and retained build, as one process tree.
-      await phase("build", [resolve("run.mjs")]);
-    } else if (mode === "parallel") {
+      await phase("build", [resolve("run.mjs"), "--split"]);
+    } else if (mode === "parallel" || mode === "overlap") {
       const results = await Promise.allSettled([build(), check()]);
       for (const r of results) if (r.status === "rejected") throw r.reason;
     } else {
@@ -140,9 +146,15 @@ async function measure(cwd, mode, size, warmup) {
   };
 }
 
-// Rotate and reverse all six orders, balancing the position of each pipeline.
-const orders = ["abc", "bca", "cab", "cba", "acb", "bac"];
-const modes = { a: "serial", b: "shared", c: "parallel", d: "driver" };
+// Each mode occupies each position once per five rounds. Reverse the next block.
+const modes = ["serial", "split", "parallel", "shared", "overlap"];
+function order(round) {
+  if (driver) return ["driver"];
+  if (!round) return modes;
+  const shift = (round - 1) % modes.length;
+  const rotated = modes.slice(shift).concat(modes.slice(0, shift));
+  return Math.floor((round - 1) / modes.length) % 2 ? rotated.reverse() : rotated;
+}
 const mib = (n) => (n / 1048576).toFixed(1);
 for (const size of sizes) {
   const dir = mkdtempSync(resolve(".case-bench-"));
@@ -156,10 +168,8 @@ for (const size of sizes) {
     const meta = (data.fixtures[size] = { sourceBytes: bytes("src") });
     const expected = new Map();
     for (let round = 0; round <= runs; round++) {
-      const order = driver ? "d" : round === 0 ? "abc" : orders[(round - 1) % orders.length];
-      for (const key of order) {
-        const mode = modes[key];
-        for (const name of ["dist", "prepared"])
+      for (const mode of order(round)) {
+        for (const name of ["dist", "prepared", "split-output"])
           rmSync(resolve(dir, name), { recursive: true, force: true });
         const m = await measure(dir, mode, size, round === 0);
         const dist = resolve(dir, "dist");
@@ -175,7 +185,10 @@ for (const size of sizes) {
         assert.deepEqual(files, [...expected.keys()]);
         for (const f of files)
           assert(expected.get(f).equals(readFileSync(resolve(dist, f))), "Different output: " + f);
-        if (driver || mode === "shared") meta.snapshotBytes = bytes("prepared");
+        if (driver || mode === "shared" || mode === "split") {
+          meta.snapshotBytes ??= {};
+          meta.snapshotBytes[mode] = bytes(driver ? "split-output" : "prepared");
+        }
         data.samples.push({ size, round, mode, ...m });
         writeFileSync(
           driver ? "bench-driver.json" : "bench-results.json",

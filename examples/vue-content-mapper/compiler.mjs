@@ -3,9 +3,10 @@ import * as sfc from "vue/compiler-sfc";
 import { linkControlFlow } from "./flow.mjs";
 import { mapperPieces, mapperTree } from "./mapper.mjs";
 import { addFormatting } from "./bridge/format.mjs";
+import { splitTemplate } from "./split.mjs";
 import { emitOne } from "./emit.mjs";
 
-export function compiler(onModule) {
+export function compiler(onModule, mode = "formatted") {
   const roots = new WeakMap();
   const done = new WeakSet();
   return {
@@ -41,12 +42,18 @@ export function compiler(onModule) {
         d.source.includes("__VLS_")
       )
         throw new Error("Unsupported SFC in this example: " + d.filename);
-      const flow = linkControlFlow(mapperTree(d.template), d.template.loc.start.offset);
+      const check = mode === "split" ? splitTemplate(d, root) : undefined;
+      const flow = check
+        ? undefined
+        : linkControlFlow(mapperTree(d.template), d.template.loc.start.offset);
       let passes = 0;
       const opts = options.templateOptions.compilerOptions;
       const observe = (node, ctx) => {
-        if (node === ctx.root) passes++;
-        flow.visit(node);
+        if (node === ctx.root) {
+          if (node !== d.template.ast) throw new Error("Vue reparsed the template");
+          passes++;
+        }
+        flow?.visit(node);
       };
       const script = sfc.compileScript(d, {
         ...options,
@@ -59,9 +66,18 @@ export function compiler(onModule) {
         },
       });
       if (passes !== 1) throw new Error("Expected one Vue template transform, got " + passes);
+      if (check) {
+        onModule(d.filename, d.source, check(), passes);
+        return script;
+      }
       const mapper = mapperPieces(d, root, flow.finish());
       const { result, map } = emitOne(script, mapper);
-      onModule(d.filename, d.source, addFormatting(d.source, result, mapper.ir), passes);
+      onModule(
+        d.filename,
+        d.source,
+        mode === "formatted" ? addFormatting(d.source, result, mapper.ir) : result,
+        passes,
+      );
       return { ...script, content: result.text, map };
     },
   };

@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { resolve } from "node:path";
+import { verifyOutputs } from "./bench/verify.mjs";
 import { transformWithOxc } from "vite";
 import { formatScripts } from "./lsp.mjs";
 import { format } from "oxfmt";
@@ -91,6 +92,21 @@ try {
     console.log("PASS 2: Oxc alone removed check code and matched stock JS for " + file);
   }
 
+  // Run the unmodified Vue mapper only as an oracle, outside the timed pipelines.
+  function verifySplit() {
+    rmSync(resolve(dir, "dist"), { recursive: true, force: true });
+    assert.match(run([main, "--split"], dir), /Distinct runtime and check modules: 2/);
+    assert.deepEqual(files("dist"), files("dist-stock"));
+    for (const f of files("dist-stock")) {
+      assert(
+        readFileSync(resolve(dir, "dist", f)).equals(readFileSync(resolve(dir, "dist-stock", f))),
+        f,
+      );
+    }
+    verifyOutputs(dir, 2);
+  }
+  verifySplit();
+
   // Check UTF-16 positions and verify that a failed check prevents writing the bundle.
   const app = resolve(dir, "src/App.vue");
   const counter = resolve(dir, "src/Counter.vue");
@@ -122,6 +138,8 @@ try {
     );
   }
   console.log("PASS 3: v-if, v-else and v-for match the stock build");
+
+  verifySplit();
 
   // Exercise both a build snapshot and a newer, unsaved editor buffer.
   edit(app, "const count = ", "/* 😀 */ const count=");
@@ -166,6 +184,9 @@ try {
   rmSync(resolve(dir, "dist"), { recursive: true });
   const once = diagnostics(run([main], dir, 2));
   assert.deepEqual(once, reference);
+  assert.equal(existsSync(resolve(dir, "dist")), false);
+  const split = diagnostics(run([main, "--split"], dir, 2));
+  assert.deepEqual(split, reference);
   assert.equal(existsSync(resolve(dir, "dist")), false);
   console.log(
     "PASS 5: diagnostics match the stock mapper, including positions\n" + once.join("\n"),

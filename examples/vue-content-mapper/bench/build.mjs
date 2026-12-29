@@ -1,7 +1,7 @@
 // Run in a fresh process so Vite releases its memory before the serial checker starts.
 // Use the production compiler and bridge snapshots, without run.mjs's debug trace or readback.
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { build } from "vite";
 import vue from "@vitejs/plugin-vue";
@@ -12,15 +12,22 @@ const captured = new Set();
 function capture(fileName, content, { text, ...metadata }, passes) {
   const key = "prepared/" + basename(fileName);
   assert.equal(passes, 1);
+  assert(!metadata.supplemental?.length);
   assert(!captured.has(key));
   captured.add(key);
   writeFileSync(key + ".ts", text);
-  writeFileSync(key + ".json", JSON.stringify({ fileName, content, metadata }));
+  writeFileSync(key + ".tmp", JSON.stringify({ fileName, content, metadata }));
+  renameSync(key + ".tmp", key + ".json");
 }
-const shared = mode === "shared";
+const shared = ["shared", "split", "overlap"].includes(mode);
 if (shared) mkdirSync("prepared");
 const plugin = shared
-  ? vue({ compiler: (await import("../compiler.mjs")).compiler(capture) })
+  ? vue({
+      compiler: (await import("../compiler.mjs")).compiler(
+        capture,
+        mode === "overlap" ? "split" : mode,
+      ),
+    })
   : vue();
 await build({
   ...options,

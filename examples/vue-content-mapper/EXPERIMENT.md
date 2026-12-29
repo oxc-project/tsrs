@@ -7,6 +7,43 @@ Only run it in a trusted checkout.
 ```sh
 cd examples/vue-content-mapper
 npm ci
+```
+
+## Separate runtime and check outputs
+
+```sh
+npm run build:split
+npm run verify:split -- 500
+npm run bench -- 6 500 100 2
+```
+
+Compare `split-output/App.vue.runtime.ts` (the script Vite passes to Oxc) and
+`split-output/App.vue.ts` (the check module tsrs receives). The adjacent JSON
+contains the source, mappings and diagnostic directives. `npm run check:split`
+regenerates both modules and checks types without writing a new bundle.
+
+1. `compiler.mjs` captures the parsed SFC and passes the original template root to
+   Vue's inline compiler. It checks the root identity and counts one transform per
+   component. Vue generates the runtime TS and source map.
+2. `split.mjs` saves the original directive, attribute and interpolation data before
+   Vue lowers expressions and URLs. After runtime code generation it temporarily
+   exposes these source expressions and block-relative positions on the same tree.
+   The mapper consumes Vue's existing conditional branches and loop nodes. A
+   synchronous `finally` restores the compiler view for the cached descriptor.
+3. The mapper emits its complete service script. A root identity check guards
+   against accidentally parsing a second template. The Vue plugin receives the
+   untouched runtime script. This path skips the combined-module emitter and
+   formatting projections. Vue and the mapper still analyze script code separately.
+
+`verify:split` compares both TS outputs, span mappings and diagnostic directives
+against independent stock runs. The [benchmark](BENCHMARK.md) also exercises
+starting tsrs during a build. Only the compiler process sees the AST. The checker
+process receives completed snapshots, one per component.
+
+## Original combined module
+
+
+```sh
 npm run build
 npm run inspect
 npm test
@@ -22,7 +59,7 @@ the output files byte for byte, including the JS source map. It also exercises b
 iteration and formatting. The five diagnostics printed at the end are intentional. The run
 checks their locations and messages against TypeScript 7.1.2 with the stock Vue mapper.
 
-## How the build works
+### How the combined module works
 
 1. `compiler.mjs` captures the Vue SFC tree. `flow.mjs` observes Vue grouping branches and
    loops during its inline template transform. The mapper retains the original expressions.

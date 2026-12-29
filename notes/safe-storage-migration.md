@@ -1,5 +1,67 @@
 # Safe storage migration
 
+## Catalog after the resolver changes
+
+The three columns show the original compiler (`9cb24ea7c20d`), the
+pre-emit build (`76a191598`) and the build with the new resolver and
+symbol paths (`abfd082b3`). Percentages compare the last with the first
+two. All builds used the same M3 Max and release settings with full debug
+information and no stripping. I rotated their order and used one warmup
+per mode followed by three single-checker measurements for retired
+instructions and six with the default checker count for peak RSS and
+elapsed time. All 726 invocations agreed on output and exit status for
+their project and checker count.
+
+Relative to the original, median peak RSS fell 3.09% (16 projects used
+less). Instructions increased 0.46% (five used fewer) and wall time rose
+4.34% (three ran faster). The largest RSS increases were on vscode
+(+10.86%), next-root (+2.46%) and sentry (+2.16%). The largest wall
+increase was on supabase-studio (+10.90%). Relative to the pre-emit
+build, median instructions fell 0.28% (20 projects used fewer), peak RSS
+rose 0.06% and elapsed time fell 0.43% (14 ran faster).
+
+I also repeated five pairs with `--extendedDiagnostics` and the default
+checker count. After one warmup and six alternating measurements per
+build, median check time rose from 453 to 524.5 ms for supabase-studio
+and from 579.5 to 624 ms for vscode. Parsing took 257.5 ms in both
+builds for supabase-studio and fell from 199 to 195.5 ms for vscode.
+Check time also rose on webpack (90.5 to 99.5 ms), xstate-main (65 to
+68 ms) and mui-docs (601.5 to 635.5 ms).
+
+The debug build matched the original single-checker results for all
+22 projects. The Miri workflow now covers borrowed handles, concurrent
+publication, compact symbol layouts and checker links. All 18 selected
+core, AST and checker cases passed locally under strict provenance
+with plain pointers. The workflow also had an invalid YAML scalar and
+two old filters that selected zero cases. It now checks that each
+isolated parser case and the cached file index case runs. Running all
+the workflow commands locally passed 75 cases with seven ignored.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.45 / 71.24 / 71.76 (+1.87% / +0.73%) | 1877.5 / 2084.4 / 2081.3 (+10.86% / −0.15%) | 870.7 / 927.9 / 923.8 (+6.09% / −0.44%) |
+| xstate-main | 5.38 / 5.41 / 5.40 (+0.41% / −0.18%) | 223.9 / 218.7 / 218.6 (−2.34% / −0.02%) | 116.4 / 121.3 / 121.4 (+4.26% / +0.11%) |
+| webpack | 9.16 / 9.30 / 9.25 (+0.95% / −0.54%) | 442.2 / 408.8 / 406.5 (−8.07% / −0.55%) | 143.5 / 156.5 / 151.8 (+5.78% / −3.02%) |
+| mui-docs | 33.29 / 34.29 / 34.20 (+2.73% / −0.28%) | 1418.3 / 1200.8 / 1171.9 (−17.38% / −2.41%) | 1020.4 / 1052.1 / 1082.0 (+6.04% / +2.85%) |
+| Compiler | 1.49 / 1.49 / 1.47 (−1.54% / −1.43%) | 73.7 / 73.9 / 74.0 (+0.47% / +0.16%) | 60.3 / 63.4 / 62.1 (+2.93% / −2.06%) |
+| Compiler-Unions | 2.53 / 2.46 / 2.44 (−3.81% / −0.94%) | 78.6 / 78.8 / 78.7 (+0.17% / −0.10%) | 91.9 / 92.2 / 90.8 (−1.19% / −1.49%) |
+| cal-diy | 27.23 / 27.42 / 27.36 (+0.47% / −0.23%) | 1545.5 / 1438.7 / 1448.6 (−6.27% / +0.69%) | 619.8 / 655.1 / 644.8 (+4.04% / −1.57%) |
+| formbricks-web | 35.96 / 36.15 / 36.12 (+0.45% / −0.08%) | 1712.9 / 1654.7 / 1658.4 (−3.18% / +0.22%) | 704.8 / 751.9 / 749.8 (+6.38% / −0.27%) |
+| supabase-studio | 39.85 / 40.32 / 40.23 (+0.96% / −0.21%) | 1417.8 / 1368.9 / 1370.9 (−3.31% / +0.15%) | 737.6 / 823.7 / 818.1 (+10.90% / −0.69%) |
+| t3code-server | 30.20 / 30.73 / 30.62 (+1.39% / −0.37%) | 1415.4 / 1382.3 / 1381.1 (−2.42% / −0.08%) | 605.0 / 645.5 / 649.3 (+7.33% / +0.60%) |
+| mikro-orm | 36.81 / 37.23 / 37.13 (+0.85% / −0.28%) | 1446.3 / 1402.0 / 1402.9 (−3.00% / +0.07%) | 572.7 / 611.8 / 608.2 (+6.20% / −0.60%) |
+| next-packages-next | 15.18 / 15.31 / 15.23 (+0.35% / −0.50%) | 578.9 / 539.1 / 539.8 (−6.76% / +0.13%) | 228.0 / 241.1 / 238.1 (+4.42% / −1.23%) |
+| next-root | 16.83 / 16.95 / 16.89 (+0.32% / −0.35%) | 435.7 / 446.2 / 446.4 (+2.46% / +0.04%) | 397.5 / 398.8 / 405.4 (+1.99% / +1.66%) |
+| storybook | 8.62 / 8.76 / 8.75 (+1.42% / −0.14%) | 426.8 / 388.0 / 393.3 (−7.86% / +1.37%) | 170.3 / 173.4 / 172.3 (+1.17% / −0.68%) |
+| nuxt | 8.79 / 8.76 / 8.74 (−0.57% / −0.21%) | 426.9 / 397.8 / 400.1 (−6.28% / +0.58%) | 188.5 / 199.6 / 196.1 (+4.08% / −1.73%) |
+| playwright | 6.51 / 6.55 / 6.52 (+0.07% / −0.49%) | 410.5 / 379.5 / 378.6 (−7.77% / −0.24%) | 124.1 / 128.1 / 130.7 (+5.30% / +2.07%) |
+| drizzle-orm | 1.54 / 1.50 / 1.50 (−2.41% / +0.05%) | 93.1 / 92.0 / 92.2 (−1.02% / +0.14%) | 46.9 / 46.7 / 46.3 (−1.14% / −0.74%) |
+| typeorm | 6.86 / 6.91 / 6.87 (+0.02% / −0.58%) | 226.6 / 223.9 / 224.3 (−0.98% / +0.19%) | 172.7 / 178.1 / 179.2 (+3.72% / +0.58%) |
+| date-fns | 3.12 / 2.87 / 2.87 (−8.20% / −0.09%) | 132.8 / 134.8 / 134.1 (+1.04% / −0.50%) | 138.5 / 122.6 / 123.6 (−10.80% / +0.77%) |
+| opencode-core | 21.77 / 22.07 / 22.00 (+1.03% / −0.33%) | 1597.7 / 1530.0 / 1528.4 (−4.34% / −0.10%) | 784.6 / 826.6 / 834.5 (+6.36% / +0.95%) |
+| lobehub | 154.89 / 157.20 / 155.69 (+0.51% / −0.96%) | 5723.7 / 5472.2 / 5514.2 (−3.66% / +0.77%) | 3902.5 / 4138.7 / 4129.8 (+5.83% / −0.21%) |
+| sentry | 72.68 / 74.13 / 73.92 (+1.71% / −0.28%) | 1919.7 / 1960.9 / 1961.2 (+2.16% / +0.01%) | 1119.2 / 1156.0 / 1151.3 (+2.87% / −0.41%) |
+
 ## Looking up names and instantiating symbols
 
 The resolver skips runs of the same 63 transparent ancestor kinds. Its

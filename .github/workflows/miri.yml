@@ -36,22 +36,37 @@ jobs:
           # Miri cannot model the compressed pointers' PROT_NONE reservation.
           cargo miri test --locked -p tsrs_core --features plain-ptrs --test integration arena_test::
 
+      - name: Borrowed handles and symbol layouts
+        env:
+          MIRIFLAGS: -Zmiri-strict-provenance
+        run: |
+          cargo miri test --locked -p tsrs_core -p tsrs_ast --features tsrs_core/plain-ptrs --test integration -- \
+            ptr_test::field_borrow ptr_test::pointer_pair ptr_test::tagged_link ptr_test::link_flags \
+            ptr_test::published_links ptr_test::typed_pairs symbol_test::nested_symbol \
+            symbol_test::symbol_constructors symbol_test::instantiated_symbol symbol_test::inline_tag \
+            identifier_test::changing_parents identifier_test::flow_links
+
       - name: Parser storage
         env:
-          TSRS_ISOLATED_TEST: jsdoc_regions::source_descriptor_follows_the_file_outside_the_scratch_tree
           MIRIFLAGS: -Zmiri-ignore-leaks -Zmiri-env-forward=TSRS_ISOLATED_TEST
         run: |
-          cargo miri test --locked -p tsrs_parser --features tsrs_core/plain-ptrs --test integration -- \
-            jsdoc_regions::source_descriptor_follows_the_file_outside_the_scratch_tree
-          export TSRS_ISOLATED_TEST=jsdoc_regions::split_parses_keep_only_the_header_and_text_after_scratch_release
-          cargo miri test --locked -p tsrs_parser --features tsrs_core/plain-ptrs --test integration -- \
-            "$TSRS_ISOLATED_TEST"
+          set -o pipefail
+          for case in source_descriptor_follows_the_file_outside_the_scratch_tree \
+            split_parses_borrow_source_across_tree_release \
+            lazy_jsdoc_survives_parser_reuse_and_request_region_release
+          do
+            export TSRS_ISOLATED_TEST="jsdoc_regions::$case"
+            cargo miri test --locked -p tsrs_parser --features tsrs_core/plain-ptrs --test integration -- \
+              --exact "$TSRS_ISOLATED_TEST" | tee parser.log
+            grep -Fq '1 passed;' parser.log
+          done
 
       - name: Parser speculation
         env:
           TSRS_ISOLATED_TEST: speculation::lazy_probes_preserve_metadata_and_reparse_after_scratch_release
           MIRIFLAGS: -Zmiri-ignore-leaks -Zmiri-env-forward=TSRS_ISOLATED_TEST
-        run: cargo miri test --locked -p tsrs_parser --features tsrs_core/plain-ptrs --test integration -- speculation::
+        run: |
+          cargo miri test --locked -p tsrs_parser --features tsrs_core/plain-ptrs --test integration -- speculation::
 
       - name: File metadata and owned diagnostics
         env:
@@ -65,8 +80,10 @@ jobs:
         env:
           MIRIFLAGS: -Zmiri-ignore-leaks
         run: |
+          set -o pipefail
           cargo miri test --locked -p tsrs_api_codec --features tsrs_core/plain-ptrs --test integration -- \
-            golden_compat::file_index_and_symbols_expire_with_the_region
+            --exact golden_compat::file_index_and_symbols_expire_with_the_graph | tee codec.log
+          grep -Fq '1 passed;' codec.log
 
       - name: Typed checker payloads and lazy inference mappers
         env:
@@ -74,4 +91,6 @@ jobs:
         run: |
           cargo miri test --locked -p tsrs_checker --features tsrs_core/plain-ptrs --test integration -- \
             types_test::typed_payloads types_test::union_and_intersection \
+            types_test::value_symbol_links types_test::forked_value_symbol_links \
+            types_test::wide_symbol_links \
             mapper_test::lazy_inference_mappers_follow_the_context_across_nested_regions

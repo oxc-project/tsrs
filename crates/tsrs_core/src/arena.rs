@@ -351,7 +351,9 @@ impl Arena {
             graph: None,
             large_slabs,
         };
-        a.new_chunk(first_chunk);
+        if first_chunk != 0 {
+            a.new_chunk(first_chunk.max(PAGE));
+        }
         a
     }
 
@@ -497,6 +499,9 @@ impl Arena {
 
     /// Every chunk, (start, size).
     fn chunks(&self) -> Vec<(usize, usize)> {
+        if self.start.get().is_null() {
+            return Vec::new();
+        }
         let mut out =
             vec![(self.start.get().addr(), self.end.get().addr() - self.start.get().addr())];
         out.extend(self.retired.borrow().iter().map(|&(start, end, _)| (start, end - start)));
@@ -584,7 +589,15 @@ impl<'owner> Storage<'owner> {
     fn access<R>(self, f: impl FnOnce(&Arena) -> R) -> R {
         match self {
             Self::Private(arena) => f(arena),
-            Self::Shared(shared) => shared.read(f),
+            Self::Shared(shared) => shared.read(|arena| {
+                // An empty region can be used just for scope and cleanup.
+                // Install the first chunk under the cursor lock, before even
+                // a zero-sized slice can ask for a non-null pointer.
+                if arena.start.get().is_null() {
+                    arena.new_chunk(PAGE);
+                }
+                f(arena)
+            }),
         }
     }
 
@@ -702,6 +715,9 @@ impl Arena {
 
     /// The used part of every chunk, (start, len).
     pub(crate) fn used_ranges(&self) -> Vec<(usize, usize)> {
+        if self.start.get().is_null() {
+            return Vec::new();
+        }
         let mut out =
             vec![(self.start.get().addr(), self.ptr.get().addr() - self.start.get().addr())];
         out.extend(self.retired.borrow().iter().map(|&(start, _, finger)| (start, finger - start)));
@@ -1120,7 +1136,7 @@ pub(crate) struct RegionInner {
 
 impl RegionInner {
     fn new(first_chunk: usize, region: Option<Weak<Self>>, large_slabs: bool) -> Self {
-        Self::from_arena(Arena::with_first_chunk(first_chunk.max(PAGE), region, true, large_slabs))
+        Self::from_arena(Arena::with_first_chunk(first_chunk, region, true, large_slabs))
     }
 
     fn from_arena(arena: Arena) -> Self {
@@ -1388,7 +1404,8 @@ impl Region {
         WeakRegion(self.downgrade())
     }
 
-    /// A new, empty region whose first chunk has at least `first_chunk` bytes (rounded up to a page).
+    /// Create a region with an initial chunk of at least `first_chunk` bytes.
+    /// Pass zero to reserve no storage until the first allocation.
     pub fn new(first_chunk: usize) -> Region {
         ANY_REGION.store(true, Ordering::Relaxed);
         Region::new_in(first_chunk, true, false)
@@ -2124,7 +2141,7 @@ impl Arena {
         on_free();
         let arena = self;
         let chunks = arena.chunks();
-        if arena.registered {
+        if arena.registered && !chunks.is_empty() {
             let mut reg = REGISTRY.write().unwrap();
             for &(start, _) in &chunks {
                 reg.remove(&reg_key(start));

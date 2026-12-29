@@ -130,10 +130,10 @@ impl<'db> Seed<'db> {
                         );
                         tsrs_ast::use_id_blocks();
                         tsrs_core::sharedgraph::set_seed_thread(true);
-                        // Everything the seed checker allocates goes to this region, which is frozen afterwards. Not a scratch scope:
-                        // what would escape one (lazily filled data of shared objects) must be frozen too, or the forks would share
-                        // it unprotected.
-                        let region = tsrs_core::arena::Region::new_scratch(32 << 20);
+                        // Seed records belong to the program graph. The seed thread
+                        // records their ranges for the overlay. Keep the seed's own
+                        // region for any extra allocations and cleanup callbacks.
+                        let region = tsrs_core::arena::Region::new_scratch(0);
                         let scope = region.enter();
                         let mut c = tsrs_checker::new_checker(program.db, program.checker_host());
                         c.seed_mode = true;

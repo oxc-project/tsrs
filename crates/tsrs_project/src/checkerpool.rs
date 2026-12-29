@@ -347,7 +347,9 @@ impl<'db> CheckerPoolImpl<'db> {
         if access == Access::Scoped {
             return Live::Scoped(LocalChecker::new_for_project(&program));
         }
-        let region = Region::new(1 << 20);
+        // The checker borrows the program graph. A direct client may use
+        // its lease for extra storage or just register a cleanup callback.
+        let region = Region::new(0);
         let checker = {
             let _scope = region.enter();
             Live::Retained(PooledChecker::new(tsrs_checker::new_checker(

@@ -297,6 +297,45 @@ fn a_panicking_destructor_does_not_skip_remaining_records() {
 }
 
 #[test]
+fn empty_region_waits_for_storage_and_can_be_filled_on_another_thread() {
+    use tsrs_core::arena::Region;
+
+    #[derive(Clone, Copy)]
+    #[repr(align(64))]
+    struct Marker;
+    for registered in [false, true] {
+        let region = if registered { Region::new(0) } else { Region::new_scratch(0) };
+        {
+            let _scope = region.enter();
+            assert!(tsrs_core::arena::current_region().unwrap().ptr_eq(&region));
+            region.trim();
+            assert_eq!(region.allocator().alloc_str(""), "");
+            assert_eq!(region.split_stats().chunks, 0);
+            assert_eq!(region.used_bytes(), 0);
+            assert_eq!(region.allocated_bytes(), 0);
+        }
+        std::thread::scope(|scope| {
+            let values = scope
+                .spawn(|| {
+                    let allocator = region.allocator();
+                    // Even a non-empty slice of zero-sized values needs a non-null, aligned pointer.
+                    let markers = allocator.alloc_slice(&[Marker; 3]);
+                    let record = allocator.alloc(123_u32);
+                    (markers, record)
+                })
+                .join()
+                .unwrap();
+            assert_eq!(values.0.len(), 3);
+            assert!(values.0.as_ptr().is_aligned());
+            assert_eq!(*values.1, 123);
+            assert!(region.allocated_bytes() > 0);
+            let owner = Region::containing(values.1.addr());
+            assert_eq!(owner.is_some_and(|r| r.ptr_eq(&region)), registered);
+        });
+    }
+}
+
+#[test]
 fn borrowed_region_allocations_survive_the_guard_and_ignore_other_targets() {
     use std::sync::Arc;
     use tsrs_core::{ArenaPtr, SharedCell, arena::Region};

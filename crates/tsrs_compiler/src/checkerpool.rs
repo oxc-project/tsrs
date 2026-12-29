@@ -376,7 +376,7 @@ impl<'db> SlotChecker<'db> {
                 region: None,
             };
         }
-        let region = tsrs_core::arena::Region::new_scratch(1 << 20);
+        let region = tsrs_core::arena::Region::new_scratch(0);
         tsrs_core::memsplit::register_region("checker", &region);
         let checker = {
             let _scope = region.enter_scratch();
@@ -395,7 +395,7 @@ impl<'db> SlotChecker<'db> {
         program: &Program<'db>,
         seed: Option<&crate::sharedgraph::Seed<'db>>,
     ) -> SlotChecker<'db> {
-        let region = tsrs_core::arena::Region::new_scratch(1 << 20);
+        let region = tsrs_core::arena::Region::new_scratch(0);
         let checker = {
             let _scope = region.enter_scratch();
             let fork = seed.and_then(crate::sharedgraph::Seed::fork);

@@ -865,6 +865,7 @@ fn request_lease_outlives_the_last_pool_owner() {
         let released = Arc::new(AtomicBool::new(false));
         let notify = Arc::clone(&released);
         let region = tsrs_core::arena::current_region().unwrap();
+        assert_eq!(region.allocated_bytes(), 0);
         region.on_free(Box::new(move || notify.store(true, Ordering::SeqCst)));
         drop(region);
         drop(checker);

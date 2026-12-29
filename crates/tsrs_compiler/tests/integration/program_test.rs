@@ -548,7 +548,10 @@ fn builtin_pool_owns_its_checker_regions() {
     let checker = pool.get_checker(&ctx, None);
     // Scratch regions are unregistered. Observe destruction through a value owned by the region.
     let probe = Arc::new(());
-    let _ = tsrs_core::arena::current_region().unwrap().allocator().alloc(Arc::clone(&probe));
+    let region = tsrs_core::arena::current_region().unwrap();
+    assert_eq!(region.allocated_bytes(), 0);
+    let _ = region.allocator().alloc(Arc::clone(&probe));
+    drop(region);
     let id = checker.owner_id();
     drop(checker);
     assert_eq!(pool.get_checker(&ctx, None).owner_id(), id);

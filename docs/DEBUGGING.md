@@ -298,8 +298,10 @@ heap live + heap retained (in pages, outside pages) | stacks | file` (`crates/ts
 notes/mem-linux-residency-32.md). `TSRS_MEM_SPLIT=purge` also has mimalloc purge its freed memory after `check end`
 (`mi_collect(true)`) and prints the split again. Under `tsc -b` with more than one builder, programs build at once, so
 it prints only at `exit`, without the mimalloc walk (which collects frees on pages other threads own).
-The checker region lines report the registered scratch regions. Graph allocations
-are separate. Dropping a region cannot release records in a longer-lived graph.
+The checker region lines report the scratch regions. An unused checker region
+can show zero chunks and zero bytes. Its first allocation requests storage.
+Graph allocations are separate. Dropping a region cannot release records in a
+longer-lived graph.
 `TSRS_CHECKER_REGIONS=1` also enables these scratch scopes for one-shot commands.
 
 For a [recyclable diagnostic batch](../notes/safe-storage-migration.md#scoped-checker-records),

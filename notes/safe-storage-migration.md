@@ -1,5 +1,29 @@
 # Safe storage migration
 
+## Benchmark correction
+
+Use the corrected version 284 comparison below for the catalog. The local
+benchmark cache had the pinned commits but lacked the Drizzle ORM and
+date-fns configuration overlays. Both commands stopped at configuration
+diagnostics. Earlier tables with about 1.5 and 3 billion instructions
+respectively measured that shorter path. Their two rows and aggregate
+figures should not be used to assess type checking.
+
+I checked the bytes of all eight overlay files across seven projects
+and verified that all 22 projects reported types and instantiations.
+With one checker Drizzle ORM reported 1,986,684 instantiations and
+date-fns reported 78,806. I repeated the two affected projects with
+the same executable hashes, settings and rotation. This replaces 66 of
+the 726 samples in the version 284 comparison and 64 of 320 in the
+node layout trial.
+
+In that trial, packing the range and flags together saved 1.98% peak
+RSS at the median and cost 1.92% in instructions. Storing the two
+common flags in place saved 2.02% RSS and cost 1.58% in instructions.
+Packing only the range saved 0.60% RSS and 1.16% elapsed time but
+increased instructions on all ten projects. None of these layouts
+landed.
+
 ## Dropping arena records during unwinding
 
 A panic in the first destructor of a six-record arena left the other
@@ -56,7 +80,7 @@ compare version 278 with version 284. In addition to these lookups the
 latter includes the Darwin memory query change described below.
 
 The median project changed by −0.01% in instructions, −0.04% in RSS
-and +0.03% in time. Supabase Studio retired 6.07% fewer instructions
+and +0.31% in time. Supabase Studio retired 6.07% fewer instructions
 and finished 3.89% sooner. The earlier trial of this representation
 also reduced its instructions by 4.61% and time by 4.59%. On LobeHub
 the instruction median rose 0.80%. Both builds had runs near 155.45
@@ -64,8 +88,8 @@ and 156.70 billion, in different proportions. Formbricks also varied
 across runs. I would not attribute either difference to this change.
 
 Compared with the original `9cb24ea7c20d` in the same rotation, version
-284 used 2.71% less peak RSS at the median, retired 0.05% more
-instructions and took 3.16% longer. VS Code still used 10.74% more
+284 used 3.18% less peak RSS at the median, retired 0.08% more
+instructions and took 3.77% longer. VS Code still used 10.74% more
 peak RSS. MikroORM took 10.48% longer with the default checker count
 and 11.0% longer with one checker.
 
@@ -87,9 +111,9 @@ and 11.0% longer with one checker.
 | storybook | 8.71 → 8.71 (+0.01%) | 390.9 → 386.5 (−1.12%) | 171.5 → 171.6 (+0.07%) |
 | nuxt | 8.71 → 8.71 (+0.08%) | 400.8 → 400.6 (−0.03%) | 197.7 → 196.3 (−0.70%) |
 | playwright | 6.49 → 6.50 (+0.19%) | 373.9 → 376.3 (+0.64%) | 131.2 → 127.5 (−2.82%) |
-| drizzle-orm | 1.50 → 1.50 (+0.26%) | 92.2 → 92.2 (−0.05%) | 45.8 → 46.1 (+0.50%) |
+| drizzle-orm | 5.37 → 5.37 (+0.08%) | 460.8 → 456.1 (−1.03%) | 150.6 → 153.9 (+2.20%) |
 | typeorm | 6.85 → 6.85 (+0.01%) | 224.5 → 224.4 (−0.04%) | 177.5 → 177.2 (−0.17%) |
-| date-fns | 2.86 → 2.86 (−0.10%) | 134.8 → 134.3 (−0.43%) | 123.1 → 123.1 (−0.02%) |
+| date-fns | 4.20 → 4.18 (−0.36%) | 169.1 → 169.1 (+0.05%) | 127.9 → 130.7 (+2.25%) |
 | opencode-core | 21.95 → 21.95 (−0.02%) | 1529.4 → 1526.6 (−0.19%) | 823.0 → 855.7 (+3.97%) |
 | lobehub | 155.45 → 156.69 (+0.80%) | 5503.4 → 5497.7 (−0.10%) | 3987.5 → 4018.7 (+0.78%) |
 | sentry | 73.85 → 73.41 (−0.59%) | 1964.3 → 1963.1 (−0.06%) | 1163.8 → 1141.7 (−1.90%) |

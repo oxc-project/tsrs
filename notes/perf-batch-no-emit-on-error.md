@@ -17,9 +17,10 @@ Cold incremental emit:
 
 | project | wall | instructions | peak |
 | --- | --- | --- | --- |
-| supabase-studio | 2.455 -> 1.689 s | 67.5 -> 65.6 G | 1215 -> 1251 M |
-| mui-docs | 2.750 -> 1.840 s | 68.2 -> 62.5 G | 971 -> 1018 M |
+| supabase-studio | 2.243 -> 1.551 s | 68.0 -> 66.0 G | 1216 -> 1252 M |
+| mui-docs | 2.665 -> 1.649 s | 68.7 -> 62.9 G | 968 -> 1019 M |
+| cal-diy (has errors, emits nothing) | 0.955 -> 0.956 s | 40.7 -> 40.8 G | 1089 -> 1087 M |
+| t3code-server (has errors, emits nothing) | 1.421 -> 1.426 s | 55.2 -> 55.2 G | 1171 -> 1173 M |
 
-More memory is the price of checking and emitting in parallel. The numbers are from the version with one pass; the two
-passes take the same instructions (65.7 and 62.5 G against 65.7 and 62.5 G in a direct comparison). The outputs are
-identical (4,826 and 13,399 files).
+More memory is the price of checking and emitting in parallel. The other catalog projects were not measured. The outputs
+of the first two are identical (4,826 and 13,399 files).

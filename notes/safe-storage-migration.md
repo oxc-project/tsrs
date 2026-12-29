@@ -1,5 +1,37 @@
 # Safe storage migration
 
+## Union and intersection cache ownership
+
+A checker now publishes a union or intersection's optional rare data
+and its discriminant in one initialized word. A size check keeps the
+compressed representation at eight bytes. The existing typed borrow
+preserves pointer provenance on plain-pointer targets. Both variants
+use the same typed cache. An earlier prototype used a custom tagged
+link and increased the plain-pointer size. Reusing the shared record
+abstraction keeps the plain layout unchanged.
+
+The nine-project comparison used the cursor prototype as the control.
+The candidate also included the final UTF-8 error handling. Each project
+had a warmup per mode, two single-checker instruction samples and four default
+checker RSS and time samples in balanced order. All 288 invocations
+matched on output and exit status. Median instructions fell 0.16% and
+peak RSS fell 0.34%, each improving on eight projects. Median elapsed
+time rose 0.13%. Each pointer configuration and the shared graph passed
+all 40 checker cases, including the independent-tail case. Linux and
+WebAssembly builds also passed.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.82 / 71.77 (−0.08%) | 2093.3 / 2085.9 (−0.35%) | 920.9 / 910.4 (−1.14%) |
+| xstate-main | 5.47 / 5.46 (−0.20%) | 220.7 / 220.0 (−0.34%) | 120.2 / 120.4 (+0.13%) |
+| webpack | 9.41 / 9.41 (−0.06%) | 418.2 / 417.6 (−0.13%) | 146.9 / 151.9 (+3.38%) |
+| Compiler | 1.52 / 1.51 (−0.16%) | 74.2 / 73.8 (−0.57%) | 63.6 / 63.6 (+0.04%) |
+| Compiler-Unions | 2.50 / 2.50 (−0.06%) | 79.0 / 78.7 (−0.41%) | 94.4 / 93.3 (−1.21%) |
+| supabase-studio | 40.65 / 41.13 (+1.17%) | 1390.6 / 1384.8 (−0.42%) | 831.0 / 839.4 (+1.01%) |
+| mikro-orm | 37.72 / 37.57 (−0.41%) | 1417.7 / 1415.7 (−0.15%) | 622.0 / 637.0 (+2.41%) |
+| drizzle-orm | 1.51 / 1.50 (−0.30%) | 92.3 / 92.2 (−0.14%) | 44.6 / 45.6 (+2.31%) |
+| date-fns | 2.86 / 2.85 (−0.18%) | 133.9 / 135.1 (+0.92%) | 117.3 / 115.6 (−1.45%) |
+
 ## Checking compressed handles
 
 The arena reserves offset zero for a missing handle. Its constructor now

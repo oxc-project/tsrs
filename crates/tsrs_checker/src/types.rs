@@ -3051,6 +3051,13 @@ enum TypeTail<'db, 'cx> {
     Intersection(Option<P<'cx, IntersectionRare<'db, 'cx>>>),
 }
 
+// The compressed tag and handle are one publication. Plain pointers
+// retain their provenance in the checked borrow used by shared_record!.
+tsrs_core::shared_record!(TypeTail<'_, '_>);
+const _: () = if tsrs_core::COMPRESSED_PTRS {
+    assert!(std::mem::size_of::<tsrs_core::SharedCell<TypeTail>>() == 8);
+};
+
 enum PresentTail<'db, 'cx> {
     Union(P<'cx, UnionRare<'db, 'cx>>),
     Intersection(P<'cx, IntersectionRare<'db, 'cx>>),
@@ -4132,6 +4139,3 @@ fn ov_symbol_table<'db: 'cx, 'cx>(
 tsrs_core::shared_flags!(ObjectFlags);
 tsrs_core::shared_scalar!(SignatureFlags);
 tsrs_core::shared_scalar!(SignatureId);
-impl tsrs_core::frozen::SharedValue for TypeTail<'_, '_> {
-    tsrs_core::shared_fallback!(@body);
-}

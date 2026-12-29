@@ -257,6 +257,46 @@ fn borrowed_records_drop_singles_and_batches_with_live_dependencies() {
 }
 
 #[test]
+fn a_panicking_destructor_does_not_skip_remaining_records() {
+    use std::sync::Mutex;
+    use tsrs_core::arena::RecordArena;
+
+    struct Entry<'a> {
+        log: &'a Mutex<Vec<(usize, bool)>>,
+        index: usize,
+        panic_at: usize,
+    }
+
+    impl Drop for Entry<'_> {
+        fn drop(&mut self) {
+            self.log.lock().unwrap().push((self.index, std::thread::panicking()));
+            if self.index == self.panic_at {
+                std::panic::panic_any(self.index);
+            }
+        }
+    }
+
+    // An unwinding scalar must leave all batches intact. If an element
+    // unwinds, Rust drops the rest of that slice and the arena must
+    // continue with the next batch without revisiting the current one.
+    for panic_at in [0, 2, 5] {
+        let log = Mutex::new(Vec::new());
+        let error = std::panic::catch_unwind(|| {
+            let records = RecordArena::new(4096);
+            let entry = |index| Entry { log: &log, index, panic_at };
+            let _first = records.alloc(entry(0));
+            let _second = records.alloc(entry(1));
+            let _left = records.alloc_vec(vec![entry(2), entry(3)]);
+            let _right = records.alloc_vec(vec![entry(4), entry(5)]);
+        })
+        .unwrap_err();
+        assert_eq!(error.downcast_ref::<usize>(), Some(&panic_at));
+        let expected: Vec<_> = (0..6).map(|index| (index, index > panic_at)).collect();
+        assert_eq!(*log.lock().unwrap(), expected);
+    }
+}
+
+#[test]
 fn borrowed_region_allocations_survive_the_guard_and_ignore_other_targets() {
     use std::sync::Arc;
     use tsrs_core::{ArenaPtr, SharedCell, arena::Region};

@@ -24,8 +24,8 @@ crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	`console_ctrl_ha
 crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	`set` and `signal` are valid for the call.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	sigaction with a null new action only reads the disposition; signal only changes the disposition	keep	OS, FFI or allocator call
 crates/tsrs_core/src/allocator.rs	init_mimalloc	block	boundary	PR_SET_THP_DISABLE takes integer arguments only and changes nothing but this process's THP flag.	keep	OS, FFI or allocator call
-crates/tsrs_core/src/arena.rs	Arena::dispose	block	core-allocator	The region registered these initialized values once.	keep	Each entry belongs to the region, stays initialized during reuse and runs once.
-crates/tsrs_core/src/arena.rs	Arena::dispose	block	core-allocator	the used part of a chunk of this region; nothing may use it any more.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
+crates/tsrs_core/src/arena.rs	Disposal::drop	block	core-allocator	the used part of a chunk of this region; nothing may use it any more.	keep	Only used ranges are poisoned, after the last destructor and with all slabs retained.
+crates/tsrs_core/src/arena.rs	Disposal::drop_records	block	core-allocator	The region registered these initialized values once.	keep	Each initialized scalar or batch runs once, with storage retained through unwind.
 crates/tsrs_core/src/arena.rs	Slab::drop	block	core-allocator	from `os_chunk` with this layout. All chunks and the TLS owner are gone.	keep	In plain mode the last Arc deallocates the original pointer with its original layout.
 crates/tsrs_core/src/arena.rs	Storage::alloc_slice_copy	block	core-allocator	fresh memory for `src.len()` items; `T: Copy`.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/arena.rs	Storage::alloc_str	block	core-allocator	copied from a `str`.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)

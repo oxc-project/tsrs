@@ -1,5 +1,25 @@
 # Safe storage migration
 
+## Dropping arena records during unwinding
+
+A panic in the first destructor of a six-record arena left the other
+five records undropped. A [cleanup guard](https://doc.rust-lang.org/nomicon/exception-safety.html)
+now owns the remaining entries and the slabs after cleanup callbacks
+and address removal complete. The iterator advances before calling a
+destructor. Rust takes care of any remaining elements within that slice.
+The guard resumes with the next entry, then releases, retires or poisons
+the storage. As before, a callback that unwinds before removing external
+references leaves the storage mapped.
+
+The regression checks a scalar, the first element of one slice and the
+last element of another. It verifies the original panic, order and exact
+number of destructor calls and passed strict-provenance Miri with leak
+detection. The Miri workflow passed 78 with seven ignored. The integration
+runs passed 727 cases with four ignored, 673 with a shared graph and
+658 with plain pointers. Three compiler runs of 15,854 variants had
+only the known differences (3, 3 and 5). All 262 regression cases
+passed with poisoning and shared-object checks.
+
 ## Scoped contextual property lookups
 
 A contextual union can be visited several times for one literal. Earlier

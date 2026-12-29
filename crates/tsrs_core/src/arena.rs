@@ -2130,18 +2130,57 @@ impl Arena {
                 reg.remove(&reg_key(start));
             }
         }
-        let drops = std::mem::take(&mut *arena.drops.borrow_mut());
-        let values = drops.values.into_iter().map(|d| (d.ptr, 1, d.drop));
-        for (ptr, len, drop) in
-            values.chain(drops.slices.into_iter().map(|d| (d.ptr, d.len, d.drop)))
-        {
+        let drops = arena.drops.take();
+        let mut disposal = Disposal {
+            arena,
+            slabs: std::mem::ManuallyDrop::into_inner(slabs),
+            #[cfg(all(compressed_ptrs, unix))]
+            chunks,
+            retire,
+            values: drops.values.into_iter(),
+            slices: drops.slices.into_iter(),
+        };
+        // Run outside Drop so a panic starts unwinding with the rest of
+        // the queue and its backing storage still owned by the guard.
+        disposal.drop_records();
+    }
+}
+
+/// The callbacks have released their references and the registry entries
+/// are gone. This guard owns the storage until all destructors finish.
+struct Disposal<'a> {
+    arena: &'a Arena,
+    slabs: Vec<Arc<Slab>>,
+    #[cfg(all(compressed_ptrs, unix))]
+    chunks: Vec<(usize, usize)>,
+    retire: bool,
+    values: std::vec::IntoIter<DropEntry>,
+    slices: std::vec::IntoIter<SliceDropEntry>,
+}
+
+impl Disposal<'_> {
+    fn drop_records(&mut self) {
+        let values = self.values.by_ref().map(|d| (d.ptr, 1, d.drop));
+        let slices = self.slices.by_ref().map(|d| (d.ptr, d.len, d.drop));
+        for (ptr, len, drop) in values.chain(slices) {
             // SAFETY: The region registered these initialized values once.
-            // Typed reuse leaves the original entry intact.
+            // Typed reuse leaves the original entry intact. The iterator
+            // advances before drop_in_place, which owns the entire slice
+            // even if one element's destructor unwinds.
             unsafe { drop(ptr.into_inner(), len) };
         }
+    }
+}
+
+impl Drop for Disposal<'_> {
+    fn drop(&mut self) {
+        // Normally both iterators are exhausted. During unwinding, resume
+        // at the first entry that has not started its destructor.
+        self.drop_records();
         if poison_mode() {
-            // Kept mapped and filled, so any later use through a stale pointer crashes.
-            for (start, len) in arena.used_ranges() {
+            // Keep the backing storage mapped even if poisoning unwinds.
+            let _retained = std::mem::ManuallyDrop::new(std::mem::take(&mut self.slabs));
+            for (start, len) in self.arena.used_ranges() {
                 // SAFETY: the used part of a chunk of this region; nothing may use it any more.
                 unsafe {
                     std::ptr::write_bytes(
@@ -2151,19 +2190,16 @@ impl Arena {
                     );
                 };
             }
-            return;
-        }
-        if retire {
+        } else if self.retire {
             // Relaxed: Arc orders each store before the final slab destructor.
-            for slab in slabs.iter() {
+            for slab in &self.slabs {
                 slab.retired.store(true, Ordering::Relaxed);
             }
             #[cfg(all(compressed_ptrs, unix))]
-            for &(start, size) in &chunks {
+            for &(start, size) in &self.chunks {
                 retired::retire(start, size);
             }
         }
-        drop(std::mem::ManuallyDrop::into_inner(slabs));
     }
 }
 

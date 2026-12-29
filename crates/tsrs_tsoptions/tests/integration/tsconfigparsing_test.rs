@@ -30,11 +30,11 @@ use tsrs_tsoptions::tsoptionstest::{
 };
 
 #[derive(Default)]
-struct TestConfig {
-    json_text: &'static str,
+struct TestConfig<'a> {
+    json_text: &'a str,
     config_file_name: &'static str,
     base_path: &'static str,
-    all_file_list: &'static [(&'static str, &'static str)],
+    all_file_list: &'a [(&'a str, &'a str)],
     existing_options: Option<CompilerOptions>,
 }
 
@@ -42,7 +42,7 @@ struct TestConfig {
 struct ParseJsonConfigTestCase {
     title: &'static str,
     include_compiler_options: bool,
-    input: Vec<TestConfig>,
+    input: Vec<TestConfig<'static>>,
 }
 
 const PARSE_CONFIG_FILE_TEXT_TO_JSON_TESTS: &[(&str, &[&str])] = &[
@@ -998,14 +998,14 @@ export {}",
 
 type GetParsed = for<'db> fn(
     tsrs_tsoptions::ConfigDb<'db>,
-    &TestConfig,
+    &TestConfig<'_>,
     &VfsParseConfigHost,
     &str,
 ) -> ParsedCommandLine<'db>;
 
 fn get_parsed_with_json_api<'db>(
     db: tsrs_tsoptions::ConfigDb<'db>,
-    config: &TestConfig,
+    config: &TestConfig<'_>,
     host: &VfsParseConfigHost,
     base_path: &str,
 ) -> ParsedCommandLine<'db> {
@@ -1030,7 +1030,7 @@ fn get_parsed_with_json_api<'db>(
 
 fn get_parsed_with_json_source_file_api<'db>(
     db: tsrs_tsoptions::ConfigDb<'db>,
-    config: &TestConfig,
+    config: &TestConfig<'_>,
     host: &VfsParseConfigHost,
     base_path: &str,
 ) -> ParsedCommandLine<'db> {
@@ -1078,7 +1078,7 @@ fn baseline_parse_config_with(
     failures: &mut Vec<String>,
     baseline_file_name: &str,
     include_compiler_options: bool,
-    input: &[TestConfig],
+    input: &[TestConfig<'_>],
     get_parsed: GetParsed,
 ) {
     let mut baseline_content = String::new();
@@ -1711,10 +1711,9 @@ fn test_content_mapper_declaration_outputs_are_not_inputs() {
     let db = &tsrs_tsoptions::ConfigStorage::new();
 
     for include in [r#"["src"]"#, r#"["src/*.vue", "src/*.ts"]"#, r#"["src/*.ts", "src/*.vue"]"#] {
-        let json_text: &'static str = format!(
+        let json_text: &str = &format!(
             r#"{{ "contentMappers": [{{ "package": "vue-mapper", "extensions": [".vue"] }}], "include": {include} }}"#
-        )
-        .leak();
+        );
         let config = TestConfig {
             json_text,
             config_file_name: "tsconfig.json",
@@ -2058,16 +2057,15 @@ fn test_content_mapper_output_extensions_reset() {
         ),
     ];
     for (name, override_value, rewrite, expected_declaration, expected_output_extension) in cases {
-        let json_text: &'static str = format!(
+        let json_text: &str = &format!(
             r#"{{
             "compilerOptions": {{ "declaration": true, "rootDir": "/src", "outDir": "/dist",
                 "rewriteRelativeImportExtensions": {rewrite} }},
             "contentMappers": [{{ "package": "mapper", "extensions": [".astro"]{override_value} }}],
             "files": ["/src/Card.astro"]
         }}"#
-        )
-        .leak();
-        let files: &'static [(&'static str, &'static str)] = vec![
+        );
+        let files: &[(&str, &str)] = &[
             ("/tsconfig.json", json_text),
             ("/src/Card.astro", "export {};"),
             (
@@ -2078,8 +2076,7 @@ fn test_content_mapper_output_extensions_reset() {
                 } }
             }"#,
             ),
-        ]
-        .leak();
+        ];
         let config = TestConfig {
             json_text,
             config_file_name: "tsconfig.json",
@@ -2175,16 +2172,17 @@ fn test_content_mapper_output_extension_validation() {
         ("invalid output object", r#""extensions":[".astro"],"outputExtensions":[".js"]"#, 5024),
     ];
     for (name, mapper_properties, expected_code) in cases {
-        let json_text: &'static str = format!(r#"{{"compilerOptions":{{"rewriteRelativeImportExtensions":false}},"contentMappers":[{{"package":"mapper",{mapper_properties}}}],"files":["/src/Card.astro"]}}"#).leak();
-        let files: &'static [(&'static str, &'static str)] = vec![
+        let json_text: &str = &format!(
+            r#"{{"compilerOptions":{{"rewriteRelativeImportExtensions":false}},"contentMappers":[{{"package":"mapper",{mapper_properties}}}],"files":["/src/Card.astro"]}}"#
+        );
+        let files: &[(&str, &str)] = &[
             ("/tsconfig.json", json_text),
             ("/src/Card.astro", "export {};"),
             (
                 "/node_modules/mapper/package.json",
                 r#"{"name":"mapper","typescript":{"contentMapper":{"exec":["mapper"]}}}"#,
             ),
-        ]
-        .leak();
+        ];
         let config = TestConfig {
             json_text,
             config_file_name: "tsconfig.json",
@@ -2326,10 +2324,10 @@ fn test_content_mappers_validation() {
             ));
         }
         let config = TestConfig {
-            json_text: format!(r#"{{ "contentMappers": {content_mappers} }}"#).leak(),
+            json_text: &format!(r#"{{ "contentMappers": {content_mappers} }}"#),
             config_file_name: "tsconfig.json",
             base_path: "/",
-            all_file_list: all_file_list.leak(),
+            all_file_list: &all_file_list,
             existing_options: Some(CompilerOptions {
                 run_external_code: Tristate::True,
                 ..Default::default()
@@ -2441,15 +2439,23 @@ fn test_content_mapper_extension_validation_uses_host_case_sensitivity() {
     ];
 
     for &(test_name, use_case_sensitive_file_names, content_mappers, expected_code) in tests {
-        let tsconfig: &'static str = format!(r#"{{ "contentMappers": {content_mappers} }}"#).leak();
-        let files: &'static [(&'static str, &'static str)] = vec![
+        let tsconfig: &str = &format!(r#"{{ "contentMappers": {content_mappers} }}"#);
+        let files: &[(&str, &str)] = &[
             ("/tsconfig.json", tsconfig),
             ("/app.ts", "export {};"),
-            ("/node_modules/mapper/package.json", r#"{ "name": "mapper", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["mapper"] } } }"#),
-            ("/node_modules/a/package.json", r#"{ "name": "a", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["a"] } } }"#),
-            ("/node_modules/b/package.json", r#"{ "name": "b", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["b"] } } }"#),
-        ]
-        .leak();
+            (
+                "/node_modules/mapper/package.json",
+                r#"{ "name": "mapper", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["mapper"] } } }"#,
+            ),
+            (
+                "/node_modules/a/package.json",
+                r#"{ "name": "a", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["a"] } } }"#,
+            ),
+            (
+                "/node_modules/b/package.json",
+                r#"{ "name": "b", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["b"] } } }"#,
+            ),
+        ];
         let host = new_vfs_parse_config_host(files, "/", use_case_sensitive_file_names);
         let config = TestConfig {
             json_text: tsconfig,
@@ -2493,11 +2499,10 @@ fn test_content_mapper_compound_extension_validation() {
         }
         for extension in extensions {
             let name = format!("{extension}/caseSensitive={use_case_sensitive_file_names}");
-            let tsconfig: &'static str = format!(
+            let tsconfig: &str = &format!(
                 r#"{{ "contentMappers": [{{ "package": "mapper", "extensions": [{extension:?}] }}] }}"#
-            )
-            .leak();
-            let files: &'static [(&'static str, &'static str)] = vec![
+            );
+            let files: &[(&str, &str)] = &[
                 ("/tsconfig.json", tsconfig),
                 ("/app.ts", "export {};"),
                 (
@@ -2507,8 +2512,7 @@ fn test_content_mapper_compound_extension_validation() {
 						"typescript": { "contentMapper": { "exec": ["mapper"] } }
 					}"#,
                 ),
-            ]
-            .leak();
+            ];
             let host = new_vfs_parse_config_host(files, "/", use_case_sensitive_file_names);
             let config = TestConfig {
                 json_text: tsconfig,

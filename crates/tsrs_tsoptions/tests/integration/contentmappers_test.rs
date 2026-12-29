@@ -474,7 +474,7 @@ fn test_resolve_content_mapper_manifest_rejects_malformed_output_extensions() {
             r#"{{"name":"mapper","typescript":{{"contentMapper":{{"exec":["run"],"outputExtensions":{value}}}}}}}"#
         );
         let host = new_vfs_parse_config_host(
-            &[("/home/project/node_modules/mapper/package.json", package_json.leak())],
+            &[("/home/project/node_modules/mapper/package.json", &package_json)],
             "/home/project",
             true,
         );

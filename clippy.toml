@@ -14,9 +14,14 @@ disallowed-types = [
   { path = "std::collections::HashSet", reason = "SipHash; use rustc_hash::FxHashSet, or tsrs_core::collections::OrderedSet when order matters (docs/PORTING.md)" },
 ]
 
-# Unchecked operations trade a panic for undefined behavior. Each use needs
-# `#[expect(clippy::disallowed_methods, reason = "<the measurement that justifies it>")]`.
 disallowed-methods = [
+  # Keep the owner alive for each borrow, including in integration fixtures.
+  { path = "std::boxed::Box::leak", reason = "borrow the value locally or share ownership with the callback" },
+  { path = "std::string::String::leak", reason = "borrow the string from its owner" },
+  { path = "std::vec::Vec::leak", reason = "borrow the slice from its owner" },
+
+  # Unchecked operations trade a panic for undefined behavior. Each use needs
+  # `#[expect(clippy::disallowed_methods, reason = "<the measurement that justifies it>")]`.
   { path = "slice::get_unchecked", reason = "keep the bounds check unless a measurement shows its cost" },
   { path = "slice::get_unchecked_mut", reason = "keep the bounds check unless a measurement shows its cost" },
   { path = "str::get_unchecked", reason = "keep the bounds check unless a measurement shows its cost" },

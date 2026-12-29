@@ -86,6 +86,8 @@ clippy cannot express:
   operations and raw block and slice frees have been removed. Source lint still guards against
   freeing protected reference parameters. Miri checks scratch release, parser speculation and
   the lifetime of cached file indexes.
+- **Borrowed fixtures.** Clippy rejects `Box::leak`, `String::leak` and `Vec::leak` in libraries and integration
+  tests. Borrow the fixture for the test or share ownership with workers that can outlive the call.
 - **Every `unsafe` site and lifetime escape.** `tools/lint/unsafe_sites.tsv` lists each `unsafe` block, `unsafe fn`,
   `unsafe impl`, `unsafe extern`, `Box::leak`, `Box::from_raw`, `mem::forget`, `transmute` and `assume_static`
   keyed by file, enclosing item, kind and the first line of its `SAFETY` comment. The inventory tracks

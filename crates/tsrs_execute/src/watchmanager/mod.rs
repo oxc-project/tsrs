@@ -233,6 +233,8 @@ impl WatchManager {
             let mut state = self.lock();
             match state.watched_dirs.get(dir) {
                 Some(wd) if wd.id == id => state.watched_dirs.remove(dir).and_then(|wd| wd.closer),
+                // tsrs-only: `reconcile_watches` closed the watch because its directory is gone, and forced the rebuild.
+                None if cfg!(windows) && !(self.dir_exists)(dir) => return,
                 _ => None,
             }
         };

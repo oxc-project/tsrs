@@ -11,6 +11,7 @@
 //     thread exits, which would end a watch made by a short-lived thread. (Go's scheduler keeps its threads.)
 //   - `stopped` stays locked while a read is armed (the call returns at once), so that `stop` either sees the read and
 //     cancels it or prevents it. Go cancels again from a helper goroutine per read.
+//   - A watch that is not recursive has a smaller buffer (`DIRECTORY_BUF_SIZE`).
 //   - Event paths have forward slashes (see `filepath_clean` in watcher.rs).
 
 use std::fs::{File, OpenOptions};
@@ -40,7 +41,10 @@ use crate::watcher::{
     err_watched_directory_removed, handle_watcher_error, join_path_suffix, write_settling,
 };
 
-const DEFAULT_BUF_SIZE: usize = 1024 * 1024;
+const RECURSIVE_BUF_SIZE: usize = 1024 * 1024;
+// tsrs-only: a pending read keeps its whole buffer in memory, and a program has hundreds of these watches. Go gives every
+// watch 1 MB. A recursive watch needs that: with less, a burst of changes under long paths overflows.
+const DIRECTORY_BUF_SIZE: usize = 128 * 1024;
 const NETWORK_BUF_SIZE: usize = 64 * 1024;
 
 const NOTIFY_CHANGE_FILTER: u32 = FILE_NOTIFY_CHANGE_FILE_NAME
@@ -82,11 +86,12 @@ impl WatcherImpl for WindowsBackend {
     fn subscribe(&self, w: &Arc<DirWatch>) -> Result<(), Error> {
         let handle = open_directory(&w.physical_dir)
             .map_err(|err| Error::path_error("open", &w.physical_dir, os_error(&err)))?;
+        let buf_size = if w.recursive { RECURSIVE_BUF_SIZE } else { DIRECTORY_BUF_SIZE };
         let sub = Arc::new(WindowsSubscription {
             backend: Weak::clone(&self.this),
             dir_watch: Arc::clone(w),
             handle: Arc::downgrade(&handle),
-            state: Mutex::new(SubscriptionState { stopped: false, buf_size: DEFAULT_BUF_SIZE }),
+            state: Mutex::new(SubscriptionState { stopped: false, buf_size }),
             thread: Mutex::new(None),
         });
         let (armed, first_read) = channel();
@@ -95,9 +100,14 @@ impl WatcherImpl for WindowsBackend {
             .name("fswatch-dir".to_string())
             .spawn(move || runner.run(&handle, &armed))
             .map_err(|err| Error::new(format!("fswatch: cannot start a watch thread: {err}")))?;
-        first_read
+        if let Err(err) = first_read
             .recv()
-            .unwrap_or_else(|_| Err(Error::new("fswatch: windows: missing initial read")))?;
+            .unwrap_or_else(|_| Err(Error::new("fswatch: windows: missing initial read")))
+        {
+            // The thread is ending; it closes the directory handle.
+            let _ = thread.join();
+            return Err(err);
+        }
         *sub.thread.lock().unwrap() = Some(thread);
         *w.state.lock().unwrap() = Some(sub);
         Ok(())
@@ -290,8 +300,12 @@ impl WindowsSubscription {
             return true;
         }
         if is_os_error(err, ERROR_INVALID_PARAMETER) {
-            self.state.lock().unwrap().buf_size = NETWORK_BUF_SIZE;
-            return false;
+            // A network drive takes at most 64 KB. Go retries without end if that fails too.
+            let mut st = self.state.lock().unwrap();
+            if st.buf_size > NETWORK_BUF_SIZE {
+                st.buf_size = NETWORK_BUF_SIZE;
+                return false;
+            }
         }
         if is_os_error(err, ERROR_NOTIFY_ENUM_DIR) {
             self.dir_watch.events.set_error(ERR_OVERFLOW.into());

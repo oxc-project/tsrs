@@ -1,5 +1,53 @@
 # Safe storage migration
 
+## API build lifetimes
+
+The command line is parsed once when creating a build handle. Temporary
+parse diagnostics end there. Each build owns a fresh configuration and
+program graph. A completed build replaces the previous one after rendering
+the wire response. A clean uses the last build's graph, including its
+cached paths. If a callback unwinds during a replacement, the previous
+build is still available for cleaning. Disposing the handle drops it.
+
+An unchanged clean of a missing configuration used to retain a 1 MiB
+reservation per request. Thirty-two calls increased the live range from
+6 to 38 MiB. Removing the redundant regions stopped this growth. In a
+separate test four build and clean cycles left 35,619,044 file bytes and
+22,822,444 checker bytes in the session after disposal. An invalid option
+in a response file added another 152 file bytes. Both session counters
+now stay unchanged.
+
+I changed a response file after creating the handle and alternated valid
+and invalid source assignments. The pinned Go compiler and Rust returned
+the same statuses, diagnostics, JavaScript, project statistics and deleted
+paths. The missing-project comparison also matched. Integration passed
+367 with one ignored, Go fourslash passed 4,243 with 408 skipped, and
+the Node API passed 1,178 with four skipped, two TODOs and the existing
+three soft differences.
+
+These are process medians for the asynchronous CLI API on an M3 Max.
+Each of the four release builds had one warmup and eight measured runs
+per case in rotated order, with full debug information and no stripping.
+One case alternated valid and invalid assignments over 12 build and clean
+cycles with one project. The other made 512 clean calls on a missing
+project. Elapsed time includes process startup and client requests.
+
+| Workload | Revision | Instructions, millions | Peak RSS, MiB | Elapsed, ms |
+| --- | --- | ---: | ---: | ---: |
+| Build | `9cb24ea7c20d` | 6,535.5 | 64.8 | 465.3 |
+| Build | `5d9eec940` | 6,795.0 | 219.0 | 478.3 |
+| Build | `3b6fce981` | 6,795.2 | 219.4 | 474.1 |
+| Build | `6719c1c81` | 6,754.8 | 57.4 | 474.4 |
+| Clean | `9cb24ea7c20d` | 191.2 | 19.1 | 39.6 |
+| Clean | `5d9eec940` | 287.2 | 11.9 | 50.2 |
+| Clean | `3b6fce981` | 277.9 | 11.6 | 50.9 |
+| Clean | `6719c1c81` | 276.8 | 11.7 | 50.1 |
+
+Compared to the original, peak RSS was down 11.5% for build and 39.0%
+for clean. Instructions increased 3.4% and 44.8%, and elapsed time
+increased 2.0% and 26.6%. The extra work in request dispatch is
+particularly visible on small requests.
+
 ## Publishing the compressed reservation
 
 Before the first allocation, an aligned address could pass

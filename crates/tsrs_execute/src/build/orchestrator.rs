@@ -656,8 +656,7 @@ impl<'db> Orchestrator<'db> {
             }
             let task = self.get_task(&self.to_path(config));
             let Some(resolved) = task.resolved_opt() else {
-                let diagnostic =
-                    new_compiler_diagnostic(db, &diagnostics::FILE_0_NOT_FOUND, &[&task.config]);
+                let diagnostic = task.missing_config_diagnostic(db);
                 report_diagnostic(diagnostic);
                 result.errors.get_or_insert_with(Vec::new).push(diagnostic);
                 continue;

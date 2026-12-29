@@ -69,6 +69,7 @@ fn api_orchestrator_releases_its_inputs_and_returns_owned_diagnostics() {
     let ctx = tsrs_compiler::Context::default();
     let clean = orchestrator.clean(db, &ctx, "", false, |view| (view.code(), view.localize()));
     assert_eq!(clean.diagnostics, result.diagnostics);
+    let diagnostic_bytes = db.config.files.local().used_bytes();
     let before = tsrs_core::ptr::reserve_stats();
     for _ in 0..32 {
         let again = orchestrator.clean(db, &ctx, "", false, |view| (view.code(), view.localize()));
@@ -76,6 +77,7 @@ fn api_orchestrator_releases_its_inputs_and_returns_owned_diagnostics() {
         assert_eq!(again.diagnostics, clean.diagnostics);
         assert_eq!(again.files_to_delete, clean.files_to_delete);
     }
+    assert_eq!(db.config.files.local().used_bytes(), diagnostic_bytes);
     if let Some((live, _)) = before {
         assert_eq!(tsrs_core::ptr::reserve_stats().unwrap().0, live);
     }

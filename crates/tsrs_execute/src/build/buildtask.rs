@@ -155,6 +155,8 @@ pub struct BuildTask<'db> {
     package_jsons: Mutex<Vec<String>>,
 
     errors: Mutex<Vec<P<'db, Diagnostic<'db>>>>,
+    // An API clean can revisit the same missing configuration until the next build.
+    missing_config_diagnostic: OnceLock<P<'db, Diagnostic<'db>>>,
     pub(crate) pending: AtomicBool,
     is_initial_cycle: AtomicBool,
     // Go `dirty`: the config changed since the task was created (API rebuilds and watch mode).
@@ -201,6 +203,7 @@ impl<'db> BuildTask<'db> {
             build_info_entry: Mutex::new(None),
             package_jsons: Mutex::new(Vec::new()),
             errors: Mutex::new(Vec::new()),
+            missing_config_diagnostic: OnceLock::new(),
             pending: AtomicBool::new(false),
             is_initial_cycle: AtomicBool::new(is_initial_cycle),
             dirty: AtomicBool::new(false),
@@ -297,6 +300,15 @@ impl<'db> BuildTask<'db> {
 
     pub(crate) fn set_build_info_entry(&self, entry: Option<BuildInfoEntry>) {
         *self.build_info_entry.lock().unwrap() = entry;
+    }
+
+    pub(crate) fn missing_config_diagnostic(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+    ) -> P<'db, Diagnostic<'db>> {
+        *self
+            .missing_config_diagnostic
+            .get_or_init(|| diag(db, &diagnostics::FILE_0_NOT_FOUND, &[&self.config]))
     }
 
     pub(crate) fn resolved_opt(&self) -> Option<P<'db, ParsedCommandLine<'db>>> {

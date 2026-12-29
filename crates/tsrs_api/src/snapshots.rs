@@ -24,7 +24,7 @@ use crate::config::config_file_response;
 use crate::diagnostics::diagnostic_from_response;
 use crate::handler::{ApiError, ApiResult};
 use crate::requestfs::{self, RequestFileSystem, RequestParams};
-use crate::session::{LanguageServerState, OpenState, Session};
+use crate::session::{LanguageServerState, OpenState, Session, SnapshotData};
 use crate::wire::{DocumentIdentifier, Obj, Params, b, s, strings};
 
 fn file_uri(file_name: &str) -> tsrs_lsproto::DocumentUri {
@@ -726,24 +726,11 @@ impl<'db> Session<'db> {
                 )));
             }
         };
-        if let Err(e) =
-            self.validate_prepared_auto_imports(&snapshot, prepare_auto_imports.as_ref())
-        {
-            snapshot.deref();
-            return Err(e);
-        }
-        if let Err(e) = Self::module_resolution_error(&snapshot) {
-            snapshot.deref();
-            return Err(e);
-        }
-        let response = match self.snapshot_response(&snapshot, None, &echo) {
-            Ok(r) => r,
-            Err(e) => {
-                snapshot.deref();
-                return Err(e);
-            }
-        };
-        self.register_snapshot(snapshot, open_state, snapshot_fs)?;
+        let data = SnapshotData::new(snapshot, open_state, snapshot_fs);
+        self.validate_prepared_auto_imports(&data.snapshot, prepare_auto_imports.as_ref())?;
+        Self::module_resolution_error(&data.snapshot)?;
+        let response = self.snapshot_response(&data.snapshot, None, &echo)?;
+        self.register_snapshot(data)?;
         Ok(response)
     }
 
@@ -805,24 +792,11 @@ impl<'db> Session<'db> {
                 )));
             }
         };
-        if let Err(e) =
-            self.validate_prepared_auto_imports(&snapshot, prepare_auto_imports.as_ref())
-        {
-            snapshot.deref();
-            return Err(e);
-        }
-        if let Err(e) = Self::module_resolution_error(&snapshot) {
-            snapshot.deref();
-            return Err(e);
-        }
-        let response = match self.snapshot_response(&snapshot, Some(&base.snapshot), &echo) {
-            Ok(r) => r,
-            Err(e) => {
-                snapshot.deref();
-                return Err(e);
-            }
-        };
-        self.register_snapshot(snapshot, open_state, snapshot_fs)?;
+        let data = SnapshotData::new(snapshot, open_state, snapshot_fs);
+        self.validate_prepared_auto_imports(&data.snapshot, prepare_auto_imports.as_ref())?;
+        Self::module_resolution_error(&data.snapshot)?;
+        let response = self.snapshot_response(&data.snapshot, Some(&base.snapshot), &echo)?;
+        self.register_snapshot(data)?;
         Ok(response)
     }
 
@@ -868,15 +842,10 @@ impl<'db> Session<'db> {
             })?;
 
         update.commit(&mut state, &snapshot);
+        let data = SnapshotData::new(snapshot, state.open_state.clone(), None);
         let response =
-            match self.snapshot_response(&snapshot, base.as_ref().map(|b| &*b.snapshot), &echo) {
-                Ok(r) => r,
-                Err(e) => {
-                    snapshot.deref();
-                    return Err(e);
-                }
-            };
-        self.register_snapshot(snapshot, state.open_state.clone(), None)?;
+            self.snapshot_response(&data.snapshot, base.as_ref().map(|b| &*b.snapshot), &echo)?;
+        self.register_snapshot(data)?;
         Ok(response)
     }
 

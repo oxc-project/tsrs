@@ -91,6 +91,17 @@ impl Drop for SnapshotData<'_> {
 }
 
 impl<'db> SnapshotData<'db> {
+    // Own the project's reference before validation or serialization.
+    // Unwinding, error responses and the last client release all take
+    // the same cleanup path.
+    pub(crate) fn new(
+        snapshot: Arc<Snapshot<'db>>,
+        open_state: OpenState,
+        file_system: Option<Arc<crate::requestfs::RequestFileSystem>>,
+    ) -> Self {
+        Self { snapshot, file_system, open_state, checker_state: CheckerSnapshotState::default() }
+    }
+
     /// Go `snapshotData.getProgram`.
     pub fn get_program(
         &self,
@@ -462,21 +473,10 @@ impl<'db> Session<'db> {
 
     /// Go `registerSnapshot`: the same snapshot id returned twice (no changes) bumps the API ref count so
     /// each client-side snapshot can be disposed independently.
-    pub(crate) fn register_snapshot(
-        &self,
-        snapshot: Arc<Snapshot<'db>>,
-        open_state: OpenState,
-        file_system: Option<Arc<crate::requestfs::RequestFileSystem>>,
-    ) -> ApiResult<()> {
-        let handle = snapshot.id();
-        // Acquire ownership before locking. Both a duplicate and a rejected
-        // registration release the incoming reference after unlocking.
-        let sd = SnapshotData {
-            snapshot,
-            file_system,
-            open_state,
-            checker_state: CheckerSnapshotState::default(),
-        };
+    pub(crate) fn register_snapshot(&self, sd: SnapshotData<'db>) -> ApiResult<()> {
+        // A duplicate or rejected registration drops the incoming
+        // snapshot reference after unlocking the registry.
+        let handle = sd.snapshot.id();
         let mut registry = self.snapshots.write().unwrap();
         let snapshots = registry.as_mut().ok_or_else(|| ApiError::client("session is closed"))?;
         if let Some(entry) = snapshots.get_mut(&handle) {

@@ -489,3 +489,32 @@ fn idle_cleanup_retains_referenced_projects() {
         session.close();
     });
 }
+
+#[test]
+fn bundled_file_leases_share_only_the_original_library_text() {
+    let name = "bundled:///libs/lib.es5.d.ts";
+    let bundled = tsrs_vfs::bundled::embedded_file(name);
+    assert_eq!(bundled.is_some(), tsrs_vfs::bundled::EMBEDDED);
+    tsrs_compiler::with_session(|db| {
+        let session = setup(db, &[]);
+        let host = session.snapshot_host();
+        let options = tsrs_ast::SourceFileParseOptions {
+            file_name: name.to_string(),
+            path: Path::from(name),
+            ..Default::default()
+        };
+        let text = bundled.unwrap_or("declare const original: number;");
+        let original = host.acquire_source_file(options.clone(), text, tsrs_core::ScriptKind::TS);
+        if bundled.is_some() {
+            assert!(std::ptr::eq(original.source_file().text(), text));
+        }
+        let changed = String::from("declare const overrideText: string;");
+        let edited = host.acquire_source_file(options, &changed, tsrs_core::ScriptKind::TS);
+        assert!(!std::ptr::eq(edited.source_file().text(), changed.as_str()));
+        drop(changed);
+        assert_eq!(edited.source_file().text(), "declare const overrideText: string;");
+        assert_eq!(original.source_file().text(), text);
+        drop((edited, original));
+        session.close();
+    });
+}

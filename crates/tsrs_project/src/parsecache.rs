@@ -324,12 +324,15 @@ pub fn new_versioned_parse_cache(
     new_ref_count_cache(options, move |key: &ParseCacheKey, fh: Arc<dyn FileHandle>| {
         let text = fh.content();
         let hash = fh.hash();
-        let file = tsrs_parser::parse_source_file(
-            db,
-            key.source_file_parse_options.clone(),
-            text,
-            key.script_kind,
-        );
+        let options = key.source_file_parse_options.clone();
+        // File handles include overlays and user-provided implementations.
+        // Only the exact embedded buffer lives for the entire graph.
+        let file = match tsrs_vfs::bundled::embedded_file(&options.file_name) {
+            Some(source) if std::ptr::eq(text, source) => {
+                tsrs_parser::parse_source_file_embedded(db, options, source, key.script_kind)
+            }
+            _ => tsrs_parser::parse_source_file(db, options, text, key.script_kind),
+        };
         file.hash.set(hash);
         let registration = versions.as_ref().map(|versions| versions.register(key, &file));
         tsrs_binder::bind_source_file(file);

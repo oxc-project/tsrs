@@ -138,6 +138,8 @@ fn process_changes_save_followed_by_edit_records_disk_change() {
     const SAVED_CONTENT: &str = "const x = 1;";
     let fs = create_overlay_fs();
     fs.process_changes(&[open(test_uri1(), 1, SAVED_CONTENT, lsproto::LanguageKind::TYPE_SCRIPT)]);
+    let previous = fs.get_file(&test_uri1().file_name()).unwrap();
+    let old_hash = previous.hash();
     fs.write_file(&test_uri1().file_name(), SAVED_CONTENT).unwrap();
 
     let (result, _) = fs.process_changes(&[
@@ -157,7 +159,14 @@ fn process_changes_save_followed_by_edit_records_disk_change() {
     ]);
 
     assert!(result.disk_changed.has(&test_uri1()));
-    assert!(!fs.get_file(&test_uri1().file_name()).unwrap().matches_disk_text());
+    let edited = fs.get_file(&test_uri1().file_name()).unwrap();
+    assert!(!edited.matches_disk_text());
+    assert_eq!(edited.version(), 2);
+    assert_eq!(edited.content(), "const x = 2;");
+    assert_eq!(edited.hash(), new_cached_file_handle(edited.file_name(), edited.content()).hash());
+    assert_eq!(previous.version(), 1);
+    assert_eq!(previous.content(), SAVED_CONTENT);
+    assert_eq!(previous.hash(), old_hash);
 }
 
 // overlayfs_test.go:198 TestProcessChanges/watch then open, save then reopen, save then close

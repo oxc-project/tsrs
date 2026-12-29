@@ -1,5 +1,68 @@
 # Safe storage migration
 
+## Sharing embedded text in the project cache
+
+A cached file or overlay now borrows the bundled library text when the
+path and contents both match. A custom filesystem or editor can provide
+other text at the same path. The parser borrows directly only after
+checking pointer and length against the static buffer. This also works
+with file handles supplied by callers. A nonembedded build and an edited
+library still copy the supplied text into the graph.
+
+Each applied text change already produces a buffer and a hash. Publishing
+that overlay now updates its version and disk status with `Arc::make_mut`.
+Older snapshots keep their previous data. Saving a document can retain
+the line tables for its unchanged contents.
+
+The comparison below used four to seven rounds after warmup. Both
+binaries include the same experimental literal representation, and the
+second also reuses the fingerprints of inherited layout members. The
+ten-project command-line comparison for those builds had median changes
+of −0.07% instructions, −0.05% peak RSS and +0.52% elapsed time.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 1.758 → 1.757 (−0.08%) | 49.66 → 45.80 (−7.77%) | 198.7 → 202.6 (+1.97%) |
+| 400, large | 2.756 → 2.745 (−0.38%) | 74.08 → 67.23 (−9.24%) | 219.2 → 218.4 (−0.36%) |
+| 2,000, large | 13.078 → 13.029 (−0.37%) | 78.40 → 71.84 (−8.36%) | 991.7 → 984.9 (−0.69%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.606 → 1.606 (−0.02%) | 17.77 → 17.69 (−0.44%) | 155.5 → 149.6 (−3.79%) |
+| 80 × 600 | 1.604 → 1.604 (+0.03%) | 19.95 → 19.88 (−0.35%) | 114.0 → 114.7 (+0.60%) |
+| 60 × 1,200 | 2.295 → 2.295 (−0.00%) | 23.69 → 23.59 (−0.40%) | 149.5 → 149.3 (−0.16%) |
+| 120 × 250 with library | 2.751 → 2.739 (−0.43%) | 84.13 → 79.89 (−5.03%) | 203.7 → 198.5 (−2.56%) |
+| 2,500 × 100 | 11.093 → 11.089 (−0.04%) | 17.67 → 17.56 (−0.62%) | 1091.8 → 1090.5 (−0.11%) |
+
+For inferred projects the control also omitted the literal experiment,
+so the following five-round comparison includes all three changes. Against
+the earlier configured-only implementation, peak RSS for 320 API updates
+was still 2.98% higher.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 1600 small | 3.304 → 3.301 (−0.09%) | 53.31 → 49.70 (−6.77%) | 369.5 → 357.9 (−3.15%) |
+| 1200 large | 7.898 → 7.868 (−0.38%) | 82.23 → 71.70 (−12.81%) | 604.4 → 612.3 (+1.30%) |
+| 1200 concurrent | 8.972 → 8.944 (−0.32%) | 91.45 → 84.64 (−7.45%) | 756.8 → 738.4 (−2.44%) |
+| 300 completions | 6.051 → 6.049 (−0.03%) | 73.73 → 70.05 (−5.00%) | 529.5 → 534.7 (+0.99%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 320 × 125 | 5.208 → 5.183 (−0.48%) | 105.81 → 98.78 (−6.65%) | 378.2 → 372.5 (−1.51%) |
+
+A second CLI trial of the smaller literal payload increased median
+instructions by 0.23% and time by 0.22%. Peak RSS fell 0.21%. In
+the first trial the corresponding changes were +0.25%, +0.32% and
+−0.34%. Both would require a new Rust interface for fresh and regular
+literals. Neither change to literal storage landed.
+
+The new lease case holds the original text and an edited library
+simultaneously. The overlay case checks both versions and their hashes.
+The compiler comparison retained its three, three and five known
+differences. Seven integration suites passed 807 cases with four ignored,
+262 poisoned regression cases passed and FourSlash passed 4,243 with
+408 skips.
+
 ## Reopening inferred projects between edits
 
 A replacement graph can now reconstruct inferred projects from open

@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::sync::{Arc, OnceLock, RwLock};
 use std::time::SystemTime;
 
@@ -45,7 +46,7 @@ pub trait FileHandle: FileContent + Send + Sync {
 #[derive(Clone, Default)]
 pub struct FileBase {
     pub(crate) file_name: String,
-    pub(crate) content: String,
+    pub(crate) content: Cow<'static, str>,
     pub(crate) hash: Hash128,
 
     line_map: OnceLock<Arc<LSPLineMap>>,
@@ -54,6 +55,11 @@ pub struct FileBase {
 
 impl FileBase {
     pub(crate) fn new(file_name: String, content: String, hash: Hash128) -> FileBase {
+        // Overlays and custom file systems can override a bundled path.
+        let content = match tsrs_vfs::bundled::embedded_file(&file_name) {
+            Some(text) if text == content => Cow::Borrowed(text),
+            _ => Cow::Owned(content),
+        };
         FileBase { file_name, content, hash, line_map: OnceLock::new(), line_info: OnceLock::new() }
     }
 
@@ -71,7 +77,7 @@ impl FileBase {
     fn ecma_line_info(&self) -> Arc<ECMALineInfo> {
         Arc::clone(self.line_info.get_or_init(|| {
             let line_starts = compute_ecma_line_starts(&self.content);
-            create_ecma_line_info(self.content.clone(), line_starts)
+            create_ecma_line_info(self.content.as_ref().to_owned(), line_starts)
         }))
     }
 }
@@ -151,16 +157,13 @@ impl crate::dirty::Cloneable for CachedFile {
     fn clone_value(&self) -> CachedFile {
         CachedFile {
             realpath_path: self.realpath_path.clone(),
-            base: FileBase::new(
-                self.base.file_name.clone(),
-                self.base.content.clone(),
-                self.base.hash,
-            ),
+            base: self.base.clone(),
             needs_reload: false,
         }
     }
 }
 
+#[derive(Clone)]
 pub struct Overlay {
     pub(crate) base: FileBase,
     version: i32,
@@ -815,17 +818,12 @@ impl OverlayFS {
                             ));
                         }
                     }
-                    // Go then sets version, hash and matchesDiskText on that overlay in place. `new_overlay` has set
-                    // them, unless no entry had a text.
+                    // Each applied change already owns its text and hash. Preserve
+                    // the previous snapshot if the change supplied no text.
                     if !change.changes.is_empty() {
-                        if o.as_ref().is_some_and(|previous| Arc::ptr_eq(previous, &current)) {
-                            current = Arc::new(new_overlay(
-                                current.base.file_name.clone(),
-                                current.base.content.clone(),
-                                change.version,
-                                current.kind,
-                            ));
-                        }
+                        let next = Arc::make_mut(&mut current);
+                        next.version = change.version;
+                        next.matches_disk_text = false;
                         new_overlays.insert(path.clone(), Arc::clone(&current));
                     }
                     o = Some(current);
@@ -837,12 +835,7 @@ impl OverlayFS {
             {
                 let (matches_disk_text, _) = existing.compute_matches_disk_text(self.host.fs());
                 if matches_disk_text != existing.matches_disk_text() {
-                    let mut updated = new_overlay(
-                        existing.base.file_name.clone(),
-                        existing.content().to_string(),
-                        existing.version(),
-                        existing.kind,
-                    );
+                    let mut updated = (**existing).clone();
                     updated.matches_disk_text = matches_disk_text;
                     let updated = Arc::new(updated);
                     new_overlays.insert(path.clone(), Arc::clone(&updated));

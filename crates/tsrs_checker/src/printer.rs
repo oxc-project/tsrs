@@ -1652,17 +1652,28 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             first_relevant_location = node;
             true
         });
-        let links = self.symbol_container_links.ensure(symbol);
         let link_key = AccessibleChainCacheKey {
             use_only_external_aliasing: ctx.use_only_external_aliasing,
             location: first_relevant_location,
             meaning: ctx.meaning,
         };
-        let existing =
-            self.symbol_container_links[links].accessible_chain_cache.get(&link_key).copied();
-        if let Some(existing) = existing {
-            return existing.to_vec();
-        }
+        // A synthesized scope belongs to the current transform. Its cached chain can
+        // be dropped with the file, including the memory for the symbol list.
+        let links = if first_relevant_location.is_some_and(|node| !ast::is_parse_tree_node(node)) {
+            if let Some(chain) = self.emit_resolver_links.transform.chains.get(&(symbol, link_key))
+            {
+                return chain.to_vec();
+            }
+            None
+        } else {
+            let links = self.symbol_container_links.ensure(symbol);
+            if let Some(chain) =
+                self.symbol_container_links[links].accessible_chain_cache.get(&link_key)
+            {
+                return chain.to_vec();
+            }
+            Some(links)
+        };
 
         let mut result: Vec<P<'db, Symbol<'db>>> = Vec::new();
 
@@ -1683,16 +1694,15 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 false
             },
         );
-        self.symbol_container_links[links]
-            .accessible_chain_cache
-            .insert(link_key, alloc_slice(&self.db.data, &result));
-        // A location in a file's emit scratch region (a synthesized node) dies with it; its handle may then name a
-        // new node, so the entry is forgotten when the file's transform ends (`forget_scratch_keyed_caches`).
-        if let Some(location) = first_relevant_location
-            && !ast::is_parse_tree_node(location)
-            && tsrs_core::arena::scratch_contains(location.addr())
-        {
-            self.scratch_keyed_chain_cache.push((symbol, link_key));
+        if let Some(links) = links {
+            self.symbol_container_links[links]
+                .accessible_chain_cache
+                .insert(link_key, alloc_slice(&self.db.data, &result));
+        } else {
+            self.emit_resolver_links
+                .transform
+                .chains
+                .insert((symbol, link_key), result.as_slice().into());
         }
         result
     }

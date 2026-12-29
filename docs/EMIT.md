@@ -53,13 +53,13 @@ Go's choice between the emit resolver and a plain binder resolver.
 
 ### Transformer handles
 
-Go returns `*transformers.Transformer`, whose visitor closes over the concrete
-transformer. In Rust, `P<Transformer>` points at the `base: Transformer` field of an arena-allocated concrete
-transformer: `tx.get().base.new_transformer(visit, Some(ctx))` returns `P::from_static(&tx.base)`, and the `visit`
-closure captures the `P<XTransformer>` (`&self` methods, `Cell`/`RefCell` fields), exactly as
-`DeclarationTransformer` does. Factories are `fn(&TransformOptions) -> Option<P<Transformer>>`
-(`TransformerFactory`; `None` is Go's nil from `newClassFieldsTransformer` and friends). Go's package-level
-`transformers.Chain(...)` vars are functions that call `chain(&[...])(opts)` (estransforms/definitions.rs).
+A `TransformerFactory` takes `&TransformOptions<'db>` and returns
+`Option<TransformerHandle<'db>>`. A factory returns `None` when the pass
+doesn't apply. The handle's entry visitor owns the concrete transformer
+through an `Rc`. Recursive visitors stored on the transformer use
+`weak_visit`, so dropping the handle releases the transformer and its
+visitors. A chain owns the component handles and transforms an entire
+source file with each pass in order.
 
 ### Checker access
 
@@ -72,26 +72,31 @@ whole transform, and `Resolver` borrows it per call, the mechanism `get_declarat
 `Program::emit` (`tsrs_compiler/src/program_emit.rs`) transforms the files of each checker in one task, as Go does
 (microsoft/TypeScript#64922): the groups run on the checker threads (`for_each_checker_group_do`, Go's
 `groupFilesByChecker`), each in reverse program order, the order of Go's single-threaded work group, so that one
-checker gives the same output whether or not the program is single-threaded. Each transformed file is then printed and
-written on the worker pool. Single-threaded programs transform and print file by file, last first. Each file's
+checker gives the same output whether or not the program is single-threaded. The same worker prints and writes
+each file before starting the next one. Single-threaded programs process files last first. Each file's
 `EmitResult` goes into a slot indexed by its position in the emit list, and `combine_emit_results` runs in input
 order, which is Go's observable order. With an external checker pool (the project system), files take their checker
-from the pool one by one, as in Go. A fresh text writer is created per file (Go pools them; the output is the same);
-emit contexts come from `get_emit_context()`. `EmitOptions.write_file` is a `&(dyn Fn(&str, &str, &mut WriteFileData)
+from the pool one by one, as in Go. Each file has a fresh text writer and a context from
+`new_emit_context()`. `EmitOptions.write_file` is a `&(dyn Fn(&str, &str, &mut WriteFileData)
 -> Result<(), String> + Sync)`, since it is called from the checker threads.
 
-### Arena and regions
+### File and checker ownership
 
-Each file's emit (and each file's declaration-diagnostics transform) runs in a scratch
-region of its own (`arena::Region::new_scratch` + `enter_scratch`), freed once the file is printed and written
-([region design and measurements](../notes/mem-emit-regions.md)). Transformed and synthesized nodes, emit contexts, transformer objects, printer scratch
-and the node builder's per-request state (its contexts, trackers, recovery boundaries, pseudo types, links, and
-the nodes it makes through a per-file emit context's factory, `NodeFactory::scratch`) are allocated there. The
-checker escapes to its own arena (`CheckerSlot::with` calls `escape_scratch`), and so do diagnostics and the
-emit host's program calls; the checker caches keyed by nodes that can be synthesized (the referenced-import links of
-JSX factory names, accessible-chain entries whose scope is a synthesized node) drop those keys when the file's
-transform ends. At most 2,048 transformed files wait for the print workers. `TSRS_ARENA_POISON=1` fills freed
-regions with poison and never reuses them.
+The emitter owns the context, visitors and reference resolver for one file.
+`CheckerSlot::lend_for_emit` starts a fresh set of JSX import links and
+accessible symbol chains for synthesized scopes. Resolvers share these
+links during a transform. Finishing or unwinding the transform drops its
+maps and restores any enclosing transform. Declaration diagnostics use
+the same scope. Visibility and alias marks for parse nodes remain cached
+on the checker.
+
+Transformed syntax and diagnostics borrow the file graph. Their storage
+stays live until the graph drops, including after printing.
+The [earlier scratch region measurements](../notes/mem-emit-regions.md)
+predate this ownership model. To see current allocations, set
+`TSRS_EMIT_MEM=1`. Each `emitmem` transform or print line reports the file
+name followed by the bytes allocated in that worker's file and checker
+graphs, in that order. These counts exclude ordinary heap buffers.
 
 ### Writing files
 

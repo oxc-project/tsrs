@@ -43,11 +43,10 @@ fn type_eraser_options<'db>(db: tsrs_checker::CheckerDb<'db, 'db>) -> TransformO
     TransformOptions {
         context: printer::new_emit_context(db),
         compiler_options,
-        resolver: ReferenceResolverRef::Plain(tsrs_binder::new_reference_resolver(
-            db,
+        resolver: ReferenceResolverRef::Plain(Rc::new(tsrs_binder::new_reference_resolver(
             compiler_options,
             tsrs_binder::ReferenceResolverHooks::<()>::default(),
-        )),
+        ))),
         emit_resolver: None,
         get_emit_module_format_of_file: Rc::new(|_| ModuleKind::NONE),
         content_mapper_extension_rewrites: Vec::new(),

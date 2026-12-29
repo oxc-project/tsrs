@@ -121,7 +121,7 @@ fn is_source_file_not_json<'db>(file: P<'db, SourceFile<'db>>) -> bool {
     !ast::is_json_source_file(file)
 }
 
-// emitter.go:566. Runs inside the caller's `CheckerSlot::lend` (the host's resolver borrows the checker from it).
+// emitter.go:566. Runs inside the caller's `CheckerSlot::lend_for_emit` (the host's resolver borrows the checker from it).
 pub fn get_declaration_diagnostics<'db>(
     host: std::rc::Rc<crate::emithost::EmitHost<'db>>,
     program: &Program<'db>,
@@ -138,7 +138,7 @@ pub fn get_declaration_diagnostics<'db>(
         return Vec::new();
     }
     let options = program.options();
-    // The resolver shares the context used to create this file's scratch nodes.
+    // The resolver shares the context used to create this file's transformed nodes.
     let resolver = tsrs_transformers::EmitHost::get_emit_resolver(&*host);
     let transform =
         tsrs_declarations::new_declaration_transformer(program.db, host, resolver, options, "");
@@ -213,7 +213,7 @@ mod emit {
         pub(crate) emit_context: Rc<EmitContext<'db>>,
     }
 
-    /// `TSRS_EMIT_MEM=1`: per file, the arena bytes its emit used in its region and outside it (stderr, `emitmem`).
+    /// `TSRS_EMIT_MEM=1`: per file, bytes allocated in this worker's file and checker graphs (stderr, `emitmem`).
     pub fn emit_mem_log() -> bool {
         static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         *ON.get_or_init(|| std::env::var_os("TSRS_EMIT_MEM").is_some_and(|v| v == "1"))
@@ -832,11 +832,10 @@ mod emit {
         {
             ReferenceResolverRef::Emit(emit_resolver.clone())
         } else {
-            ReferenceResolverRef::Plain(tsrs_binder::new_reference_resolver(
-                emit_context.factory.db,
+            ReferenceResolverRef::Plain(Rc::new(tsrs_binder::new_reference_resolver(
                 options,
                 tsrs_binder::ReferenceResolverHooks::<()>::default(),
-            ))
+            )))
         };
 
         let module_host = Rc::clone(host);

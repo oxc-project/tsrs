@@ -1178,10 +1178,9 @@ impl<'db: 'cx, 'cx> EmitResolver<'db, 'cx> {
     fn get_reference_resolver(
         &self,
         c: &Checker<'db, 'cx>,
-    ) -> P<'cx, ReferenceResolver<'db, 'cx, Checker<'db, 'cx>>> {
-        *self.reference_resolver.get_or_init(|| {
+    ) -> &ReferenceResolver<'db, Checker<'db, 'cx>> {
+        self.reference_resolver.get_or_init(|| {
             tsrs_binder::new_reference_resolver(
-                &c.db.data,
                 c.compiler_options,
                 tsrs_binder::ReferenceResolverHooks {
                     resolve_name: Some(Checker::resolve_name),
@@ -1235,7 +1234,7 @@ impl<'db: 'cx, 'cx> EmitResolver<'db, 'cx> {
         node: P<'db, Node<'db>>,
         ref_: P<'db, Node<'db>>,
     ) {
-        c.emit_resolver_links.jsx_links.insert(node, ref_);
+        c.emit_resolver_links.transform.jsx_links.insert(node, ref_);
     }
 
     // emitresolver.go:875
@@ -1249,7 +1248,7 @@ impl<'db: 'cx, 'cx> EmitResolver<'db, 'cx> {
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         if !ast::is_parse_tree_node(node) {
-            return c.emit_resolver_links.jsx_links.get(&node).copied();
+            return c.emit_resolver_links.transform.jsx_links.get(&node).copied();
         }
 
         let symbol = c.get_referenced_value_or_alias_symbol(node);

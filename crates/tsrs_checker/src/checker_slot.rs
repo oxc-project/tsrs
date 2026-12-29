@@ -30,7 +30,7 @@ impl<'db: 'cx, 'cx> DerefMut for PooledChecker<'db, 'cx> {
 }
 
 thread_local! {
-    // Only the innermost resolver may use the thread's allocation scopes.
+    // Only the innermost resolver may check out the active checker.
     // This is an identity comparison. No checker or borrow is stored here.
     static ACTIVE_RESOLVER: Cell<usize> = const {Cell::new(0)};
 }
@@ -40,6 +40,18 @@ thread_local! {
 #[derive(Default)]
 pub struct CheckerSlot<'db, 'cx> {
     held: Cell<Option<Box<Checker<'db, 'cx>>>>,
+}
+
+// The enclosing transform must recover its links on both return and unwind.
+struct Transform<'db, 'cx, 'a> {
+    checker: &'a mut PooledChecker<'db, 'cx>,
+    previous: crate::TransformLinks<'db>,
+}
+
+impl Drop for Transform<'_, '_, '_> {
+    fn drop(&mut self) {
+        self.checker.emit_resolver_links.transform = std::mem::take(&mut self.previous);
+    }
 }
 
 struct Transfer<'db, 'cx, 'a> {
@@ -77,13 +89,24 @@ impl<'db: 'cx, 'cx> CheckerSlot<'db, 'cx> {
         f()
     }
 
+    /// Lend the checker to all resolvers and visitors of one file. A nested
+    /// file starts with empty transform caches and leaves its caller's intact.
+    pub fn lend_for_emit<R>(
+        &self,
+        checker: &mut PooledChecker<'db, 'cx>,
+        f: impl FnOnce() -> R,
+    ) -> R {
+        let previous = std::mem::take(&mut checker.emit_resolver_links.transform);
+        let transform = Transform { checker, previous };
+        self.lend(transform.checker, f)
+    }
+
     /// Check out the active resolver's box for one callback.
     pub fn with<R>(&self, f: impl FnOnce(&mut PooledChecker<'db, 'cx>) -> R) -> R {
         assert_eq!(ACTIVE_RESOLVER.get(), self.id(), "inactive emit resolver");
         let mut owner = PooledChecker(None);
         let transfer = self.transfer(&mut owner);
         assert!(transfer.owner.0.is_some(), "checker already borrowed");
-        let _outer = tsrs_core::arena::escape_scratch_one_level();
         f(transfer.owner)
     }
 }

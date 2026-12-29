@@ -3,9 +3,9 @@
 //
 // Threading (docs/EMIT.md, "Threading"): with the compiler's own checker pool and more than one thread, Go transforms
 // the files of each checker in one task (files in reverse program order within a group) and queues each file's print
-// as a task of its own; here the groups run on the checker threads (`for_each_checker_group_do`) and the prints on the
-// worker pool. Single-threaded, and with an external pool, Go queues one task per file that transforms it with the
-// file's checker (`newEmitHost`) and then prints it; so does tsrs. Each file's result goes into a slot indexed by its
+// as a task of its own. In Rust the same worker transforms, prints and writes each file before starting the next
+// one, keeping its Rc-owned state local. With an external pool the worker releases its checker between transform
+// and print. Each file's result goes into a slot indexed by its
 // position in the emit list, and `combine_emit_results` runs in input order, which is Go's observable order.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -15,7 +15,6 @@ use std::time::{Duration, Instant};
 use rustc_hash::FxHashSet;
 use tsrs_ast::{Diagnostic, Kind, Node, SourceFile};
 use tsrs_core::P;
-use tsrs_core::arena::Region;
 
 use crate::checkerpool::Context;
 use crate::emitter::{EmitOnly, Emitter};
@@ -89,10 +88,6 @@ const EMIT_PHASE_NAMES: [&str; 5] = [
 // (APFS: ~15k files/s on the development machine whether 1 or 16 threads create them), and more concurrent writers
 // only add kernel lock contention that slows the transforming checker threads (notes/perf-emit.md).
 const EMIT_WRITERS: usize = 4;
-
-/// First chunk of a file's emit region (it grows by a quarter of its size at a time). Most files need less: the
-/// median file on the 38k-file codebase allocates about 20 KB during emit.
-const EMIT_REGION_FIRST_CHUNK: usize = 64 << 10;
 
 #[derive(Default)]
 pub struct EmitTimes {
@@ -265,92 +260,72 @@ impl<'db> Program<'db> {
         let times =
             EmitTimes { enabled: self.options().diagnostics_enabled(), ..Default::default() };
         let mem_log = crate::emitter::emit_mem_log();
-        // Each file's emit runs in a scratch region of its own (notes/mem-emit-regions.md): the transformed trees,
-        // the emit context and the node builder's per-request state are allocated there and freed once the file is
-        // printed and written; the checker escapes to its own arena (`CheckerSlot::with`), and so do diagnostics
-        // and the program's caches (`EmitHost`).
+        let usage = || (self.db.files.local().used_bytes(), self.db.local_records().used_bytes());
+        let report = |phase: &str, file: P<'db, SourceFile<'db>>, before: (usize, usize)| {
+            let (files, checker) = usage();
+            eprintln!(
+                "emitmem\t{phase}\t{}\t{}\t{}",
+                file.file_name(),
+                files - before.0,
+                checker - before.1,
+            );
+        };
+        // Each emitter owns its context and resolver through printing. The
+        // transformed nodes borrow the file graph, as do any escaped diagnostics.
         let transform = |c: &mut tsrs_checker::PooledChecker<'db, 'db>,
                          source_file: P<'db, SourceFile<'db>>|
-         -> Option<(Emitter<'db, '_>, Region)> {
+         -> Option<Emitter<'db, '_>> {
             if ctx.is_canceled() {
                 return None;
             }
-            let outer_before = if mem_log { tsrs_core::ptr::arena_used_bytes() } else { 0 };
-            let region = Region::new_scratch(EMIT_REGION_FIRST_CHUNK);
-            let e = {
-                let _scratch = region.enter_scratch();
-                let emit_context = tsrs_printer::new_emit_context(self.db);
-                let emit_resolver = c.new_emit_resolver(std::rc::Rc::clone(&emit_context));
-                let host = crate::emithost::new_emit_host(self, std::rc::Rc::clone(&emit_resolver));
-                let paths = outputpaths::get_output_paths_for(
-                    source_file,
-                    &self.options(),
-                    &*host,
-                    ForceEmitPaths {
-                        dts: force_dts_emit,
-                        js: force_js_emit,
-                        declaration_map: options.force_emit
-                            && options.emit_only == EmitOnly::EmitOnlyDts,
-                    },
-                );
-                let mut e = Emitter {
-                    host,
-                    emit_only: options.emit_only,
-                    emitter_diagnostics: tsrs_ast::DiagnosticsCollection::default(),
-                    paths,
-                    source_file,
-                    emit_result: EmitResult::default(),
-                    collect_map_data,
-                    force_emit: options.force_emit,
-                    ctx,
-                    write_file: options.write_file,
-                    shape_text: options.shape_text,
-                    times: &times,
-                    pending_js: None,
-                    pending_declaration: None,
-                    emit_context,
-                };
-                emit_resolver.checker_slot().lend(c, || e.transform());
-                e
+            let before = mem_log.then(usage);
+            let emit_context = tsrs_printer::new_emit_context(self.db);
+            let emit_resolver = c.new_emit_resolver(std::rc::Rc::clone(&emit_context));
+            let host = crate::emithost::new_emit_host(self, std::rc::Rc::clone(&emit_resolver));
+            let paths = outputpaths::get_output_paths_for(
+                source_file,
+                &self.options(),
+                &*host,
+                ForceEmitPaths {
+                    dts: force_dts_emit,
+                    js: force_js_emit,
+                    declaration_map: options.force_emit
+                        && options.emit_only == EmitOnly::EmitOnlyDts,
+                },
+            );
+            let mut e = Emitter {
+                host,
+                emit_only: options.emit_only,
+                emitter_diagnostics: tsrs_ast::DiagnosticsCollection::default(),
+                paths,
+                source_file,
+                emit_result: EmitResult::default(),
+                collect_map_data,
+                force_emit: options.force_emit,
+                ctx,
+                write_file: options.write_file,
+                times: &times,
+                pending_js: None,
+                pending_declaration: None,
+                emit_context,
             };
-            c.forget_scratch_keyed_caches();
-            if mem_log {
-                let outer = tsrs_core::ptr::arena_used_bytes() - outer_before;
-                eprintln!(
-                    "emitmem\ttransform\t{}\t{}\t{}",
-                    source_file.file_name(),
-                    region.used_bytes(),
-                    outer
-                );
+            emit_resolver.checker_slot().lend_for_emit(c, || e.transform());
+            if let Some(before) = before {
+                report("transform", source_file, before);
             }
-            Some((e, region))
+            Some(e)
         };
-        let print = |(mut e, region): (Emitter<'db, '_>, Region), index: usize| {
+        let print = |mut e: Emitter<'db, '_>, index: usize| {
             if ctx.is_canceled() {
                 return;
             }
-            let outer_before = if mem_log { tsrs_core::ptr::arena_used_bytes() } else { 0 };
-            let used_before = if mem_log { region.used_bytes() } else { 0 };
-            let result = {
-                let _scratch = region.enter_scratch();
-                // take an unused writer (Go pools them; a fresh writer prints the same text)
-                let mut writer = tsrs_printer::new_text_writer(new_line, 0);
-                e.print(self.db, &mut *writer);
-                std::mem::take(&mut e.emit_result)
-            };
-            if mem_log {
-                let outer = tsrs_core::ptr::arena_used_bytes() - outer_before;
-                eprintln!(
-                    "emitmem\tprint\t{}\t{}\t{}",
-                    e.source_file.file_name(),
-                    region.used_bytes() - used_before,
-                    outer
-                );
+            let before = mem_log.then(usage);
+            let mut writer = tsrs_printer::new_text_writer(new_line, 0);
+            e.print(self.db, &mut *writer);
+            if let Some(before) = before {
+                report("print", e.source_file, before);
             }
-            // The emitter's own fields are heap values; the region goes last.
-            drop(e);
-            drop(region);
-            *results[index].lock().unwrap() = Some(result);
+            *results[index].lock().unwrap() = Some(e.emit_result);
         };
 
         // Both checker-pool paths visit the files last first (`count - 1 - index` is a position in `source_files`).

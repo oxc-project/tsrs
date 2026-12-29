@@ -1,5 +1,30 @@
 # Safe storage migration
 
+## Transform and resolver ownership
+
+The file's emitter owns its reference resolver and fallback name resolver.
+All visitors of a file see the same checker links for synthesized JSX
+imports and accessible symbol chains. A scope guard drops these maps and
+their chain buffers after the transform. A nested transform gets empty
+maps and restores the caller's maps even if it panics. Declaration
+visibility and alias marks persist across files.
+
+Entering an ambient scratch region no longer affected these graph
+allocations. The region and all per-callback switches have been removed
+from emit and declaration diagnostics. The file graph still owns
+transformed syntax. TSRS_EMIT_MEM now reports the worker's file and
+checker allocations. For example, emitting XState JavaScript, declarations
+and both maps in a single checker measured 5,693,664 file bytes and
+304,744 checker bytes during transform, then 528,864 file bytes in print.
+Both old region counters had reported zero.
+
+With the pinned Go compiler, outputs matched byte for byte across 993
+XState files and 1,863 webpack files (JavaScript and maps on webpack).
+Diagnostics and status matched as well. The JSX, emitter and declaration
+emit oracle groups had 261 matches and seven cases without output. The
+integration selection passed 167 cases. Three runs over 15,854 compiler
+variants matched their known differences and 260 regressions passed.
+
 ## Immutable signature lists
 
 A resolved member record now takes 16 bytes with compressed handles

@@ -50,21 +50,22 @@ impl<H> Default for ReferenceResolverHooks<'_, H> {
     }
 }
 
-pub struct ReferenceResolver<'db, 'cx, H> {
-    resolver: OnceCell<P<'cx, NameResolver<'db, H>>>,
+/// A transform owns its resolver. Only the plain resolver needs a fallback
+/// name resolver, and both are dropped after the last transformer finishes.
+pub struct ReferenceResolver<'db, H> {
+    resolver: OnceCell<Box<NameResolver<'db, H>>>,
     options: P<'db, CompilerOptions>,
     hooks: ReferenceResolverHooks<'db, H>,
 }
 
-pub fn new_reference_resolver<'db: 'cx, 'cx, H: 'cx>(
-    db: &'cx tsrs_core::arena::GraphArena<impl Sized>,
+pub fn new_reference_resolver<'db, H>(
     options: P<'db, CompilerOptions>,
     hooks: ReferenceResolverHooks<'db, H>,
-) -> P<'cx, ReferenceResolver<'db, 'cx, H>> {
-    P::new(db, ReferenceResolver { resolver: OnceCell::new(), options, hooks })
+) -> ReferenceResolver<'db, H> {
+    ReferenceResolver { resolver: OnceCell::new(), options, hooks }
 }
 
-impl<'db: 'cx, 'cx, H> ReferenceResolver<'db, 'cx, H> {
+impl<'db, H> ReferenceResolver<'db, H> {
     fn get_resolved_symbol(
         &self,
         h: &mut H,
@@ -154,7 +155,7 @@ impl<'db: 'cx, 'cx, H> ReferenceResolver<'db, 'cx, H> {
         }
 
         let resolver =
-            *self.resolver.get_or_init(|| P::new(db, NameResolver::new(self.options, None)));
+            self.resolver.get_or_init(|| Box::new(NameResolver::new(self.options, None)));
 
         resolver.resolve(
             db,

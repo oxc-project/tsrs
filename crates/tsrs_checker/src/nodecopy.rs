@@ -471,10 +471,7 @@ impl<'db: 'cx, 'cx, 'a> ChildVisitor<'db> for ExistingVisitor<'db, 'cx, 'a> {
     ) -> Option<
         impl Fn(&mut Self, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + use<'db, 'cx, 'a>,
     > {
-        Some(|v: &mut Self, node| {
-            let _outer = tsrs_core::arena::escape_scratch_one_level();
-            v.tree.visit(v.checker, node)
-        })
+        Some(|v: &mut Self, node| v.tree.visit(v.checker, node))
     }
 
     fn visit_nodes_hooked(
@@ -569,10 +566,7 @@ impl<'db: 'cx, 'cx> ExistingNodeTree<'db, 'cx, '_> {
         }
         let visited = node.visit_each_child(&mut BorrowedVisitor {
             factory: &b.f,
-            visit: &mut |child| {
-                let _outer = tsrs_core::arena::escape_scratch_one_level();
-                Some(self.attach_symbol_visitor_func(c, leftmost, sym, child))
-            },
+            visit: &mut |child| Some(self.attach_symbol_visitor_func(c, leftmost, sym, child)),
         });
         self.set_text_range(c, visited, node)
     }

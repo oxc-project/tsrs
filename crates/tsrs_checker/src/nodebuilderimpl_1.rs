@@ -2655,10 +2655,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
 
         let mut visited = node.visit_each_child(&mut BorrowedVisitor {
             factory: &self.f,
-            visit: &mut |child| {
-                let _outer = tsrs_core::arena::escape_scratch_one_level();
-                Some(self.clone_binding_name(c, child))
-            },
+            visit: &mut |child| Some(self.clone_binding_name(c, child)),
         });
 
         if is_binding_element(visited) {

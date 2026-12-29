@@ -93,8 +93,7 @@ Where Go tests such a field against nil (`c.globalObjectType != nil`), compare w
   &[&dyn Display])` (usually `Option<ErrorReporter>`).
 - Dropped Go fields: `symbolArena`/`signatureArena`/`indexInfoArena` (use `P::new`), `tracer` (all tracing blocks are
   dropped), `ctx` (`isCanceled` is `false`; `was_canceled` kept), `mu`,
-  and the never-assigned `getGlobalClassAccessorDecoratorContxtType`. The thread-local print cache holds a builder and resolver
-  for one checker ID. A different ID replaces the cache on that thread.
+  and the never-assigned `getGlobalClassAccessorDecoratorContxtType`.
   `ambientModulesOnce` is a `bool`; nil-able maps that Go resets or tests for nil are `Option<FxHashMap>`
   (`flow_type_cache`, `packages_map`). Go `map[string]V` fields use `String` keys (the generator maps `map[string]V`
   the same way); `collections.Set[T]` is `tsrs_core::collections::Set<T>`.
@@ -145,7 +144,7 @@ builder. Each call pushes a context. `BuilderScope` restores the previous contex
   `Box<dyn FnMut(&mut Checker)>`; call them as `cleanup(c)`. An owned `Rc` from `b.ctx()` inside them is fine.
 - Constructors are ported: `new_node_builder[_ex](c, e[, id_to_symbol])`, `new_node_builder_impl`,
   `new_symbol_tracker_impl` (Go's `tracker.(*SymbolTrackerImpl)` is `tracker.as_symbol_tracker_impl()`), and
-  `NodeBuilder::emit_context()`. `Checker::get_node_builder` uses the thread-local print cache.
+  `NodeBuilder::emit_context()`. `Checker::get_node_builder` creates a builder with a fresh emit context.
 
 **Factory and emit context.** `b.f` is a `tsrs_ast::NodeFactory` handle sharing the emit context's factory (its
 `on_create` hook marks nodes `Synthesized`, which `ast.NodeIsSynthesized`-style checks rely on). All factory methods
@@ -169,54 +168,35 @@ source_map_generator)` (always pass `None` for the source map; a `Box` writer is
 `Printer::emit(&mut self, node, source_file) -> String`, `writer.string()` (Go `String()`). `printer::NodeFactory` is
 reached as `e.factory` (a handle like `ast::NodeFactory`, `&self` methods, derefs to it) and is not re-exported.
 
-**Visitors that need the checker (`CheckerSlot`).** Go's `cloneBindingNameVisitor` and `getExistingNodeTreeVisitor`
-(nodecopy.go, including its inner `attachSymbolToLeftmostIdentifier` visitor) are `ast.NodeVisitor`s whose callbacks
-close over `b.ch`. A Rust `VisitFn` is a `'static` `Rc<dyn Fn(&mut NodeVisitor, P<Node>) -> Option<P<Node>>>` and
-cannot capture `&mut Checker`, so the checker is lent through `b.checker_slot: CheckerSlot` (nodebuilder_types.rs):
+**Visitors that need the checker.** In nodecopy.rs, `clone_binding_name` and
+`attach_symbol_visitor_func` use a `BorrowedVisitor` with a mutable checker borrow.
+`ExistingVisitor` borrows the checker for one walk and uses the builder's factory.
+These visitors release the borrow when the walk returns.
 
-```rust
-// starting a visit (the only place that holds `c`):
-let transformed = b.checker_slot.lend(c, || v.visit_node(Some(existing)));
-// In a callback installed by Rc::new_cyclic, upgrade the weak builder first.
-Rc::new(move |v: &mut NodeVisitor, node: P<Node>| {
-    let b = weak.upgrade().expect("binding visitor used outside builder");
-    b.checker_slot.with(|c| {
-        let t = c.get_declared_type_of_symbol(sym);
-        b.checker_slot.lend(c, || v.visit_each_child(Some(node)))
-    })
-})
-```
+**Recovery during node copying.** A `RecoveryBoundary` holds a weak reference to
+its builder context. It saves the old tracker, tracked symbols, error state and
+length. The `WrappingTracker` owns the boundary and wrapped tracker. Deferred
+reports (`Box<dyn FnOnce() + 'cx>`) can retain a clone of the wrapped tracker
+until the boundary has restored the context.
 
-One scoped thread-local binding holds the innermost slot and the exclusive checker borrow.
-A callback must use `lend` again before it
-re-enters the visitor. Calling `with` on a different slot or outside an active loan panics. Returning
-or unwinding restores the previous bindings.
+**Emit resolver.** A file's `Rc<EmitResolver>` owns an emit context and a
+`CheckerSlot`. It initializes a `ReferenceResolver` and a shared declaration
+builder on demand. The reference resolver stores checker hooks as function
+pointers. The declaration builder skips the reverse identifier map.
 
-`clone_binding_name_visitor` holds Go's callback (`slot.with(|c| b.clone_binding_name(c, node))`, installed by
-`new_node_builder_impl`); since a `NodeVisitor` carries no other state, `clone_binding_name` builds
-`new_node_visitor(Some(Rc::clone(&b.clone_binding_name_visitor)), Some(b.f.clone()), NodeVisitorHooks::default())`
-per call and runs `visit_each_child` under `b.checker_slot.lend(c, ..)`. `get_existing_node_tree_visitor(c, b, bound)`
-returns a `NodeVisitor` by value built the same way (Go builds it per call too); `b` is `self.as_p()`.
+`CheckerSlot::lend_for_emit` transfers the pooled checker to the slot for the
+transform. Only the active slot's identity is thread-local. `with` checks out the
+checker for one callback. When a callback re-enters the visitor it can `lend`
+the checker again. The guards restore each owner on return or unwind. Resolvers
+on the same checker share synthesized JSX imports and accessible chains during
+one transform. A nested transform has its own maps. Declaration visibility and
+alias marks stay with the checker.
 
-**nodecopy.go data** (nodebuilder_types.rs): `recoveryBoundary` (`P<…>`; `had_error: Cell<bool>`,
-`deferred_reports: RefCell<Vec<Box<dyn FnOnce()>>>`, `tracked_symbols`/`old_tracked_symbols: RefCell<Vec<…>>`, the other
-fields plain), `originalRecoveryScopeState` (Copy), `wrappingTracker { wrapped: &'static dyn SymbolTracker, bound }`
-(`P<…>`, implements `SymbolTracker`; `markError(w.wrapped.ReportX)` is
-`self.bound.mark_error(Some(Box::new(move || wrapped.report_x())))` with `let wrapped = self.wrapped;`).
-
-**Emit resolver** (emitresolver.rs, all of emitresolver.go): each worker holds an `Rc<EmitResolver>`
-with its own emit context, request builder and checker slot. The checker owns the resolver links.
-The resolver keeps `reference_resolver: OnceCell<P<ReferenceResolver<Checker>>>`
-(Go's lazily built `binder.ReferenceResolver`; hooks are `Checker` methods as `fn` pointers). Go's `checkerMu` is
-dropped: the exported Go methods that lock it are the `pub` methods (a Go name that exists both exported and unexported
-gets an `_exported` suffix on the exported one, e.g. `is_declaration_visible_exported`), and the caller serializes checker
-access (tsrs_declarations `Resolver`, which borrows the file's checker per call; the Go `...Unsafe` / `IsSymbolAccessible`
-/ `GetPropertiesOfContainerFunction` methods are the ones it calls with `c` already borrowed, from symbol-tracker
-callbacks). Go's method-value fields `isValueAliasDeclaration` / `aliasMarkingVisitor` are calls of the `..._worker`
-methods (`node.for_each_child(&mut |n| self.alias_marking_visitor_worker(c, n))`). The `Create*` methods build
-`new_node_builder(c, emit_context)` per call and call its entry points with `Some(tracker)`; Go nil-vs-empty results
-keep `Option` (`create_type_parameters_of_signature_declaration -> Option<Vec<P<Node>>>`, `None` exactly when Go's
-slice is nil, i.e. empty). Checker-internal callers: `let r = c.get_emit_resolver(); r.has_visible_declarations(c, symbol, compute)`.
+The caller serializes access in place of Go's `checkerMu`. Where Go has both
+exported and internal methods, Rust adds `_exported` to the public method,
+as in `is_declaration_visible_exported`. Symbol tracker callbacks use internal
+methods with the checker already borrowed. A nil result from
+`create_type_parameters_of_signature_declaration` maps to `None`.
 
 **pseudochecker** (crate `tsrs_pseudochecker`, no checker dependency; checker imports it as `pseudochecker::`, with
 `PseudoChecker`, `PseudoType`, `PseudoParameter`, `PseudoObjectElement`, `new_pseudo_checker` at the crate root):

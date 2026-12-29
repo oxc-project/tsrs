@@ -3378,19 +3378,6 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         new_emit_resolver(emit_context)
     }
 
-    /// tsrs-only: called when a file's emit transform ends in a scratch region (notes/mem-emit-regions.md). Forgets
-    /// what the checker keeps keyed by nodes of that region: once it is freed, a handle may name a new node and
-    /// would hit a stale entry. Go keys these maps by pointer and its GC keeps the nodes alive, so such an entry is
-    /// never hit again there either: the referenced-import links of synthesized JSX factory names in the checker’s
-    /// JSX cache, and accessible-chain cache entries whose scope is a synthesized node.
-    pub fn forget_scratch_keyed_caches(&mut self) {
-        self.emit_resolver_links.jsx_links.clear();
-        for (symbol, key) in std::mem::take(&mut self.scratch_keyed_chain_cache) {
-            let links = self.symbol_container_links.get(symbol);
-            links.accessible_chain_cache.remove(&key);
-        }
-    }
-
     // checker.go:32664
     pub fn get_aliased_symbol(&mut self, symbol: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
         self.resolve_alias(symbol)

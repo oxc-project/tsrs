@@ -1943,9 +1943,6 @@ pub struct Checker<'db, 'cx> {
     /// The placeholder that `P<Type>` fields hold until Go would assign them (Go nil). Compare against it where Go
     /// tests such a field against nil (`c.globalObjectType != nil`).
     pub(crate) unassigned_type: P<'cx, Type<'db, 'cx>>,
-    /// tsrs-only: accessible-chain cache entries keyed by a node in the current emit scratch region
-    /// (`forget_scratch_keyed_caches`, notes/mem-emit-regions.md).
-    pub(crate) scratch_keyed_chain_cache: Vec<(P<'db, Symbol<'db>>, AccessibleChainCacheKey<'db>)>,
     pub(crate) emit_resolver_links: EmitResolverLinks<'db>,
     /// Shared graph (`tsrs_core::sharedgraph`): this checker's values for lazy fields of frozen objects.
     pub overlay: Box<tsrs_core::sharedgraph::Overlay>,
@@ -2405,7 +2402,6 @@ pub fn new_checker<'db: 'cx, 'cx>(
         export_star_cache_enabled: false,
         alias_cache_blockers: 1,
         unassigned_type: dummy_type,
-        scratch_keyed_chain_cache: Vec::new(),
         emit_resolver_links: EmitResolverLinks::default(),
 
         overlay: Box::default(),
@@ -3035,7 +3031,6 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             export_star_cache_enabled: base.export_star_cache_enabled,
             alias_cache_blockers: base.alias_cache_blockers,
             unassigned_type: base.unassigned_type,
-            scratch_keyed_chain_cache: Vec::new(),
             emit_resolver_links: EmitResolverLinks::default(),
 
             overlay: Box::default(),

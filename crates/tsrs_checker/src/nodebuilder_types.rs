@@ -16,9 +16,8 @@ pub type IdentifierSymbols<'db> = Rc<RefCell<FxHashMap<P<'db, Node<'db>>, P<'db,
 /// Go `NodeBuilder`: the public entry points (`TypeToTypeNode`, `SymbolToEntityName`, …) that push/pop a
 /// `NodeBuilderContext` around a `NodeBuilderImpl` call.
 ///
-/// The checker caches a shared builder per thread
-/// (`Checker::get_node_builder`) and serialization re-enters it (a diagnostic reported during lazy
-/// resolution formats a type with the same builder, pushing a new context).
+/// A print request owns its builder. A declaration resolver reuses one builder
+/// for its request and pushes a context for each serialization.
 pub struct NodeBuilder<'db, 'cx> {
     pub(crate) impl_: Rc<NodeBuilderImpl<'db, 'cx>>,
     pub(crate) verbosity: Cell<Option<P<'cx, VerbosityContext>>>, // nil for non-hover callers
@@ -352,11 +351,20 @@ impl<'db: 'cx, 'cx> SymbolTracker<'db, 'cx> for WrappingTracker<'db, 'cx> {
 
 // emitresolver.go (the data; the functions are in emitresolver.rs)
 
-/// Shared by all file resolvers using one checker. The declaration cache only
-/// contains parse nodes. Synthesized JSX keys are cleared after each file.
+/// Names synthesized for a transform are shared by all resolvers on that
+/// checker during the transform. Release both maps at the file boundary.
+#[derive(Default)]
+pub(crate) struct TransformLinks<'db> {
+    pub(crate) jsx_links: FxHashMap<P<'db, Node<'db>>, P<'db, Node<'db>>>,
+    pub(crate) chains:
+        FxHashMap<(P<'db, Symbol<'db>>, AccessibleChainCacheKey<'db>), Box<[P<'db, Symbol<'db>>]>>,
+}
+
+/// Declaration visibility and alias marks refer to parse nodes and are
+/// shared by all file resolvers using one checker.
 #[derive(Default)]
 pub struct EmitResolverLinks<'db> {
-    pub(crate) jsx_links: rustc_hash::FxHashMap<P<'db, Node<'db>>, P<'db, Node<'db>>>,
+    pub(crate) transform: TransformLinks<'db>,
     pub(crate) visible: rustc_hash::FxHashMap<P<'db, Node<'db>>, bool>,
     pub(crate) aliases_marked: rustc_hash::FxHashSet<P<'db, Node<'db>>>,
 }
@@ -370,7 +378,7 @@ pub struct EmitResolverLinks<'db> {
 /// / `aliasMarkingVisitorWorker`; Rust calls those methods directly.
 pub struct EmitResolver<'db, 'cx> {
     pub(crate) reference_resolver:
-        std::cell::OnceCell<P<'cx, tsrs_binder::ReferenceResolver<'db, 'cx, Checker<'db, 'cx>>>>,
+        std::cell::OnceCell<tsrs_binder::ReferenceResolver<'db, Checker<'db, 'cx>>>,
     pub(crate) emit_context: Rc<EmitContext<'db>>,
     pub(crate) request_node_builder: std::cell::OnceCell<Rc<NodeBuilder<'db, 'cx>>>,
     pub(crate) checker_slot: CheckerSlot<'db, 'cx>,

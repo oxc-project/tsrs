@@ -3078,23 +3078,19 @@ impl<'db> Program<'db> {
             guard = self.get_type_checker_for_file(ctx, source_file);
             guard.pooled()
         };
-        // The declaration transform runs in a scratch region of its own, freed once its diagnostics are collected
-        // (notes/mem-emit-regions.md; the diagnostics themselves escape it).
-        let region = tsrs_core::arena::Region::new_scratch(64 << 10);
+        // The resolver owns its visitors. Only diagnostics that borrow the file graph
+        // cross the transform boundary and enter the program cache.
         let diagnostics = {
-            let _scratch = region.enter_scratch();
             let emit_context = tsrs_printer::new_emit_context(self.db);
             let emit_resolver = c.new_emit_resolver(emit_context);
             let host = crate::emithost::new_emit_host(self, std::rc::Rc::clone(&emit_resolver));
-            emit_resolver
-                .checker_slot()
-                .lend(c, || crate::emitter::get_declaration_diagnostics(host, self, source_file))
+            emit_resolver.checker_slot().lend_for_emit(c, || {
+                crate::emitter::get_declaration_diagnostics(host, self, source_file)
+            })
         };
-        c.forget_scratch_keyed_caches();
-        drop(region);
         let mut cache = self.declaration_diagnostic_cache.lock().unwrap();
         if !cache.contains_key(&source_file) {
-            // The diagnostics live in the checker's region (the language server's pool keeps it while the cache does).
+            // Keep any externally supplied diagnostic owners reachable from the cache.
             for &d in &diagnostics {
                 tsrs_ast::note_diagnostic_escape(d);
             }

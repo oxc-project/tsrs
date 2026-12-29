@@ -252,6 +252,45 @@ fn checker_slot_recovers_from_reentry_and_unwinds_a_failed_lend() {
 }
 
 #[test]
+fn synthesized_imports_are_shared_only_during_one_transform() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+    let program = checker_program(db, "export const a = 1");
+    let mut checker = program.get_type_checker(&Context::default());
+    let context = tsrs_printer::new_emit_context(db);
+    let name = context.factory.new_identifier("jsx");
+    let outer = context.factory.new_identifier("outer");
+    let inner = context.factory.new_identifier("inner");
+    let first = checker.new_emit_resolver(std::rc::Rc::clone(&context));
+    let second = checker.new_emit_resolver(context);
+    assert!(!ast::is_parse_tree_node(name));
+    let slot = first.checker_slot();
+    slot.lend_for_emit(checker.pooled(), || {
+        slot.with(|c| first.set_referenced_import_declaration(c, name, outer));
+        slot.with(|c| {
+            assert_eq!(second.get_referenced_import_declaration(c, name), Some(outer));
+            let nested = second.checker_slot();
+            let failed = catch_unwind(AssertUnwindSafe(|| {
+                nested.lend_for_emit(c, || {
+                    nested.with(|c| {
+                        assert_eq!(second.get_referenced_import_declaration(c, name), None);
+                        second.set_referenced_import_declaration(c, name, inner);
+                        assert_eq!(first.get_referenced_import_declaration(c, name), Some(inner));
+                    });
+                    panic!("interrupted transform");
+                });
+            }));
+            let panic = failed.unwrap_err();
+            assert_eq!(panic.downcast_ref::<&str>(), Some(&"interrupted transform"));
+            assert_eq!(first.get_referenced_import_declaration(c, name), Some(outer));
+        });
+    });
+    assert_eq!(first.get_referenced_import_declaration(&mut checker, name), None);
+}
+
+#[test]
 fn deferred_conditional_keeps_its_mapper_across_shorter_instantiations() {
     fn run<'db>(db: tsrs_compiler::ProgramDb<'db>) {
         let program = checker_program(

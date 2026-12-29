@@ -5,7 +5,7 @@ use crate::*;
 ///
 /// Rust methods on `tsrs_checker::EmitResolver` take the checker (`&self, c: &mut Checker`); this handle
 /// supplies it from a `CheckerSlot` that the caller of the transform lends the file's checker to
-/// (`r.checker_slot().lend(c, || tx.transform_source_file(file))`, see `tsrs_compiler` `get_declaration_diagnostics`).
+/// (`r.checker_slot().lend_for_emit(c, || tx.transform_source_file(file))`, see `tsrs_compiler` `get_declaration_diagnostics`).
 ///
 /// The Go exported methods that take `checkerMu` are the methods here without a checker argument: each
 /// borrows the checker with `slot.with` for the duration of the call, just as Go holds the lock. The Go
@@ -417,7 +417,7 @@ impl<'db> Resolver<'db> {
 #[derive(Clone)]
 pub enum ReferenceResolverRef<'db> {
     Emit(Resolver<'db>),
-    Plain(P<'db, tsrs_binder::ReferenceResolver<'db, 'db, ()>>),
+    Plain(Rc<tsrs_binder::ReferenceResolver<'db, ()>>),
 }
 
 impl<'db> ReferenceResolverRef<'db> {

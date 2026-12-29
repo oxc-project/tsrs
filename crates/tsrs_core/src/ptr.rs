@@ -183,7 +183,7 @@ impl<'owner, T> ArenaPtr<'owner, T> {
     fn from_aligned(r: &'owner T) -> Self {
         #[cfg(compressed_ptrs)]
         {
-            let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::base().addr());
+            let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::address());
             debug_assert!(
                 off < crate::reserve::RESERVE && off & 7 == 0 && off != 0,
                 "arena allocation outside the reservation"
@@ -247,16 +247,17 @@ impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
     where
         T: Sized,
     {
-        // SAFETY: a handle is the offset of a live arena object from the base of the reservation it lives in.
-        // Only the original allocation or its typed record can issue a handle.
-        // The nonzero offset is strictly inside that mapping.
-        unsafe { &*crate::reserve::base().wrapping_add(self.to_bits()).cast::<T>() }
+        // SAFETY: every handle borrows a published arena allocation.
+        // The sole write of the mapping therefore precedes this
+        // read. Address replacement keeps that mapping's provenance, and
+        // the original borrow guarantees a live T at this offset.
+        unsafe { &*crate::reserve::base_slot().read().with_addr(self.addr()).cast::<T>() }
     }
 
     /// The object's address.
     #[inline]
     pub fn addr(self) -> usize {
-        crate::reserve::base().addr() + ((self.0.get() as usize) << crate::reserve::UNIT_SHIFT)
+        crate::reserve::address() + self.to_bits()
     }
 
     /// See the pointer-mode `to_bits`: here the byte offset from the base.

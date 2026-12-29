@@ -56,6 +56,7 @@ use std::alloc::Layout;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
+use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 
@@ -632,7 +633,7 @@ impl<'owner> Storage<'owner> {
     /// shared region and thread allocation interfaces restricted to static T.
     #[inline]
     fn write_record<T: Send>(self, value: T) -> Allocation<'owner, T> {
-        self.write_value(value, |arena, ptr| arena.track_drop(ptr, 1))
+        self.write_value(value, Arena::track_drop)
     }
 
     /// A record without drop glue can contain shorter borrows. It has no destructor
@@ -640,36 +641,48 @@ impl<'owner> Storage<'owner> {
     #[inline]
     fn allocate_dropless<T>(self, value: T) -> Allocation<'owner, T> {
         const { assert!(!std::mem::needs_drop::<T>(), "this record needs a typed owner") };
-        self.write_value(value, |_, _| {})
+        self.write_value(value, |_, _, _| {})
+    }
+
+    // A handle needs pointer alignment and a distinct address even for a
+    // zero-sized value. Slice elements use their ordinary array layout.
+    #[inline]
+    fn initialize<T: 'owner, R>(
+        self,
+        count: Option<usize>,
+        fill: impl FnOnce(&'owner mut [MaybeUninit<T>]) -> R,
+        register: impl FnOnce(&Arena, *mut T, usize),
+    ) -> R {
+        self.access(|arena| {
+            let (layout, len) = match count {
+                None => (p_layout::<T>(), 1),
+                Some(len) => (Layout::array::<T>(len).expect("arena slice layout"), len),
+            };
+            let p = arena.alloc_value::<T>(layout);
+            // SAFETY: the selected layout covers len aligned elements of T
+            // in a fresh allocation. Only this writer has access until it
+            // finishes. The owner keeps the storage live after publication.
+            let slots = unsafe { std::slice::from_raw_parts_mut(p.cast(), len) };
+            let value = fill(slots);
+            // Keep the original pointer for destruction. Reborrowing it
+            // separately from slots can invalidate it on interior writes.
+            register(arena, p, len);
+            value
+        })
     }
 
     #[inline]
     fn write_value<T>(
         self,
         value: T,
-        register: impl FnOnce(&Arena, *mut T),
+        register: impl FnOnce(&Arena, *mut T, usize),
     ) -> Allocation<'owner, T> {
-        self.access(|arena| {
-            let p = arena.alloc_value::<T>(p_layout::<T>());
-            // SAFETY: fresh, aligned, exclusively owned memory for one `T`.
-            unsafe {
-                p.write(value);
-                register(arena, p);
-                Allocation(&*p)
-            }
-        })
+        self.initialize(None, |slots| Allocation(slots[0].write(value)), register)
     }
 
     #[inline]
     fn alloc_slice_copy<T: Copy>(self, src: &[T]) -> &'owner [T] {
-        self.access(|arena| {
-            let p = arena.alloc_layout(Layout::for_value(src)).cast::<T>();
-            // SAFETY: fresh memory for `src.len()` items; `T: Copy`.
-            unsafe {
-                std::ptr::copy_nonoverlapping(src.as_ptr(), p, src.len());
-                std::slice::from_raw_parts(p, src.len())
-            }
-        })
+        self.initialize(Some(src.len()), |slots| slots.write_copy_of_slice(src), |_, _, _| {})
     }
 
     #[inline]
@@ -678,19 +691,19 @@ impl<'owner> Storage<'owner> {
     }
 
     #[inline]
-    fn write_records<T: Send>(self, mut items: Vec<T>) -> &'owner [T] {
-        let len = items.len();
-        self.access(|arena| {
-            let p = arena.alloc_value::<T>(Layout::array::<T>(len).expect("arena slice layout"));
-            // SAFETY: the items move into fresh memory; the vector's buffer is freed without dropping them.
-            unsafe {
-                std::ptr::copy_nonoverlapping(items.as_ptr(), p, len);
-                items.set_len(0);
-                // As for alloc_with, register before forming any references.
-                arena.track_drop(p, len);
-                std::slice::from_raw_parts(p, len)
-            }
-        })
+    fn write_records<T: Send>(self, items: Vec<T>) -> &'owner [T] {
+        self.initialize(
+            Some(items.len()),
+            |slots| {
+                for (slot, value) in slots.iter_mut().zip(items) {
+                    slot.write(value);
+                }
+                // SAFETY: the destination has exactly the vector's length.
+                // The loop moved one value into every slot, including ZSTs.
+                unsafe { slots.assume_init_ref() }
+            },
+            Arena::track_drop,
+        )
     }
 
     #[inline]

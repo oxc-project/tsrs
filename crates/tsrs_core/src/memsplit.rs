@@ -404,10 +404,8 @@ mod linux {
         );
         let smaps = crate::utf8::read_to_string("/proc/self/smaps").unwrap_or_default();
         #[cfg(compressed_ptrs)]
-        let arena_range = (
-            crate::reserve::RESERVE_MAP_ADDR,
-            crate::reserve::RESERVE_MAP_ADDR + crate::reserve::RESERVE_MAP_LEN,
-        );
+        let arena_range =
+            (crate::reserve::address(), crate::reserve::address() + crate::reserve::RESERVE);
         #[cfg(not(compressed_ptrs))]
         let arena_range = (0usize, 0usize);
         let names =

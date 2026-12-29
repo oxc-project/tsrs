@@ -134,10 +134,6 @@ impl<S: Family, H, L: Label> Record<S, H, L> {
         }
         let offset = Block::<S, H, L, D>::PAYLOAD_OFFSET;
         let start = std::ptr::from_ref(self).addr();
-        #[cfg(compressed_ptrs)]
-        let data = crate::reserve::base().with_addr(start + offset).cast::<D>();
-        #[cfg(not(compressed_ptrs))]
-        let data = crate::arena::origins::containing(start).with_addr(start + offset).cast::<D>();
         // SAFETY: records are published only by Block::allocate[_local].
         // They are the first field of a live Block. Both construction and
         // this check use a path through the same invariant family. A leaf
@@ -145,7 +141,16 @@ impl<S: Family, H, L: Label> Record<S, H, L> {
         // tag identifies exactly D. The reservation or containing slab
         // supplies the provenance of the entire allocation. Its owner
         // outlives this borrow of the header.
-        (Some(unsafe { &*data }), snapshot)
+        // Publication of the record follows the sole write to the mapping
+        // slot. Concurrent readers cannot race with any later write.
+        let data = unsafe {
+            #[cfg(compressed_ptrs)]
+            let origin = crate::reserve::base_slot().read();
+            #[cfg(not(compressed_ptrs))]
+            let origin = crate::arena::origins::containing(start);
+            &*origin.with_addr(start).add(offset).cast::<D>()
+        };
+        (Some(data), snapshot)
     }
 }
 

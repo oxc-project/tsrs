@@ -34,8 +34,9 @@ pub fn advise_huge_slabs() {
 
 /// Handles count units of `1 << UNIT_SHIFT` bytes, so every `P` target is 8-aligned.
 pub(crate) const UNIT_SHIFT: u32 = 3;
-/// 2^32 units: 32 GiB.
-pub const RESERVE: usize = 1 << (32 + UNIT_SHIFT);
+/// Native reservations span 2^32 units (32 GiB). The interpreter backs
+/// the entire range with an allocation, so it uses a smaller limit.
+pub const RESERVE: usize = if cfg!(miri) { 64 << 20 } else { 1 << (32 + UNIT_SHIFT) };
 /// Chunk sizes and offsets are multiples of this (a multiple of every supported page size).
 pub const GRANULE: usize = 64 << 10;
 /// Size and alignment of `huge` chunks: on Linux the transparent huge page of a 4 KiB-page kernel (x86-64, arm64).
@@ -49,9 +50,9 @@ pub const HUGE_CHUNK: usize = GRANULE;
 
 /// Keeps handle reconstruction to a constant-base address calculation.
 ///
-/// Where the reservation lives: a fixed address, so `base()` is a constant and turning a handle into an
-/// address costs at most an add, no load (a loaded base cost ~25% more instructions). 64 TiB + 4 GiB is clear of
-/// every placement seen on macOS and Linux x86-64: macOS keeps 4-448 GiB for the binary, the shared cache
+/// The reservation has a fixed address. Turning a handle into an
+/// address costs an add, no load (a loaded base cost ~25% more instructions). 64 TiB + 4 GiB is clear of
+/// every placement seen on the supported platforms: macOS keeps 4-448 GiB for the binary, the shared cache
 /// and its malloc zones and places other mappings upward from 448 GiB; mimalloc hints from 2 to 30 TiB; Linux
 /// x86-64 puts PIE binaries near 85 TiB and maps top-down below the stack (near 128 TiB). It needs a 47-bit
 /// address space.
@@ -84,12 +85,30 @@ const _: () = assert!(
     "the arena must end below 128 GiB, where a 39-bit kernel starts bottom-up mappings"
 );
 
-static RESERVED: AtomicBool = AtomicBool::new(false);
+static MAPPING: std::sync::atomic::AtomicPtr<u8> =
+    std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
 
 /// The start of the reservation. A handle exists only after the first chunk, i.e. after the reservation.
 #[inline]
 pub fn base() -> *mut u8 {
-    std::ptr::with_exposed_provenance_mut(BASE_ADDR)
+    let mapping = MAPPING.load(Ordering::Acquire);
+    // Preserve the planned address even before the first allocation.
+    if cfg!(miri) { mapping } else { mapping.with_addr(BASE_ADDR) }
+}
+
+/// Native code can fold the address into the arithmetic. Miri places
+/// the backing allocation itself, including under strict provenance.
+#[inline]
+pub(crate) fn address() -> usize {
+    if cfg!(miri) { base().addr() } else { BASE_ADDR }
+}
+
+/// Contains the original mapping pointer. Written once under CHUNKS,
+/// before any allocation or compressed handle can be published. Only
+/// code that already holds one may read this location non-atomically.
+#[inline]
+pub(crate) fn base_slot() -> *const *mut u8 {
+    MAPPING.as_ptr().cast_const()
 }
 
 pub struct Chunks {
@@ -132,8 +151,24 @@ fn fail(what: &str) -> ! {
     std::process::abort()
 }
 
-#[cfg(unix)]
-fn reserve() {
+// Miri cannot reserve a fixed range with mmap and mprotect. Give the
+// interpreter a real, suitably aligned allocation with the same lifetime
+// as MAPPING. The vector owns the capacity without borrowing its contents.
+#[cfg(miri)]
+fn reserve() -> *mut u8 {
+    #[repr(align(2097152))]
+    struct Page {
+        _byte: u8,
+    }
+    static MEMORY: std::sync::OnceLock<Vec<Page>> = std::sync::OnceLock::new();
+    let mut pages = Vec::<Page>::with_capacity(RESERVE / size_of::<Page>());
+    let p = pages.as_mut_ptr().cast();
+    assert!(MEMORY.set(pages).is_ok());
+    p
+}
+
+#[cfg(all(unix, not(miri)))]
+fn reserve() -> *mut u8 {
     let flags = libc::MAP_PRIVATE | libc::MAP_ANON;
     // FreeBSD and DragonFly have no MAP_NORESERVE. Reserve inaccessible
     // anonymous pages there and commit ranges with mprotect as usual.
@@ -161,32 +196,39 @@ fn reserve() {
             p.addr()
         ));
     }
-    // `base()` derives every arena pointer from the address.
-    let _ = p.expose_provenance();
+    p.cast()
 }
 
 #[cfg(unix)]
 fn commit(p: *mut u8, len: usize, huge: bool, reused: usize) {
-    // Advise the pages before changing protection so the kernel can join adjacent huge ranges.
-    #[cfg(target_os = "linux")]
-    if huge || HUGE_SLABS.load(Ordering::Relaxed) {
-        // SAFETY: `p .. p + len` lies inside the reservation. Advice only: it fails on kernels without THP and does
-        // nothing where THP is `never`, and either way the chunk works with 4 KiB pages.
-        unsafe { libc::madvise(p.cast(), len, libc::MADV_HUGEPAGE) };
+    #[cfg(not(miri))]
+    {
+        // Advise the pages before changing protection so the kernel can join adjacent huge ranges.
+        #[cfg(target_os = "linux")]
+        if huge || HUGE_SLABS.load(Ordering::Relaxed) {
+            // SAFETY: `p .. p + len` lies inside the reservation. Advice only: it fails on kernels without THP and does
+            // nothing where THP is `never`, and either way the chunk works with 4 KiB pages.
+            unsafe { libc::madvise(p.cast(), len, libc::MADV_HUGEPAGE) };
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = huge;
+        // SAFETY: `p .. p + len` lies inside the reservation and is not in use.
+        if unsafe { libc::mprotect(p.cast(), len, libc::PROT_READ | libc::PROT_WRITE) } != 0 {
+            fail("could not commit arena memory");
+        }
     }
-    #[cfg(not(target_os = "linux"))]
-    let _ = huge;
-    // SAFETY: `p .. p + len` lies inside the reservation and is not in use.
-    if unsafe { libc::mprotect(p.cast(), len, libc::PROT_READ | libc::PROT_WRITE) } != 0 {
-        fail("could not commit arena memory");
-    }
-    #[cfg(target_os = "linux")]
+    #[cfg(miri)]
+    let reused = {
+        let _ = (huge, reused);
+        len
+    };
+    #[cfg(all(not(miri), target_os = "linux"))]
     let _ = reused;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(any(miri, not(target_os = "linux")))]
     if reused != 0 {
         // The range can include untouched alignment padding. Clear only the
         // prefix below the old high-water mark. Apple can skip absent pages.
-        #[cfg(target_vendor = "apple")]
+        #[cfg(all(not(miri), target_vendor = "apple"))]
         // SAFETY: the caller exclusively holds this committed prefix.
         unsafe {
             libc::madvise(p.cast(), reused, libc::MADV_FREE_REUSE);
@@ -208,6 +250,9 @@ fn decommit(p: *mut u8, len: usize) {
     const ADVICE: libc::c_int = libc::MADV_FREE_REUSABLE;
     #[cfg(not(target_vendor = "apple"))]
     const ADVICE: libc::c_int = libc::MADV_DONTNEED;
+    if cfg!(miri) {
+        return;
+    }
     // SAFETY: only unused whole pages in the reservation are discarded.
     let result = unsafe { libc::madvise(p.cast(), len, ADVICE) };
     // Linux guarantees zero-fill on next access after a successful discard.
@@ -331,9 +376,10 @@ pub fn alloc_chunk(size: usize, huge: bool) -> Chunk {
     let size = size.checked_next_multiple_of(align).expect("arena chunk size overflow");
     let mut c = CHUNKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     // The lock already synchronizes all allocators with the first reservation.
-    if !RESERVED.load(Ordering::Relaxed) {
-        reserve();
-        RESERVED.store(true, Ordering::Relaxed);
+    if MAPPING.load(Ordering::Relaxed).is_null() {
+        let mapping = reserve();
+        // Publish the reservation to handle conversions outside the chunk lock.
+        MAPPING.store(mapping, Ordering::Release);
     }
     let peak = c.peak;
     let Some(off) = c.take(size, align) else {
@@ -366,6 +412,9 @@ pub use crate::memsplit::page_size;
 /// Nothing may use the memory afterwards.
 #[cfg(unix)]
 pub(crate) unsafe fn discard(p: *mut u8, len: usize) {
+    if cfg!(miri) {
+        return;
+    }
     let page = page_size();
     let start = p.addr().next_multiple_of(page);
     let end = (p.addr() + len) & !(page - 1);

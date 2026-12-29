@@ -1,5 +1,82 @@
 # Safe storage migration
 
+## Initializing records and retaining mapping provenance
+
+The allocator now obtains an exclusive slice of `MaybeUninit<T>` for
+one record, a copied slice or a moved vector. The writers use `write`
+and `write_copy_of_slice`. Moving a vector leaves its buffer and unwinding
+to the standard iterator. Its writer borrows the initialized slice only
+after filling every slot. Zero-sized records with destructors still have
+distinct addresses. The destructor list keeps the original allocation
+pointer so an interior write through a later borrow cannot invalidate
+the pointer used for destruction.
+
+A compressed handle still uses four bytes. The allocator publishes the
+mapping pointer once while holding the allocation lock. A caller that
+has a typed handle or a live record must already be ordered after that
+write. Such a reader can read the immutable slot directly. Arbitrary
+calls to the public base accessor use an acquire load. See the Rust
+[atomic access rules](https://doc.rust-lang.org/std/sync/atomic/index.html)
+for mixed reads and [strict provenance](https://doc.rust-lang.org/std/ptr/index.html#strict-provenance)
+for changing the address of the original pointer. Record access starts
+at the header address within the mapping and adds the checked payload
+offset. Plain builds use the pointer registered for the containing slab.
+
+[Miri](https://github.com/rust-lang/miri) can now execute compressed
+reads with strict provenance. Under the interpreter a 64 MiB allocation
+aligned to 2 MiB takes the place of the 32 GiB OS reservation. This checks
+the handle and record paths, including publication across threads. It
+cannot check fixed-address placement, page protections or physical
+reclamation. CI runs the compressed tests under both Stacked Borrows
+and Tree Borrows. All 25 selected cases passed with each model, also
+when poisoning released memory. The plain run passed 72 cases and
+ignored six. The native core suites passed 244 default, 248 shared
+graph and 232 plain pointer cases. The unsafe inventory went from 88
+sites to 87, with two manual thread-safety implementations remaining.
+
+### Compiler measurements
+
+I compared the previous API commit (`a78eb6a21`) and the new
+allocator on the same M3 Max using release builds with full debug
+symbols and no stripping. Each of ten public projects had a warmup in
+each mode, two single-checker runs for instructions and four default
+runs for memory and elapsed time. The order rotated across four builds
+including `9cb24ea7c20d` and the build before the API change. All 320
+invocations agreed on output and exit status within each project and
+mode. The table compares medians.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.68 → 72.71 (+0.04%) | 2087.3 → 2082.2 (−0.25%) | 904.1 → 907.3 (+0.35%) |
+| xstate-main | 5.64 → 5.52 (−2.06%) | 218.9 → 219.0 (+0.07%) | 123.3 → 122.9 (−0.31%) |
+| webpack | 9.52 → 9.49 (−0.35%) | 407.2 → 408.1 (+0.23%) | 150.8 → 150.2 (−0.35%) |
+| Compiler | 1.50 → 1.52 (+0.89%) | 74.0 → 73.7 (−0.32%) | 61.4 → 62.0 (+0.99%) |
+| Compiler-Unions | 2.52 → 2.54 (+0.58%) | 79.0 → 78.8 (−0.26%) | 91.8 → 90.1 (−1.81%) |
+| supabase-studio | 39.18 → 38.61 (−1.46%) | 1369.0 → 1364.8 (−0.31%) | 808.7 → 798.2 (−1.29%) |
+| mikro-orm | 38.75 → 38.39 (−0.92%) | 1391.3 → 1383.2 (−0.58%) | 617.4 → 601.0 (−2.65%) |
+| drizzle-orm | 5.54 → 5.51 (−0.55%) | 468.6 → 459.4 (−1.98%) | 158.5 → 159.3 (+0.46%) |
+| date-fns | 4.26 → 4.25 (−0.14%) | 169.6 → 170.2 (+0.31%) | 132.3 → 127.1 (−3.95%) |
+| sentry | 76.55 → 75.50 (−1.38%) | 1970.1 → 1965.6 (−0.23%) | 1154.8 → 1160.6 (+0.51%) |
+
+The allocator reduced median instructions by 0.45% and peak RSS by
+0.25% relative to the API commit. Both fell on seven projects. Elapsed
+time fell on six with a median change of −0.33%. The largest increases
+were 0.89% for instructions and 0.99% for elapsed time on Compiler,
+and 0.31% for memory on date-fns.
+
+These improvements do not close the gap to the pre-migration compiler.
+Relative to `9cb24ea7c20d`, median peak RSS fell 0.86%, instructions
+increased 3.09% and elapsed time increased 5.69%. In this comparison
+all ten elapsed medians rose. VS Code used 10.77% more memory.
+
+I also repeated the five API edit workloads below. Relative to the API
+commit, all five used slightly more instructions (+0.18% to +0.64%).
+Peak memory was within 32 KiB except for the library case, which used
+0.36 MiB less. The 2,500-edit and library cases took less time. The
+other three took between 0.7 and 2.1 ms more. The 1,200-function case
+again ran slightly slower than the original (150.3 versus 147.9 ms)
+and this time peaked at 24.47 versus 24.45 MiB.
+
 ## Retiring syntax during configured project edits
 
 Every new version can allocate nodes and binder records in the same file

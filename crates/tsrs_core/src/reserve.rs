@@ -85,6 +85,13 @@ const _: () = assert!(
 
 static RESERVED: AtomicBool = AtomicBool::new(false);
 
+/// A reference supplied by a caller can predate our first allocation.
+/// Acquire pairs with publication of the mapping and its provenance.
+#[inline]
+pub(crate) fn is_reserved() -> bool {
+    RESERVED.load(Ordering::Acquire)
+}
+
 /// The start of the reservation. A handle exists only after the first chunk, i.e. after the reservation.
 #[inline]
 pub fn base() -> *mut u8 {
@@ -331,7 +338,8 @@ pub fn alloc_chunk(size: usize, huge: bool) -> Chunk {
     let mut c = CHUNKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if !RESERVED.load(Ordering::Relaxed) {
         reserve();
-        RESERVED.store(true, Ordering::Relaxed);
+        // Publish the reservation to handle conversions outside the chunk lock.
+        RESERVED.store(true, Ordering::Release);
     }
     let peak = c.peak;
     let Some(off) = c.take(size, align) else {

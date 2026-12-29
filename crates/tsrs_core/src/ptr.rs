@@ -197,8 +197,8 @@ impl<'owner, T> ArenaPtr<'owner, T> {
 #[cfg(compressed_ptrs)]
 impl<'owner, T> ArenaPtr<'owner, T> {
     /// Borrow a live arena object or a field within it. Compression needs an
-    /// eight-byte aligned address in the reservation. Neither check extends
-    /// the borrow of the referent.
+    /// eight-byte aligned address in the existing reservation. These checks
+    /// do not extend the borrow of the referent.
     #[inline]
     #[track_caller]
     pub fn from_ref(r: &'owner T) -> Self {
@@ -212,8 +212,7 @@ impl<'owner, T> ArenaPtr<'owner, T> {
     #[inline]
     pub fn try_from_ref(r: &'owner T) -> Option<Self> {
         let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::base().addr());
-        if !(crate::reserve::RESERVE_START..crate::reserve::RESERVE).contains(&off) || off & 7 != 0
-        {
+        if off >= crate::reserve::RESERVE || off & 7 != 0 || !crate::reserve::is_reserved() {
             return None;
         }
         Some(ArenaPtr(
@@ -295,17 +294,9 @@ impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
         T: Sized,
     {
         // SAFETY: a handle is the offset of a live arena object from the base of the reservation it lives in.
-        unsafe {
-            if crate::reserve::BASE_ADDR == 0 {
-                &*std::ptr::with_exposed_provenance::<T>(
-                    (self.0.get() as usize) << crate::reserve::UNIT_SHIFT,
-                )
-            } else {
-                &*crate::reserve::base()
-                    .add((self.0.get() as usize) << crate::reserve::UNIT_SHIFT)
-                    .cast::<T>()
-            }
-        }
+        // The mapping exposed its provenance before either constructor could
+        // issue a handle. Reconstruct the referent directly at its address.
+        unsafe { &*std::ptr::with_exposed_provenance::<T>(self.addr()) }
     }
 
     /// The object's address.

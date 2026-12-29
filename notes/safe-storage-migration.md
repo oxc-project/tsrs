@@ -1,5 +1,26 @@
 # Safe storage migration
 
+## Publishing the compressed reservation
+
+Before the first allocation, an aligned address could pass
+`ArenaPtr::try_from_ref` even though there was no mapping. Rust permits a
+[zero-sized reference](https://doc.rust-lang.org/std/ptr/fn.without_provenance.html)
+at that address. Computing a nonzero [pointer offset](https://doc.rust-lang.org/std/primitive.pointer.html#method.add)
+from an unmapped base would still require an allocation.
+
+The allocator now publishes the mapping after exposing its provenance.
+Only conversion from an external reference needs to acquire that state.
+Normal allocation already holds a live block. Dereferencing a handle
+reconstructs the pointer at the [referent's address](https://doc.rust-lang.org/std/ptr/fn.with_exposed_provenance.html).
+This retains the fixed address reservation and the four-byte handle.
+
+The isolated regression failed before the fix and passed on macOS and
+Linux afterwards. It also verifies conversion of a field inside an array.
+The core suite passed 240 native cases, 244 with a shared graph, 228
+with plain pointers and 241 on Linux x86-64. Three compiler passes of
+15,854 variants had only the expected differences (3, 3 and 5).
+All 262 regression runs passed with poisoning and shared-object checks.
+
 ## Windows pipe descriptor ownership
 
 The transport exported a tuple constructor and a writable pointer

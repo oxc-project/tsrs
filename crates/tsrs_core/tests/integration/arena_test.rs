@@ -1724,3 +1724,71 @@ fn the_thread_reuses_a_slab_only_after_its_last_live_chunk() {
     .join()
     .unwrap();
 }
+
+#[test]
+fn owning_batches_preserves_the_backing_allocation_and_drop_order() {
+    use std::sync::Mutex;
+    use tsrs_core::arena::RecordArena;
+
+    struct Item<'a>(&'a Mutex<Vec<usize>>, usize);
+    impl Drop for Item<'_> {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().push(self.1);
+        }
+    }
+    let log = Mutex::new(Vec::new());
+    let batch = vec![Item(&log, 2), Item(&log, 3)];
+    let buffer = batch.as_ptr();
+    {
+        let records = RecordArena::new(4096);
+        let saved = records.alloc_vec(batch);
+        let _one = records.alloc_vec(vec![Item(&log, 0)]);
+        let _second = records.alloc(Item(&log, 1));
+        assert_eq!(saved.as_ptr(), buffer);
+        assert_eq!(saved[1].1, 3);
+        assert!(log.lock().unwrap().is_empty());
+    }
+    assert_eq!(*log.lock().unwrap(), [0, 1, 2, 3]);
+}
+
+#[test]
+fn cloned_slots_are_in_the_graph_and_independent_of_the_input() {
+    use std::cell::Cell;
+    use tsrs_core::arena::RecordArena;
+
+    let records = RecordArena::<Cell<u32>>::new(4096);
+    let writer = records.writer();
+    assert_eq!(writer.alloc_slice_clone(&[]), []);
+    let input = [Cell::new(11), Cell::new(17)];
+    let slots = writer.alloc_slice_clone(&input);
+    assert!(records.contains(slots.as_ptr().addr()));
+    assert!(records.contains(std::ptr::from_ref(&slots[1]).addr()));
+    slots[0].set(19);
+    input[1].set(23);
+    let _growth = records.alloc_slice(&[0u8; 8192]);
+    assert_eq!((slots[0].get(), slots[1].get()), (19, 17));
+    assert_eq!((input[0].get(), input[1].get()), (11, 23));
+}
+
+#[test]
+fn cloned_slots_release_the_last_values_in_the_graph() {
+    use std::cell::RefCell;
+    use std::sync::Arc;
+    use tsrs_core::arena::RecordArena;
+
+    let first = Arc::new(());
+    let replacement = Arc::new(());
+    {
+        let records = RecordArena::new(4096);
+        let input = [RefCell::new(Some(Arc::clone(&first))), RefCell::default()];
+        let slots = records.writer().alloc_slice_clone(&input);
+        drop(input);
+        assert_eq!(Arc::strong_count(&first), 2);
+        for slot in slots {
+            *slot.borrow_mut() = Some(Arc::clone(&replacement));
+        }
+        assert_eq!(Arc::strong_count(&first), 1);
+        assert_eq!(Arc::strong_count(&replacement), 3);
+    }
+    assert_eq!(Arc::strong_count(&replacement), 1);
+}

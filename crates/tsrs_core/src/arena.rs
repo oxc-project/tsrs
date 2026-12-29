@@ -272,58 +272,44 @@ pub(crate) struct Residency {
     pub(crate) current_huge: bool,
 }
 
-/// A value on a region's drop list: `drop(ptr, 1)` drops it.
+// Every entry owns one initialized record. A boxed slice carries its
+// length in the record, and Rust drops its elements and buffer together.
 struct DropEntry {
     ptr: std::sync::atomic::AtomicPtr<u8>,
-    drop: unsafe fn(*mut u8, usize),
+    drop: unsafe fn(*mut u8),
 }
 
-/// `len` values on a region's drop list (an arena slice), dropped by `drop(ptr, len)`.
-struct SliceDropEntry {
-    ptr: std::sync::atomic::AtomicPtr<u8>,
-    len: usize,
-    drop: unsafe fn(*mut u8, usize),
-}
-
-/// A region's values that need drop, in allocation order. Nearly all are single values (a checker's region on
-/// t3code-server holds about 200,000 and a few dozen slices), which take 16 bytes each without the length.
 #[derive(Default)]
 struct DropList {
     values: Vec<DropEntry>,
-    slices: Vec<SliceDropEntry>,
+    // Preserve the original destruction order. Multi-element batches
+    // follow all single values, including single-element batches.
+    batches: Vec<DropEntry>,
 }
 
 impl DropList {
-    fn push<T>(&mut self, ptr: *mut T, len: usize) {
-        if len == 1 {
-            self.values.push(DropEntry {
-                ptr: std::sync::atomic::AtomicPtr::new(ptr.cast()),
-                drop: drop_slice::<T>,
-            });
-        } else {
-            self.slices.push(SliceDropEntry {
-                ptr: std::sync::atomic::AtomicPtr::new(ptr.cast()),
-                len,
-                drop: drop_slice::<T>,
-            });
-        }
+    fn push<T>(&mut self, ptr: *mut T, batch: bool) {
+        let entries = if batch { &mut self.batches } else { &mut self.values };
+        entries.push(DropEntry {
+            ptr: std::sync::atomic::AtomicPtr::new(ptr.cast()),
+            drop: drop_record::<T>,
+        });
     }
 
     fn entries(&self) -> usize {
-        self.values.len() + self.slices.len()
+        self.values.len() + self.batches.len()
     }
 
     fn heap_bytes(&self) -> usize {
-        self.values.capacity() * std::mem::size_of::<DropEntry>()
-            + self.slices.capacity() * std::mem::size_of::<SliceDropEntry>()
+        (self.values.capacity() + self.batches.capacity()) * std::mem::size_of::<DropEntry>()
     }
 }
 
 /// # Safety
-/// `ptr` holds `len` live `T`s that are never used again (a region's drop list, run once when it is freed).
-unsafe fn drop_slice<T>(ptr: *mut u8, len: usize) {
-    // SAFETY: this function's contract.
-    unsafe { std::ptr::drop_in_place(std::ptr::slice_from_raw_parts_mut(ptr.cast::<T>(), len)) };
+/// The arena has exclusive access to one initialized T and will never use it again.
+unsafe fn drop_record<T>(ptr: *mut u8) {
+    // SAFETY: the caller owns the unique entry for this T.
+    unsafe { std::ptr::drop_in_place(ptr.cast::<T>()) };
 }
 
 impl Arena {
@@ -369,12 +355,11 @@ impl Arena {
         self.is_region
     }
 
-    /// Records `len` values of type `T` at `ptr` (just allocated in this arena) for dropping when the region is freed.
-    /// Process-lifetime storage never runs destructors.
+    /// Register an initialized record, except in process-lifetime storage.
     #[inline]
-    fn track_drop<T: Send>(&self, ptr: *mut T, len: usize) {
-        if std::mem::needs_drop::<T>() && self.track_drops && len != 0 {
-            self.drops.borrow_mut().push(ptr, len);
+    fn track_drop<T: Send>(&self, ptr: *mut T, batch: bool) {
+        if std::mem::needs_drop::<T>() && self.track_drops {
+            self.drops.borrow_mut().push(ptr, batch);
         }
     }
 
@@ -633,7 +618,7 @@ impl<'owner> Storage<'owner> {
     /// shared region and thread allocation interfaces restricted to static T.
     #[inline]
     fn write_record<T: Send>(self, value: T) -> Allocation<'owner, T> {
-        self.write_value(value, Arena::track_drop)
+        self.write_value(value, |arena, ptr| arena.track_drop(ptr, false))
     }
 
     /// A record without drop glue can contain shorter borrows. It has no destructor
@@ -641,7 +626,7 @@ impl<'owner> Storage<'owner> {
     #[inline]
     fn allocate_dropless<T>(self, value: T) -> Allocation<'owner, T> {
         const { assert!(!std::mem::needs_drop::<T>(), "this record needs a typed owner") };
-        self.write_value(value, |_, _, _| {})
+        self.write_value(value, |_, _| {})
     }
 
     // A handle needs pointer alignment and a distinct address even for a
@@ -651,7 +636,7 @@ impl<'owner> Storage<'owner> {
         self,
         count: Option<usize>,
         fill: impl FnOnce(&'owner mut [MaybeUninit<T>]) -> R,
-        register: impl FnOnce(&Arena, *mut T, usize),
+        register: impl FnOnce(&Arena, *mut T),
     ) -> R {
         self.access(|arena| {
             let (layout, len) = match count {
@@ -666,7 +651,7 @@ impl<'owner> Storage<'owner> {
             let value = fill(slots);
             // Keep the original pointer for destruction. Reborrowing it
             // separately from slots can invalidate it on interior writes.
-            register(arena, p, len);
+            register(arena, p);
             value
         })
     }
@@ -675,14 +660,14 @@ impl<'owner> Storage<'owner> {
     fn write_value<T>(
         self,
         value: T,
-        register: impl FnOnce(&Arena, *mut T, usize),
+        register: impl FnOnce(&Arena, *mut T),
     ) -> Allocation<'owner, T> {
         self.initialize(None, |slots| Allocation(slots[0].write(value)), register)
     }
 
     #[inline]
     fn alloc_slice_copy<T: Copy>(self, src: &[T]) -> &'owner [T] {
-        self.initialize(Some(src.len()), |slots| slots.write_copy_of_slice(src), |_, _, _| {})
+        self.initialize(Some(src.len()), |slots| slots.write_copy_of_slice(src), |_, _| {})
     }
 
     #[inline]
@@ -692,18 +677,8 @@ impl<'owner> Storage<'owner> {
 
     #[inline]
     fn write_records<T: Send>(self, items: Vec<T>) -> &'owner [T] {
-        self.initialize(
-            Some(items.len()),
-            |slots| {
-                for (slot, value) in slots.iter_mut().zip(items) {
-                    slot.write(value);
-                }
-                // SAFETY: the destination has exactly the vector's length.
-                // The loop moved one value into every slot, including ZSTs.
-                unsafe { slots.assume_init_ref() }
-            },
-            Arena::track_drop,
-        )
+        let batch = items.len() > 1;
+        self.write_value(items.into_boxed_slice(), |arena, ptr| arena.track_drop(ptr, batch)).get()
     }
 
     #[inline]
@@ -1238,7 +1213,7 @@ impl<T> RecordArena<T> {
         self.writer().alloc(value)
     }
 
-    /// Move a batch of records into contiguous storage.
+    /// Own the batch as a boxed slice until this arena drops.
     #[inline]
     pub fn alloc_vec(&self, items: Vec<T>) -> &[T]
     where
@@ -1264,15 +1239,17 @@ impl<T> RecordArena<T> {
         Storage::Private(&self.storage.arena).allocate(text).get().as_str()
     }
 
+    /// Copy the elements into the arena. For non-Copy records, use a typed
+    /// writer so the arena can own and eventually drop the batch.
     #[inline]
-    pub fn alloc_vec_dropless<U: Send>(&self, items: Vec<U>) -> &[U] {
-        const { assert!(!std::mem::needs_drop::<U>()) };
-        if items.is_empty() {
-            &[]
-        } else {
-            Storage::Private(&self.storage.arena).write_records(items)
-        }
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "the vector entry point consumes the temporary buffer, matching alloc_vec"
+    )]
+    pub fn alloc_vec_dropless<U: Copy>(&self, items: Vec<U>) -> &[U] {
+        self.alloc_slice(&items)
     }
+
     #[inline]
     pub fn alloc_ref_dropless<U>(&self, value: U) -> &U {
         Storage::Private(&self.storage.arena).allocate_dropless(value).get()
@@ -1327,6 +1304,34 @@ impl<'arena, T: Send> RecordWriter<'arena, T> {
         crate::ArenaPtr::from_allocation(Storage::Private(self.arena).write_record(value))
     }
 
+    /// Clone records into the graph itself. Shared checker overlays
+    /// identify slots by their address in the seed graph.
+    #[inline]
+    pub fn alloc_slice_clone(&self, items: &[T]) -> &'arena [T]
+    where
+        T: Clone,
+    {
+        if items.is_empty() {
+            return &[];
+        }
+        Storage::Private(self.arena).initialize(
+            Some(items.len()),
+            |slots| slots.write_clone_of_slice(items),
+            |arena, first| {
+                // Overlay cells can own change lists in a shared graph.
+                // Derive each drop entry from the original allocation.
+                if std::mem::needs_drop::<T>() && arena.track_drops {
+                    let mut drops = arena.drops.borrow_mut();
+                    for i in 0..items.len() {
+                        drops.push(first.wrapping_add(i), items.len() > 1);
+                    }
+                }
+            },
+        )
+    }
+
+    /// Own a vector as a boxed slice. Its elements retain heap addresses
+    /// outside the arena, so use `alloc_slice_clone` for overlay slots.
     #[inline]
     pub fn alloc_vec(&self, items: Vec<T>) -> &'arena [T] {
         if items.is_empty() { &[] } else { Storage::Private(self.arena).write_records(items) }
@@ -1376,7 +1381,7 @@ impl<'owner> RegionAllocator<'owner> {
         if items.is_empty() { &[] } else { self.arena.alloc_slice_copy(items) }
     }
 
-    /// Transfer ownership of every element to the region's drop list.
+    /// Transfer ownership of the boxed slice to the region's drop list.
     #[inline]
     pub fn alloc_vec<T: Send + 'static>(&self, items: Vec<T>) -> &'owner [T] {
         if items.is_empty() { &[] } else { self.arena.alloc_vec(items) }
@@ -2166,7 +2171,7 @@ impl Arena {
             chunks,
             retire,
             values: drops.values.into_iter(),
-            slices: drops.slices.into_iter(),
+            batches: drops.batches.into_iter(),
         };
         // Run outside Drop so a panic starts unwinding with the rest of
         // the queue and its backing storage still owned by the guard.
@@ -2183,19 +2188,16 @@ struct Disposal<'a> {
     chunks: Vec<(usize, usize)>,
     retire: bool,
     values: std::vec::IntoIter<DropEntry>,
-    slices: std::vec::IntoIter<SliceDropEntry>,
+    batches: std::vec::IntoIter<DropEntry>,
 }
 
 impl Disposal<'_> {
     fn drop_records(&mut self) {
-        let values = self.values.by_ref().map(|d| (d.ptr, 1, d.drop));
-        let slices = self.slices.by_ref().map(|d| (d.ptr, d.len, d.drop));
-        for (ptr, len, drop) in values.chain(slices) {
-            // SAFETY: The region registered these initialized values once.
-            // Typed reuse leaves the original entry intact. The iterator
-            // advances before drop_in_place, which owns the entire slice
-            // even if one element's destructor unwinds.
-            unsafe { drop(ptr.into_inner(), len) };
+        for entry in self.values.by_ref().chain(self.batches.by_ref()) {
+            // SAFETY: this entry owns the original pointer to its record.
+            // Advance before calling the destructor. If it unwinds, Rust
+            // finishes the current batch and the guard resumes at the next.
+            unsafe { (entry.drop)(entry.ptr.into_inner()) };
         }
     }
 }

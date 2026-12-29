@@ -823,9 +823,9 @@ pub fn alloc_slice<'db, T: Copy>(
     db.local().alloc_slice(items)
 }
 
-/// Move a vector of records without drop glue into the graph.
+/// Copy a vector into the graph without registering a destructor.
 #[inline]
-pub fn alloc_vec<'db, T: Send + 'db>(
+pub fn alloc_vec<'db, T: Copy + 'db>(
     db: &'db crate::arena::GraphArena<impl Sized>,
     items: Vec<T>,
 ) -> &'db [T] {

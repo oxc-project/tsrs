@@ -1,5 +1,63 @@
 # Safe storage migration
 
+## Owning vectors and cloning checker slots
+
+A graph now copies `Copy` elements through the standard library. For
+other vectors the typed writer moves a boxed slice into the graph. The
+writer registers that one owner for destruction. It no longer recreates
+an initialized slice from an unchecked array of values or records
+an erased element count for a deferred slice drop. Single values and
+one-element batches still drop before larger batches.
+
+One exception matters for the optional shared graph. A slot for a
+lazy member must live inside the graph's address ranges so a checker
+fork can find its own overlay. Putting all slots in a boxed slice failed
+the fork isolation case. The writer now uses
+[`write_clone_of_slice`](https://doc.rust-lang.org/std/primitive.slice.html#method.write_clone_of_slice)
+to initialize these slots directly. It registers each slot with drop
+glue using the allocation pointer. The input can be dropped immediately
+and later writes through the cells are visible to their destructors.
+
+The public `alloc_vec` helper and `RecordArena::alloc_vec_dropless`
+now require `Copy`. The [porting rules](../docs/PORTING.md#memory-model-the-important-part)
+describe the choices for other types. The source inventory fell from
+87 to 86 sites. The remaining 26 allocator sites include the two
+manual thread traits for packed slices. There are 60 platform and
+library boundary sites.
+
+The core integration suites passed 249 cases in the default build,
+237 with plain pointers and 253 with the shared graph. Under strict
+provenance, 32 selected cases passed in each combination of Stacked
+or Tree Borrows with poisoning on or off. Another 51 passed with
+plain pointers, with six ignored. The core also built in both modes
+for WASI, WASI threads, Windows and Linux. The checked, forced lazy
+and fast runs of 15,854 compiler cases each retained three, three
+and five known differences. All 262 regression cases passed under
+poisoning and publication checks. Six integration suites passed 739
+cases with four ignored. FourSlash passed 4,243 and skipped 408.
+
+The release comparison used the same Apple M3 Max, compiler, unstripped
+release profile with full debug information and pinned inputs as the
+preceding runs. Four versions ran in rotating order with one warmup per
+version and mode, two single-checker samples for retired instructions
+and four default-checker samples for peak RSS and elapsed time.
+All 320 invocations agreed on exit status and diagnostics. Against
+`e6b7663a1`, the storage change alone moved medians +0.11%, +0.09%
+and +0.25% respectively. There is no speedup from this step alone.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.82 → 72.88 (+0.09%) | 2083.1 → 2085.6 (+0.12%) | 894.5 → 911.9 (+1.95%) |
+| xstate-main | 5.51 → 5.53 (+0.24%) | 219.3 → 218.9 (−0.20%) | 122.2 → 122.3 (+0.06%) |
+| webpack | 9.50 → 9.52 (+0.12%) | 408.8 → 407.2 (−0.40%) | 145.6 → 147.7 (+1.48%) |
+| Compiler | 1.52 → 1.52 (−0.06%) | 73.8 → 73.9 (+0.21%) | 61.8 → 61.4 (−0.67%) |
+| Compiler-Unions | 2.54 → 2.55 (+0.09%) | 78.7 → 79.0 (+0.38%) | 95.0 → 95.2 (+0.22%) |
+| supabase-studio | 38.63 → 38.67 (+0.10%) | 1366.5 → 1367.3 (+0.06%) | 802.7 → 794.3 (−1.04%) |
+| mikro-orm | 38.37 → 38.44 (+0.17%) | 1397.7 → 1392.5 (−0.37%) | 614.2 → 615.9 (+0.27%) |
+| drizzle-orm | 5.51 → 5.53 (+0.25%) | 465.7 → 469.0 (+0.70%) | 158.7 → 160.6 (+1.19%) |
+| date-fns | 4.25 → 4.25 (−0.12%) | 169.3 → 168.7 (−0.36%) | 129.5 → 131.7 (+1.68%) |
+| sentry | 75.43 → 75.71 (+0.37%) | 1960.1 → 1966.6 (+0.33%) | 1151.3 → 1150.8 (−0.04%) |
+
 ## Coalescing editor auto-import requests
 
 A burst of edits to one document could enqueue a succession of

@@ -108,10 +108,14 @@ Use the graph's typed allocation interface.
   the owner's record list and use its typed writer, for example
   `db.record(value)` in the checker. See
   [checker storage](../crates/tsrs_checker/src/storage.rs).
-- Use `alloc_slice(graph, &items)` for copies, `alloc_vec(graph, items)`
-  to move a vector of dropless records and `alloc_str(graph, text)`
-  for text. Use the file graph for file data and `&db.data` for checker
-  data. Use `Option` when Go distinguishes a nil slice from an empty one.
+- Use `alloc_slice(graph, &items)` or `alloc_vec(graph, items)` to copy
+  `Copy` elements into the graph. The latter consumes the vector. For
+  non-`Copy` elements, use the typed record writer's `alloc_vec`. It owns
+  the boxed slice until the graph drops. Use the writer's `alloc_slice_clone`
+  for cells that must reside inside the graph, such as slots in a
+  shared checker overlay. Use `alloc_str(graph, text)` for text.
+  Use the file graph for file data and `&db.data` for checker data.
+  Use `Option` when Go distinguishes a nil slice from an empty one.
 - Use `Option<P<'db, T>>` for a nullable pointer. On compressed targets a
   handle stores a 32-bit offset in eight-byte units from the reservation
   base. Plain handles retain the original pointer. Keep the handle returned

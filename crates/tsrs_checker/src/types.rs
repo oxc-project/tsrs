@@ -2704,12 +2704,12 @@ impl<'db: 'cx, 'cx> LazyState<'db, 'cx> {
     /// here, and `Checker::get_properties` stores the filled list in `t.properties`.
     pub(crate) fn get_slots(&self, db: crate::CheckerDb<'db, 'cx>) -> &[MemberSlot<'db>] {
         self.slots().unwrap_or_else(|| {
+            // Each slot must be inside the graph so writes in a fork use
+            // its overlay even when the seed has already allocated this array.
+            let empty: Vec<_> =
+                std::iter::repeat_with(OvCell::default).take(self.layout.members.len()).collect();
             let slots = <MemberSlot<'db> as crate::storage::CheckerRecord<'db, 'cx>>::writer(db)
-                .alloc_vec(
-                    std::iter::repeat_with(OvCell::default)
-                        .take(self.layout.members.len())
-                        .collect::<Vec<_>>(),
-                );
+                .alloc_slice_clone(&empty);
             self.slots.set(db, Some(slots));
             slots
         })

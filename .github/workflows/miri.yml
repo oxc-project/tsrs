@@ -47,6 +47,8 @@ jobs:
               ptr_test::byte_slices ptr_test::borrowed_descriptors arena_test::borrowed_region_handles \
               arena_test::shared_region_keeps arena_test::region_drops_the_last_value_after_interior_writes \
               arena_test::borrowed_records_drop_singles_and_batches_with_live_dependencies \
+              arena_test::owning_batches arena_test::cloned_slots arena_test::a_panicking_destructor arena_test::borrowed_region_allocations \
+              arena_test::typed_reuse_preserves_region_destructors arena_test::chunk_growth_preserves_destructors \
               arena_test::zero_sized_destructors reserve_test::chunks_are_committed
           done
 

@@ -31,13 +31,17 @@ pub fn parse_config_host(sys: &'static dyn System) -> &'static SysParseConfigHos
 
 /// The config parse host of a command that is not a build.
 ///
-/// tsrs-only (notes/perf-windows-directory-listings.md): on Windows, config parsing and program construction share the
-/// directories they read. Watch mode calls `stop_sharing_listings` before it starts.
+/// tsrs-only: on Windows and macOS, program construction knows the directories that config parsing read; on Windows,
+/// it also reads directories instead of probing for files (notes/perf-windows-directory-listings.md,
+/// notes/perf-macos-glob-listings.md). Watch mode calls `stop_sharing_listings` before it starts.
 fn one_shot_parse_config_host(sys: &'static dyn System) -> &'static SysParseConfigHost {
-    if !cfg!(windows) {
+    let listings = Arc::new(if cfg!(windows) {
+        listingvfs::from(sys.fs())
+    } else if cfg!(target_os = "macos") {
+        listingvfs::remembering(sys.fs())
+    } else {
         return parse_config_host(sys);
-    }
-    let listings = Arc::new(listingvfs::from(sys.fs()));
+    });
     let fs: Arc<dyn FS> = Arc::<listingvfs::FS<_>>::clone(&listings);
     Box::leak(Box::new(SysParseConfigHost { sys, fs, listings: Some(listings) }))
 }

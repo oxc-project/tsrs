@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use tsrs_core::{stringutil, tspath};
 
 use crate::internal::{self, Common, IoDirEntry, IoFS, RootFor};
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 use crate::listingvfs::DirectoryListing;
 use crate::{Entries, FS, FileInfo, FileMode, FsError};
 
@@ -112,9 +112,10 @@ impl FS for OsFS {
         self.common.get_accessible_entries(path)
     }
 
-    // Only on Windows, where a few threads already reach the most calls per second: a listing costs more than a probe,
-    // but one replaces many (notes/perf-windows-directory-listings.md).
-    #[cfg(windows)]
+    // On Windows, where a few threads already reach the most calls per second, a listing costs more than a probe but one
+    // replaces many (notes/perf-windows-directory-listings.md). On macOS only the include globs' listings are kept
+    // (notes/perf-macos-glob-listings.md).
+    #[cfg(any(windows, target_os = "macos"))]
     fn list_directory(&self, path: &str, limit: usize) -> DirectoryListing {
         if tspath::is_network_path(path) {
             return DirectoryListing::Unknown;

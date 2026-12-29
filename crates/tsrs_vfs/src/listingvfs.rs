@@ -6,6 +6,9 @@
 //! and answers the probes in it from the listing, where the listing decides them. The real path of a listed file is its
 //! directory's real path and its name, so each directory is resolved once.
 //!
+//! On macOS a listing costs as much as about fifteen probes, so there it only remembers the directories that an include
+//! glob read anyway (`remembering`, notes/perf-macos-glob-listings.md).
+//!
 //! For one-shot compilations only: like `cachedvfs`, it assumes that the inputs do not change while the program is
 //! built. The first write through it turns it off.
 
@@ -46,6 +49,9 @@ struct Names {
     entries: Vec<IoDirEntry>,
     /// A name outside ASCII may equal an ASCII one under the file system's case folding.
     ascii: bool,
+    /// Whether the names listed are known to be reachable: a Unix directory can be readable without being searchable,
+    /// and then its names are listed but do not exist for a probe.
+    searchable: AtomicBool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,14 +68,14 @@ fn compare_ignoring_ascii_case(a: &str, b: &str) -> Ordering {
 }
 
 impl Listing {
-    fn new(listing: DirectoryListing) -> Self {
+    fn new(listing: DirectoryListing, searchable: bool) -> Self {
         match listing {
             DirectoryListing::Missing => Listing::Missing,
             DirectoryListing::Unknown => Listing::Unknown,
             DirectoryListing::Entries(mut entries) => {
                 entries.sort_by(|a, b| compare_ignoring_ascii_case(&a.name, &b.name));
                 let ascii = entries.iter().all(|entry| entry.name.is_ascii());
-                Listing::Entries(Names { entries, ascii })
+                Listing::Entries(Names { entries, ascii, searchable: AtomicBool::new(searchable) })
             }
         }
     }
@@ -114,34 +120,53 @@ fn is_plain_name(name: &str) -> bool {
     !(numbered || ["con", "prn", "aux", "nul", "conin$", "conout$"].into_iter().any(is))
 }
 
-/// Reports whether `path` is a normalized path below the root of a drive, without a trailing separator.
+/// The length of the root of a drive (`c:`) or, on systems without drives, of `/`, without its separator.
+fn root_length(path: &str) -> Option<usize> {
+    match path.as_bytes() {
+        [drive, b':', b'/', ..] if drive.is_ascii_alphabetic() => Some(2),
+        [b'/', next, ..] if cfg!(not(windows)) && *next != b'/' => Some(0),
+        _ => None,
+    }
+}
+
+/// Reports whether `path` is a normalized path below a root, without a trailing separator.
 fn is_plain_path(path: &str) -> bool {
-    let bytes = path.as_bytes();
-    bytes.len() > 3
-        && bytes[0].is_ascii_alphabetic()
-        && &bytes[1..3] == b":/"
+    root_length(path).is_some_and(|root| path.len() > root + 1)
         && !path.ends_with('/')
         && !path.contains('\\')
         && !tspath::has_relative_path_segment(path)
 }
 
-/// Splits a plain path into its directory and its last name; `None` for a name directly in the root of a drive.
+/// Splits a plain path into its directory and its last name; `None` for a name directly in a root.
 fn split(path: &str) -> Option<(&str, &str)> {
     let (directory, name) = path.rsplit_once('/')?;
-    (directory.len() > 2 && is_plain_path(path)).then_some((directory, name))
+    (directory.len() > root_length(path)? && is_plain_path(path)).then_some((directory, name))
 }
 
 pub struct FS<T: VFS> {
     fs: T,
     enabled: AtomicBool,
+    /// Whether a probe reads its directory.
+    reads_for_probes: bool,
     listings: SyncMap<String, Arc<OnceLock<Listing>>>,
     real_directories: SyncMap<String, Arc<OnceLock<String>>>,
 }
 
+/// Reads the directory of a probe.
 pub fn from<T: VFS>(fs: T) -> FS<T> {
+    new(fs, true)
+}
+
+/// Answers probes only from the listings of `get_accessible_entries` and reads no directory for a probe.
+pub fn remembering<T: VFS>(fs: T) -> FS<T> {
+    new(fs, false)
+}
+
+fn new<T: VFS>(fs: T, reads_for_probes: bool) -> FS<T> {
     FS {
         fs,
         enabled: AtomicBool::new(true),
+        reads_for_probes,
         listings: SyncMap::default(),
         real_directories: SyncMap::default(),
     }
@@ -166,10 +191,14 @@ impl<T: VFS> FS<T> {
             .unwrap_or_else(|| self.listings.load_or_store(directory.to_string(), Arc::default()).0)
     }
 
-    /// `path` in its directory's listing, which is read on the first probe (other threads wait for it).
+    /// `path` in its directory's listing, which is read on the first probe (other threads wait for it) unless this file
+    /// system only remembers listings.
     fn lookup(&self, path: &str) -> Lookup {
         if !self.enabled() {
             return Lookup::Unknown;
+        }
+        if !self.reads_for_probes {
+            return self.lookup_known(path);
         }
         let Some((directory, name)) = split(path) else { return Lookup::Unknown };
         self.slot(directory)
@@ -177,18 +206,45 @@ impl<T: VFS> FS<T> {
                 if self.is_known_missing(directory) {
                     return Listing::Missing;
                 }
-                Listing::new(self.fs.list_directory(directory, MAX_PROBED_ENTRIES))
+                Listing::new(self.fs.list_directory(directory, MAX_PROBED_ENTRIES), true)
             })
             .lookup(name)
     }
 
     /// `path` in its directory's listing if that was already read.
     fn lookup_known(&self, path: &str) -> Lookup {
-        split(path)
-            .and_then(|(directory, name)| {
-                self.listings.load(directory)?.get().map(|listing| listing.lookup(name))
-            })
-            .unwrap_or(Lookup::Unknown)
+        let Some((directory, name)) = split(path) else { return Lookup::Unknown };
+        let Some(slot) = self.listings.load(directory) else { return Lookup::Unknown };
+        let Some(listing) = slot.get() else { return Lookup::Unknown };
+        let found = listing.lookup(name);
+        if let Listing::Entries(names) = listing
+            // Relaxed: the flag guards no other data, and a thread that misses it only probes once more.
+            && !names.searchable.load(atomic::Ordering::Relaxed)
+        {
+            // The first name that is found in a directory goes to the file system, which answers for the others.
+            let reachable = match found {
+                Lookup::File => self.fs.file_exists(path),
+                Lookup::Directory => self.fs.directory_exists(path),
+                Lookup::Absent | Lookup::Unknown => return found,
+            };
+            if !reachable {
+                return Lookup::Unknown;
+            }
+            // Relaxed: as for the load above.
+            names.searchable.store(true, atomic::Ordering::Relaxed);
+        }
+        found
+    }
+
+    /// Notes that something below the directory of `path` was read.
+    fn mark_searchable(&self, path: &str) {
+        if let Some((directory, _)) = split(path)
+            && let Some(slot) = self.listings.load(directory)
+            && let Some(Listing::Entries(names)) = slot.get()
+        {
+            // Relaxed: as in `lookup_known`.
+            names.searchable.store(true, atomic::Ordering::Relaxed);
+        }
     }
 
     /// Reports whether a listing that was already read shows that `directory` does not exist.
@@ -250,7 +306,11 @@ impl<T: VFS> VFS for FS<T> {
         };
         let result = accessible_entries(path, &entries, |path| self.fs.stat(path), None);
         // Keeps a listing that a probe already read; if another thread is reading one, `set` waits for it.
-        let _ = self.slot(path).set(Listing::new(DirectoryListing::Entries(entries)));
+        let listing = Listing::new(DirectoryListing::Entries(entries), self.reads_for_probes);
+        let _ = self.slot(path).set(listing);
+        if !self.reads_for_probes {
+            self.mark_searchable(path);
+        }
         result
     }
 
@@ -269,6 +329,10 @@ impl<T: VFS> VFS for FS<T> {
             return real;
         }
         self.fs.realpath(path)
+    }
+
+    fn realpath_in(&self, real_directory: &dyn Fn() -> String, name: &str) -> Option<String> {
+        self.fs.realpath_in(real_directory, name)
     }
 
     fn read_file(&self, path: &str) -> Option<String> {

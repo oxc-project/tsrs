@@ -715,7 +715,10 @@ fn has_valid_ids(build_info: &BuildInfo) -> bool {
             .referenced_map
             .iter()
             .all(|entry| is_file(entry.file_id) && is_list(entry.file_id_list_id))
-        && build_info.emit_signatures.iter().all(|signature| is_file(signature.file_id))
+        && build_info
+            .emit_signatures
+            .iter()
+            .all(|signature| is_file(signature.file_id) && !signature.differs_only_in_dts_map)
         && build_info.change_file_set.is_empty()
         && build_info.semantic_diagnostics_per_file.is_empty()
         && build_info.emit_diagnostics_per_file.is_empty()

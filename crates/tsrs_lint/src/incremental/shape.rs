@@ -8,7 +8,9 @@ use std::fmt::Write as _;
 use std::sync::Mutex;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use tsrs_ast::{self as ast, Kind, ModifierFlags, Node, SourceFile, Symbol, SymbolFlags};
+use tsrs_ast::{
+    self as ast, Kind, ModifierFlags, Node, NodeFlags, SourceFile, Symbol, SymbolFlags,
+};
 use tsrs_checker::shapetext::write_declaration_facts;
 use tsrs_compiler::{Context, EmitOnly, EmitOptions, Program, WriteFileData};
 use tsrs_core::tspath::{self, ComparePathsOptions};
@@ -196,6 +198,9 @@ impl Facts<'_> {
                 matches!(parent.kind(), Kind::SourceFile | Kind::ModuleBlock)
             });
         }
+        if has_global_value(node) {
+            self.text.extend(["\0", &source_text(node)]);
+        }
         if ast::is_declaration(node) && !ast::is_source_file(node) {
             let is_hidden = node.name().is_some_and(|name| match name.kind() {
                 Kind::PrivateIdentifier => true,
@@ -225,10 +230,7 @@ impl Facts<'_> {
     }
 
     fn shows_text(&self, node: P<Node>) -> bool {
-        ast::get_source_file_of_node(node).is_some_and(|file| {
-            let text = get_source_text_of_node_from_source_file(file, node, false /*trivia*/);
-            self.declarations.contains(&*text)
-        })
+        self.declarations.contains(&*source_text(node))
     }
 
     /// Whether the text shows all that `expression` stands for in an `export default` or `export =`: `C.B` can be a type,
@@ -262,7 +264,55 @@ impl Facts<'_> {
             ast::is_string_literal_like(name)
                 && is_identifier_text(name.text(), LanguageVariant::Standard)
         };
-        is_named && self.declarations.contains(&format!("namespace {} ", function.text()))
+        // The text has the member in a namespace with the name of the function, but not if the function has no body. Then,
+        // or if the function is merged with a namespace, one that is written in the file can look like it.
+        let has_own_namespace =
+            expression.symbol().and_then(|symbol| symbol.parent()).is_some_and(|symbol| {
+                !symbol.flags().intersects(SymbolFlags::Namespace)
+                    && symbol.declarations().iter().any(|declaration| declaration.body().is_some())
+            });
+        is_named
+            && has_own_namespace
+            && self.declarations.contains(&format!("namespace {} ", function.text()))
+    }
+}
+
+fn source_text(node: P<Node>) -> String {
+    ast::get_source_file_of_node(node).map_or_else(String::new, |file| {
+        get_source_text_of_node_from_source_file(file, node, false /*trivia*/)
+    })
+}
+
+/// Whether `node` is a constant whose value `prefer-find` can read in another file: one of a script or a global
+/// namespace. One that is not exported counts, because it can be the value of one that is.
+fn has_global_value(node: P<Node>) -> bool {
+    ast::is_variable_declaration(node)
+        && ast::is_var_const(node)
+        && node.initializer().is_some_and(is_static_value)
+        && (node.flags().intersects(NodeFlags::Ambient)
+            || ast::get_source_file_of_node(node)
+                .is_some_and(|file| !ast::is_external_or_common_js_module(file)))
+}
+
+/// Whether `expression` has a form that `prefer-find` evaluates.
+fn is_static_value(expression: P<Node>) -> bool {
+    match expression.kind() {
+        Kind::StringLiteral
+        | Kind::NoSubstitutionTemplateLiteral
+        | Kind::NumericLiteral
+        | Kind::BigIntLiteral
+        | Kind::TrueKeyword
+        | Kind::FalseKeyword
+        | Kind::NullKeyword
+        | Kind::Identifier => true,
+        Kind::PrefixUnaryExpression => {
+            is_static_value(expression.as_prefix_unary_expression().operand)
+        }
+        Kind::ParenthesizedExpression
+        | Kind::AsExpression
+        | Kind::TypeAssertionExpression
+        | Kind::NonNullExpression => expression.expression().is_some_and(is_static_value),
+        _ => false,
     }
 }
 

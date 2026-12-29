@@ -433,6 +433,104 @@ cases! {
             "export declare const b: { [missing](): number };\n",
             "export declare const b: { [missing](): string };\n",
         )];
+    the_space_before_a_parameter: "prefer-includes" "",
+        [("src/a.ts", "import { list } from './b';\nexport const has = list.indexOf(1) !== -1;\n")],
+        [(
+            "src/b.ts",
+            "export class List {\n  indexOf(x: number, from = 0): number { return x + from; }\n  includes(x: number,  from = 0): boolean { return x === from; }\n}\nexport const list = new List();\n",
+            "export class List {\n  indexOf(x: number, from = 0): number { return x + from; }\n  includes(x: number, from = 0): boolean { return x === from; }\n}\nexport const list = new List();\n",
+        )];
+    a_method_with_a_name_in_quotes: "prefer-includes" "",
+        [("src/a.ts", "import { list } from './b';\nexport const has = list.indexOf(1) !== -1;\n")],
+        [(
+            "src/b.ts",
+            "export class List {\n  'indexOf'(x: number, from = 0): number { return x + from; }\n  'includes'(x: number, from = 1): boolean { return x === from; }\n}\nexport const list = new List();\n",
+            "export class List {\n  'indexOf'(x: number, from = 0): number { return x + from; }\n  'includes'(x: number, from = 0): boolean { return x === from; }\n}\nexport const list = new List();\n",
+        )];
+    a_method_with_a_name_in_brackets: "prefer-includes" "",
+        [("src/a.ts", "import { list } from './b';\nexport const has = list.indexOf(1) !== -1;\n")],
+        [(
+            "src/b.ts",
+            "export class List {\n  ['indexOf'](x: number, from = 0): number { return x + from; }\n  ['includes'](x: number, from = 1): boolean { return x === from; }\n}\nexport const list = new List();\n",
+            "export class List {\n  ['indexOf'](x: number, from = 0): number { return x + from; }\n  ['includes'](x: number, from = 0): boolean { return x === from; }\n}\nexport const list = new List();\n",
+        )];
+    a_member_of_a_declared_function_with_a_namespace: "no-floating-promises" "",
+        [("src/a.ts", "import { run } from './b';\nexport const a: number = run.size;\n")],
+        [(
+            "src/b.ts",
+            "export declare function run(): void;\nexport namespace run { export const x = 1; }\nrun.size = 1;\n",
+            "export declare function run(): void;\nexport namespace run { export const x = 1; }\nrun.size = '1';\n",
+        )];
+    a_member_of_a_declared_function_next_to_a_namespace_of_its_name: "no-floating-promises" "",
+        [("src/a.ts", "import { run } from './b';\nexport const a: number = run.size;\n")],
+        [(
+            "src/b.ts",
+            "export declare function run(): void;\nexport namespace other { export namespace run { export const x = 1; } }\nrun.size = 1;\n",
+            "export declare function run(): void;\nexport namespace other { export namespace run { export const x = 1; } }\nrun.size = '1';\n",
+        )];
+    a_member_of_a_declared_function_inside_a_namespace: "no-floating-promises" "",
+        [("src/a.ts", "import { N } from './b';\nexport const a: number = N.run.size;\n")],
+        [(
+            "src/b.ts",
+            "export namespace N {\n  export declare function run(): void;\n  export namespace run { export const x = 1; }\n  run.size = 1;\n}\n",
+            "export namespace N {\n  export declare function run(): void;\n  export namespace run { export const x = 1; }\n  run.size = '1';\n}\n",
+        )];
+    a_member_of_an_unexported_function_with_an_exported_namespace: "no-floating-promises" "",
+        [("src/a.ts", "import { run } from './b';\nexport const a: number = run.size;\n")],
+        [(
+            "src/b.ts",
+            "export function run(): void;\nfunction run() {}\nexport namespace run { export const x = 1; }\nrun.size = 1;\n",
+            "export function run(): void;\nfunction run() {}\nexport namespace run { export const x = 1; }\nrun.size = '1';\n",
+        )];
+    the_value_of_a_global_constant_with_an_annotation: "prefer-find" "",
+        [("src/a.ts", "export const first = [1, 2, 3].filter(x => x > 1)[IDX];\n")],
+        [(
+            "src/b.ts",
+            "const IDX: number = 1;\n",
+            "const IDX: number = 0;\n",
+        )];
+    the_value_of_a_global_constant_with_an_assertion: "prefer-find" "",
+        [("src/a.ts", "export const first = [1, 2, 3].filter(x => x > 1)[IDX];\n")],
+        [(
+            "src/b.ts",
+            "const IDX = 1 as number;\n",
+            "const IDX = 0 as number;\n",
+        )];
+    the_value_of_a_constant_of_a_global_namespace: "prefer-find" "",
+        [("src/a.ts", "namespace N { export const first = [1, 2, 3].filter(x => x > 1)[IDX]; }\n")],
+        [(
+            "src/b.ts",
+            "namespace N { export const IDX: number = 1; }\n",
+            "namespace N { export const IDX: number = 0; }\n",
+        )];
+    the_value_of_an_unexported_constant_of_a_global_namespace: "prefer-find" "",
+        [("src/a.ts", "namespace N { export const first = [1, 2, 3].filter(x => x > 1)[IDX]; }\n")],
+        [(
+            "src/b.ts",
+            "namespace N {\n  const start = 1;\n  export const IDX: number = start;\n}\n",
+            "namespace N {\n  const start = 0;\n  export const IDX: number = start;\n}\n",
+        )];
+    the_value_of_a_constant_that_a_module_adds: "prefer-find" "",
+        [("src/a.ts", "export const first = [1, 2, 3].filter(x => x > 1)[IDX];\n")],
+        [(
+            "src/b.ts",
+            "export {};\ndeclare global { const IDX: number = 1; }\n",
+            "export {};\ndeclare global { const IDX: number = 0; }\n",
+        )];
+    an_initializer_of_a_global_variable: "no-unnecessary-type-assertion" "",
+        [("src/a.ts", "export const y = x!;\n")],
+        [(
+            "src/b.ts",
+            "let x: string;\n",
+            "let x: string = '';\n",
+        )];
+    an_initializer_of_a_variable_of_a_global_namespace: "no-unnecessary-type-assertion" "",
+        [("src/a.ts", "namespace N { export const y = x!; }\n")],
+        [(
+            "src/b.ts",
+            "namespace N { export let x: string; }\n",
+            "namespace N { export let x: string = ''; }\n",
+        )];
     the_name_in_a_package_file: "no-floating-promises"
         r#"{"allowForKnownSafeCalls":[{"from":"package","package":"library","name":"fire"}]}"#,
         [
@@ -485,6 +583,26 @@ fn an_edit_that_no_other_file_can_see_stays_in_its_file() {
         assert_eq!(project.lint().linted, Some(1), "{to}");
         project.write("src/b.ts", before);
         assert_eq!(project.lint().linted, Some(1), "{to}, and back");
+    }
+}
+
+/// Every file can refer to a script, so an edit that they can see lints all of them.
+#[test]
+fn an_edit_inside_a_function_of_a_script_stays_in_its_file() {
+    let before = "const limit: number = 1;\nconst make = () => 1;\nconst made: number = make();\n";
+    let project = Project::new(
+        "script",
+        &["prefer-find"],
+        &[("src/a.ts", "export const a = limit + made;\n"), ("src/b.ts", before)],
+    );
+    project.lint();
+    for (from, to, linted) in [("=> 1", "=> 2", 1), ("make()", "make() + 1", 1), ("= 1", "= 2", 2)]
+    {
+        assert!(before.contains(from), "{from}");
+        project.write("src/b.ts", &before.replacen(from, to, 1));
+        assert_eq!(project.lint().linted, Some(linted), "{to}");
+        project.write("src/b.ts", before);
+        project.lint();
     }
 }
 

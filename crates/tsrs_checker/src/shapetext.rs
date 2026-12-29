@@ -102,14 +102,17 @@ pub fn write_declaration_facts(declaration: P<Node>, out: &mut String) {
         }
     }
     if is_function {
-        // `prefer-includes` compares the texts of the parameters.
+        // `prefer-includes` compares the texts of the parameters, with the space before them. A name that is not an
+        // identifier can stand for one of these two.
         let compares_text = name.is_some_and(|name| {
-            ast::is_identifier(name) && matches!(name.text(), "indexOf" | "includes")
+            !ast::is_identifier(name) || matches!(name.text(), "indexOf" | "includes")
         });
         for &parameter in declaration.parameters() {
             write_declaration_facts(parameter, out);
             if compares_text {
-                out.push_str(&text_of(parameter));
+                out.push_str(&get_source_text_of_node_from_source_file(
+                    file, parameter, true, /*trivia*/
+                ));
             }
         }
     }

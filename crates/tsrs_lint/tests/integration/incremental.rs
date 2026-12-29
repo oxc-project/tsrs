@@ -1089,6 +1089,7 @@ fn a_cache_with_impossible_numbers_is_not_used() {
         ("\"referencedMap\":[[", "\"referencedMap\":[[999999,1],[".to_owned()),
         ("\"referencedMap\":[[", "\"referencedMap\":[[1,999999],[".to_owned()),
         ("\"referencedMap\":[[", "\"referencedMap\":[[0,0],[".to_owned()),
+        ("\"fileInfos\":", "\"emitSignatures\":[[1,[]]],\"fileInfos\":".to_owned()),
         ("\"fileInfos\":", "\"changeFileSet\":[999999],\"fileInfos\":".to_owned()),
         ("\"fileInfos\":", "\"semanticDiagnosticsPerFile\":[999999],\"fileInfos\":".to_owned()),
         ("\"fileInfos\":", "\"affectedFilesPendingEmit\":[999999],\"fileInfos\":".to_owned()),

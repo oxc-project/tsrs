@@ -1,5 +1,52 @@
 # Safe storage migration
 
+## Sharing scratch regions
+
+A worker's private graph owns its allocation state directly. A shared
+region lends out that state under a mutex for the duration of a cursor
+or reuse-bin operation. Nested region scopes can still allocate. The
+longer-lived ownership guard continues to order scopes on different
+threads. No worker retains a reference to another worker's bin. Atomic
+pointers preserve provenance on handoff, and the compiler now derives
+both thread-safety traits of the region.
+
+Both handle modes passed 94 lifetime and trait checks. The plain-pointer
+core arena cases also ran under Miri with strict provenance. The slab
+handoff test needs the repository's leak-check exemption for the retained
+1 MiB plain-pointer slab. The worker RSS test requires a native process.
+
+### Nine-project comparison
+
+Left to right, the grouped store above and the same build with shared
+regions. The machine, counters, release settings and checker counts
+match the catalog run below. Each mode had a warmup, then two
+single-checker runs or three default-checker runs in rotating order.
+The median change was −0.11% instructions (lower on eight projects),
++0.18% peak RSS and +0.59% elapsed time. All 189 invocations across
+three builds agreed on output and status.
+
+I also tried publishing a single symbol entry outside its map guard
+with a tag check on lookup. It cost 0.29% more instructions, 0.40%
+more peak RSS and 0.24% more elapsed time versus the grouped store.
+I left it out. Two worker lookup experiments added 0.29% and 0.20%
+instructions respectively. Packing common node spans and flags into
+a smaller header reduced RSS on all nine projects by a median 2.85%
+but added 2.58% instructions. Replacing the flags search with a
+multiplicative index still cost 2.21% instructions for a 2.57% RSS
+reduction. Neither header layout is enabled.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.95 / 71.93 (−0.03%) | 2085.5 / 2085.4 (−0.01%) | 905.0 / 910.3 (+0.59%) |
+| xstate-main | 5.48 / 5.48 (−0.06%) | 220.7 / 220.8 (+0.04%) | 119.5 / 121.1 (+1.32%) |
+| webpack | 9.44 / 9.42 (−0.22%) | 416.4 / 419.3 (+0.70%) | 144.0 / 145.8 (+1.20%) |
+| Compiler | 1.52 / 1.51 (−0.25%) | 74.0 / 74.0 (−0.02%) | 59.8 / 61.6 (+3.04%) |
+| Compiler-Unions | 2.49 / 2.49 (−0.11%) | 78.8 / 78.9 (+0.18%) | 91.4 / 91.3 (−0.10%) |
+| supabase-studio | 40.66 / 40.62 (−0.10%) | 1392.1 / 1396.2 (+0.29%) | 919.0 / 923.3 (+0.46%) |
+| mikro-orm | 37.98 / 37.75 (−0.60%) | 1404.1 / 1424.9 (+1.48%) | 614.5 / 613.0 (−0.24%) |
+| drizzle-orm | 1.51 / 1.51 (+0.12%) | 92.1 / 92.3 (+0.19%) | 45.4 / 45.0 (−1.02%) |
+| date-fns | 2.88 / 2.86 (−0.49%) | 134.0 / 134.1 (+0.08%) | 115.4 / 116.8 (+1.16%) |
+
 ## Auto-import extraction
 
 An index update borrows the configuration and files. Its project checker

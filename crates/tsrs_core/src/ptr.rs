@@ -95,22 +95,26 @@ pub fn enter_cache_owner<T>(owner: &T) -> Option<arena::RegionScope> {
 /// The object stays initialized and registered for destruction.
 #[inline]
 pub fn keep_for_reuse<T: Copy + Send + 'static>(class: u8, value: T) {
-    with_arena(|a| a.keep(class, value, None));
+    with_arena(|a| a.keep(class, value));
 }
 
 /// Take one token from the same allocator, type and class.
 #[inline]
 pub fn take_for_reuse<T: Copy + Send + 'static>(class: u8) -> Option<T> {
-    with_arena(|a| a.reuse(class, None))
+    with_arena(|a| a.reuse(class))
 }
 
+#[expect(
+    clippy::unused_self,
+    reason = "The handle selects the token type. Tokens stay with the active arena across handoffs."
+)]
 impl<T: Copy + Send + 'static> arena::ReuseCache<T> {
     /// Return a token only if its live object belongs to the active arena.
     #[inline]
     pub fn keep_local<U>(&self, class: u8, object: P<'_, U>, token: T) {
         with_arena(|arena| {
             if arena.owns(object.addr()) {
-                arena.keep(class, token, Some(self));
+                arena.keep(class, token);
             }
         });
     }
@@ -118,7 +122,7 @@ impl<T: Copy + Send + 'static> arena::ReuseCache<T> {
     /// Take a token from the active arena's bin, shared with `take_for_reuse`.
     #[inline]
     pub fn take(&self, class: u8) -> Option<T> {
-        with_arena(|arena| arena.reuse(class, Some(self)))
+        with_arena(|arena| arena.reuse(class))
     }
 }
 

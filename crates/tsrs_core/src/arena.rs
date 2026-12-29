@@ -1,8 +1,9 @@
-//! The arena behind `P<T>` bump-allocates into a thread's own chunks or a region.
+//! A record borrows its allocation owner. Graph workers allocate into
+//! private chunks. Shared regions serialize cursor access and keep every
+//! allocation address stable after the allocator guard is gone.
 //!
-//! Entering a region redirects allocations until its scope closes. Regions keep a
-//! list of destructors for initialized records and slices. Their owners must
-//! ensure no handles are used after the last region reference is dropped.
+//! Both owners track destructors for initialized records and slices.
+//! Entering a region temporarily selects it for scratch operations.
 //!
 //! Reuse bins hold copyable tokens grouped by type and class in the allocator
 //! that received them. Returning a token leaves the object initialized and
@@ -109,19 +110,40 @@ impl<'a, T> Allocation<'a, T> {
     }
 }
 
+// A worker owns the allocation cursor. A shared region additionally locks
+// its state on access. AtomicPtr permits a handoff without converting
+// pointers to integers or overriding their thread-safety traits.
+struct Cursor(std::sync::atomic::AtomicPtr<u8>);
+
+impl Cursor {
+    fn empty() -> Self {
+        Self(std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()))
+    }
+    #[inline]
+    fn get(&self) -> *mut u8 {
+        // Relaxed: only the owning worker or the region lock holder reads the cursor.
+        self.0.load(Ordering::Relaxed)
+    }
+    #[inline]
+    fn set(&self, ptr: *mut u8) {
+        // Relaxed: publication is through the owner, never through this pointer.
+        self.0.store(ptr, Ordering::Relaxed);
+    }
+}
+
 pub struct Arena {
     #[cfg(any(debug_assertions, feature = "checked-cells"))]
     audit: OnceCell<Arc<ranges::Owner>>,
     #[cfg(feature = "shared-graph")]
     seed: OnceCell<Arc<crate::sharedgraph::ranges::Owner>>,
     /// First unused byte in the current chunk. Every arena grows towards `end`.
-    ptr: Cell<*mut u8>,
+    ptr: Cursor,
     /// Region chunks come from slabs.
     is_region: bool,
     /// Only storage guaranteed to survive until process exit can skip this list.
     track_drops: bool,
-    start: Cell<*mut u8>,
-    end: Cell<*mut u8>,
+    start: Cursor,
+    end: Cursor,
     /// Older chunks: (start, end, finger when the chunk was retired).
     retired: RefCell<Vec<(usize, usize, usize)>>,
     /// The last retired chunk that contained a reused record. Only the
@@ -159,14 +181,10 @@ struct Tokens<T> {
     overflow: OnceCell<Box<RefCell<Vec<Vec<T>>>>>,
 }
 
-/// Caches the typed bin for a permanent thread arena.
-///
-/// Tokens stay in their arena across handoffs. Regions are reclaimable,
-/// so the cache never saves a bin belonging to one.
-pub struct ReuseCache<T: 'static> {
-    owner: Cell<usize>,
-    bin: Cell<Option<&'static Tokens<T>>>,
-}
+/// A typed view of the current arena's reusable tokens. Look up the bin
+/// under the same guard as the cursor. No reference to a bin survives
+/// the handoff of a thread arena to its next worker.
+pub struct ReuseCache<T: 'static>(PhantomData<Cell<T>>);
 
 impl<T: 'static> Default for ReuseCache<T> {
     fn default() -> Self {
@@ -176,34 +194,7 @@ impl<T: 'static> Default for ReuseCache<T> {
 
 impl<T: 'static> ReuseCache<T> {
     pub const fn new() -> Self {
-        Self { owner: Cell::new(0), bin: Cell::new(None) }
-    }
-}
-
-impl<T: Copy + Send + 'static> ReuseCache<T> {
-    #[inline]
-    fn tokens<'a, const CREATE: bool>(&self, arena: &'a Arena) -> Option<&'a Tokens<T>> {
-        // After release_own_arena the next worker may be using this bin.
-        // Do not read it until the current allocation target matches.
-        if self.owner.get() == std::ptr::from_ref(arena).addr() {
-            return self.bin.get();
-        }
-        self.lookup::<CREATE>(arena)
-    }
-
-    #[inline(never)]
-    fn lookup<'a, const CREATE: bool>(&self, arena: &'a Arena) -> Option<&'a Tokens<T>> {
-        if arena.is_region() {
-            return arena.tokens::<T, CREATE>();
-        }
-        // Derive the long-lived reference only from the thread's own
-        // permanent allocation. Its OnceCell never replaces a filled bin.
-        let thread = crate::ptr::own_arena().inner();
-        assert!(std::ptr::eq(arena, thread));
-        let bin = thread.tokens::<T, CREATE>()?;
-        self.bin.set(Some(bin));
-        self.owner.set(std::ptr::from_ref(thread).addr());
-        Some(bin)
+        Self(PhantomData)
     }
 }
 
@@ -277,13 +268,13 @@ pub(crate) struct Residency {
 
 /// A value on a region's drop list: `drop(ptr, 1)` drops it.
 struct DropEntry {
-    ptr: *mut u8,
+    ptr: std::sync::atomic::AtomicPtr<u8>,
     drop: unsafe fn(*mut u8, usize),
 }
 
 /// `len` values on a region's drop list (an arena slice), dropped by `drop(ptr, len)`.
 struct SliceDropEntry {
-    ptr: *mut u8,
+    ptr: std::sync::atomic::AtomicPtr<u8>,
     len: usize,
     drop: unsafe fn(*mut u8, usize),
 }
@@ -299,9 +290,16 @@ struct DropList {
 impl DropList {
     fn push<T>(&mut self, ptr: *mut T, len: usize) {
         if len == 1 {
-            self.values.push(DropEntry { ptr: ptr.cast(), drop: drop_slice::<T> });
+            self.values.push(DropEntry {
+                ptr: std::sync::atomic::AtomicPtr::new(ptr.cast()),
+                drop: drop_slice::<T>,
+            });
         } else {
-            self.slices.push(SliceDropEntry { ptr: ptr.cast(), len, drop: drop_slice::<T> });
+            self.slices.push(SliceDropEntry {
+                ptr: std::sync::atomic::AtomicPtr::new(ptr.cast()),
+                len,
+                drop: drop_slice::<T>,
+            });
         }
     }
 
@@ -338,11 +336,11 @@ impl Arena {
             audit: OnceCell::new(),
             #[cfg(feature = "shared-graph")]
             seed: OnceCell::new(),
-            ptr: Cell::new(std::ptr::null_mut()),
+            ptr: Cursor::empty(),
             is_region,
             track_drops: is_region,
-            start: Cell::new(std::ptr::null_mut()),
-            end: Cell::new(std::ptr::null_mut()),
+            start: Cursor::empty(),
+            end: Cursor::empty(),
             retired: RefCell::new(Vec::new()),
             retired_hit: Cell::new((0, 0)),
             capacity: Cell::new(0),
@@ -547,30 +545,15 @@ impl Arena {
     /// Keep initialized values grouped by concrete type and shape. Only
     /// copyable tokens are stored so the bins cannot run user destructors.
     #[inline]
-    pub(crate) fn keep<T: Copy + Send + 'static>(
-        &self,
-        class: u8,
-        value: T,
-        cache: Option<&ReuseCache<T>>,
-    ) {
-        let tokens = match cache {
-            Some(cache) => cache.tokens::<true>(self),
-            None => self.tokens::<T, true>(),
-        };
+    pub(crate) fn keep<T: Copy + Send + 'static>(&self, class: u8, value: T) {
+        let tokens = self.tokens::<T, true>();
         let Some(tokens) = tokens else { return };
         tokens.push(usize::from(class), value);
     }
 
     #[inline]
-    pub(crate) fn reuse<T: Copy + Send + 'static>(
-        &self,
-        class: u8,
-        cache: Option<&ReuseCache<T>>,
-    ) -> Option<T> {
-        let tokens = match cache {
-            Some(cache) => cache.tokens::<false>(self),
-            None => self.tokens::<T, false>(),
-        }?;
+    pub(crate) fn reuse<T: Copy + Send + 'static>(&self, class: u8) -> Option<T> {
+        let tokens = self.tokens::<T, false>()?;
         tokens.pop(usize::from(class))
     }
 
@@ -585,71 +568,100 @@ impl Arena {
         };
         self.alloc_layout(layout).cast()
     }
+}
+
+// A borrow of either owner keeps all previously allocated chunks alive.
+// The guard protects only the cursor, never the lifetime of an allocation.
+// Neither variant replaces its arena while an allocation can still be read.
+#[derive(Clone, Copy)]
+enum Storage<'owner> {
+    Private(&'owner Arena),
+    Shared(&'owner SharedArena),
+}
+
+impl<'owner> Storage<'owner> {
+    #[inline]
+    fn access<R>(self, f: impl FnOnce(&Arena) -> R) -> R {
+        match self {
+            Self::Private(arena) => f(arena),
+            Self::Shared(shared) => shared.read(f),
+        }
+    }
 
     /// Initialize a shared value and register its original allocation pointer.
     /// Derive the published borrow and the drop entry from that same pointer.
     /// Reborrowing an intermediate mutable reference separately for each can
     /// invalidate the drop entry when an interior field is written.
     #[inline]
-    pub(crate) fn allocate<T: Send + 'static>(&self, value: T) -> Allocation<'_, T> {
+    fn allocate<T: Send + 'static>(self, value: T) -> Allocation<'owner, T> {
         self.write_record(value)
     }
 
     /// Only a typed owner can register a non-static destructor. Keep the
     /// shared region and thread allocation interfaces restricted to static T.
     #[inline]
-    fn write_record<T: Send>(&self, value: T) -> Allocation<'_, T> {
-        self.write_value(value, |ptr| self.track_drop(ptr, 1))
+    fn write_record<T: Send>(self, value: T) -> Allocation<'owner, T> {
+        self.write_value(value, |arena, ptr| arena.track_drop(ptr, 1))
     }
 
     /// A record without drop glue can contain shorter borrows. It has no destructor
     /// that could use them after the caller stops borrowing the region.
     #[inline]
-    fn allocate_dropless<T>(&self, value: T) -> Allocation<'_, T> {
+    fn allocate_dropless<T>(self, value: T) -> Allocation<'owner, T> {
         const { assert!(!std::mem::needs_drop::<T>(), "this record needs a typed owner") };
-        self.write_value(value, |_| {})
+        self.write_value(value, |_, _| {})
     }
 
     #[inline]
-    fn write_value<T>(&self, value: T, register: impl FnOnce(*mut T)) -> Allocation<'_, T> {
-        let p = self.alloc_value::<T>(p_layout::<T>());
-        // SAFETY: fresh, aligned, exclusively owned memory for one `T`.
-        unsafe {
-            p.as_ptr().write(value);
-            register(p.as_ptr());
-            Allocation(&*p.as_ptr())
-        }
+    fn write_value<T>(
+        self,
+        value: T,
+        register: impl FnOnce(&Arena, *mut T),
+    ) -> Allocation<'owner, T> {
+        self.access(|arena| {
+            let p = arena.alloc_value::<T>(p_layout::<T>());
+            // SAFETY: fresh, aligned, exclusively owned memory for one `T`.
+            unsafe {
+                p.as_ptr().write(value);
+                register(arena, p.as_ptr());
+                Allocation(&*p.as_ptr())
+            }
+        })
     }
 
     #[inline]
-    pub(crate) fn alloc_slice_copy<T: Copy>(&self, src: &[T]) -> &[T] {
-        let p = self.alloc_layout(Layout::for_value(src)).cast::<T>();
-        // SAFETY: fresh memory for `src.len()` items; `T: Copy`.
-        unsafe {
-            std::ptr::copy_nonoverlapping(src.as_ptr(), p.as_ptr(), src.len());
-            std::slice::from_raw_parts(p.as_ptr(), src.len())
-        }
+    fn alloc_slice_copy<T: Copy>(self, src: &[T]) -> &'owner [T] {
+        self.access(|arena| {
+            let p = arena.alloc_layout(Layout::for_value(src)).cast::<T>();
+            // SAFETY: fresh memory for `src.len()` items; `T: Copy`.
+            unsafe {
+                std::ptr::copy_nonoverlapping(src.as_ptr(), p.as_ptr(), src.len());
+                std::slice::from_raw_parts(p.as_ptr(), src.len())
+            }
+        })
     }
 
     #[inline]
-    pub(crate) fn alloc_vec<T: Send + 'static>(&self, items: Vec<T>) -> &[T] {
+    fn alloc_vec<T: Send + 'static>(self, items: Vec<T>) -> &'owner [T] {
         self.write_records(items)
     }
 
     #[inline]
-    fn write_records<T: Send>(&self, items: Vec<T>) -> &[T] {
+    fn write_records<T: Send>(self, items: Vec<T>) -> &'owner [T] {
         let len = items.len();
-        let p = self.alloc_value::<T>(Layout::array::<T>(len).expect("arena slice layout"));
-        let mut items = std::mem::ManuallyDrop::new(items);
-        // SAFETY: the items move into fresh memory; the vector's buffer is freed without dropping them.
-        unsafe {
-            std::ptr::copy_nonoverlapping(items.as_ptr(), p.as_ptr(), len);
-            items.set_len(0);
-            std::mem::ManuallyDrop::drop(&mut items);
-            // As for alloc_with, register before forming any references.
-            self.track_drop(p.as_ptr(), len);
-            std::slice::from_raw_parts(p.as_ptr(), len)
-        }
+        self.access(|arena| {
+            let p = arena.alloc_value::<T>(Layout::array::<T>(len).expect("arena slice layout"));
+            let mut items = std::mem::ManuallyDrop::new(items);
+            // SAFETY: the items move into fresh memory; the vector's buffer is freed without dropping them.
+            unsafe {
+                std::ptr::copy_nonoverlapping(items.as_ptr(), p.as_ptr(), len);
+                items.set_len(0);
+                std::mem::ManuallyDrop::drop(&mut items);
+                // As for alloc_with, register before forming any references.
+                arena.track_drop(p.as_ptr(), len);
+                std::slice::from_raw_parts(p.as_ptr(), len)
+            }
+        })
     }
 
     #[inline]
@@ -657,12 +669,14 @@ impl Arena {
         clippy::disallowed_methods,
         reason = "alloc_slice_copy preserves every byte of the validated str, avoiding a second scan"
     )]
-    pub(crate) fn alloc_str(&self, s: &str) -> &str {
+    fn alloc_str(self, s: &str) -> &'owner str {
         let bytes = self.alloc_slice_copy(s.as_bytes());
         // SAFETY: copied from a `str`.
         unsafe { std::str::from_utf8_unchecked(bytes) }
     }
+}
 
+impl Arena {
     /// Total size of the chunks (like bumpalo's `allocated_bytes`).
     fn capacity(&self) -> usize {
         self.capacity.get()
@@ -900,14 +914,14 @@ static ANY_REGION: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// The arena allocations go to: null until the thread first allocates (then its own arena), or a region.
-    static CURRENT: Cell<*const Arena> = const { Cell::new(std::ptr::null()) };
-    /// The stacks own the allocation targets. Only the lookup caches are raw
-    /// pointers, so the allocation path needs no borrow, lock or reference count.
+    static CURRENT: Cell<*const SharedArena> = const { Cell::new(std::ptr::null()) };
+    /// The stacks own the targets. The cached addresses are only compared
+    /// for identity. Resolving a target always goes through its owner.
     static SCOPES: RefCell<ScopeStack> = const { RefCell::new(ScopeStack {
         next: 0, targets: Vec::new(), scratch: Vec::new(), routes: Vec::new(),
     }) };
-    static SCRATCH: Cell<*const Arena> = const { Cell::new(std::ptr::null()) };
-    static ROUTE_FROM: Cell<*const Arena> = const { Cell::new(std::ptr::null()) };
+    static SCRATCH: Cell<*const SharedArena> = const { Cell::new(std::ptr::null()) };
+    static ROUTE_FROM: Cell<*const SharedArena> = const { Cell::new(std::ptr::null()) };
 }
 
 /// Each active region owns one level of its reentrant lock. An escape can
@@ -943,7 +957,7 @@ enum Target {
 }
 
 impl Target {
-    fn arena(&self) -> &Arena {
+    fn arena(&self) -> &SharedArena {
         match self {
             Self::Thread(arena) => arena.inner(),
             Self::Region(entered) => &entered.region.0.arena,
@@ -1056,8 +1070,23 @@ impl OwnerLock {
     }
 }
 
+// A scope can be reentered on the same thread. The separate state lock is
+// held only during an individual operation, never across user code.
+struct SharedArena(Mutex<Arena>);
+
+impl SharedArena {
+    #[inline]
+    fn read<R>(&self, f: impl FnOnce(&Arena) -> R) -> R {
+        let state = self.0.lock().unwrap();
+        f(&state)
+    }
+    fn owns(&self, addr: usize) -> bool {
+        self.read(|arena| arena.owns(addr))
+    }
+}
+
 pub(crate) struct RegionInner {
-    arena: Box<Arena>,
+    arena: SharedArena,
     /// Held by the thread that has the region entered: a region's arena is used by one thread at a time.
     lock: OwnerLock,
     /// Run when the region is freed, before anything else (`on_free`).
@@ -1068,14 +1097,6 @@ pub(crate) struct RegionInner {
     escaped: AtomicBool,
 }
 
-#[expect(clippy::non_send_fields_in_send_ty, reason = "the arena's cells: see the SAFETY comment")]
-// SAFETY: the arena's cells are only touched by the thread holding `lock` (or, before the region is shared, by its
-// creator), and by `Drop`, when no handle exists any more. RecordArena never shares its inner storage.
-// Only Send values can register destructors.
-unsafe impl Send for RegionInner {}
-// SAFETY: shared regions reach the arena's cells only while holding `lock`. RecordArena is !Sync.
-unsafe impl Sync for RegionInner {}
-
 impl RegionInner {
     fn new(first_chunk: usize, region: Option<Weak<Self>>, large_slabs: bool) -> Self {
         Self::from_arena(Arena::with_first_chunk(first_chunk.max(PAGE), region, true, large_slabs))
@@ -1083,7 +1104,7 @@ impl RegionInner {
 
     fn from_arena(arena: Arena) -> Self {
         Self {
-            arena: Box::new(arena),
+            arena: SharedArena(Mutex::new(arena)),
             lock: OwnerLock { state: Mutex::new((None, 0, 0)), released: Condvar::new() },
             on_free: Mutex::new(Vec::new()),
             retire: AtomicBool::new(false),
@@ -1104,13 +1125,28 @@ impl RegionInner {
 /// The cell makes the owner invariant in `T` and prevents concurrent allocation.
 /// Handles to Sync records can still be sent to scoped worker threads.
 pub struct RecordArena<T = ()> {
-    storage: RegionInner,
+    storage: PrivateStorage,
     records: PhantomData<Cell<T>>,
+}
+
+struct PrivateStorage {
+    arena: Box<Arena>,
+}
+
+impl Drop for PrivateStorage {
+    fn drop(&mut self) {
+        self.arena.dispose(|| {}, false);
+    }
 }
 
 impl<T> RecordArena<T> {
     pub fn new(first_chunk: usize) -> Self {
-        Self { storage: RegionInner::new(first_chunk, None, false), records: PhantomData }
+        Self {
+            storage: PrivateStorage {
+                arena: Box::new(Arena::with_first_chunk(first_chunk.max(PAGE), None, true, false)),
+            },
+            records: PhantomData,
+        }
     }
 
     /// Allocated bytes in the current and completed chunks, including padding.
@@ -1167,7 +1203,7 @@ impl<T> RecordArena<T> {
     /// A destructor can run on another thread after all graph borrows end.
     #[inline]
     pub fn alloc_owned<U: Send + 'static>(&self, value: U) -> crate::ArenaPtr<'_, U> {
-        crate::ArenaPtr::from_allocation(self.storage.arena.allocate(value))
+        crate::ArenaPtr::from_allocation(Storage::Private(&self.storage.arena).allocate(value))
     }
 
     /// Keep a source buffer without copying its bytes. The arena drops the
@@ -1177,23 +1213,29 @@ impl<T> RecordArena<T> {
         if text.is_empty() {
             return "";
         }
-        self.storage.arena.allocate(text).get().as_str()
+        Storage::Private(&self.storage.arena).allocate(text).get().as_str()
     }
 
     #[inline]
     pub fn alloc_vec_dropless<U: Send>(&self, items: Vec<U>) -> &[U] {
         const { assert!(!std::mem::needs_drop::<U>()) };
-        if items.is_empty() { &[] } else { self.storage.arena.write_records(items) }
+        if items.is_empty() {
+            &[]
+        } else {
+            Storage::Private(&self.storage.arena).write_records(items)
+        }
     }
     #[inline]
     pub fn alloc_ref_dropless<U>(&self, value: U) -> &U {
-        self.storage.arena.allocate_dropless(value).get()
+        Storage::Private(&self.storage.arena).allocate_dropless(value).get()
     }
     /// The record can borrow other values, but cannot run code during teardown.
     /// This includes records containing cells that do not implement Copy.
     #[inline]
     pub fn alloc_dropless<U>(&self, value: U) -> crate::ArenaPtr<'_, U> {
-        crate::ArenaPtr::from_allocation(self.storage.arena.allocate_dropless(value))
+        crate::ArenaPtr::from_allocation(
+            Storage::Private(&self.storage.arena).allocate_dropless(value),
+        )
     }
 
     /// A copied value never runs a destructor, so it can have a different type.
@@ -1204,12 +1246,16 @@ impl<T> RecordArena<T> {
 
     #[inline]
     pub fn alloc_slice<U: Copy>(&self, items: &[U]) -> &[U] {
-        if items.is_empty() { &[] } else { self.storage.arena.alloc_slice_copy(items) }
+        if items.is_empty() {
+            &[]
+        } else {
+            Storage::Private(&self.storage.arena).alloc_slice_copy(items)
+        }
     }
 
     #[inline]
     pub fn alloc_str(&self, text: &str) -> &str {
-        if text.is_empty() { "" } else { self.storage.arena.alloc_str(text) }
+        if text.is_empty() { "" } else { Storage::Private(&self.storage.arena).alloc_str(text) }
     }
 }
 
@@ -1225,17 +1271,17 @@ pub struct RecordWriter<'arena, T> {
 impl<'arena, T: Send> RecordWriter<'arena, T> {
     #[inline]
     pub fn alloc_ref(&self, value: T) -> &'arena T {
-        self.arena.write_record(value).get()
+        Storage::Private(self.arena).write_record(value).get()
     }
 
     #[inline]
     pub fn alloc(&self, value: T) -> crate::ArenaPtr<'arena, T> {
-        crate::ArenaPtr::from_allocation(self.arena.write_record(value))
+        crate::ArenaPtr::from_allocation(Storage::Private(self.arena).write_record(value))
     }
 
     #[inline]
     pub fn alloc_vec(&self, items: Vec<T>) -> &'arena [T] {
-        if items.is_empty() { &[] } else { self.arena.write_records(items) }
+        if items.is_empty() { &[] } else { Storage::Private(self.arena).write_records(items) }
     }
 }
 
@@ -1258,7 +1304,7 @@ pub struct Region(Arc<RegionInner>);
 /// Direct allocation into a borrowed region. Holding the guard serializes
 /// allocation and leaves the thread's other allocation targets unchanged.
 pub struct RegionAllocator<'owner> {
-    arena: &'owner Arena,
+    arena: Storage<'owner>,
     _entered: EnteredRegion,
 }
 
@@ -1314,7 +1360,7 @@ impl Region {
     /// guard is dropped, for as long as the region stays borrowed.
     pub fn allocator(&self) -> RegionAllocator<'_> {
         let entered = EnteredRegion::new(self);
-        RegionAllocator { arena: &self.0.arena, _entered: entered }
+        RegionAllocator { arena: Storage::Shared(&self.0.arena), _entered: entered }
     }
 
     pub fn weak(&self) -> WeakRegion {
@@ -1431,26 +1477,26 @@ impl Region {
     /// Total size of the region's chunks.
     pub fn allocated_bytes(&self) -> usize {
         let _entered = EnteredRegion::new(self);
-        self.0.arena.capacity()
+        self.0.arena.read(Arena::capacity)
     }
 
     /// Gives the unused end of the region's current chunk back (call on the thread that last allocated in it, right
     /// after a phase that will not allocate much more, such as parsing and binding a file).
     pub fn trim(&self) {
         let _scope = self.enter();
-        self.0.arena.trim();
+        self.0.arena.read(Arena::trim);
     }
 
     /// The region's chunks, (start, size) (the shared graph freezes the seed's).
     pub fn chunks(&self) -> Vec<(usize, usize)> {
         let _entered = EnteredRegion::new(self);
-        self.0.arena.chunks()
+        self.0.arena.read(Arena::chunks)
     }
 
     /// Bytes in use in the region's chunks.
     pub fn used_bytes(&self) -> usize {
         let _entered = EnteredRegion::new(self);
-        self.0.arena.used_ranges().iter().map(|&(_, len)| len).sum()
+        self.0.arena.read(Arena::used_ranges).iter().map(|&(_, len)| len).sum()
     }
 
     /// Forgets the values waiting to be dropped (and frees the list): for a region that will never be freed, whose
@@ -1458,7 +1504,7 @@ impl Region {
     /// tracked again.
     pub fn forget_drops(&self) {
         let _scope = self.enter();
-        *self.0.arena.drops.borrow_mut() = DropList::default();
+        self.0.arena.read(|a| *a.drops.borrow_mut() = DropList::default());
     }
 
     pub fn ptr_eq(&self, other: &Region) -> bool {
@@ -1467,7 +1513,7 @@ impl Region {
 
     /// No live scope, owner, or weak reference may reopen the seed for allocation.
     pub(crate) fn is_unique_scratch(&mut self) -> bool {
-        !self.0.arena.registered && Arc::get_mut(&mut self.0).is_some()
+        Arc::get_mut(&mut self.0).is_some_and(|inner| !inner.arena.0.get_mut().unwrap().registered)
     }
 
     /// Whether an object in the region was stored in a structure that may outlive it (`note_escape`).
@@ -1491,17 +1537,18 @@ impl Region {
     /// `TSRS_MEM_SPLIT`: how the region's memory is used.
     pub fn split_stats(&self) -> RegionSplit {
         let _entered = EnteredRegion::new(self);
-        let a = &*self.0.arena;
-        let used = a.used_ranges();
-        let drops = a.drops.borrow();
-        RegionSplit {
-            chunks: a.chunks().len(),
-            capacity: a.capacity(),
-            used: used.iter().map(|&(_, l)| l).sum(),
-            used_resident: used.iter().map(|&(s, l)| crate::memsplit::resident(s, l)).sum(),
-            drops: drops.entries(),
-            drops_capacity: drops.heap_bytes(),
-        }
+        self.0.arena.read(|a| {
+            let used = a.used_ranges();
+            let drops = a.drops.borrow();
+            RegionSplit {
+                chunks: a.chunks().len(),
+                capacity: a.capacity(),
+                used: used.iter().map(|&(_, l)| l).sum(),
+                used_resident: used.iter().map(|&(s, l)| crate::memsplit::resident(s, l)).sum(),
+                drops: drops.entries(),
+                drops_capacity: drops.heap_bytes(),
+            }
+        })
     }
 }
 
@@ -1554,13 +1601,13 @@ impl ThreadArena {
         ROOTS.writer().alloc_ref(Self(region))
     }
 
-    fn inner(&self) -> &Arena {
+    fn inner(&self) -> &SharedArena {
         &self.0.0.arena
     }
 
     pub(crate) fn inspect<R>(&self, read: impl FnOnce(&Arena) -> R) -> R {
         let guard = self.0.allocator();
-        read(guard.arena)
+        guard.arena.access(read)
     }
 
     pub(crate) fn alloc<T: Send + 'static>(&'static self, value: T) -> crate::ArenaPtr<'static, T> {
@@ -1623,7 +1670,7 @@ pub(crate) fn with_current<R>(f: impl FnOnce(&Arena) -> R) -> R {
     }
     SCOPES.with_borrow(|stack| match &stack.targets.last().expect("active arena scope").1 {
         Target::Thread(thread) => thread.inspect(f),
-        Target::Region(entered) => f(&entered.region.0.arena),
+        Target::Region(entered) => entered.region.0.arena.read(f),
     })
 }
 
@@ -1782,7 +1829,7 @@ pub fn enter_table_owner(addr: usize) -> Option<RegionScope> {
     }
     let current = CURRENT.with(std::cell::Cell::get);
     match Region::containing(addr) {
-        Some(region) if std::ptr::eq(&raw const *region.0.arena, current) => None,
+        Some(region) if std::ptr::eq(&raw const region.0.arena, current) => None,
         // The current target may be an unregistered scratch or program loader region.
         None if current_region_contains(addr) => None,
         _ => Some(enter_thread_arena()),
@@ -1809,7 +1856,7 @@ pub struct ScratchScope {
 struct ScratchFrame {
     token: u64,
     // The matching target in ScopeStack::targets owns this pointer.
-    scratch: *const Arena,
+    scratch: *const SharedArena,
     outer: Target,
     root: Target,
 }
@@ -1917,10 +1964,10 @@ struct DiagnosticFrame {
 }
 
 impl DiagnosticFrame {
-    fn source(&self) -> *const Arena {
+    fn source(&self) -> *const SharedArena {
         self.from.as_ref().map_or_else(
             || std::ptr::from_ref(crate::ptr::own_arena().inner()),
-            |region| &raw const *region.0.arena,
+            |region| &raw const region.0.arena,
         )
     }
 }
@@ -1970,7 +2017,7 @@ pub fn escape_for_diagnostic() -> Option<RegionScope> {
 }
 
 /// The allocation target: the current region's arena, or the thread's own.
-fn current_target() -> *const Arena {
+fn current_target() -> *const SharedArena {
     let cur = CURRENT.with(std::cell::Cell::get);
     if cur.is_null() { std::ptr::from_ref(crate::ptr::own_arena().inner()) } else { cur }
 }
@@ -2023,25 +2070,38 @@ pub fn scratch_contains(addr: usize) -> bool {
 
 /// The thread's scratch region's arena, if one is entered.
 #[inline]
-pub(crate) fn scratch_arena() -> *const Arena {
+fn scratch_arena() -> *const SharedArena {
     SCRATCH.get()
 }
 
 impl Drop for RegionInner {
     fn drop(&mut self) {
+        let retire = *self.retire.get_mut();
+        let callbacks = self.on_free.get_mut().unwrap();
+        self.arena.0.get_mut().unwrap().dispose(
+            || {
+                for callback in callbacks.drain(..) {
+                    callback();
+                }
+            },
+            retire,
+        );
+    }
+}
+
+impl Arena {
+    fn dispose(&mut self, on_free: impl FnOnce(), retire: bool) {
         // Forget the published ranges before another arena can use these addresses.
-        drop(self.arena.graph.take());
+        drop(self.graph.take());
         #[cfg(any(debug_assertions, feature = "checked-cells"))]
-        drop(self.arena.audit.take());
+        drop(self.audit.take());
         #[cfg(feature = "shared-graph")]
-        drop(self.arena.seed.take());
+        drop(self.seed.take());
         // Keep the backing storage if a cleanup callback unwinds before it
         // removes external references, or if poison mode forbids all reuse.
-        let slabs = std::mem::ManuallyDrop::new(std::mem::take(self.arena.slabs.get_mut()));
-        for f in self.on_free.get_mut().unwrap().drain(..) {
-            f();
-        }
-        let arena = &*self.arena;
+        let slabs = std::mem::ManuallyDrop::new(std::mem::take(self.slabs.get_mut()));
+        on_free();
+        let arena = self;
         let chunks = arena.chunks();
         if arena.registered {
             let mut reg = REGISTRY.write().unwrap();
@@ -2056,7 +2116,7 @@ impl Drop for RegionInner {
         {
             // SAFETY: The region registered these initialized values once.
             // Typed reuse leaves the original entry intact.
-            unsafe { drop(ptr, len) };
+            unsafe { drop(ptr.into_inner(), len) };
         }
         if poison_mode() {
             // Kept mapped and filled, so any later use through a stale pointer crashes.
@@ -2072,8 +2132,7 @@ impl Drop for RegionInner {
             }
             return;
         }
-        // Relaxed: see `retire_on_free`.
-        if self.retire.load(Ordering::Relaxed) {
+        if retire {
             // Relaxed: Arc orders each store before the final slab destructor.
             for slab in slabs.iter() {
                 slab.retired.store(true, Ordering::Relaxed);

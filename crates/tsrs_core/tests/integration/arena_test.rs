@@ -309,6 +309,37 @@ fn borrowed_region_handles_can_cross_scoped_worker_threads() {
     });
 }
 
+#[test]
+fn shared_region_keeps_published_records_across_nested_allocations_and_handoffs() {
+    use std::sync::Arc;
+    use tsrs_core::arena::Region;
+
+    let witness = Arc::new(());
+    let owner = Region::new_scratch(4096);
+    let records = std::thread::scope(|workers| {
+        let jobs = [1u8, 2, 3].map(|byte| {
+            let owner = &owner;
+            let witness = Arc::clone(&witness);
+            workers.spawn(move || {
+                let writer = owner.allocator();
+                let first = writer.alloc((byte, witness));
+                let second = owner.allocator().alloc_slice(&[byte; 8192]);
+                let third = writer.alloc_vec(vec![byte, byte]);
+                (first, second, third)
+            })
+        });
+        jobs.map(|job| job.join().unwrap())
+    });
+    for ((first, second, third), expected) in records.into_iter().zip(1u8..) {
+        assert_eq!(first.get().0, expected);
+        assert_eq!(second, &[expected; 8192]);
+        assert_eq!(third, &[expected, expected]);
+    }
+    assert_eq!(Arc::strong_count(&witness), 4);
+    drop(owner);
+    assert_eq!(Arc::strong_count(&witness), 1);
+}
+
 fn poison_mode() -> bool {
     std::env::var_os("TSRS_ARENA_POISON").is_some_and(|v| v == "1")
 }
@@ -1557,6 +1588,7 @@ fn lazy_cache_uses_its_scratch_owner_under_a_transient_target() {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "Miri cannot launch a child process or measure resident memory")]
 fn graph_memory_reports_follow_worker_ownership() {
     use tsrs_core::arena::GraphArena;
     use tsrs_core::memsplit::graph_stats;

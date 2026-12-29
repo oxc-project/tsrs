@@ -1,0 +1,275 @@
+//! The `.lintcache` file: what the last run reported for each file it linted.
+//!
+//! Files are named by their position in the build info written with it, so the two only work together:
+//! [`Cache::decode`] rejects a cache that was not written with the build info it is given.
+
+use rustc_hash::FxHashMap;
+use tsrs_core::json;
+use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
+
+use crate::protocol::{self, MessageType};
+
+/// Changes with the format of the file. What the diagnostics in it mean is covered by the build info's `tsrsVersion`.
+const MAGIC: &[u8; 8] = b"tsrlint1";
+
+/// A diagnostic frame without its file path, which depends on where the project is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Frame {
+    before_path: Box<str>,
+    after_path: Box<str>,
+}
+
+impl Frame {
+    /// Splits the frame's payload; also returns its file path as JSON.
+    pub(super) fn new(payload: &str) -> Option<(Frame, &str)> {
+        let (before, path, after) = protocol::split_file_path(payload)?;
+        Some((Frame { before_path: before.into(), after_path: after.into() }, path))
+    }
+
+    /// Appends the frame as the client reads it, for the file named `path`, a JSON string.
+    pub(super) fn write(&self, path: &str, out: &mut Vec<u8>) {
+        let length = self.before_path.len() + path.len() + self.after_path.len();
+        out.extend_from_slice(&u32::try_from(length).unwrap().to_le_bytes());
+        out.push(MessageType::Diagnostic as u8);
+        out.extend_from_slice(self.before_path.as_bytes());
+        out.extend_from_slice(path.as_bytes());
+        out.extend_from_slice(self.after_path.as_bytes());
+    }
+
+    /// Whether a lint rule reported this, and not the type-checker.
+    pub(super) fn is_rule_report(&self) -> bool {
+        self.before_path.starts_with("{\"kind\":0")
+    }
+
+    pub(super) fn contains(&self, text: &str) -> bool {
+        self.before_path.contains(text) || self.after_path.contains(text)
+    }
+
+    /// Whether this is a type error about how an import resolves. Its message can name what a package has or lacks, or
+    /// the nearest `package.json`, which no file of the program shows a change of.
+    pub(super) fn is_resolution_error(&self) -> bool {
+        const CODES: [&str; 12] = [
+            "1479", "1541", "1542", "1543", "2307", "2732", "2792", "2834", "2835", "6137", "7016",
+            "7058",
+        ];
+        !self.is_rule_report()
+            && self
+                .before_path
+                .split_once("\"id\":\"TS")
+                .and_then(|(_, rest)| rest.split_once('"'))
+                .is_some_and(|(code, _)| CODES.contains(&code))
+    }
+}
+
+/// The frames of `output`, the bytes a program's run wrote. `None` when one is not a diagnostic.
+pub(super) fn split_frames(mut output: &[u8]) -> Option<Vec<&str>> {
+    let mut frames = Vec::new();
+    while let Some((header, rest)) = output.split_first_chunk::<5>() {
+        let [length @ .., kind] = header;
+        let (payload, rest) = rest.split_at_checked(u32::from_le_bytes(*length) as usize)?;
+        if *kind != MessageType::Diagnostic as u8 {
+            return None;
+        }
+        frames.push(std::str::from_utf8(payload).ok()?);
+        output = rest;
+    }
+    output.is_empty().then_some(frames)
+}
+
+/// What the last run that linted a file reported for it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Entry {
+    /// The hash of the rules it was linted with, in the order the client named them, and of their options.
+    pub(super) rules: u128,
+    pub(super) frames: Vec<Frame>,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct Cache {
+    /// The hash of what the results depend on besides the files (`ProgramFacts::fingerprint`).
+    pub(super) fingerprint: u128,
+    /// The directory of the tsconfig, which paths inside messages can start with.
+    pub(super) root: String,
+    /// By position in the build info: `ProgramFacts::outside`.
+    pub(super) outside: Vec<(u32, u64)>,
+    /// By position in the build info: `ProgramFacts::reach`.
+    pub(super) reach: Vec<(u32, Vec<u32>)>,
+    /// By position in the build info: `OldState::far_reaching`.
+    pub(super) far_reaching: Vec<u32>,
+    /// By position in the build info.
+    pub(super) entries: Vec<(u32, Entry)>,
+}
+
+impl Cache {
+    pub(super) fn encode(&self, build_info: &str) -> Vec<u8> {
+        let mut out =
+            Writer(Vec::with_capacity(64 + self.outside.len() * 10 + self.entries.len() * 4));
+        out.0.extend_from_slice(MAGIC);
+        out.0.extend_from_slice(&[0; 8]);
+        out.0.extend_from_slice(&xxh3_128(build_info.as_bytes()).to_le_bytes());
+        out.0.extend_from_slice(&self.fingerprint.to_le_bytes());
+        out.text(&self.root);
+        out.number(self.outside.len());
+        let mut last = 0;
+        for &(file, digest) in &self.outside {
+            out.number((file - last) as usize);
+            out.0.extend_from_slice(&digest.to_le_bytes());
+            last = file;
+        }
+        out.number(self.reach.len());
+        for (file, targets) in &self.reach {
+            out.number(*file as usize);
+            out.number(targets.len());
+            for &target in targets {
+                out.number(target as usize);
+            }
+        }
+        out.number(self.far_reaching.len());
+        let mut last = 0;
+        for &file in &self.far_reaching {
+            out.number((file - last) as usize);
+            last = file;
+        }
+        let mut rule_sets: Vec<u128> = Vec::new();
+        let mut rule_set_ids: FxHashMap<u128, usize> = FxHashMap::default();
+        for (_, entry) in &self.entries {
+            rule_set_ids.entry(entry.rules).or_insert_with(|| {
+                rule_sets.push(entry.rules);
+                rule_sets.len() - 1
+            });
+        }
+        out.number(rule_sets.len());
+        for rules in rule_sets {
+            out.0.extend_from_slice(&rules.to_le_bytes());
+        }
+        out.number(self.entries.len());
+        let mut last = 0;
+        for (file, entry) in &self.entries {
+            out.number((file - last) as usize);
+            out.number(rule_set_ids[&entry.rules]);
+            out.number(entry.frames.len());
+            for frame in &entry.frames {
+                out.text(&frame.before_path);
+                out.text(&frame.after_path);
+            }
+            last = *file;
+        }
+        let checksum = xxh3_64(&out.0[16..]);
+        out.0[8..16].copy_from_slice(&checksum.to_le_bytes());
+        out.0
+    }
+
+    /// Reads a cache that was written with `build_info`, or `None` for anything else, a damaged file included.
+    pub(super) fn decode(bytes: &[u8], build_info: &str) -> Option<Cache> {
+        let mut input = Reader(bytes);
+        if input.bytes::<8>()? != *MAGIC
+            || u64::from_le_bytes(input.bytes()?) != xxh3_64(input.0)
+            || u128::from_le_bytes(input.bytes()?) != xxh3_128(build_info.as_bytes())
+        {
+            return None;
+        }
+        let fingerprint = u128::from_le_bytes(input.bytes()?);
+        let root = input.text()?;
+        let mut last = 0;
+        let mut outside = Vec::new();
+        for _ in 0..input.number()? {
+            last += input.number()? as u32;
+            outside.push((last, u64::from_le_bytes(input.bytes()?)));
+        }
+        let mut reach = Vec::new();
+        for _ in 0..input.number()? {
+            let file = input.number()? as u32;
+            let mut targets = Vec::new();
+            for _ in 0..input.number()? {
+                targets.push(input.number()? as u32);
+            }
+            reach.push((file, targets));
+        }
+        let mut last = 0;
+        let mut far_reaching = Vec::new();
+        for _ in 0..input.number()? {
+            last += input.number()? as u32;
+            far_reaching.push(last);
+        }
+        let mut rule_sets = Vec::new();
+        for _ in 0..input.number()? {
+            rule_sets.push(u128::from_le_bytes(input.bytes()?));
+        }
+        let mut last = 0;
+        let mut entries = Vec::new();
+        for _ in 0..input.number()? {
+            last += input.number()? as u32;
+            let rules = *rule_sets.get(input.number()?)?;
+            let mut frames = Vec::new();
+            for _ in 0..input.number()? {
+                frames.push(Frame {
+                    before_path: input.text()?.into(),
+                    after_path: input.text()?.into(),
+                });
+            }
+            entries.push((last, Entry { rules, frames }));
+        }
+        input.0.is_empty().then_some(Cache {
+            fingerprint,
+            root,
+            outside,
+            reach,
+            far_reaching,
+            entries,
+        })
+    }
+}
+
+/// The path of a file as a frame has it.
+pub(super) fn json_path(file_name: &str) -> String {
+    let mut path = String::with_capacity(file_name.len() + 2);
+    json::write_compact_string(&mut path, file_name);
+    path
+}
+
+struct Writer(Vec<u8>);
+
+impl Writer {
+    // LEB128.
+    fn number(&mut self, mut number: usize) {
+        while number >= 0x80 {
+            self.0.push((number & 0x7f) as u8 | 0x80);
+            number >>= 7;
+        }
+        self.0.push(number as u8);
+    }
+
+    fn text(&mut self, text: &str) {
+        self.number(text.len());
+        self.0.extend_from_slice(text.as_bytes());
+    }
+}
+
+struct Reader<'a>(&'a [u8]);
+
+impl Reader<'_> {
+    fn bytes<const N: usize>(&mut self) -> Option<[u8; N]> {
+        let (bytes, rest) = self.0.split_first_chunk()?;
+        self.0 = rest;
+        Some(*bytes)
+    }
+
+    fn number(&mut self) -> Option<usize> {
+        let mut number = 0;
+        for shift in (0..64).step_by(7) {
+            let [byte] = self.bytes()?;
+            number |= usize::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Some(number);
+            }
+        }
+        None
+    }
+
+    fn text(&mut self) -> Option<String> {
+        let length = self.number()?;
+        let (text, rest) = self.0.split_at_checked(length)?;
+        self.0 = rest;
+        Some(std::str::from_utf8(text).ok()?.to_owned())
+    }
+}

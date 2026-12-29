@@ -1276,6 +1276,7 @@ name = "tsrs_lint"
 version = "7.1.0"
 dependencies = [
  "mimalloc-safe",
+ "rayon",
  "regex",
  "regress",
  "rustc-hash",
@@ -1287,11 +1288,13 @@ dependencies = [
  "tsrs_contentmapper",
  "tsrs_core",
  "tsrs_diagnostics",
+ "tsrs_incremental",
  "tsrs_module",
  "tsrs_scanner",
  "tsrs_spanmap",
  "tsrs_tsoptions",
  "tsrs_vfs",
+ "xxhash-rust",
 ]
 
 [[package]]

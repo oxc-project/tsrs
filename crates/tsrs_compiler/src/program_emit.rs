@@ -44,6 +44,10 @@ pub struct EmitOptions<'a> {
     pub emit_only: EmitOnly,
     pub force_emit: bool,
     pub write_file: Option<WriteFile<'a>>,
+    /// tsrs-only: declaration text that stands for everything another file can see of a file, for a signature that lint
+    /// results of its importers depend on, not for a `.d.ts`: private members keep their types, `stripInternal` and
+    /// `removeComments` are ignored, and the type of an expression in error differs from `any`.
+    pub shape_text: bool,
 }
 
 // program.go:1862
@@ -375,6 +379,7 @@ impl Program {
                     force_emit: options.force_emit,
                     ctx,
                     write_file: options.write_file,
+                    shape_text: options.shape_text,
                     times: &times,
                     pending_js: None,
                     pending_declaration: None,

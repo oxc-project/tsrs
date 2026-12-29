@@ -88,6 +88,7 @@ pub struct DeclarationTransformer {
     pub(crate) cjs_export_assignment_name: Cell<Option<P<Node>>>, // tracks the name node used for `export =` in CJS module.exports assignments
     pub(crate) declare_stripping_visitor: OnceCell<ast::NodeVisitor>,
     pub(crate) in_class_expression_declaration: Cell<bool>, // true when serializing members of a class expression kept as a class declaration
+    pub(crate) shape_text: Cell<bool>, // tsrs-only: `DeclarationTransformer::emit_shape_text`
 }
 
 impl DeclarationTransformer {

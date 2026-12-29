@@ -254,6 +254,7 @@ impl NodeBuilderImpl {
             // The printer shows these in place of the type parameters.
             self.e.set_display_type_arguments(node, self.f.new_node_list(type_arguments));
         }
+        self.mark_if_foreign(node, signature.declaration());
 
         cleanup(c);
         node
@@ -1555,7 +1556,46 @@ impl NodeBuilderImpl {
             }
             type_elements = self.add_property_to_element_list(c, property_symbol, &type_elements);
         }
-        if type_elements.is_empty() { None } else { Some(self.f.new_node_list(type_elements)) }
+        if type_elements.is_empty() {
+            return None;
+        }
+        let declarations = properties.iter().flat_map(|property| property.declarations());
+        self.mark_if_foreign(type_elements[0], declarations.copied());
+        Some(self.f.new_node_list(type_elements))
+    }
+
+    // tsrs-only: `InternalFlags::ShapeText`. `node` is, or is among, what the type has from `declarations`.
+    fn mark_if_foreign(&self, node: P<Node>, declarations: impl IntoIterator<Item = P<Node>>) {
+        if !self.ctx().internal_flags.get().intersects(InternalFlags::ShapeText) {
+            return;
+        }
+        let mut text = String::new();
+        for declaration in declarations {
+            if let Some(file) = ast::get_source_file_of_node(declaration)
+                && self.ctx().enclosing_file.get() != Some(file)
+            {
+                // With the comments, which can be on the property or the statement that has a function expression.
+                let member = ast::find_ancestor(declaration, |node| {
+                    ast::is_class_element(node)
+                        || ast::is_type_element(node)
+                        || ast::is_object_literal_element(node)
+                        || ast::is_statement(node)
+                });
+                text.push_str(&tsrs_scanner::get_source_text_of_node_from_source_file(
+                    file,
+                    member.unwrap_or(declaration),
+                    true, /*includeTrivia*/
+                ));
+            }
+        }
+        if !text.is_empty() {
+            self.e.add_synthetic_leading_comment(
+                node,
+                Kind::MultiLineCommentTrivia,
+                &format!("{:x}", xxhash_rust::xxh3::xxh3_64(text.as_bytes())),
+                false, /*hasTrailingNewLine*/
+            );
+        }
     }
 
     // nodebuilderimpl.go:2782
@@ -2524,6 +2564,16 @@ impl NodeBuilderImpl {
                     self.f.new_keyword_type_node(Kind::AnyKeyword),
                     Kind::MultiLineCommentTrivia,
                     "unresolved",
+                    false, /*hasTrailingNewLine*/
+                ));
+            }
+            if t == c.error_type
+                && self.ctx().internal_flags.get().intersects(InternalFlags::ShapeText)
+            {
+                return Some(self.e.add_synthetic_leading_comment(
+                    self.f.new_keyword_type_node(Kind::AnyKeyword),
+                    Kind::MultiLineCommentTrivia,
+                    "error",
                     false, /*hasTrailingNewLine*/
                 ));
             }

@@ -425,6 +425,7 @@ impl<'a> EmitFilesHandler<'a> {
                 target_source_files: options.target_source_files.clone(),
                 emit_only: options.emit_only,
                 force_emit: options.force_emit,
+                shape_text: options.shape_text,
                 write_file: options.write_file,
             };
         }
@@ -432,6 +433,7 @@ impl<'a> EmitFilesHandler<'a> {
             target_source_files: options.target_source_files.clone(),
             emit_only: options.emit_only,
             force_emit: options.force_emit,
+            shape_text: options.shape_text,
             write_file,
         }
     }

@@ -873,7 +873,9 @@ impl NodeBuilderImpl {
                 if import_mode_override == RESOLUTION_MODE_NONE {
                     // If ultimately we can only name the symbol with a reference that dives into a `node_modules` folder, we should error
                     // since declaration files with these kinds of references are liable to fail when published :(
-                    self.ctx().encountered_error.set(true);
+                    if !self.ctx().internal_flags.get().intersects(InternalFlags::ShapeText) {
+                        self.ctx().encountered_error.set(true);
+                    }
                     self.tracker().report_likely_unsafe_import_required_error(
                         old_specifier_result.specifier,
                         symbol.name(),
@@ -889,6 +891,7 @@ impl NodeBuilderImpl {
             let lit = self
                 .f
                 .new_literal_type_node(self.new_string_literal(c, specifier_result.specifier));
+            self.mark_module(lit, chain[0]);
             let ctx = self.ctx();
             ctx.approximate_length
                 .set(ctx.approximate_length.get() + specifier_result.specifier.len() + 10); // specifier + import("")
@@ -938,10 +941,37 @@ impl NodeBuilderImpl {
             return Some(entity_name); // Indexed accesses can never be `typeof`
         }
         assert!(is_entity_name(entity_name));
-        if is_type_of {
-            return Some(self.f.new_type_query_node(entity_name, type_arguments));
+        let node = if is_type_of {
+            self.f.new_type_query_node(entity_name, type_arguments)
+        } else {
+            self.f.new_type_reference_node(entity_name, type_arguments)
+        };
+        // Declared here, or imported, unless the name is one that this file cannot write.
+        self.mark_module(node, chain[0]);
+        Some(node)
+    }
+
+    // tsrs-only: `InternalFlags::ShapeText`. `node` starts with the name of `symbol`.
+    fn mark_module(&self, node: P<Node>, symbol: P<Symbol>) {
+        if !self.ctx().internal_flags.get().intersects(InternalFlags::ShapeText) {
+            return;
         }
-        Some(self.f.new_type_reference_node(entity_name, type_arguments))
+        let mut last = self.ctx().enclosing_file.get();
+        for &declaration in symbol.declarations() {
+            let file = get_source_file_of_node(declaration);
+            if file != last
+                && let Some(file) = file
+                && (is_external_module(file) || is_module_declaration(declaration))
+            {
+                self.e.add_synthetic_leading_comment(
+                    node,
+                    Kind::MultiLineCommentTrivia,
+                    &format!("module:{}", file.file_name()),
+                    false, /*hasTrailingNewLine*/
+                );
+            }
+            last = file;
+        }
     }
 }
 

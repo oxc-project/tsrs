@@ -71,6 +71,19 @@ impl NodeBuilder {
         self.propagate_verbosity_out();
         self.exit_context_check();
         let encountered_error = self.impl_.ctx().encountered_error.get();
+        // tsrs-only: the caller prints `any` without a word for a missing result.
+        if encountered_error
+            && let Some(node) = result
+            && self.impl_.ctx().internal_flags.get().intersects(InternalFlags::ShapeText)
+        {
+            self.pop_context();
+            return Some(self.impl_.e.add_synthetic_leading_comment(
+                node,
+                Kind::MultiLineCommentTrivia,
+                "elided",
+                false, /*hasTrailingNewLine*/
+            ));
+        }
         self.pop_context();
         if encountered_error {
             return None;

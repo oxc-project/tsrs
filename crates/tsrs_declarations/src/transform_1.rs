@@ -88,6 +88,7 @@ pub fn new_declaration_transformer(
         cjs_export_assignment_name: Cell::new(None),
         declare_stripping_visitor: OnceCell::new(),
         in_class_expression_declaration: Cell::new(false),
+        shape_text: Cell::new(false),
     });
     let report_expando_function_errors: Rc<dyn Fn(&mut Checker, P<Node>)> = Rc::new(
         move |c: &mut Checker, node: P<Node>| {
@@ -135,6 +136,30 @@ impl DeclarationTransformer {
     // transform.go:142
     pub fn get_diagnostics(&self) -> Vec<P<Diagnostic>> {
         self.state.diagnostics.borrow().clone()
+    }
+
+    /// tsrs-only: transforms for `EmitOptions::shape_text`, the text of everything another file can see of this one.
+    /// A `.d.ts` leaves out the types of private members, though `x["member"]` and an access under `@ts-expect-error`
+    /// read them, and `any` stands for the type of an expression in error, which some lint rules tell apart.
+    pub fn emit_shape_text(&self) {
+        self.shape_text.set(true);
+    }
+
+    pub(crate) fn internal_flags(&self) -> nodebuilder::InternalFlags {
+        if self.shape_text.get() {
+            DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS | nodebuilder::InternalFlags::ShapeText
+        } else {
+            DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS
+        }
+    }
+
+    // Whether `node` is a private member, whose types a declaration file leaves out.
+    pub(crate) fn omits_types_of(&self, node: P<Node>) -> bool {
+        !self.shape_text.get()
+            && self.resolver.get_effective_declaration_flags(
+                self.emit_context().parse_node(Some(node)).unwrap(),
+                ModifierFlags::Private,
+            ) != ModifierFlags::None
     }
 
     // transform.go:146
@@ -956,7 +981,8 @@ impl DeclarationTransformer {
     // transform.go:827
     fn transform_type_parameter_declaration(&self, input: P<Node>) -> Option<P<Node>> {
         let type_parameter = input.as_type_parameter_declaration();
-        if is_private_method_type_parameter(self.resolver, input)
+        if !self.shape_text.get()
+            && is_private_method_type_parameter(self.resolver, input)
             && (type_parameter.default_type.is_some() || type_parameter.constraint.is_some())
         {
             return Some(self.factory().update_type_parameter_declaration(
@@ -1255,13 +1281,7 @@ impl DeclarationTransformer {
             self.ensure_modifiers(input),
             input.name().unwrap(),
             None, // accessors shouldn't have type params
-            Some(self.update_accessor_param_list(
-                input,
-                self.resolver.get_effective_declaration_flags(
-                    self.emit_context().parse_node(Some(input)).unwrap(),
-                    ModifierFlags::Private,
-                ) != ModifierFlags::None,
-            )),
+            Some(self.update_accessor_param_list(input, self.omits_types_of(input))),
             None,
             None,
             None,
@@ -1278,13 +1298,7 @@ impl DeclarationTransformer {
             self.ensure_modifiers(input),
             input.name().unwrap(),
             None, // accessors shouldn't have type params
-            Some(self.update_accessor_param_list(
-                input,
-                self.resolver.get_effective_declaration_flags(
-                    self.emit_context().parse_node(Some(input)).unwrap(),
-                    ModifierFlags::Private,
-                ) != ModifierFlags::None,
-            )),
+            Some(self.update_accessor_param_list(input, self.omits_types_of(input))),
             self.ensure_type(input, false),
             None,
             None,
@@ -1384,11 +1398,7 @@ impl DeclarationTransformer {
 
     // transform.go:1122
     fn transform_method_signature_declaration(&self, input: P<Node>) -> Option<P<Node>> {
-        if self.resolver.get_effective_declaration_flags(
-            self.emit_context().parse_node(Some(input)).unwrap(),
-            ModifierFlags::Private,
-        ) != ModifierFlags::None
-        {
+        if self.omits_types_of(input) {
             self.omit_private_method_type(input)
         } else if ast::is_private_identifier(input.name().unwrap()) {
             None
@@ -1407,11 +1417,7 @@ impl DeclarationTransformer {
 
     // transform.go:1140
     fn transform_method_declaration(&self, input: P<Node>) -> Option<P<Node>> {
-        if self.resolver.get_effective_declaration_flags(
-            self.emit_context().parse_node(Some(input)).unwrap(),
-            ModifierFlags::Private,
-        ) != ModifierFlags::None
-        {
+        if self.omits_types_of(input) {
             self.omit_private_method_type(input)
         } else if ast::is_private_identifier(input.name().unwrap()) {
             None

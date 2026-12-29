@@ -2,6 +2,7 @@ mod baselines;
 mod contentmapper;
 mod engine_test;
 mod headless;
+mod incremental;
 mod isolated;
 mod lifecycle;
 mod protocol;

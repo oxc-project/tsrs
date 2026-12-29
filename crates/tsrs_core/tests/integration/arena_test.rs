@@ -1792,3 +1792,45 @@ fn cloned_slots_release_the_last_values_in_the_graph() {
     }
     assert_eq!(Arc::strong_count(&replacement), 1);
 }
+
+#[test]
+fn cloned_slots_register_only_after_all_clones_succeed() {
+    use std::sync::Mutex;
+    use tsrs_core::arena::RecordArena;
+
+    struct Slot<'a> {
+        log: &'a Mutex<Vec<usize>>,
+        id: usize,
+        copied: bool,
+    }
+
+    impl Clone for Slot<'_> {
+        fn clone(&self) -> Self {
+            assert_ne!(self.id, 2, "incomplete batch");
+            Self { log: self.log, id: self.id, copied: true }
+        }
+    }
+
+    impl Drop for Slot<'_> {
+        fn drop(&mut self) {
+            if self.copied {
+                self.log.lock().unwrap().push(self.id);
+            }
+        }
+    }
+
+    let log = Mutex::new(Vec::new());
+    {
+        let records = RecordArena::new(4096);
+        let writer = records.writer();
+        let slot = |id| Slot { log: &log, id, copied: false };
+        let _before = writer.alloc_slice_clone(&[slot(3), slot(4)]);
+        let error = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            writer.alloc_slice_clone(&[slot(0), slot(1), slot(2)]);
+        }));
+        assert!(error.is_err());
+        assert_eq!(*log.lock().unwrap(), [0, 1]);
+        let _after = writer.alloc_slice_clone(&[slot(5)]);
+    }
+    assert_eq!(*log.lock().unwrap(), [0, 1, 5, 3, 4]);
+}

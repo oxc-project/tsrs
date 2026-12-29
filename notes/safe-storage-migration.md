@@ -1,5 +1,31 @@
 # Safe storage migration
 
+## Owning the cleanup queue
+
+The allocator now keeps record initialization and destructor registration
+in one module. A completed write produces a private token containing
+the original allocation pointer and element count. Consuming that token
+can register each element once. The queue entry owns both the address
+and its matching destructor. Disposal consumes an entry before calling
+the destructor so unwinding continues at the next one. As before, an
+explicitly retained allocation can discard its registration.
+
+A new case makes a clone panic halfway through a slice. The initialized
+prefix drops once, the partially filled slice never enters the queue,
+and both earlier and later registrations survive. Other cases exercise
+cross-thread handoff, writing through interior cells, zero-sized elements
+and panics during teardown. Copied strings also go through the existing
+UTF-8 validator before publication. Packed string reads continue to rely
+on their private constructor.
+
+Core passed 250 default, 238 plain-pointer and 254 shared-graph cases.
+Strict-provenance Miri passed 34 selected cases under each aliasing
+model with and without poisoning on compressed pointers, and 33 with
+each model on plain pointers. The source audit counts 23 allocator
+sites, including the two manual thread traits on packed slices, and
+60 platform and FFI sites. The queue still needs a raw drop operation.
+The API that consumes the entry is safe Rust.
+
 ## Sharing embedded text in the project cache
 
 A cached file or overlay now borrows the bundled library text when the

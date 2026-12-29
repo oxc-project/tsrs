@@ -15,7 +15,9 @@
 
 mod audit;
 mod graph;
+mod records;
 pub use audit::FileRecords;
+use records::DropList;
 #[cfg(any(debug_assertions, feature = "checked-cells", feature = "shared-graph"))]
 pub(crate) mod ranges;
 #[cfg(any(debug_assertions, feature = "checked-cells"))]
@@ -56,7 +58,6 @@ use std::alloc::Layout;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
-use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 
@@ -272,46 +273,6 @@ pub(crate) struct Residency {
     pub(crate) current_huge: bool,
 }
 
-// Every entry owns one initialized record. A boxed slice carries its
-// length in the record, and Rust drops its elements and buffer together.
-struct DropEntry {
-    ptr: std::sync::atomic::AtomicPtr<u8>,
-    drop: unsafe fn(*mut u8),
-}
-
-#[derive(Default)]
-struct DropList {
-    values: Vec<DropEntry>,
-    // Preserve the original destruction order. Multi-element batches
-    // follow all single values, including single-element batches.
-    batches: Vec<DropEntry>,
-}
-
-impl DropList {
-    fn push<T>(&mut self, ptr: *mut T, batch: bool) {
-        let entries = if batch { &mut self.batches } else { &mut self.values };
-        entries.push(DropEntry {
-            ptr: std::sync::atomic::AtomicPtr::new(ptr.cast()),
-            drop: drop_record::<T>,
-        });
-    }
-
-    fn entries(&self) -> usize {
-        self.values.len() + self.batches.len()
-    }
-
-    fn heap_bytes(&self) -> usize {
-        (self.values.capacity() + self.batches.capacity()) * std::mem::size_of::<DropEntry>()
-    }
-}
-
-/// # Safety
-/// The arena has exclusive access to one initialized T and will never use it again.
-unsafe fn drop_record<T>(ptr: *mut u8) {
-    // SAFETY: the caller owns the unique entry for this T.
-    unsafe { std::ptr::drop_in_place(ptr.cast::<T>()) };
-}
-
 impl Arena {
     pub(crate) fn new() -> Arena {
         Arena::with_first_chunk(FIRST_CHUNK, None, false, SlabMode::Small)
@@ -353,14 +314,6 @@ impl Arena {
     #[inline]
     pub(crate) fn is_region(&self) -> bool {
         self.is_region
-    }
-
-    /// Register an initialized record, except in process-lifetime storage.
-    #[inline]
-    fn track_drop<T: Send>(&self, ptr: *mut T, batch: bool) {
-        if std::mem::needs_drop::<T>() && self.track_drops {
-            self.drops.borrow_mut().push(ptr, batch);
-        }
     }
 
     #[inline]
@@ -614,82 +567,15 @@ impl<'owner> Storage<'owner> {
         self.write_record(value)
     }
 
-    /// Only a typed owner can register a non-static destructor. Keep the
-    /// shared region and thread allocation interfaces restricted to static T.
-    #[inline]
-    fn write_record<T: Send>(self, value: T) -> Allocation<'owner, T> {
-        self.write_value(value, |arena, ptr| arena.track_drop(ptr, false))
-    }
-
-    /// A record without drop glue can contain shorter borrows. It has no destructor
-    /// that could use them after the caller stops borrowing the region.
-    #[inline]
-    fn allocate_dropless<T>(self, value: T) -> Allocation<'owner, T> {
-        const { assert!(!std::mem::needs_drop::<T>(), "this record needs a typed owner") };
-        self.write_value(value, |_, _| {})
-    }
-
-    // A handle needs pointer alignment and a distinct address even for a
-    // zero-sized value. Slice elements use their ordinary array layout.
-    #[inline]
-    fn initialize<T: 'owner, R>(
-        self,
-        count: Option<usize>,
-        fill: impl FnOnce(&'owner mut [MaybeUninit<T>]) -> R,
-        register: impl FnOnce(&Arena, *mut T),
-    ) -> R {
-        self.access(|arena| {
-            let (layout, len) = match count {
-                None => (p_layout::<T>(), 1),
-                Some(len) => (Layout::array::<T>(len).expect("arena slice layout"), len),
-            };
-            let p = arena.alloc_value::<T>(layout);
-            // SAFETY: the selected layout covers len aligned elements of T
-            // in a fresh allocation. Only this writer has access until it
-            // finishes. The owner keeps the storage live after publication.
-            let slots = unsafe { std::slice::from_raw_parts_mut(p.cast(), len) };
-            let value = fill(slots);
-            // Keep the original pointer for destruction. Reborrowing it
-            // separately from slots can invalidate it on interior writes.
-            register(arena, p);
-            value
-        })
-    }
-
-    #[inline]
-    fn write_value<T>(
-        self,
-        value: T,
-        register: impl FnOnce(&Arena, *mut T),
-    ) -> Allocation<'owner, T> {
-        self.initialize(None, |slots| Allocation(slots[0].write(value)), register)
-    }
-
-    #[inline]
-    fn alloc_slice_copy<T: Copy>(self, src: &[T]) -> &'owner [T] {
-        self.initialize(Some(src.len()), |slots| slots.write_copy_of_slice(src), |_, _| {})
-    }
-
     #[inline]
     fn alloc_vec<T: Send + 'static>(self, items: Vec<T>) -> &'owner [T] {
         self.write_records(items)
     }
 
     #[inline]
-    fn write_records<T: Send>(self, items: Vec<T>) -> &'owner [T] {
-        let batch = items.len() > 1;
-        self.write_value(items.into_boxed_slice(), |arena, ptr| arena.track_drop(ptr, batch)).get()
-    }
-
-    #[inline]
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "alloc_slice_copy preserves every byte of the validated str, avoiding a second scan"
-    )]
     fn alloc_str(self, s: &str) -> &'owner str {
         let bytes = self.alloc_slice_copy(s.as_bytes());
-        // SAFETY: copied from a `str`.
-        unsafe { std::str::from_utf8_unchecked(bytes) }
+        crate::utf8::basic::from_utf8(bytes).expect("copied a UTF-8 string")
     }
 }
 
@@ -1314,20 +1200,7 @@ impl<'arena, T: Send> RecordWriter<'arena, T> {
         if items.is_empty() {
             return &[];
         }
-        Storage::Private(self.arena).initialize(
-            Some(items.len()),
-            |slots| slots.write_clone_of_slice(items),
-            |arena, first| {
-                // Overlay cells can own change lists in a shared graph.
-                // Derive each drop entry from the original allocation.
-                if std::mem::needs_drop::<T>() && arena.track_drops {
-                    let mut drops = arena.drops.borrow_mut();
-                    for i in 0..items.len() {
-                        drops.push(first.wrapping_add(i), items.len() > 1);
-                    }
-                }
-            },
-        )
+        Storage::Private(self.arena).clone_records(items)
     }
 
     /// Own a vector as a boxed slice. Its elements retain heap addresses
@@ -2170,8 +2043,7 @@ impl Arena {
             #[cfg(all(compressed_ptrs, unix))]
             chunks,
             retire,
-            values: drops.values.into_iter(),
-            batches: drops.batches.into_iter(),
+            pending: drops.pending(),
         };
         // Run outside Drop so a panic starts unwinding with the rest of
         // the queue and its backing storage still owned by the guard.
@@ -2187,24 +2059,22 @@ struct Disposal<'a> {
     #[cfg(all(compressed_ptrs, unix))]
     chunks: Vec<(usize, usize)>,
     retire: bool,
-    values: std::vec::IntoIter<DropEntry>,
-    batches: std::vec::IntoIter<DropEntry>,
+    pending: records::Pending,
 }
 
 impl Disposal<'_> {
     fn drop_records(&mut self) {
-        for entry in self.values.by_ref().chain(self.batches.by_ref()) {
-            // SAFETY: this entry owns the original pointer to its record.
-            // Advance before calling the destructor. If it unwinds, Rust
-            // finishes the current batch and the guard resumes at the next.
-            unsafe { (entry.drop)(entry.ptr.into_inner()) };
+        // Advance before calling a destructor. If it unwinds, the guard
+        // resumes at the next record with all storage still live.
+        for entry in self.pending.by_ref() {
+            entry.dispose();
         }
     }
 }
 
 impl Drop for Disposal<'_> {
     fn drop(&mut self) {
-        // Normally both iterators are exhausted. During unwinding, resume
+        // Normally the queue is exhausted. During unwinding, resume
         // at the first entry that has not started its destructor.
         self.drop_records();
         if poison_mode() {

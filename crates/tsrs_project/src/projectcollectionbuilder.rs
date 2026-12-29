@@ -1018,7 +1018,14 @@ impl<'db> ProjectCollectionBuilder<'db> {
                         || has_changes;
                 true
             });
-            if has_changes {
+            // Restoring overlays skips didOpen. With no configured
+            // projects there is no structure change to trigger the
+            // initial collection of inferred roots.
+            let restore_inferred = self.reopening.as_ref().is_some_and(|handles| {
+                self.inferred_project.value().is_none()
+                    && handles.contains_key(&inferred_project_id().as_id())
+            });
+            if has_changes || restore_inferred {
                 // If the structure of other projects changed, we might need to move files
                 // in/out of the inferred project.
                 self.cleanup_inferred_project(db, logger);

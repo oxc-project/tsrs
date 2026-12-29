@@ -1,5 +1,71 @@
 # Safe storage migration
 
+## Reopening inferred projects between edits
+
+A replacement graph can now reconstruct inferred projects from open
+files and editor buffers. They have no configuration file. Restoring
+buffers directly skips the usual open event, so the builder also collects
+inferred roots when there was no configured project to change.
+The replacement must preserve the project kind and handle, files,
+resolutions and default projects. A failed comparison keeps the old
+snapshot. Inferred projects with custom options or content mappers
+still keep their original owner.
+
+The dispatcher checks pressure without spending it, then locks the
+snapshot and checks the background queue before rebuilding. In a
+2,100-edit trace a busy queue prevented six of sixteen attempts. With
+the new guard all seventeen replacements succeeded in each of the
+configured and inferred traces. A rejected snapshot still consumes a
+budget to bound repeated attempts.
+
+The first comparison with the previous configured-only code used five
+interleaved rounds of the standalone language server and API after warmup.
+It includes the earlier checker and storage changes and precedes the
+idle guard. Long inferred sessions traded time for lower peak memory.
+The short API run peaked while the two graphs were live together.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 1600 small | 3.314 → 3.311 (−0.09%) | 53.52 → 53.41 (−0.20%) | 358.6 → 355.1 (−1.00%) |
+| 1200 large | 6.694 → 7.904 (+18.07%) | 181.27 → 78.91 (−56.47%) | 511.7 → 594.2 (+16.12%) |
+| 1200 concurrent | 7.825 → 8.963 (+14.54%) | 204.94 → 91.06 (−55.57%) | 644.6 → 714.3 (+10.81%) |
+| 300 completions | 6.034 → 6.050 (+0.27%) | 73.45 → 73.92 (+0.64%) | 528.8 → 525.0 (−0.71%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 320 × 125 | 5.067 → 5.198 (+2.59%) | 96.00 → 105.61 (+10.01%) | 375.6 → 382.1 (+1.74%) |
+
+A second comparison including the idle guard and an experimental
+literal payload measured 78.44 MiB for 1,200 large edits and 93.95 MiB
+for the concurrent case, down 56.78% and 54.29%. Time increased 13.80%
+and 9.28%. The API peak was still up 10.39% at 105.75 MiB.
+
+These are the configured workloads with the idle guard and inherited
+positions against `9cb24ea7c20d`, using four to seven interleaved
+release rounds. The time improvements in the editor still came with
+higher resident memory.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 4.200 → 1.760 (−58.08%) | 46.34 → 49.61 (+7.05%) | 341.3 → 211.4 (−38.06%) |
+| 400, large | 3.567 → 2.751 (−22.88%) | 48.47 → 73.50 (+51.64%) | 257.5 → 220.6 (−14.34%) |
+| 2,000, large | 16.981 → 13.076 (−22.99%) | 49.79 → 78.71 (+58.09%) | 1176.1 → 999.4 (−15.02%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.868 → 1.608 (−13.92%) | 20.75 → 17.78 (−14.31%) | 168.1 → 159.0 (−5.44%) |
+| 80 × 600 | 1.659 → 1.605 (−3.27%) | 22.38 → 20.05 (−10.41%) | 116.5 → 114.9 (−1.43%) |
+| 60 × 1,200 | 2.317 → 2.295 (−0.96%) | 24.97 → 23.78 (−4.76%) | 147.9 → 148.4 (+0.35%) |
+| 120 × 250 with library | 47.871 → 2.747 (−94.26%) | 134.88 → 84.22 (−37.56%) | 3371.5 → 201.0 (−94.04%) |
+| 2,500 × 100 | 13.348 → 11.102 (−16.83%) | 22.29 → 17.70 (−20.61%) | 1189.7 → 1099.6 (−7.57%) |
+
+The new integration case restores inferred roots with unsaved imports.
+The pinned Go comparisons agreed for incremental diagnostics, hover,
+completion and API updates. The six suites passed 741 cases with four
+ignored. The 262 poisoned regression cases and 4,243 FourSlash cases
+passed, with 408 FourSlash skips. Compiler and conformance runs retained
+the same three, three and five known differences.
+
 ## Remembering only inherited member positions
 
 A layout lists declared members before inherited ones. A single

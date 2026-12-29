@@ -122,7 +122,7 @@ impl<'db> Server<'db> {
         let session = self.session.get()?;
         if !self.api_sessions.lock().unwrap().is_empty()
             || self.compiler_options_for_inferred_projects.lock().unwrap().is_some()
-            || !history.should_reopen_editor()
+            || !history.editor_reopen_due()
         {
             return None;
         }
@@ -130,10 +130,14 @@ impl<'db> Server<'db> {
         // A watcher event is either in the old session's pending set
         // or queued for the new owner while the old workers drain.
         let mut changes = self.file_events.lock().unwrap();
+        let idle = session.prepare_reopen()?;
+        if !history.should_reopen_editor() {
+            return None;
+        }
         let next = graph(Arc::clone(&self.connection), history.for_graph());
         next.with_server(|s| {
             let init = s.session_init(options);
-            let fresh = session.reopen(s.db, &init)?;
+            let fresh = idle.open(s.db, &init)?;
             s.session.set(fresh).ok()
         })?;
         changes.active = None;

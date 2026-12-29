@@ -259,12 +259,23 @@ impl ParseVersions {
         })
     }
 
-    /// Check for memory pressure before dispatching an editor change.
-    pub fn should_reopen_editor(&self) -> bool {
+    fn editor_budget(&self) -> usize {
         // Relaxed counts only guide when to attempt reclamation.
         let live = self.active_nodes.load(Ordering::Relaxed);
-        let budget = (live.saturating_mul(2) / 3).max(12_288);
-        // A failed attempt spends the same budget. No data is published here.
+        (live.saturating_mul(2) / 3).max(12_288)
+    }
+
+    /// The dispatcher checks pressure before locking the session. Background
+    /// work can defer the attempt without losing the count of obsolete nodes.
+    pub fn editor_reopen_due(&self) -> bool {
+        self.released_nodes.load(Ordering::Relaxed) >= self.editor_budget()
+    }
+
+    /// Only an idle session can start a rebuild. Spend the budget even if
+    /// the resulting program fails the equivalence check.
+    pub fn should_reopen_editor(&self) -> bool {
+        let budget = self.editor_budget();
+        // Relaxed is sufficient for claiming the count. No graph data is published here.
         self.released_nodes
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n >= budget).then_some(0))
             .is_ok()

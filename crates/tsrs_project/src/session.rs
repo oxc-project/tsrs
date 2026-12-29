@@ -350,6 +350,36 @@ fn make_session<'db>(
     })
 }
 
+/// A snapshot protected from updates while the dispatcher blocks file events.
+pub struct EditorReopen<'session, 'db> {
+    session: &'session Session<'db>,
+    source: Arc<Snapshot<'db>>,
+    _update: MutexGuard<'session, ()>,
+}
+
+impl EditorReopen<'_, '_> {
+    pub fn open<'next>(
+        self,
+        db: tsrs_compiler::ProgramDb<'next>,
+        init: &SessionInit<'next>,
+    ) -> Option<Arc<Session<'next>>> {
+        let fresh = make_session(db, init, Some(self.session));
+        let Some(snapshot) = fresh.snapshot_host.reopen_editor(&self.source) else {
+            fresh.close();
+            return None;
+        };
+        let root = fresh.snapshot.write().unwrap().replace(snapshot);
+        if let Some(root) = root {
+            root.deref();
+        }
+        *fresh.initial_user_preferences.lock().unwrap() =
+            self.session.initial_user_preferences.lock().unwrap().clone();
+        fresh.user_config.lock().unwrap().workspace_user_preferences =
+            self.session.user_config.lock().unwrap().workspace_user_preferences.clone();
+        Some(fresh)
+    }
+}
+
 impl<'db> Session<'db> {
     fn arc(&self) -> Arc<Session<'db>> {
         self.self_ref.upgrade().expect("session used after it was dropped")
@@ -368,7 +398,13 @@ impl<'db> Session<'db> {
         db: tsrs_compiler::ProgramDb<'next>,
         init: &SessionInit<'next>,
     ) -> Option<Arc<Session<'next>>> {
-        let _update = self.snapshot_update_mu.try_lock().ok()?;
+        self.prepare_reopen()?.open(db, init)
+    }
+
+    /// Hold the snapshot still between the idle check and the rebuild.
+    /// A busy editor can retry at the next change without allocating a graph.
+    pub fn prepare_reopen(&self) -> Option<EditorReopen<'_, 'db>> {
+        let update = self.snapshot_update_mu.try_lock().ok()?;
         if !self.pending_file_changes.lock().unwrap().is_empty()
             || !self.pending_ata_changes.lock().unwrap().is_empty()
             || self.user_config.lock().unwrap().pending_user_config_changes
@@ -380,20 +416,7 @@ impl<'db> Session<'db> {
             return None;
         }
         let source = self.snapshot.read().unwrap().clone()?;
-        let fresh = make_session(db, init, Some(self));
-        let Some(snapshot) = fresh.snapshot_host.reopen_editor(&source) else {
-            fresh.close();
-            return None;
-        };
-        let root = fresh.snapshot.write().unwrap().replace(snapshot);
-        if let Some(root) = root {
-            root.deref();
-        }
-        *fresh.initial_user_preferences.lock().unwrap() =
-            self.initial_user_preferences.lock().unwrap().clone();
-        fresh.user_config.lock().unwrap().workspace_user_preferences =
-            self.user_config.lock().unwrap().workspace_user_preferences.clone();
-        Some(fresh)
+        Some(EditorReopen { session: self, source, _update: update })
     }
 
     pub fn snapshot_host(&self) -> &Arc<SnapshotHost<'db>> {

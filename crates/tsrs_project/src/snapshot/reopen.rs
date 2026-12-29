@@ -88,7 +88,7 @@ impl FS for Inputs {
 }
 
 impl<'db> SnapshotHost<'db> {
-    /// Reopen a closed set of configured projects in an independent graph.
+    /// Reopen configured and inferred projects in an independent graph.
     /// Only cached inputs supply file contents and directory listings.
     pub fn reopen_snapshot(self: &Arc<Self>, source: &Snapshot<'_>) -> Option<Arc<Snapshot<'db>>> {
         self.reopen_with_edit(source, None)
@@ -146,7 +146,7 @@ impl<'db> SnapshotHost<'db> {
         let mut handles = FxHashMap::default();
         let mut open = Set::default();
         for project in old.projects() {
-            if project.kind != Kind::Configured
+            if !matches!(project.kind, Kind::Configured | Kind::Inferred)
                 || project.is_dirty()
                 || !project.command_line?.project_references().is_empty()
                 || !project.command_line?.errors.is_empty()
@@ -156,13 +156,18 @@ impl<'db> SnapshotHost<'db> {
             {
                 return None;
             }
+            handles.insert(project.id(), project.handle());
+            // Inferred roots come from the open files and editor buffers.
+            // They have no config path and still need their project handle.
+            if project.kind == Kind::Inferred {
+                continue;
+            }
             if !source.fs.cache_files.contains_key(project.config_file_path()) {
                 configs.insert(
                     project.config_file_path().clone(),
                     project.command_line?.config_file?.source_file.text().to_owned(),
                 );
             }
-            handles.insert(project.id(), project.handle());
             match state.open_projects.get(project.config_file_path()) {
                 Some(1) => {
                     open.add(project.config_file_name().to_owned());
@@ -315,9 +320,9 @@ fn equivalent(
         let Some(q) = fresh.get_project(&p.id()) else {
             return false;
         };
-        if q.kind != Kind::Configured
+        if p.kind != q.kind
             || p.handle() != q.handle()
-            || p.config_file_name() != q.config_file_name()
+            || (p.kind == Kind::Configured && p.config_file_name() != q.config_file_name())
             || q.is_dirty()
         {
             return false;

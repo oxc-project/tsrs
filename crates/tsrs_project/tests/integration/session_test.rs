@@ -2381,6 +2381,16 @@ fn a_new_editor_graph_keeps_unsaved_text_and_watched_dependencies() {
 
 #[test]
 fn a_new_editor_graph_preserves_multiple_unsaved_documents() {
+    check_unsaved_documents(DEFAULT_FILES);
+}
+
+#[test]
+fn a_new_editor_graph_preserves_inferred_roots_and_unsaved_imports() {
+    // No tsconfig. The open files are the roots of the inferred project.
+    check_unsaved_documents(&DEFAULT_FILES[1..]);
+}
+
+fn check_unsaved_documents(files: &[(&str, &str)]) {
     use tsrs_project::{
         ParseVersions, RefCountCacheOptions, new_session, new_versioned_parse_cache,
     };
@@ -2389,7 +2399,7 @@ fn a_new_editor_graph_preserves_multiple_unsaved_documents() {
     const BUFFER: &str = "import { x } from './x';\nexport const n: string = x;\n";
     const TEXT: &str = "export const x = 'unsaved';";
     tsrs_compiler::with_session(|db| {
-        let (mut init, utils) = projecttestutil::get_session_init_options(DEFAULT_FILES, None);
+        let (mut init, utils) = projecttestutil::get_session_init_options(files, None);
         let history = Arc::new(ParseVersions::default());
         init.parse_cache = Some(Arc::new(new_versioned_parse_cache(
             db,
@@ -2411,7 +2421,7 @@ fn a_new_editor_graph_preserves_multiple_unsaved_documents() {
         assert_eq!(semantic_diagnostics_count(&old, MAIN), 0);
         session.wait_for_background_tasks();
         tsrs_compiler::with_session(|next_db| {
-            let (mut next_init, _) = projecttestutil::get_session_init_options(DEFAULT_FILES, None);
+            let (mut next_init, _) = projecttestutil::get_session_init_options(files, None);
             next_init.fs = Arc::clone(utils.fs());
             let client = Arc::clone(utils.client());
             next_init.client = Some(client);
@@ -2420,7 +2430,13 @@ fn a_new_editor_graph_preserves_multiple_unsaved_documents() {
                 RefCountCacheOptions::default(),
                 Some(history.for_graph()),
             )));
-            let next = session.reopen(next_db, &next_init).expect("two open documents");
+            let update = session.snapshot_update_mu.lock().unwrap();
+            assert!(session.prepare_reopen().is_none());
+            drop(update);
+            let idle = session.prepare_reopen().expect("ready after update");
+            assert!(session.snapshot_update_mu.try_lock().is_err());
+            let next = idle.open(next_db, &next_init).expect("two open documents");
+            assert!(session.snapshot_update_mu.try_lock().is_ok());
             session.close();
             let current = ls_program(next_db, &next, MAIN);
             assert_eq!(current.get_source_file(DEP).unwrap().text(), TEXT);

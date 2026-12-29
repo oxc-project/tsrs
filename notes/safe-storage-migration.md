@@ -1,5 +1,26 @@
 # Safe storage migration
 
+## Poisoning with the slab's pointer
+
+The plain-pointer allocator used an integer-to-pointer conversion to
+fill released regions. With poisoning enabled, strict-provenance Miri
+stopped at that conversion in the slice reentry case. Each region
+already holds an owner per chunk. Cleanup now traverses the used
+ranges and owners in allocation order, checks each range against its
+slab, and offsets the original writable pointer. The slabs stay mapped
+when poisoned, including if a cleanup callback unwinds.
+
+The plain build no longer exposes provenance to compute handle keys.
+Compressed payload and page operations use the base of the same
+reservation as handle reads. The remaining exposed address is the
+fixed mapping in `reserve`. Miri exercises the plain build because it
+cannot model that reservation.
+
+With poisoning and strict provenance, 70 arena, record and pointer
+cases passed locally. Six process and memory probes require a native
+runner. CI now runs the arena cases in strict mode, exercises poisoning
+on four of them, and includes the typed records in the handle checks.
+
 ## Plain allocation ownership and slab reuse
 
 Plain-pointer builds use an aligned vector's spare capacity for both

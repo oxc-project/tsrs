@@ -30,11 +30,20 @@ jobs:
       - name: Arena safety
         env:
           # Thread arenas intentionally retain their chunks until process exit.
-          MIRIFLAGS: -Zmiri-ignore-leaks
+          MIRIFLAGS: -Zmiri-ignore-leaks -Zmiri-strict-provenance
         run: |
           cargo miri setup
           # Miri cannot model the compressed pointers' PROT_NONE reservation.
           cargo miri test --locked -p tsrs_core --features plain-ptrs --test integration arena_test::
+
+      - name: Poisoning released regions
+        env:
+          TSRS_ARENA_POISON: "1"
+          MIRIFLAGS: -Zmiri-strict-provenance -Zmiri-ignore-leaks -Zmiri-env-forward=TSRS_ARENA_POISON
+        run: |
+          cargo miri test --locked -p tsrs_core --features plain-ptrs --test integration -- \
+            arena_test::a_live_slice arena_test::the_thread_reuses arena_test::region_releases_values \
+            arena_test::unregistered_loader_tables_stay_in_their_region_after_chunk_growth
 
       - name: Borrowed handles and symbol layouts
         env:
@@ -42,7 +51,7 @@ jobs:
         run: |
           cargo miri test --locked -p tsrs_core -p tsrs_ast --features tsrs_core/plain-ptrs --test integration -- \
             ptr_test::field_borrow ptr_test::pointer_pair ptr_test::tagged_link ptr_test::link_flags \
-            ptr_test::published_links ptr_test::typed_pairs symbol_test::nested_symbol \
+            ptr_test::published_links ptr_test::typed_pairs record_test:: symbol_test::nested_symbol \
             symbol_test::file_writer_records symbol_test::symbol_constructors \
             symbol_test::instantiated_symbol symbol_test::inline_tag \
             identifier_test::changing_parents identifier_test::flow_links

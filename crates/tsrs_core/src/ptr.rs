@@ -272,7 +272,7 @@ impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
     /// bits of 8-aligned types and in the high 16 bits.
     #[inline]
     pub fn to_bits(self) -> usize {
-        std::ptr::from_ref(self.0).expose_provenance()
+        self.addr()
     }
 }
 

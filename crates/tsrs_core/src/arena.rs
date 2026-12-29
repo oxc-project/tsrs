@@ -455,8 +455,6 @@ impl Arena {
     }
 
     fn new_chunk_at(&self, base: *mut u8, size: usize) {
-        // Neighbouring payload reads and region poisoning use the provenance of the whole chunk.
-        let _ = base.expose_provenance();
         if !self.start.get().is_null() {
             self.retired.borrow_mut().push((
                 self.start.get().addr(),
@@ -720,14 +718,16 @@ impl Arena {
         }
     }
 
-    /// The used part of every chunk, (start, len).
+    /// Used (start, len) in allocation order, matching the slab owners.
     pub(crate) fn used_ranges(&self) -> Vec<(usize, usize)> {
         if self.start.get().is_null() {
             return Vec::new();
         }
-        let mut out =
-            vec![(self.start.get().addr(), self.ptr.get().addr() - self.start.get().addr())];
-        out.extend(self.retired.borrow().iter().map(|&(start, _, finger)| (start, finger - start)));
+        let retired = self.retired.borrow();
+        let mut out = Vec::with_capacity(retired.len() + 1);
+        out.extend(retired.iter().map(|&(start, _, finger)| (start, finger - start)));
+        let start = self.start.get().addr();
+        out.push((start, self.ptr.get().addr() - start));
         out
     }
 }
@@ -2170,15 +2170,17 @@ impl Drop for Disposal<'_> {
         self.drop_records();
         if poison_mode() {
             // Keep the backing storage mapped even if poisoning unwinds.
-            let _retained = std::mem::ManuallyDrop::new(std::mem::take(&mut self.slabs));
-            for (start, len) in self.arena.used_ranges() {
+            let retained = std::mem::ManuallyDrop::new(std::mem::take(&mut self.slabs));
+            let ranges = self.arena.used_ranges();
+            assert_eq!(ranges.len(), retained.len());
+            for ((start, len), slab) in ranges.into_iter().zip(retained.iter()) {
+                // Recover the writable pointer from the allocation owner.
+                let base = slab.base();
+                let offset = start.wrapping_sub(base.addr());
+                assert!(offset <= slab.size && len <= slab.size - offset);
                 // SAFETY: the used part of a chunk of this region; nothing may use it any more.
                 unsafe {
-                    std::ptr::write_bytes(
-                        std::ptr::with_exposed_provenance_mut::<u8>(start),
-                        POISON,
-                        len,
-                    );
+                    std::ptr::write_bytes(base.wrapping_add(offset), POISON, len);
                 };
             }
         } else if self.retire {
@@ -2338,10 +2340,7 @@ pub mod retired {
             // SAFETY: whole pages inside retired spans: chunks and slabs nothing uses any more, never handed out
             // again; `first` is page aligned (and so is `last - first`).
             unsafe {
-                crate::reserve::discard(
-                    std::ptr::with_exposed_provenance_mut::<u8>(first),
-                    last - first,
-                );
+                crate::reserve::discard(crate::reserve::base().with_addr(first), last - first);
             };
         }
     }

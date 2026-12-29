@@ -134,7 +134,7 @@ impl<S: Family, H, L: Label> Record<S, H, L> {
         let offset = Block::<S, H, L, D>::PAYLOAD_OFFSET;
         let start = std::ptr::from_ref(self).addr();
         #[cfg(compressed_ptrs)]
-        let data = std::ptr::with_exposed_provenance::<D>(start + offset);
+        let data = crate::reserve::base().with_addr(start + offset).cast::<D>();
         #[cfg(not(compressed_ptrs))]
         let data = crate::arena::origins::containing(start).with_addr(start + offset).cast::<D>();
         // SAFETY: records are published only by Block::allocate[_local].

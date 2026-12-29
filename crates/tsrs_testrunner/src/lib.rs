@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+// Auto-trait checking follows the language service host through the program graph.
+#![recursion_limit = "256"]
 
 // The `tsrs-test` harness (src/main.rs is its command line), a library so the integration tests can call it.
 

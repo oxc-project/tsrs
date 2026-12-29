@@ -151,7 +151,8 @@ export class Server {
             try {
                 if (!this.failure) {
                     await this.request("shutdown", null, 30);
-                    this.notify("exit", null);
+                    // Both servers reject an explicit null for a method with no parameters.
+                    this.notify("exit");
                 }
             } catch (error) {
                 this.error += `\nShutdown: ${error.message}\n`;

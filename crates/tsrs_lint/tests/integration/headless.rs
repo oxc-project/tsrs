@@ -8807,3 +8807,85 @@ process.stdin.on('end', () => process.exit(0))
         ],
     );
 }
+
+/// Rules that ask about the same expressions report the same, in the same order, whether they share the answers
+/// (`Checker::remember_types_at_locations`) or not.
+#[test]
+fn sharing_types_between_rules_changes_no_diagnostic() {
+    let base = std::env::current_dir().unwrap().join("target/lint-type-memo");
+    let file = base.join("a.ts").to_string_lossy().into_owned();
+    let config = base.join("tsconfig.json").to_string_lossy().into_owned();
+    let source = r#"
+declare const loose: any;
+declare function load(id: number): Promise<{ name: string | undefined; tags: string[] }>;
+export async function run(value: string | number, item: { a: 1 } | { a: 2 }) {
+    const taken = loose.first.second(value);
+    load(1);
+    const plain = await value;
+    if (typeof value === "string") {
+        const again = value as string;
+        return again + ({} + "");
+    }
+    const { name } = await load(value as number);
+    for (const key in [1, 2]) load(Number(key));
+    [1, 2].forEach(async n => { await load(n); });
+    const same = { inner: { a: item.a } } as { inner: { a: 1 | 2 } };
+    return `${name} ${{ taken }} ${plain} ${same.inner}` + value + 1n;
+}
+"#;
+    let rules = [
+        "await-thenable",
+        "no-base-to-string",
+        "no-floating-promises",
+        "no-for-in-array",
+        "no-misused-promises",
+        "no-unnecessary-type-assertion",
+        "no-unsafe-assignment",
+        "no-unsafe-call",
+        "no-unsafe-member-access",
+        "restrict-plus-operands",
+        "restrict-template-expressions",
+    ]
+    .map(|name| protocol::object([("name", Value::String(name.into()))]));
+    let payload = protocol::object([
+        ("version", Value::Integer(2)),
+        (
+            "configs",
+            Value::Array(vec![protocol::object([
+                ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                ("rules", Value::Array(rules.into())),
+            ])]),
+        ),
+        (
+            "source_overrides",
+            Value::Object(
+                [
+                    (file, Value::String(source.into())),
+                    (
+                        config,
+                        Value::String(
+                            r#"{"compilerOptions":{"strict":true,"target":"esnext","types":[]},"files":["a.ts"]}"#
+                                .into(),
+                        ),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ),
+    ]);
+    let input = json::marshal(&payload).unwrap();
+    let (status, shared) = run_raw_with_env(&input, &[], &[("TSRS_LINT_TYPE_MEMO", "1")]);
+    assert_eq!(status, 0, "{shared:?}");
+    let reported: std::collections::BTreeSet<String> = shared
+        .iter()
+        .map(|(_, frame)| {
+            let Value::Object(diagnostic) = frame else { panic!("{frame:?}") };
+            let Value::String(rule) = &diagnostic["rule"] else { panic!("{frame:?}") };
+            rule.clone()
+        })
+        .collect();
+    assert_eq!(reported.len(), 11, "every rule reports something: {reported:?}");
+    let alone = run_raw_with_env(&input, &[], &[("TSRS_LINT_TYPE_MEMO", "0")]);
+    assert_eq!((status, shared), alone);
+}

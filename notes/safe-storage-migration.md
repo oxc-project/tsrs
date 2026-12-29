@@ -1,5 +1,94 @@
 # Safe storage migration
 
+## Plain record lookup without locking every read
+
+A record header borrows the front of a larger allocation. Pointer
+[provenance](https://doc.rust-lang.org/std/ptr/index.html#provenance)
+can narrow when borrowing a field. The plain-pointer implementation
+therefore keeps the original pointer to each live slab. Looking up that
+pointer under a read lock for every AST, symbol and type payload
+serialized much of a parallel check.
+
+Registration now caches pointers to 128 KiB ranges that lie entirely
+inside the allocation. An unaligned slab can span two partial buckets.
+The first and last ranges slide inward so they never include a byte
+from another slab. A hit must cover the requested address. Small slabs
+and misses still use the ordered map. The table occupies up to 1 MiB
+on 64-bit targets and 256 KiB on 32-bit targets. Compressed builds do
+not include it.
+
+One write lock orders registration and removal. Initialization finishes
+before the first record is published. The last owner removes the slab
+before the allocation can be reused. Holding a live header orders a
+reader after registration and before removal. The relaxed atomic slots
+only select an existing allocation. They never publish a record or keep
+its owner alive.
+
+I used release builds of `14c04dc9a` on the same Apple M3 Max, with
+compressed pointers disabled in the build script, full debug information
+and no stripping. The working tree also passed the ordinary
+`plain-ptrs` feature checks. Each build had one warmup per mode, two
+single-checker runs for retired instructions and four default-checker
+runs for peak RSS and wall time. Run order rotated. Output and status
+agreed within each workload.
+
+### Comparing with the read lock
+
+The small-project comparison used 72 invocations over three builds.
+The new lookup retired 53.55% fewer instructions at the median and
+reduced elapsed time by 96.04%. Peak RSS rose 0.03% at the median.
+The largest increase was 2.1 MiB on xstate-main. This comparison
+measures the plain build only.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| xstate-main | 13.63 → 6.22 (−54.38%) | 300.4 → 302.5 (+0.70%) | 9142.2 → 133.4 (−98.54%) |
+| Compiler | 3.81 → 1.82 (−52.30%) | 92.2 → 92.2 (+0.03%) | 1523.0 → 68.2 (−95.52%) |
+| Compiler-Unions | 6.54 → 3.04 (−53.55%) | 99.4 → 99.4 (+0.00%) | 2722.4 → 107.9 (−96.04%) |
+
+### Choosing the lookup layout
+
+An earlier prototype looked in both the current and preceding buckets
+for 256 KiB ranges. Giving each intersecting bucket its own entry and
+using 128 KiB ranges reduced median instructions by 0.22%, peak RSS
+by 0.03% and time by 2.10% across these ten projects. The table shows
+that prototype followed by the selected layout. The largest increases
+were 1.41% in instructions on xstate-main, 0.83% in RSS on drizzle-orm
+and 0.96% in time on webpack. The alternative with 256 KiB entries
+in both buckets cost 0.48% more instructions at the median than the
+selected layout.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 87.40 → 87.24 (−0.18%) | 2842.4 → 2844.4 (+0.07%) | 1070.7 → 1067.3 (−0.32%) |
+| xstate-main | 6.22 → 6.31 (+1.41%) | 300.7 → 302.1 (+0.46%) | 135.4 → 132.4 (−2.21%) |
+| webpack | 11.54 → 11.41 (−1.14%) | 558.6 → 562.1 (+0.62%) | 175.5 → 177.2 (+0.96%) |
+| Compiler | 1.82 → 1.82 (−0.00%) | 92.4 → 92.3 (−0.20%) | 71.4 → 70.0 (−1.86%) |
+| Compiler-Unions | 3.04 → 3.04 (−0.21%) | 99.5 → 99.5 (−0.03%) | 108.6 → 105.6 (−2.76%) |
+| supabase-studio | 44.19 → 43.96 (−0.52%) | 1918.7 → 1907.8 (−0.57%) | 896.5 → 873.2 (−2.60%) |
+| mikro-orm | 44.00 → 43.90 (−0.23%) | 2029.4 → 2018.4 (−0.54%) | 716.6 → 690.1 (−3.70%) |
+| drizzle-orm | 6.18 → 6.15 (−0.43%) | 671.0 → 676.5 (+0.83%) | 176.0 → 174.9 (−0.59%) |
+| date-fns | 4.80 → 4.80 (−0.11%) | 216.0 → 215.2 (−0.35%) | 138.5 → 135.7 (−2.00%) |
+| sentry | 88.58 → 87.85 (−0.83%) | 2734.7 → 2733.9 (−0.03%) | 1341.0 → 1306.1 (−2.60%) |
+
+### Verification
+
+The new integration case reads aligned payloads from both ends of a
+slab on another thread while the writer allocates and releases another
+slab. Strict-provenance Miri uses just two cache slots to exercise
+collisions and fallback. With poisoning, 72 cases passed and six
+native-only probes were ignored. The core suites passed 244 default,
+248 shared-graph and 232 plain-pointer cases. A failed-program workload
+changed a 150 KB root 40 times per run with an older snapshot still
+live. All six alternating repeats per build passed the memory limit.
+Median RSS growth over those 40 failures changed from 280 to 224 KiB.
+
+Both Clippy configurations, the source lint and the plain-pointer core
+checks for Windows, Linux and both WASI targets passed. The compiler
+suites ran 15,854 variants with the same three checked, three forced
+lazy with checks and five fast differences. All 262 poisoned regression
+runs passed.
+
 ## Issuing handles at allocation
 
 An address and a lifetime do not describe all the access rights of a

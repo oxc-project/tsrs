@@ -153,3 +153,30 @@ fn too_few_bits_cannot_alias_two_record_types() {
     }
     let _ = Path::<Narrow, _>::root().split().1.split();
 }
+
+#[test]
+fn records_inside_large_slabs_keep_their_payload_across_threads_and_reuse() {
+    let path = Path::<Payloads<'_>, _>::root().split().0;
+    for name in ["first", "second", "third"] {
+        const SIZE: usize = (1 << 20) + 4096;
+        let owner = RecordArena::new(SIZE);
+        let first =
+            path.pack(1, Header::new(9, 9, 0, 0), Aligned("prefix")).allocate(&owner.writer());
+        // Cross multiple lookup spans while staying within a single slab.
+        owner.alloc_slice(&vec![0_u8; SIZE - 512]);
+        let last = path.pack(2, Header::new(9, 9, 0, 0), Aligned(name)).allocate(&owner.writer());
+        std::thread::scope(|scope| {
+            let reader = scope.spawn(|| {
+                assert_eq!(first.payload(path).0, "prefix");
+                assert_eq!(last.payload(path).0, name);
+            });
+            let other = RecordArena::new(1 << 20);
+            let another =
+                path.pack(3, Header::new(9, 9, 0, 0), Aligned("other")).allocate(&other.writer());
+            assert_eq!(another.payload(path).0, "other");
+            drop(other);
+            reader.join().unwrap();
+        });
+        assert_eq!(last.payload(path).0, name);
+    }
+}

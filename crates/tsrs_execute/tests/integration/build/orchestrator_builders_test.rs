@@ -64,6 +64,21 @@ fn api_orchestrator_releases_its_inputs_and_returns_owned_diagnostics() {
     let result = orchestrator.build(db, &tsrs_compiler::Context::default(), "", false, |view| {
         (view.code(), view.localize())
     });
+    // An unchanged graph with a missing root has no build outputs to delete.
+    // Subsequent clean requests should just report the same cached error.
+    let ctx = tsrs_compiler::Context::default();
+    let clean = orchestrator.clean(db, &ctx, "", false, |view| (view.code(), view.localize()));
+    assert_eq!(clean.diagnostics, result.diagnostics);
+    let before = tsrs_core::ptr::reserve_stats();
+    for _ in 0..32 {
+        let again = orchestrator.clean(db, &ctx, "", false, |view| (view.code(), view.localize()));
+        assert_eq!(again.status, clean.status);
+        assert_eq!(again.diagnostics, clean.diagnostics);
+        assert_eq!(again.files_to_delete, clean.files_to_delete);
+    }
+    if let Some((live, _)) = before {
+        assert_eq!(tsrs_core::ptr::reserve_stats().unwrap().0, live);
+    }
     drop(orchestrator);
     assert!(command_ref.upgrade().is_none());
     assert!(sys_ref.upgrade().is_none());

@@ -132,7 +132,7 @@ pub struct Orchestrator<'db> {
     pub(crate) aborted: AtomicBool,
     api_mode: bool,
     // Only the command-line entry point consumes diagnostics before returning. Public callers of
-    // `build_for_api` can use the raw diagnostics even without enabling collectable API regions.
+    // `build_for_api` can keep the raw diagnostics for the lifetime of the program graph.
     one_shot_cli: bool,
     // API clean existence answers, kept until the next build (which uses a fresh orchestrator): Go's `Clean` asks
     // the orchestrator's cachedvfs, which only `Build`'s recheck clears, so a later clean reuses them.
@@ -155,8 +155,6 @@ pub struct Orchestrator<'db> {
     realpaths: Mutex<FxHashMap<String, String>>,
     // tsrs-only (`reserve_checkers`): decided at the first build, after the API has set `api_mode`.
     checker_budget: OnceLock<Option<CheckerBudget>>,
-    // Keep the inputs of tasks, programs and diagnostics until every field above has dropped.
-    regions: Mutex<Vec<tsrs_core::arena::Region>>,
 }
 
 /// tsrs-only: how many checker threads the projects being built may have at once, under `-b --fast` with neither
@@ -596,17 +594,6 @@ impl<'db> Orchestrator<'db> {
         !self.api_mode
     }
 
-    // A fresh region for the calling thread, retained by the API orchestrator; `None` for CLI builds.
-    pub(crate) fn enter_api_region(&self) -> Option<tsrs_core::arena::RegionScope> {
-        if !self.api_mode {
-            return None;
-        }
-        let region = tsrs_core::arena::Region::new(1 << 20);
-        let scope = region.enter();
-        self.regions.lock().unwrap().push(region);
-        Some(scope)
-    }
-
     // orchestrator.go:295/301 `Build` / `BuildReferences` entrypoints for the API: one orchestrator per API
     // handle, rechecked (statuses, configs, mtimes, caches) on every call; unchanged tasks are reused.
     pub fn build_for_api(
@@ -616,10 +603,7 @@ impl<'db> Orchestrator<'db> {
         project: &str,
         only_references: bool,
     ) -> OrchestratorResult<'db> {
-        {
-            let _region = self.enter_api_region();
-            self.recheck_all_projects(ctx, project);
-        }
+        self.recheck_all_projects(ctx, project);
         self.start_worker(db, ctx, project, only_references)
     }
 
@@ -636,7 +620,6 @@ impl<'db> Orchestrator<'db> {
         if ctx.is_canceled() {
             return cancelled();
         }
-        let _region = self.enter_api_region();
         if !self.graph_generated.load(Ordering::SeqCst) {
             self.generate_graph(db, ctx);
         }
@@ -793,13 +776,10 @@ impl<'db> Orchestrator<'db> {
         if let Some(watch_status_reporter) = &self.watch_status_reporter {
             watch_status_reporter.report(&diagnostics::STARTING_COMPILATION_IN_WATCH_MODE, &[]);
         }
-        {
-            let _region = self.enter_api_region();
-            if self.graph_generated.load(Ordering::SeqCst) {
-                self.generate_graph_reusing_old_tasks(db, ctx);
-            } else {
-                self.generate_graph(db, ctx);
-            }
+        if self.graph_generated.load(Ordering::SeqCst) {
+            self.generate_graph_reusing_old_tasks(db, ctx);
+        } else {
+            self.generate_graph(db, ctx);
         }
         if ctx.is_canceled() {
             return cancelled();
@@ -914,25 +894,9 @@ impl<'db> Orchestrator<'db> {
         }
         let mut build_result = OrchestratorResult::default();
         let mut summary = ErrorSummary::default();
-        if self.errors.lock().unwrap().is_empty() && self.api_mode {
-            // API builds: one builder, run on the calling thread (a builder thread per build would leave its
-            // never-freed thread arena behind), then report in Order() like the reporter below. Everything outside
-            // the task regions goes to a region of this call (single thread: nothing else enters it).
-            let _region = self.enter_api_region();
-            build_result.statistics.projects = order.len();
-            for config in order {
-                let path = self.to_path(config);
-                let task = self.get_task(&path);
-                self.build_or_clean_project(db, ctx, &task, &path);
-            }
-            for config in order {
-                let path = self.to_path(config);
-                let task = self.get_task(&path);
-                self.report_task(ctx, &task, &path, &mut build_result, &mut summary);
-            }
-        } else if tsrs_core::NO_THREADS && self.errors.lock().unwrap().is_empty() {
-            // No threads (wasm32-wasip1): the API branch's order, without its region: build every project on the
-            // calling thread, then report in Order().
+        if (self.api_mode || tsrs_core::NO_THREADS) && self.errors.lock().unwrap().is_empty() {
+            // Use the calling thread for API requests and single-threaded targets.
+            // Build all projects first, then report in dependency order.
             build_result.statistics.projects = order.len();
             for config in order {
                 let path = self.to_path(config);
@@ -1034,12 +998,7 @@ impl<'db> Orchestrator<'db> {
     /// How many projects build at once (`rangeTasks`): `--builders`, default 4 (`fast_build_sizing`: from the
     /// machine, `checkerpool::fast_build_builders`), one with `--singleThreaded`.
     pub fn builder_count(&self) -> usize {
-        if self.api_mode {
-            // API builds: one task region is entered at a time. Concurrent tasks could each wait to enter the
-            // other's region (`arena::enter_owner` for lazily filled data of a shared source file), so the API
-            // runs one builder.
-            1
-        } else if self.opts.command.compiler_options.single_threaded.is_true() {
+        if self.api_mode || self.opts.command.compiler_options.single_threaded.is_true() {
             1
         } else if let Some(builders) = self.opts.command.build_options.builders {
             builders as usize
@@ -1967,18 +1926,14 @@ fn add_package_json_watch_dirs(desired_dirs: &mut DirWatchSet, package_json: &st
 impl Drop for Orchestrator<'_> {
     fn drop(&mut self) {
         if self.api_mode && std::env::var_os("TSRS_REGION_LOG").is_some() {
-            let regions = self.regions.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
-            eprintln!(
-                "regions: api orchestrator freed ({} regions, {} KiB)",
-                regions.len(),
-                regions.iter().map(tsrs_core::arena::Region::allocated_bytes).sum::<usize>() >> 10
-            );
+            let tasks = self.tasks.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
+            eprintln!("regions: api orchestrator freed ({} tasks)", tasks.len());
         }
     }
 }
 
-/// The API owns collectable regions. Keep the task graph private here so callers cannot
-/// copy an arena pointer out of a task, and render diagnostics while the graph is alive.
+/// Keep tasks private to this handle. Programs and diagnostics borrow the
+/// caller's graph, and each operation renders its result before returning.
 pub struct ApiOrchestrator<'db>(Arc<Orchestrator<'db>>);
 
 pub struct ApiBuildResult<R> {
@@ -2000,7 +1955,7 @@ impl<'db> ApiOrchestrator<'db> {
 
     #[expect(
         clippy::needless_pass_by_ref_mut,
-        reason = "only one operation may access the collectable task regions at a time"
+        reason = "build and clean operations must not overlap on the same task graph"
     )]
     pub fn build<R>(
         &mut self,
@@ -2015,7 +1970,7 @@ impl<'db> ApiOrchestrator<'db> {
 
     #[expect(
         clippy::needless_pass_by_ref_mut,
-        reason = "only one operation may access the collectable task regions at a time"
+        reason = "build and clean operations must not overlap on the same task graph"
     )]
     pub fn clean<R>(
         &mut self,
@@ -2141,7 +2096,6 @@ fn create_orchestrator<'db>(
         wanted_watch_dirs: Mutex::new(FxHashSet::default()),
         realpaths: Mutex::new(FxHashMap::default()),
         checker_budget: OnceLock::new(),
-        regions: Mutex::new(Vec::new()),
         api_mode,
         one_shot_cli,
         api_clean_exists: Mutex::new(FxHashMap::default()),

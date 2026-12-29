@@ -421,9 +421,6 @@ impl<'db> BuildTask<'db> {
             self.set_exit_status(ExitStatus::Cancelled);
             return;
         }
-        // API builds: the task allocates in its own collectable region, entered after the upstream wait and left
-        // before downstream tasks are released.
-        let _region = orchestrator.enter_api_region();
         if self.pending.load(Ordering::SeqCst) {
             let Some(status) = self.get_up_to_date_status(db, ctx, orchestrator, path) else {
                 self.set_exit_status(ExitStatus::Cancelled);

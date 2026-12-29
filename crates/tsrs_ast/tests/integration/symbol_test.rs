@@ -123,6 +123,67 @@ fn instantiated_symbol_shares_data_but_not_identity_or_flags() {
 }
 
 #[test]
+fn nested_symbol_inherits_selected_flags_from_its_immediate_source() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let owner = Symbol::new_with_check_flags(
+        db,
+        SymbolFlags::Property,
+        "source",
+        CheckFlags::Late | CheckFlags::Mapped,
+    );
+    let first = NodeFactory::fresh(db).new_identifier("first");
+    owner.set_declarations(db, &[first]);
+    owner.set_value_declaration(db, Some(first));
+    owner.set_members(db, Some(SymbolTable::new(db)));
+    let inherited = CheckFlags::Readonly
+        | CheckFlags::Late
+        | CheckFlags::OptionalParameter
+        | CheckFlags::RestParameter;
+    let instance = Symbol::new_shared_data_with_flags(
+        db,
+        owner,
+        CheckFlags::Readonly | CheckFlags::SyntheticProperty,
+        inherited,
+    );
+    assert_eq!(
+        instance.check_flags(),
+        CheckFlags::Readonly | CheckFlags::SyntheticProperty | CheckFlags::Late
+    );
+    let selected = CheckFlags::Readonly | CheckFlags::OptionalParameter | CheckFlags::RestParameter;
+    instance.set_check_flags(selected | CheckFlags::DeferredType);
+    let nested =
+        Symbol::new_shared_data_with_flags(db, instance, CheckFlags::Instantiated, inherited);
+    instance.set_check_flags(CheckFlags::None);
+    assert_eq!(owner.check_flags(), CheckFlags::Late | CheckFlags::Mapped);
+    assert_eq!(nested.check_flags(), CheckFlags::Instantiated | selected);
+    assert_eq!(nested.shared_data_owner(), Some(owner));
+    assert_eq!(nested.value_declaration(), Some(first));
+    assert_eq!(nested.members(), owner.members());
+    assert_eq!(nested.declarations(), &[first]);
+}
+
+#[test]
+fn symbol_constructors_reject_check_flags_that_overlap_layout_bits() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let owner = Symbol::new(db, SymbolFlags::Property, "source");
+    for reserved in [SHARED_DATA, 1 << 30, 1 << 29] {
+        let invalid = CheckFlags::from_bits_retain(reserved);
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                Symbol::new_with_check_flags(db, SymbolFlags::Property, "new", invalid);
+            }))
+            .is_err()
+        );
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                Symbol::new_shared_data_with_flags(db, owner, invalid, CheckFlags::None);
+            }))
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn symbol_check_flags_reject_layout_bit_without_changing_data() {
     let db = &tsrs_ast::FileStorage::new(8192);
 

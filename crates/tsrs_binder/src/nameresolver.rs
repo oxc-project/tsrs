@@ -138,11 +138,13 @@ impl<'db, H> NameResolver<'db, H> {
         let original_location = location; // needed for did-you-mean error reporting, which gathers candidates starting from the original location
         let name_is_const = name == "const";
         'loop_: while let Some(mut loc) = location {
-            if is_pass_through_scope_kind(loc.kind()) {
+            while is_pass_through_scope_kind(loc.kind()) {
                 debug_assert!(loc.locals_container_data().is_none());
                 last_location = Some(loc);
-                location = loc.parent();
-                continue;
+                let Some(parent) = loc.parent() else {
+                    break 'loop_;
+                };
+                loc = parent;
             }
             if name_is_const && ast::is_const_assertion(loc) {
                 // `const` in an `as const` has no symbol, but issues no error because there is no *actual* lookup of the type
@@ -809,72 +811,81 @@ fn is_export_default_symbol<'db>(symbol: Option<P<'db, Symbol<'db>>>) -> bool {
 /// location, not a const assertion.
 #[inline]
 fn is_pass_through_scope_kind(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Identifier
-            | Kind::QualifiedName
-            | Kind::CallExpression
-            | Kind::NewExpression
-            | Kind::PropertyAccessExpression
-            | Kind::ElementAccessExpression
-            | Kind::ExpressionStatement
-            | Kind::ReturnStatement
-            | Kind::IfStatement
-            | Kind::SwitchStatement
-            | Kind::CaseClause
-            | Kind::DefaultClause
-            | Kind::WhileStatement
-            | Kind::DoStatement
-            | Kind::TryStatement
-            | Kind::ThrowStatement
-            | Kind::LabeledStatement
-            | Kind::ModuleBlock
-            | Kind::VariableDeclaration
-            | Kind::VariableDeclarationList
-            | Kind::VariableStatement
-            | Kind::ObjectLiteralExpression
-            | Kind::PropertyAssignment
-            | Kind::ShorthandPropertyAssignment
-            | Kind::SpreadAssignment
-            | Kind::ArrayLiteralExpression
-            | Kind::BinaryExpression
-            | Kind::ParenthesizedExpression
-            | Kind::ConditionalExpression
-            | Kind::PrefixUnaryExpression
-            | Kind::PostfixUnaryExpression
-            | Kind::TypeOfExpression
-            | Kind::VoidExpression
-            | Kind::DeleteExpression
-            | Kind::AwaitExpression
-            | Kind::YieldExpression
-            | Kind::SpreadElement
-            | Kind::SatisfiesExpression
-            | Kind::NonNullExpression
-            | Kind::TemplateExpression
-            | Kind::TemplateSpan
-            | Kind::TaggedTemplateExpression
-            | Kind::JsxElement
-            | Kind::JsxSelfClosingElement
-            | Kind::JsxOpeningElement
-            | Kind::JsxAttributes
-            | Kind::JsxAttribute
-            | Kind::JsxExpression
-            | Kind::JsxFragment
-            | Kind::TypeReference
-            | Kind::PropertySignature
-            | Kind::TypeLiteral
-            | Kind::UnionType
-            | Kind::IntersectionType
-            | Kind::ArrayType
-            | Kind::IndexedAccessType
-            | Kind::ParenthesizedType
-            | Kind::TupleType
-            | Kind::TypeOperator
-            | Kind::TypePredicate
-            | Kind::TypeParameter
-            | Kind::HeritageClause
-            | Kind::EnumMember
-    )
+    const SKIP: [bool; Kind::Count as usize + 1] = {
+        let kinds = [
+            Kind::Identifier,
+            Kind::QualifiedName,
+            Kind::CallExpression,
+            Kind::NewExpression,
+            Kind::PropertyAccessExpression,
+            Kind::ElementAccessExpression,
+            Kind::ExpressionStatement,
+            Kind::ReturnStatement,
+            Kind::IfStatement,
+            Kind::SwitchStatement,
+            Kind::CaseClause,
+            Kind::DefaultClause,
+            Kind::WhileStatement,
+            Kind::DoStatement,
+            Kind::TryStatement,
+            Kind::ThrowStatement,
+            Kind::LabeledStatement,
+            Kind::ModuleBlock,
+            Kind::VariableDeclaration,
+            Kind::VariableDeclarationList,
+            Kind::VariableStatement,
+            Kind::ObjectLiteralExpression,
+            Kind::PropertyAssignment,
+            Kind::ShorthandPropertyAssignment,
+            Kind::SpreadAssignment,
+            Kind::ArrayLiteralExpression,
+            Kind::BinaryExpression,
+            Kind::ParenthesizedExpression,
+            Kind::ConditionalExpression,
+            Kind::PrefixUnaryExpression,
+            Kind::PostfixUnaryExpression,
+            Kind::TypeOfExpression,
+            Kind::VoidExpression,
+            Kind::DeleteExpression,
+            Kind::AwaitExpression,
+            Kind::YieldExpression,
+            Kind::SpreadElement,
+            Kind::SatisfiesExpression,
+            Kind::NonNullExpression,
+            Kind::TemplateExpression,
+            Kind::TemplateSpan,
+            Kind::TaggedTemplateExpression,
+            Kind::JsxElement,
+            Kind::JsxSelfClosingElement,
+            Kind::JsxOpeningElement,
+            Kind::JsxAttributes,
+            Kind::JsxAttribute,
+            Kind::JsxExpression,
+            Kind::JsxFragment,
+            Kind::TypeReference,
+            Kind::PropertySignature,
+            Kind::TypeLiteral,
+            Kind::UnionType,
+            Kind::IntersectionType,
+            Kind::ArrayType,
+            Kind::IndexedAccessType,
+            Kind::ParenthesizedType,
+            Kind::TupleType,
+            Kind::TypeOperator,
+            Kind::TypePredicate,
+            Kind::TypeParameter,
+            Kind::HeritageClause,
+            Kind::EnumMember,
+        ];
+        let mut skip = [false; Kind::Count as usize + 1];
+        let mut i = 0;
+        while i < kinds.len() {
+            skip[kinds[i] as usize] = true;
+            i += 1;
+        }
+        skip
+    };
+    SKIP[kind as usize]
 }
 
 /// tsrs: name resolution asks this of every ancestor of a reference (131M calls on the 38k-file codebase), and only

@@ -1,5 +1,93 @@
 # Safe storage migration
 
+## Looking up names and instantiating symbols
+
+The resolver skips runs of the same 63 transparent ancestor kinds. Its
+constant table uses the syntax kind as an index. It remembers the last
+ancestor before a scope, including a root without a parent. The check
+for a local declaration still runs at every scope.
+
+An instantiated symbol now reads the immediate source's selected checker
+flags and data owner from the same snapshot. A new symbol sets those flags
+before publishing the record. The ordinary and shared constructors both
+reject the three reserved layout bits. Reading an instantiation's target
+and mapper also needs just one read of their containing pair. When a
+lookup only needs a symbol's existing links it still assigns the symbol
+ID, but leaves an absent slot empty. After a recursive type check it looks
+up the current links again.
+
+The default integration selection passed 491 cases with four ignored.
+The shared graph and plain pointer selections passed 648 and 634 cases.
+Strict-provenance Miri passed 17 symbol cases, including the two new
+constructor cases. All 260 regressions passed and three compiler runs of
+15,854 variants had their usual three, three and five known differences.
+Linux, Windows and WebAssembly cross checks passed.
+
+### Member table experiments
+
+The [earlier immutable table experiment](#version-81-borrowed-allocations-scanning-and-emit)
+missed two frequent sources of tables in a new count of guarded lookups.
+Spreads accounted for 61% of 29.57 million hashed lookups on
+supabase-studio. Only 3% of those spread probes hit. Object literals
+accounted for 48% of 4.42 million on vscode.
+
+I tried local member tables for spreads and widened objects, extended
+them to regularized literals and instantiated members, then tried a
+single outer handle to preserve the old consumer layout. Against the
+same build without local tables, the nine-project medians for instructions,
+RSS and elapsed time changed by +0.14%, +0.65%, +0.51% for the first,
++0.12%, +0.57%, +0.16% for the second and +0.10%, +0.27%, +0.00% for the
+third. All 288 results matched. None of these representations landed.
+
+### Emit comparison
+
+I compared the previous build with the scoped resolver in a separate
+release run. Both used Go's checker assignment, a warmup and six
+alternating measurements per mode. Instructions use one checker. RSS
+and elapsed time use the default count. The JavaScript, declaration and
+map selections are the ones described [below](#transform-and-resolver-ownership).
+Every file and diagnostic matched in all 56 runs. I also compared the
+combined resolver and symbol build with Go in both checker modes.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| xstate-main | 7.70 / 7.68 (−0.24%) | 242.16 / 241.82 (−0.14%) | 188.58 / 187.72 (−0.45%) |
+| webpack | 15.27 / 15.15 (−0.81%) | 482.29 / 482.48 (+0.04%) | 270.19 / 268.51 (−0.62%) |
+
+### Two nine-project comparisons
+
+On an M3 Max I rotated four release builds with debugging information
+and stripping off. Each project had a warmup and two measured runs with
+one checker for instructions, then a warmup and four default runs for
+RSS and time. Exit status and output matched in both sets of 288 runs.
+
+Before the emit changes, the combined resolver and symbol changes saved
+0.28% instructions and 1.47% elapsed time at the median, with 0.02%
+more peak RSS. I then compared the scoped emit build, that build with
+the resolver walk, and the resolver with the symbol changes. The table
+follows that order. Its percentages compare the third build with the
+first two. The combined changes reduced instructions on eight of nine
+projects and time on eight of nine. Median changes were −0.49%
+instructions, +0.10% RSS and −1.07% time.
+
+A fourth build also retained a typed member projection during property
+walks and checked for empty index lists before looking up union
+properties. It cost an extra 0.09% instructions at the median and
+increased the supabase-studio count from 40.19 to 41.23 billion. I
+left this out.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.26 / 71.28 / 71.76 (−0.69% / +0.68%) | 2083.7 / 2085.0 / 2081.6 (−0.10% / −0.16%) | 1036.6 / 1033.7 / 1025.4 (−1.07% / −0.79%) |
+| xstate-main | 5.42 / 5.41 / 5.40 (−0.28% / −0.13%) | 218.7 / 218.9 / 218.9 (+0.10% / +0.04%) | 122.4 / 121.3 / 121.3 (−0.90% / −0.04%) |
+| webpack | 9.30 / 9.24 / 9.24 (−0.65% / −0.09%) | 407.3 / 404.9 / 410.3 (+0.73% / +1.33%) | 168.2 / 157.1 / 161.8 (−3.79% / +3.00%) |
+| Compiler | 1.49 / 1.47 / 1.47 (−1.42% / +0.01%) | 74.1 / 74.0 / 74.0 (−0.14% / −0.11%) | 61.4 / 61.1 / 61.3 (−0.16% / +0.31%) |
+| Compiler-Unions | 2.46 / 2.44 / 2.44 (−0.79% / −0.01%) | 78.9 / 79.1 / 79.1 (+0.32% / −0.02%) | 92.1 / 91.1 / 90.7 (−1.57% / −0.42%) |
+| supabase-studio | 40.28 / 40.19 / 40.19 (−0.21% / +0.00%) | 1364.3 / 1366.2 / 1364.4 (+0.01% / −0.13%) | 901.5 / 854.6 / 912.1 (+1.18% / +6.73%) |
+| mikro-orm | 37.22 / 37.16 / 37.30 (+0.21% / +0.36%) | 1401.0 / 1408.0 / 1403.3 (+0.16% / −0.33%) | 626.1 / 624.6 / 622.5 (−0.59% / −0.34%) |
+| drizzle-orm | 1.51 / 1.50 / 1.50 (−0.49% / −0.12%) | 92.3 / 92.3 / 92.1 (−0.16% / −0.14%) | 47.4 / 46.5 / 46.5 (−1.94% / +0.05%) |
+| date-fns | 2.87 / 2.87 / 2.86 (−0.32% / −0.29%) | 134.6 / 134.9 / 135.2 (+0.48% / +0.24%) | 122.0 / 121.7 / 119.3 (−2.24% / −2.04%) |
+
 ## Transform and resolver ownership
 
 The file's emitter owns its reference resolver and fallback name resolver.

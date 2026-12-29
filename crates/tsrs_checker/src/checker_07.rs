@@ -2377,29 +2377,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:14305
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub fn new_symbol(&mut self, flags: SymbolFlags, name: &'db str) -> P<'db, Symbol<'db>> {
-        self.symbol_count += 1;
-        crate::sitecount::hit("symbol", "");
-        let s = Symbol::new(self.db.config, flags | SymbolFlags::Transient, name);
-        if self.seed_mode {
-            // Shared graph: a fork must never write an id into a frozen symbol.
-            ast::get_symbol_id(symbol);
-        }
-        symbol
-    }
-
-    // checker.go:14348
-    #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_shared_data_symbol(
-        &mut self,
-        symbol: P<'db, Symbol<'db>>,
-    ) -> P<'db, Symbol<'db>> {
-        self.symbol_count += 1;
-        crate::sitecount::hit("symbol", "");
-        let result = Symbol::new_shared_data(self.db.config, symbol);
-        if self.seed_mode {
-            ast::get_symbol_id(result);
-        }
-        result
+        self.new_symbol_ex(flags, name, CheckFlags::None)
     }
 
     // checker.go:14313
@@ -2410,8 +2388,41 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         name: &'db str,
         check_flags: CheckFlags,
     ) -> P<'db, Symbol<'db>> {
-        let result = self.new_symbol(flags, name);
-        result.set_check_flags(check_flags);
+        self.symbol_count += 1;
+        crate::sitecount::hit("symbol", "");
+        let s = Symbol::new_with_check_flags(
+            self.db.config,
+            flags | SymbolFlags::Transient,
+            name,
+            check_flags,
+        );
+        if self.seed_mode {
+            // Shared graph: a fork must never write an id into a frozen symbol.
+            ast::get_symbol_id(s);
+        }
+        s
+    }
+
+    // checker.go:14348
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub(crate) fn new_instantiated_symbol(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> P<'db, Symbol<'db>> {
+        self.symbol_count += 1;
+        crate::sitecount::hit("symbol", "");
+        let result = Symbol::new_shared_data_with_flags(
+            self.db.config,
+            symbol,
+            CheckFlags::Instantiated,
+            CheckFlags::Readonly
+                | CheckFlags::Late
+                | CheckFlags::OptionalParameter
+                | CheckFlags::RestParameter,
+        );
+        if self.seed_mode {
+            ast::get_symbol_id(result);
+        }
         result
     }
 

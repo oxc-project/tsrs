@@ -2420,48 +2420,46 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         };
         let mut symbol = symbol;
         let mut m = m;
-        let links = self.value_symbol_links.ensure(symbol);
+        // Assign the same id as a writing lookup, but leave a missing slot empty.
+        let mut links = self.value_symbol_links.try_get(symbol);
         if m.maps_this_only() && is_thisless(symbol) {
             return symbol;
         }
         // If the type of the symbol is already resolved, and if that type could not possibly
         // be affected by instantiation, simply return the symbol itself.
-        if let Some(resolved_type) = self.value_symbol_links[links].resolved_type.get()
-            && !self.could_contain_type_variables(resolved_type)
-        {
-            if !symbol.flags().intersects(SymbolFlags::SetAccessor) {
-                return symbol;
+        if let Some(resolved_type) = links.and_then(|record| record.resolved_type.get()) {
+            if !self.could_contain_type_variables(resolved_type) {
+                if !symbol.flags().intersects(SymbolFlags::SetAccessor) {
+                    return symbol;
+                }
+                // If we're a setter, check writeType.
+                if let Some(write_type) =
+                    self.value_symbol_links.try_get(symbol).and_then(ValueSymbolLinks::write_type)
+                    && !self.could_contain_type_variables(write_type)
+                {
+                    return symbol;
+                }
             }
-            // If we're a setter, check writeType.
-            if let Some(write_type) = self.value_symbol_links[links].write_type()
-                && !self.could_contain_type_variables(write_type)
-            {
-                return symbol;
-            }
+            // Recursive type resolution can grow the storage or fill in more fields.
+            links = self.value_symbol_links.try_get(symbol);
         }
         if symbol.check_flags().intersects(CheckFlags::Instantiated) {
             // If symbol being instantiated is itself a instantiation, fetch the original target and combine the
             // type mappers. This ensures that original type identities are properly preserved and that aliases
             // always reference a non-aliases.
-            symbol = self.value_symbol_links[links].target().unwrap();
-            m = Self::combine_type_mappers(&self.pool, self.value_symbol_links[links].mapper(), m);
+            let (target, mapper) = links.unwrap().instantiation();
+            symbol = target;
+            m = Self::combine_type_mappers(&self.pool, mapper, m);
         }
         // Create a new transient symbol that shares the underlying data with the original symbol.
-        let result = self.new_shared_data_symbol(symbol);
-        result.set_check_flags(
-            CheckFlags::Instantiated
-                | symbol.check_flags()
-                    & (CheckFlags::Readonly
-                        | CheckFlags::Late
-                        | CheckFlags::OptionalParameter
-                        | CheckFlags::RestParameter),
-        );
+        let name_type = links.and_then(ValueSymbolLinks::name_type);
+        let result = self.new_instantiated_symbol(symbol);
         #[cfg(feature = "site-counts")]
         {
             self.inst_symbol_sites.insert(result, std::panic::Location::caller());
             crate::sitecount::hit("inst-symbol-created", "");
         }
-        let name_type = self.value_symbol_links[links].name_type();
+
         self.value_symbol_links
             .insert_new(result, ValueSymbolLinks::instantiated(self.db, symbol, m, name_type));
         result

@@ -93,10 +93,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let symbol =
                 symbols.and_then(|symbols| symbols.lookup(name)).map(|s| self.get_merged_symbol(s));
             if let Some(symbol) = symbol {
-                if symbol.flags().intersects(meaning) {
+                let flags = symbol.flags();
+                if flags.intersects(meaning) {
                     return Some(symbol);
                 }
-                if symbol.flags().intersects(SymbolFlags::Alias) {
+                if flags.intersects(SymbolFlags::Alias) {
                     let target_flags = self.get_symbol_flags(symbol);
                     // `targetFlags` will be `SymbolFlags.All` if an error occurred in alias resolution; this avoids cascading errors
                     if target_flags.intersects(meaning) {

@@ -446,6 +446,18 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
         tail
     }
 
+    /// The target and mapper of a symbol marked as instantiated.
+    #[inline]
+    pub(crate) fn instantiation(
+        &self,
+    ) -> (P<'db, Symbol<'db>>, Option<P<'cx, TypeMapper<'db, 'cx>>>) {
+        match self.fields.get().unpack() {
+            ValueSymbolFields::Primary(Some(target), mapper) => (target, mapper),
+            ValueSymbolFields::Indirect(tail) => (tail.target.get().unwrap(), tail.mapper.get()),
+            _ => unreachable!("instantiated symbol without a target"),
+        }
+    }
+
     #[inline]
     pub fn target(&self) -> Option<P<'db, Symbol<'db>>> {
         match self.fields.get().unpack() {

@@ -126,11 +126,26 @@ impl<'db> Symbol<'db> {
 
     /// Allocates a fresh symbol (Go `&ast.Symbol{Flags: flags, Name: name}`).
     pub fn new(db: crate::Db<'db>, flags: SymbolFlags, name: &'db str) -> P<'db, Symbol<'db>> {
+        Self::new_with_check_flags(db, flags, name, CheckFlags::None)
+    }
+
+    /// Initialize checker flags in the same record as the symbol's declaration tags.
+    pub fn new_with_check_flags(
+        db: crate::Db<'db>,
+        flags: SymbolFlags,
+        name: &'db str,
+        check_flags: CheckFlags,
+    ) -> P<'db, Symbol<'db>> {
+        assert_eq!(
+            check_flags.bits() & LAYOUT_MASK,
+            0,
+            "check flags overlap the symbol layout tags"
+        );
         let s = Symbol::alloc(
             db,
             flags,
             SymbolData::new(db, name),
-            SymbolLink::new(0, Target::Direct(None)),
+            SymbolLink::new(check_flags.bits(), Target::Direct(None)),
         );
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
@@ -247,13 +262,29 @@ impl<'db> Symbol<'db> {
     /// A transient symbol with its own flags, check flags and id, sharing the source's data.
     /// Go `newSharedDataSymbol` stores the same `symbolData` pointer on both symbols.
     pub fn new_shared_data(db: crate::Db<'db>, source: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
-        let data = source.shared_data_owner().unwrap_or(source);
+        Self::new_shared_data_with_flags(db, source, CheckFlags::None, CheckFlags::None)
+    }
+
+    /// Share the original data while copying selected check flags from the immediate source.
+    pub fn new_shared_data_with_flags(
+        db: crate::Db<'db>,
+        source: P<'db, Symbol<'db>>,
+        initial: CheckFlags,
+        inherit: CheckFlags,
+    ) -> P<'db, Symbol<'db>> {
+        let link = source.0.label().snapshot();
+        let data = Self::link_owner(link).unwrap_or(source);
+        let flags = initial | (CheckFlags::from_bits_retain(link.flags() & !LAYOUT_MASK) & inherit);
+        assert_eq!(flags.bits() & LAYOUT_MASK, 0, "check flags overlap the symbol layout tags");
         let block = Path::<SymbolFamily<'db>, _>::root().split().1.pack(
             SymbolFields {
                 flags: OwnedCell::new(source.flags() | SymbolFlags::Transient),
                 id: AtomicU32::new(0),
             },
-            LinkFields::new(SymbolLink::new(SHARED_DATA, Target::Direct(Some(data)))),
+            LinkFields::new(SymbolLink::new(
+                SHARED_DATA | flags.bits(),
+                Target::Direct(Some(data)),
+            )),
             (),
         );
         let record = tsrs_core::shared_graph!(

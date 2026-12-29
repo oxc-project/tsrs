@@ -14,4 +14,8 @@ The answers are kept while a file is linted.
 | supabase-studio | 1.425 -> 1.417 s | 72.9 -> 71.2 G | 1.152 -> 1.157 s | 56.3 -> 56.2 G |
 | t3code-server | 1.446 -> 1.409 s | 68.2 -> 65.8 G | 1.378 -> 1.351 s | 55.1 -> 54.7 G |
 
+The gain comes with many rules. With few, the memo costs about what it saves: on 872 files of vscode with one thread, 7
+rules took 0.3% more instructions and one rule the same; with the 23 recommended rules wall time rose by up to 2% on
+three of the four projects.
+
 The peak footprint is within 0.5%. The diagnostics are identical in every run.

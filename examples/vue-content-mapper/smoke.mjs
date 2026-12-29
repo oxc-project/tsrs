@@ -188,6 +188,11 @@ try {
   const split = diagnostics(run([main, "--split"], dir, 2));
   assert.deepEqual(split, reference);
   assert.equal(existsSync(resolve(dir, "dist")), false);
+  for (const mode of ["memory", "stream"]) {
+    const errors = diagnostics(run([resolve("transport.mjs"), mode, "--check"], dir, 2));
+    assert.deepEqual(errors, reference);
+    assert.equal(existsSync(resolve(dir, "dist")), false);
+  }
   console.log(
     "PASS 5: diagnostics match the stock mapper, including positions\n" + once.join("\n"),
   );

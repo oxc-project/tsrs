@@ -2,7 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { createContentMapper, toOptionDiagnostics } from "@vue/content-mapper/mapper.js";
 import { runMapperServer } from "@vue/content-mapper/stdio.js";
+import { createReader } from "./pipe.mjs";
 import { addFormatting } from "./format.mjs";
+
+// A single stream has a single reader. Use the pinned SDK's worker flag
+// to keep it from delegating queued requests to other mapper processes.
+if (process.env.VUE_SINGLE_MAPPER === "1") process.argv.push("--worker");
+const consume = process.env.VUE_PIPE === "1" ? createReader() : undefined;
 
 const live = createContentMapper({ name: "local-vue-bridge", toOptionDiagnostics });
 const roots = new Map();
@@ -35,6 +41,7 @@ runMapperServer({
   },
   transform(params) {
     const { projectHandle, fileName, content } = params;
+    if (consume) return consume(fileName, content);
     const base = resolve(roots.get(projectHandle), folder, basename(fileName));
     if (wait) awaitSnapshot(base + ".json");
     if (existsSync(base + ".json")) {

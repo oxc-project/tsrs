@@ -5,22 +5,26 @@ import { mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { build } from "vite";
 import vue from "@vitejs/plugin-vue";
+import { publish } from "../bridge/pipe.mjs";
 import { options } from "../vite.config.mjs";
 
 const [mode, count] = process.argv.slice(2);
+const memory = process.env.VUE_PIPE === "1";
 const captured = new Set();
-function capture(fileName, content, { text, ...metadata }, passes) {
-  const key = "prepared/" + basename(fileName);
+function capture(fileName, content, result, passes) {
+  const key = memory ? fileName : "prepared/" + basename(fileName);
   assert.equal(passes, 1);
-  assert(!metadata.supplemental?.length);
+  assert(!result.supplemental?.length);
   assert(!captured.has(key));
   captured.add(key);
+  if (memory) return publish(fileName, content, result);
+  const { text, ...metadata } = result;
   writeFileSync(key + ".ts", text);
   writeFileSync(key + ".tmp", JSON.stringify({ fileName, content, metadata }));
   renameSync(key + ".tmp", key + ".json");
 }
 const shared = ["shared", "split", "overlap"].includes(mode);
-if (shared) mkdirSync("prepared");
+if (shared && !memory) mkdirSync("prepared");
 const plugin = shared
   ? vue({
       compiler: (await import("../compiler.mjs")).compiler(
@@ -34,6 +38,6 @@ await build({
   configFile: false,
   plugins: [plugin],
   logLevel: "warn",
-  build: { ...options.build, minify: "oxc" },
+  build: { ...options.build, write: process.env.VUE_CHECK_ONLY !== "1", minify: "oxc" },
 });
-if (shared) assert.equal(captured.size, Number(count));
+if (shared && count) assert.equal(captured.size, Number(count));

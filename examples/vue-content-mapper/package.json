@@ -11,7 +11,11 @@
     "build": "node run.mjs",
     "build:split": "node run.mjs --split",
     "check:split": "node run.mjs --split --check",
+    "build:memory": "node transport.mjs memory",
+    "build:memory:overlap": "node transport.mjs stream",
+    "check:memory": "node transport.mjs memory --check",
     "test": "node smoke.mjs",
+    "verify:memory": "node bench/verify.mjs --memory",
     "verify:split": "node bench/verify.mjs",
     "build:stock": "node run.mjs --stock",
     "preview": "vite preview",
@@ -19,6 +23,7 @@
     "format": "oxfmt --write src",
     "format:script": "node lsp.mjs",
     "bench": "node bench/run.mjs",
+    "bench:memory": "node bench/run.mjs --transport",
     "bench:report": "node bench/report.mjs"
   },
   "dependencies": {

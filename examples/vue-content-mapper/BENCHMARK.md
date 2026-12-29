@@ -1,5 +1,8 @@
 # Comparing the Vue pipelines
 
+For a direct comparison of the split compiler with file snapshots and anonymous
+pipes, see the [in-memory transport experiment](TRANSPORT.md).
+
 Use Node 24 on Linux with `/proc` and `getconf` available. The content mapper runs
 as a subprocess with `--runExternalCode`. Use a trusted checkout.
 

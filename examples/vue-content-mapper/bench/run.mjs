@@ -3,7 +3,15 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { availableParallelism, cpus, release } from "node:os";
 import { resolve } from "node:path";
 import { generate } from "./fixture.mjs";
@@ -16,7 +24,8 @@ const pageBytes = getconf("PAGESIZE");
 const tickMs = 1000 / getconf("CLK_TCK");
 const intervalMs = 10;
 const driver = process.argv[2] === "--driver";
-const [reps = "6", ...args] = process.argv.slice(driver ? 3 : 2);
+const transport = process.argv[2] === "--transport";
+const [reps = transport ? "8" : "6", ...args] = process.argv.slice(driver || transport ? 3 : 2);
 const runs = Number(reps);
 const sizes = args.length ? args.map(Number) : [2, 100, 500];
 assert(Number.isInteger(runs) && runs > 0);
@@ -30,6 +39,7 @@ const data = {
   sizes,
   intervalMs,
   tickMs,
+  ...(transport ? { experiment: "v2-transport" } : {}),
   packages: JSON.parse(read("package.json")).devDependencies,
   fixtures: {},
   samples: [],
@@ -93,7 +103,12 @@ async function measure(cwd, mode, size, warmup) {
     const [status] = await once(child, "close");
     elapsed[name] = performance.now() - start;
     assert.equal(status, 0, output.slice(0, 2000));
-    if (warmup && name === "check") {
+    if (transport) {
+      const timing = /^VUE_TIMING (.+)$/m.exec(output);
+      assert(timing, output.slice(-2000));
+      Object.assign(elapsed, JSON.parse(timing[1]));
+    }
+    if (warmup && (transport || name === "check")) {
       const lines = output.split(/\r?\n/);
       const count = lines.filter((l) => l.endsWith(".vue")).length;
       assert.equal(count, size, "tsrs must load all SFCs");
@@ -122,7 +137,14 @@ async function measure(cwd, mode, size, warmup) {
   const timer = setInterval(sample, intervalMs);
   const start = performance.now();
   try {
-    if (driver) {
+    if (transport) {
+      await phase("build", [
+        resolve("transport.mjs"),
+        mode,
+        String(size),
+        ...(warmup ? ["--stats"] : []),
+      ]);
+    } else if (driver) {
       // Include the original driver's trace, assertions and retained build, as one process tree.
       await phase("build", [resolve("run.mjs"), "--split"]);
     } else if (mode === "parallel" || mode === "overlap") {
@@ -136,18 +158,25 @@ async function measure(cwd, mode, size, warmup) {
   } finally {
     clearInterval(timer);
   }
-  assert(peak.build > 0 && (driver || peak.check > 0));
+  assert(peak.build > 0 && (driver || transport || peak.check > 0));
   return {
     elapsedMs: driver ? { total: elapsed.total } : elapsed,
-    peakBytes: driver ? { total: peak.total } : peak,
+    peakBytes: driver || transport ? { total: peak.total } : peak,
     cpuMs: [...cpu.values()].reduce((a, b) => a + b, 0) * tickMs,
     sampled,
     diagnostics,
   };
 }
 
-// Each mode occupies each position once per five rounds. Reverse the next block.
-const modes = ["serial", "split", "parallel", "shared", "overlap"];
+// Rotate each mode through every position, then reverse the next block.
+const modes = transport
+  ? ["split", "memory", "overlap", "stream"]
+  : ["serial", "split", "parallel", "shared", "overlap"];
+const resultsPath = driver
+  ? "bench-driver.json"
+  : transport
+    ? "bench-transport.json"
+    : "bench-results.json";
 function order(round) {
   if (driver) return ["driver"];
   if (!round) return modes;
@@ -185,15 +214,16 @@ for (const size of sizes) {
         assert.deepEqual(files, [...expected.keys()]);
         for (const f of files)
           assert(expected.get(f).equals(readFileSync(resolve(dist, f))), "Different output: " + f);
-        if (driver || mode === "shared" || mode === "split") {
+        if (mode === "memory" || mode === "stream") {
+          for (const name of ["prepared", "split-output", "baseline"])
+            assert(!existsSync(resolve(dir, name)), "Unexpected intermediate directory: " + name);
+          meta.snapshotBytes[mode] = 0;
+        } else if (transport || driver || mode === "shared" || mode === "split") {
           meta.snapshotBytes ??= {};
           meta.snapshotBytes[mode] = bytes(driver ? "split-output" : "prepared");
         }
         data.samples.push({ size, round, mode, ...m });
-        writeFileSync(
-          driver ? "bench-driver.json" : "bench-results.json",
-          JSON.stringify(data, null, 2) + "\n",
-        );
+        writeFileSync(resultsPath, JSON.stringify(data, null, 2) + "\n");
         const { build, check, total } = m.elapsedMs;
         console.log(
           size,

@@ -3039,6 +3039,16 @@ pub(crate) fn may_widen_in_mutable_location(t: P<Type>) -> bool {
     false
 }
 
+/// Whether `is_literal_of_contextual_type` would compute a base constraint for `contextual_type`: it does for an
+/// instantiable non-primitive type, also as a member of a union or intersection.
+fn reads_base_constraint(contextual_type: P<Type>) -> bool {
+    let flags = contextual_type.flags();
+    if flags.intersects(TypeFlags::UnionOrIntersection) {
+        return contextual_type.types().iter().any(|&t| reads_base_constraint(t));
+    }
+    flags.intersects(TypeFlags::InstantiableNonPrimitive)
+}
+
 impl Checker {
     // checker.go:25775
     pub(crate) fn get_string_literal_type(&mut self, value: &str) -> P<Type> {
@@ -3345,7 +3355,12 @@ impl Checker {
         t: P<Type>,
         contextual_type: Option<P<Type>>,
     ) -> P<Type> {
-        if !may_widen_in_mutable_location(t) {
+        // tsrs: a type that cannot widen comes back unchanged. Go still asks `isLiteralOfContextualType`, which
+        // computes the base constraint of an instantiable contextual type: that counts instantiations, resolves
+        // members and can be where a circular constraint is found (TS2313's related location), so skip only when
+        // it would just read flags.
+        if !may_widen_in_mutable_location(t) && !contextual_type.is_some_and(reads_base_constraint)
+        {
             return t;
         }
         let mut t = t;

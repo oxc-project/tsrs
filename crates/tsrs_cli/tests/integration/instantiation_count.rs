@@ -54,6 +54,22 @@ fn intersection_recursion_identity_walk_instantiates_as_tsgo_does() {
 }
 
 #[test]
+fn widening_for_a_generic_contextual_type_instantiates_as_tsgo_does() {
+    assert_matches_tsgo("widening-contextual-constraint");
+}
+
+#[test]
+fn evolving_array_check_of_an_element_assignment_instantiates_as_tsgo_does() {
+    let case = "evolving-array-element-assignment";
+    assert_matches_tsgo(case);
+    // Fast mode asks too: the question can be where a circular constraint is found.
+    for args in [&["--fast"][..], &["--fast", "--checkerAssignment", "go"]] {
+        let (actual, expected) = instantiations(case, args);
+        assert_eq!(actual, expected, "{case} {args:?}");
+    }
+}
+
+#[test]
 fn recursive_indexed_access_short_circuits_only_in_fast_mode() {
     let case = "recursive-indexed-access";
     assert_matches_tsgo(case);

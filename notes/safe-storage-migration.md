@@ -1,5 +1,56 @@
 # Safe storage migration
 
+## Plain allocation ownership and slab reuse
+
+Plain-pointer builds use an aligned vector's spare capacity for both
+thread arenas and slabs. The allocation has one owner. Its capacity stays fixed,
+and the vector's length stays zero. The arena writes the records, tracks
+their types and runs their destructors. The [vector's writable pointer](https://doc.rust-lang.org/std/vec/struct.Vec.html#method.as_mut_ptr)
+is taken before publishing the owner. Thread arenas and retired addresses keep their backing allocation.
+Diagnostic poisoning also keeps released storage mapped.
+
+The current thread can now carve from the beginning of its slab after
+the last region releases it, even when a worker released that region.
+[Arc::get_mut](https://doc.rust-lang.org/std/sync/struct.Arc.html#method.get_mut)
+requires exclusive ownership. A retired slab never rewinds. Poisoning
+keeps the region's references alive. The new ownership case failed
+before the change, with the next chunk starting 12 KiB into the slab.
+
+Repeated failed API builds exposed heap fragmentation on macOS with
+plain pointers. Each trial kept a sibling program alive and changed
+the source on every failed build. After five warmups the integration
+case checks RSS growth over 40 failures against 2,560 KiB. I rotated
+ten trials of each development build, including two lookup experiments.
+The cache keeps up to eight 1 MiB heap allocations. Dedicated requests
+between 256 KiB and 1 MiB can use these allocations.
+
+| Plain storage | Median RSS growth, KiB | Median peak RSS, KiB | Trials over the limit |
+| --- | ---: | ---: | ---: |
+| Vector | 5,152 | 35,328 | 7/10 |
+| Vector and rewind | 1,832 | 31,592 | 4/10 |
+| Vector, rewind and cache | 528 | 30,072 | 0/10 |
+
+Removing the raw heap allocation and deallocation calls left 28 unsafe
+sites in the core allocator and 60 at platform and FFI boundaries.
+The core count includes both manual thread-safety implementations for
+packed slices.
+
+I also compared the rewind on the default compressed-pointer build
+with `59d79fd6e`. Ten public projects ran in a rotated four-build
+comparison on the same M3 Max with full release symbols. Each mode
+had one warmup. Two single-checker measurements supplied retired
+instructions and four default-checker measurements supplied peak RSS
+and wall time. All 320 invocations agreed on output and status.
+Median changes were +0.01% instructions, +0.14% RSS and +0.33% elapsed.
+Five projects used fewer instructions, two used less memory and five
+ran faster. These results do not establish a speedup for that build.
+
+The core suite passed 242 default, 246 shared-graph and 230 plain
+cases. The Miri workflow passed, including the new cross-thread reuse
+case. Three compiler passes of 15,854 variants had only the expected
+differences (3, 3 and 5). All 262 regression runs passed under
+poisoning and shared-object checks.
+
 ## API build lifetimes
 
 The command line is parsed once when creating a build handle. Temporary

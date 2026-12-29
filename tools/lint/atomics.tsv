@@ -9,7 +9,6 @@
 2	crates/tsrs_core/src/arena.rs
 2	crates/tsrs_core/src/context.rs
 2	crates/tsrs_core/src/lazymembers.rs
-2	crates/tsrs_core/src/reserve.rs
 2	crates/tsrs_incremental/src/emitfileshandler.rs
 2	crates/tsrs_ls/src/autoimport/extract.rs
 4	crates/tsrs_ls/src/autoimport/registry.rs

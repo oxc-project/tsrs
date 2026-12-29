@@ -28,6 +28,7 @@ static HUGE_SLABS: AtomicBool = AtomicBool::new(false);
 /// huge page splits it, which these runs rarely do before exit; long-lived processes keep 4 KiB slabs so that
 /// released memory goes back to the system.
 pub fn advise_huge_slabs() {
+    // Relaxed is sufficient for a hint that a racing allocation can miss.
     HUGE_SLABS.store(true, Ordering::Relaxed);
 }
 
@@ -336,6 +337,7 @@ pub fn alloc_chunk(size: usize, huge: bool) -> Chunk {
     let align = if huge { HUGE_CHUNK } else { GRANULE };
     let size = size.checked_next_multiple_of(align).expect("arena chunk size overflow");
     let mut c = CHUNKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    // The lock already synchronizes all allocators with the first reservation.
     if !RESERVED.load(Ordering::Relaxed) {
         reserve();
         // Publish the reservation to handle conversions outside the chunk lock.

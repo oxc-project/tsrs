@@ -1692,3 +1692,35 @@ fn graph_memory_reports_follow_worker_ownership() {
     drop(graph);
     assert!(!graph_stats().contains_key("test"));
 }
+
+#[test]
+fn the_thread_reuses_a_slab_only_after_its_last_live_chunk() {
+    use tsrs_core::arena::Region;
+
+    std::thread::spawn(|| {
+        let first = Region::new(4096);
+        let start = first.chunks()[0].0;
+        let sibling = Region::new(4096);
+        let value = sibling.allocator().alloc(23_u64);
+        drop(first);
+        let another = Region::new(4096);
+        assert_ne!(another.chunks()[0].0, start);
+        assert_eq!(*value, 23);
+        drop(another);
+        std::thread::spawn(move || drop(sibling)).join().unwrap();
+
+        let next = Region::new(4096);
+        let current = next.chunks()[0].0;
+        if poison_mode() {
+            assert_ne!(current, start);
+        } else {
+            assert_eq!(current, start);
+        }
+        next.retire_on_free();
+        drop(next);
+        let last = Region::new(4096);
+        assert_ne!(last.chunks()[0].0, current);
+    })
+    .join()
+    .unwrap();
+}

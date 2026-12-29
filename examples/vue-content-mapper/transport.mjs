@@ -7,9 +7,10 @@ import { fileURLToPath } from "node:url";
 import { getDefaultExePath } from "./node_modules/tsrs/dist/api/nodeProcess.js";
 
 const [mode, ...args] = process.argv.slice(2);
-assert(["split", "memory", "overlap", "stream"].includes(mode));
-const memory = mode === "memory" || mode === "stream";
-const overlap = mode === "overlap" || mode === "stream";
+const oxc = mode === "oxc" || mode === "oxc-stream";
+assert(oxc || ["split", "memory", "overlap", "stream"].includes(mode));
+const memory = oxc || mode === "memory" || mode === "stream";
+const overlap = mode === "overlap" || mode === "stream" || mode === "oxc-stream";
 const count = args.find((arg) => !arg.startsWith("--"));
 const env = {
   ...process.env,
@@ -18,6 +19,8 @@ const env = {
   VUE_SPLIT_OUTPUT: "0",
   VUE_PIPE: memory ? "1" : "0",
   VUE_SINGLE_MAPPER: "1",
+  VUE_MAPPER_PARSER: oxc ? "oxc" : "tsrs",
+  VUE_PARSER_STATS: args.includes("--stats") ? "1" : "0",
   VUE_CHECK_ONLY: args.includes("--check") ? "1" : "0",
 };
 const times = {};

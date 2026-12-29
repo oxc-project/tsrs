@@ -29,6 +29,48 @@ export function report(data) {
     }
   }
   console.table(rows);
+  if (data.experiment === "v2-parser") reportParser(data);
+}
+
+// Compare unrounded medians within one schedule. Count wins by round so
+// that one unusually slow sample cannot account for all the apparent gains.
+function reportParser(data) {
+  const rows = [];
+  for (const size of data.sizes) {
+    const runs = (mode) =>
+      data.samples
+        .filter((s) => s.size === size && s.mode === mode && s.round > 0)
+        .toSorted((a, b) => a.round - b.round);
+    for (const [baseline, mode] of [
+      ["memory", "oxc"],
+      ["stream", "oxc-stream"],
+    ]) {
+      const before = runs(baseline);
+      const after = runs(mode);
+      assert.equal(before.length, data.runs);
+      assert.deepEqual(
+        after.map((s) => s.round),
+        before.map((s) => s.round),
+      );
+      const change = (fn) =>
+        ((median(after.map(fn)) / median(before.map(fn)) - 1) * 100).toFixed(1) + "%";
+      rows.push({
+        size,
+        mode,
+        baseline,
+        wall: change((s) => s.elapsedMs.total),
+        build: change((s) => s.elapsedMs.build),
+        cpu: change((s) => s.cpuMs),
+        peakRSS: change((s) => s.peakBytes.total),
+        faster:
+          after.filter((s, i) => s.elapsedMs.total < before[i].elapsedMs.total).length +
+          "/" +
+          data.runs,
+      });
+    }
+  }
+  console.log("Oxc change relative to tsrs parsing under the same schedule (negative means lower)");
+  console.table(rows);
 }
 
 if (import.meta.main)

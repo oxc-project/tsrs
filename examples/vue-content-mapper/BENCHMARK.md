@@ -1,5 +1,8 @@
 # Comparing the Vue pipelines
 
+For the V2 comparison of the tsrs SDK and Oxc as parsers for mapper inputs,
+see the [parser experiment](PARSER.md).
+
 For a direct comparison of the split compiler with file snapshots and anonymous
 pipes, see the [in-memory transport experiment](TRANSPORT.md).
 

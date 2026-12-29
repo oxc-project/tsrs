@@ -41,3 +41,10 @@ await build({
   build: { ...options.build, write: process.env.VUE_CHECK_ONLY !== "1", minify: "oxc" },
 });
 if (shared && count) assert.equal(captured.size, Number(count));
+if (process.env.VUE_MAPPER_PARSER === "oxc" && process.env.VUE_PARSER_STATS === "1") {
+  const { parseCounts } = await import("../oxc-ast.mjs");
+  const counts = parseCounts();
+  assert.equal(counts.scripts, captured.size);
+  assert(counts.expressions > 0);
+  console.log("VUE_OXC " + JSON.stringify(counts));
+}

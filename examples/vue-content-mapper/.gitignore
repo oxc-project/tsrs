@@ -8,4 +8,5 @@ samples/
 /bench-results.json
 /bench-driver.json
 /bench-transport.json
+/bench-parser.json
 /split-output/

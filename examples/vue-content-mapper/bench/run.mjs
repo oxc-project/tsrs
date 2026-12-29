@@ -24,7 +24,8 @@ const pageBytes = getconf("PAGESIZE");
 const tickMs = 1000 / getconf("CLK_TCK");
 const intervalMs = 10;
 const driver = process.argv[2] === "--driver";
-const transport = process.argv[2] === "--transport";
+const parser = process.argv[2] === "--parser";
+const transport = parser || process.argv[2] === "--transport";
 const [reps = transport ? "8" : "6", ...args] = process.argv.slice(driver || transport ? 3 : 2);
 const runs = Number(reps);
 const sizes = args.length ? args.map(Number) : [2, 100, 500];
@@ -39,7 +40,7 @@ const data = {
   sizes,
   intervalMs,
   tickMs,
-  ...(transport ? { experiment: "v2-transport" } : {}),
+  ...(transport ? { experiment: parser ? "v2-parser" : "v2-transport" } : {}),
   packages: JSON.parse(read("package.json")).devDependencies,
   fixtures: {},
   samples: [],
@@ -83,6 +84,7 @@ async function measure(cwd, mode, size, warmup) {
     sampled++;
   }
   let diagnostics;
+  let parsed;
   const elapsed = {};
   async function phase(name, cmd) {
     const start = performance.now();
@@ -107,6 +109,11 @@ async function measure(cwd, mode, size, warmup) {
       const timing = /^VUE_TIMING (.+)$/m.exec(output);
       assert(timing, output.slice(-2000));
       Object.assign(elapsed, JSON.parse(timing[1]));
+      if (warmup && mode.startsWith("oxc")) {
+        const stats = /^VUE_OXC (.+)$/m.exec(output);
+        assert(stats, "No Oxc parse counts");
+        parsed = JSON.parse(stats[1]);
+      }
     }
     if (warmup && (transport || name === "check")) {
       const lines = output.split(/\r?\n/);
@@ -165,18 +172,23 @@ async function measure(cwd, mode, size, warmup) {
     cpuMs: [...cpu.values()].reduce((a, b) => a + b, 0) * tickMs,
     sampled,
     diagnostics,
+    parsed,
   };
 }
 
 // Rotate each mode through every position, then reverse the next block.
-const modes = transport
-  ? ["split", "memory", "overlap", "stream"]
-  : ["serial", "split", "parallel", "shared", "overlap"];
-const resultsPath = driver
-  ? "bench-driver.json"
+const modes = parser
+  ? ["memory", "oxc", "stream", "oxc-stream"]
   : transport
-    ? "bench-transport.json"
-    : "bench-results.json";
+    ? ["split", "memory", "overlap", "stream"]
+    : ["serial", "split", "parallel", "shared", "overlap"];
+const resultsPath = parser
+  ? "bench-parser.json"
+  : driver
+    ? "bench-driver.json"
+    : transport
+      ? "bench-transport.json"
+      : "bench-results.json";
 function order(round) {
   if (driver) return ["driver"];
   if (!round) return modes;
@@ -214,9 +226,17 @@ for (const size of sizes) {
         assert.deepEqual(files, [...expected.keys()]);
         for (const f of files)
           assert(expected.get(f).equals(readFileSync(resolve(dist, f))), "Different output: " + f);
-        if (mode === "memory" || mode === "stream") {
+        if (parser && !round) {
+          const { Files, Types, Instantiations } = m.diagnostics;
+          assert(+Files && +Types && +Instantiations);
+          const work = { Files, Types, Instantiations };
+          meta.checker ??= work;
+          assert.deepEqual(work, meta.checker);
+        }
+        if (parser || mode === "memory" || mode === "stream") {
           for (const name of ["prepared", "split-output", "baseline"])
             assert(!existsSync(resolve(dir, name)), "Unexpected intermediate directory: " + name);
+          meta.snapshotBytes ??= {};
           meta.snapshotBytes[mode] = 0;
         } else if (transport || driver || mode === "shared" || mode === "split") {
           meta.snapshotBytes ??= {};

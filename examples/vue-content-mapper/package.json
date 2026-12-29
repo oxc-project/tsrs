@@ -14,6 +14,10 @@
     "build:memory": "node transport.mjs memory",
     "build:memory:overlap": "node transport.mjs stream",
     "check:memory": "node transport.mjs memory --check",
+    "build:oxc": "node transport.mjs oxc",
+    "build:oxc:overlap": "node transport.mjs oxc-stream",
+    "check:oxc": "node transport.mjs oxc --check",
+    "verify:oxc": "node bench/verify.mjs --oxc",
     "test": "node smoke.mjs",
     "verify:memory": "node bench/verify.mjs --memory",
     "verify:split": "node bench/verify.mjs",
@@ -24,6 +28,7 @@
     "format:script": "node lsp.mjs",
     "bench": "node bench/run.mjs",
     "bench:memory": "node bench/run.mjs --transport",
+    "bench:parser": "node bench/run.mjs --parser",
     "bench:report": "node bench/report.mjs"
   },
   "dependencies": {

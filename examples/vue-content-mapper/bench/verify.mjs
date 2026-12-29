@@ -77,14 +77,15 @@ export function verifyOutputs(dir, size, responses) {
 }
 
 if (import.meta.main) {
-  const memory = process.argv[2] === "--memory";
+  const oxc = process.argv[2] === "--oxc";
+  const memory = oxc || process.argv[2] === "--memory";
   const size = Number(process.argv[memory ? 3 : 2] ?? 2);
   assert(Number.isInteger(size) && size >= 2 && size % 2 === 0);
   const root = mkdtempSync(resolve(".case-verify-"));
   try {
     generate(root, size);
     if (memory) {
-      for (const mode of ["memory", "stream"]) {
+      for (const mode of oxc ? ["oxc", "oxc-stream"] : ["memory", "stream"]) {
         console.log("Verifying " + mode);
         verifyOutputs(root, size, readResponses(root, size, mode));
       }

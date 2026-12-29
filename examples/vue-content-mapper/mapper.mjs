@@ -14,8 +14,11 @@ import { toTransformResult } from "@vue/content-mapper/lib/result/transformResul
 const read = (file) => (existsSync(file) ? readFileSync(file, "utf8") : undefined);
 const identity = createComponentIdentities(read);
 const { vueOptions, languageFeatures } = resolveMapperOptions(read, resolve("tsconfig.json"), {});
-// Select tsrs/ast and tsrs/sync explicitly for the script analysis.
-const ts = loadTypeScript(createRequire(import.meta.url).resolve("tsrs/package.json"));
+// The parser supplies both setup scripts and batched template expressions.
+const ts =
+  process.env.VUE_MAPPER_PARSER === "oxc"
+    ? (await import("./oxc-ast.mjs")).oxc
+    : loadTypeScript(createRequire(import.meta.url).resolve("tsrs/package.json"));
 const pipeline = createIRPipeline(ts, vueOptions);
 
 // Project SFC coordinates into the template before Vue rewrites expressions. Skip Babel subtrees.

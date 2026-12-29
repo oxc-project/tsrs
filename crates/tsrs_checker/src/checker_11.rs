@@ -5120,6 +5120,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 // checker.go:23950
 #[inline]
 pub(crate) fn is_tuple_type<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
-    t.object_flags().intersects(ObjectFlags::Reference)
-        && t.object_target().unwrap().object_flags().intersects(ObjectFlags::Tuple)
+    // Only a reference can point to a tuple target. Read the immutable
+    // payload discriminants without consulting the lazy object flags.
+    let result = t
+        .try_as_type_reference()
+        .and_then(|r| r.target.get())
+        .is_some_and(|target| target.data_tag() == TypeDataTag::Tuple);
+    debug_assert_eq!(result, t.is_tuple_type());
+    result
 }

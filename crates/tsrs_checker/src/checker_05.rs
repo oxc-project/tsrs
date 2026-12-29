@@ -3351,11 +3351,27 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let Some(name) = name else {
             return;
         };
-        self.check_collision_with_require_exports_in_generated_code(node, Some(name));
-        self.check_collision_with_global_object_in_generated_code(node, Some(name));
-        self.check_collision_with_global_promise_in_generated_code(node, Some(name));
-        self.record_potential_collision_with_weak_map_set_in_generated_code(node, name);
-        self.record_potential_collision_with_reflect_in_generated_code(node, Some(name));
+        // These generated names are disjoint. Decode the name once before
+        // consulting its declaration, file and emit settings.
+        let text = name.text();
+        match text {
+            "require" | "exports" | "Object" | "Promise" => {
+                self.check_top_level_generated_name(node, name, text);
+            }
+            "WeakMap" | "WeakSet"
+                if self.language_version <= ScriptTarget::ES2021
+                    && Self::need_collision_check_for_identifier(node) =>
+            {
+                self.add_deferred_diagnostic(move |c| c.check_weak_map_set_collision(node));
+            }
+            "Reflect"
+                if self.language_version <= ScriptTarget::ES2021
+                    && Self::need_collision_check_for_identifier(node) =>
+            {
+                self.add_deferred_diagnostic(move |c| c.check_reflect_collision(node));
+            }
+            _ => {}
+        }
         if is_class_like(node) {
             self.check_type_name_is_reserved(name, &diagnostics::CLASS_NAME_CANNOT_BE_0);
             if !node.flags().intersects(NodeFlags::Ambient) {
@@ -3366,82 +3382,48 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
     }
 
-    // checker.go:10660
-    fn check_collision_with_require_exports_in_generated_code(
+    // checker.go: checkCollisionWithRequireExportsInGeneratedCode,
+    // checkCollisionWithGlobalObjectInGeneratedCode and checkCollisionWithGlobalPromiseInGeneratedCode.
+    fn check_top_level_generated_name(
         &mut self,
         node: P<'db, Node<'db>>,
-        name: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+        text: &str,
     ) {
-        // No need to check for require or exports for ES6 modules and later
-        if self.emit_module_format_of_file(get_source_file_of_node(node).unwrap())
-            >= ModuleKind::ES2015
+        if (text == "Object" && is_class_like(node))
+            || (text == "Promise" && self.language_version >= ScriptTarget::ES2017)
+            || !Self::need_collision_check_for_identifier(node)
+            || (is_module_declaration(node)
+                && get_module_instance_state(node) != ModuleInstanceState::Instantiated)
         {
             return;
         }
-        let Some(name_node) = name else {
-            return;
-        };
-        if !Self::need_collision_check_for_identifier(node, name, "require")
-            && !Self::need_collision_check_for_identifier(node, name, "exports")
-        {
-            return;
-        }
-        // Uninstantiated modules shouldnt do this check
-        if is_module_declaration(node)
-            && get_module_instance_state(node) != ModuleInstanceState::Instantiated
-        {
-            return;
-        }
-        // In case of variable declaration, node.parent is variable statement so look at the variable statement's parent
         let parent = get_declaration_container(node).unwrap();
-        if is_source_file(parent) && is_external_or_common_js_module(parent.as_source_file_p()) {
-            // If the declaration happens to be in external module, report error that require and exports are reserved keywords
-            let s = tsrs_scanner::declaration_name_to_string(Some(name_node));
-            self.error_skipped_on_no_emit(name_node, &diagnostics::DUPLICATE_IDENTIFIER_0_COMPILER_RESERVES_NAME_1_IN_TOP_LEVEL_SCOPE_OF_A_MODULE, &[&s, &s]);
-        }
-    }
-
-    // checker.go:10680
-    fn check_collision_with_global_object_in_generated_code(
-        &mut self,
-        node: P<'db, Node<'db>>,
-        name: Option<P<'db, Node<'db>>>,
-    ) {
-        let Some(name_node) = name else {
+        if !is_source_file(parent) {
             return;
+        }
+        let file = parent.as_source_file_p();
+        if !is_external_or_common_js_module(file) {
+            return;
+        }
+        let message = match text {
+            "Promise" if parent.flags().intersects(NodeFlags::HasAsyncFunctions) => {
+                &diagnostics::DUPLICATE_IDENTIFIER_0_COMPILER_RESERVES_NAME_1_IN_TOP_LEVEL_SCOPE_OF_A_MODULE_CONTAINING_ASYNC_FUNCTIONS
+            }
+            "Object" if self.emit_module_format_of_file(file) == ModuleKind::COMMON_JS => {
+                &diagnostics::DUPLICATE_IDENTIFIER_0_COMPILER_RESERVES_NAME_1_IN_TOP_LEVEL_SCOPE_OF_A_MODULE
+            }
+            "require" | "exports" if self.emit_module_format_of_file(file) < ModuleKind::ES2015 => {
+                &diagnostics::DUPLICATE_IDENTIFIER_0_COMPILER_RESERVES_NAME_1_IN_TOP_LEVEL_SCOPE_OF_A_MODULE
+            }
+            _ => return,
         };
-        if is_class_like(node) || !Self::need_collision_check_for_identifier(node, name, "Object") {
-            return;
-        }
-        // Uninstantiated modules shouldn't do this check
-        if is_module_declaration(node)
-            && get_module_instance_state(node) != ModuleInstanceState::Instantiated
-        {
-            return;
-        }
-        // In case of variable declaration, node.parent is variable statement so look at the variable statement's parent
-        let parent = get_declaration_container(node).unwrap();
-        if is_source_file(parent)
-            && is_external_or_common_js_module(parent.as_source_file_p())
-            && self.emit_module_format_of_file(parent.as_source_file_p()) == ModuleKind::COMMON_JS
-        {
-            // If the declaration happens to be in external module, report error that Object is a reserved identifier.
-            let s = tsrs_scanner::declaration_name_to_string(Some(name_node));
-            self.error_skipped_on_no_emit(name_node, &diagnostics::DUPLICATE_IDENTIFIER_0_COMPILER_RESERVES_NAME_1_IN_TOP_LEVEL_SCOPE_OF_A_MODULE, &[&s, &s]);
-        }
+        let s = tsrs_scanner::declaration_name_to_string(Some(name));
+        self.error_skipped_on_no_emit(name, message, &[&s, &s]);
     }
 
     // checker.go:10696
-    fn need_collision_check_for_identifier(
-        node: P<'db, Node<'db>>,
-        identifier: Option<P<'db, Node<'db>>>,
-        name: &str,
-    ) -> bool {
-        if let Some(identifier) = identifier
-            && identifier.text() != name
-        {
-            return false;
-        }
+    fn need_collision_check_for_identifier(node: P<'db, Node<'db>>) -> bool {
         match node.kind() {
             Kind::PropertyDeclaration
             | Kind::PropertySignature
@@ -3495,22 +3477,6 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
     }
 
-    // checker.go:10736
-    fn record_potential_collision_with_weak_map_set_in_generated_code(
-        &mut self,
-        node: P<'db, Node<'db>>,
-        name: P<'db, Node<'db>>,
-    ) {
-        if self.language_version <= ScriptTarget::ES2021
-            && (Self::need_collision_check_for_identifier(node, Some(name), "WeakMap")
-                || Self::need_collision_check_for_identifier(node, Some(name), "WeakSet"))
-        {
-            self.add_deferred_diagnostic(move |c| {
-                c.check_weak_map_set_collision(node);
-            });
-        }
-    }
-
     // checker.go:10745
     fn check_weak_map_set_collision(&mut self, node: P<'db, Node<'db>>) {
         let enclosing_block_scope = get_enclosing_block_scope_container(node).unwrap();
@@ -3527,54 +3493,6 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             {
                 self.error_skipped_on_no_emit(node, &diagnostics::COMPILER_RESERVES_NAME_0_WHEN_EMITTING_PRIVATE_IDENTIFIER_DOWNLEVEL, &[&name.text()]);
             }
-        }
-    }
-
-    // checker.go:10755
-    fn check_collision_with_global_promise_in_generated_code(
-        &mut self,
-        node: P<'db, Node<'db>>,
-        name: Option<P<'db, Node<'db>>>,
-    ) {
-        let Some(name_node) = name else {
-            return;
-        };
-        if self.language_version >= ScriptTarget::ES2017
-            || !Self::need_collision_check_for_identifier(node, name, "Promise")
-        {
-            return;
-        }
-        // Uninstantiated modules shouldn't do this check
-        if is_module_declaration(node)
-            && get_module_instance_state(node) != ModuleInstanceState::Instantiated
-        {
-            return;
-        }
-        // In case of variable declaration, node.parent is variable statement so look at the variable statement's parent
-        let parent = get_declaration_container(node).unwrap();
-        if is_source_file(parent)
-            && is_external_or_common_js_module(parent.as_source_file_p())
-            && parent.flags().intersects(NodeFlags::HasAsyncFunctions)
-        {
-            // If the declaration happens to be in external module, report error that Promise is a reserved identifier.
-            let s = tsrs_scanner::declaration_name_to_string(Some(name_node));
-            self.error_skipped_on_no_emit(name_node, &diagnostics::DUPLICATE_IDENTIFIER_0_COMPILER_RESERVES_NAME_1_IN_TOP_LEVEL_SCOPE_OF_A_MODULE_CONTAINING_ASYNC_FUNCTIONS, &[&s, &s]);
-        }
-    }
-
-    // checker.go:10771
-    fn record_potential_collision_with_reflect_in_generated_code(
-        &mut self,
-        node: P<'db, Node<'db>>,
-        name: Option<P<'db, Node<'db>>>,
-    ) {
-        if name.is_some()
-            && self.language_version <= ScriptTarget::ES2021
-            && Self::need_collision_check_for_identifier(node, name, "Reflect")
-        {
-            self.add_deferred_diagnostic(move |c| {
-                c.check_reflect_collision(node);
-            });
         }
     }
 

@@ -2463,7 +2463,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:25378
     #[inline]
     pub fn is_generic_mapped_type(&mut self, t: P<'cx, Type<'db, 'cx>>) -> bool {
-        t.object_flags().intersects(ObjectFlags::Mapped) && self.is_generic_mapped_type_worker(t)
+        let mapped = t.data_tag() == TypeDataTag::Mapped;
+        debug_assert_eq!(mapped, t.object_flags().intersects(ObjectFlags::Mapped));
+        mapped && self.is_generic_mapped_type_worker(t)
     }
 
     #[inline(never)]

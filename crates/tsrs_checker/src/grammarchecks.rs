@@ -1222,12 +1222,13 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // grammarchecks.go:678
     fn check_grammar_type_parameter_list(
         &mut self,
+        node: P<'db, Node<'db>>,
         type_parameters: Option<P<'db, NodeList<'db>>>,
-        file: P<'db, SourceFile<'db>>,
     ) -> bool {
         if let Some(type_parameters) = type_parameters
             && type_parameters.nodes().is_empty()
         {
+            let file = ast::get_source_file_of_node(node).unwrap();
             let start = type_parameters
                 .pos()
                 .expect_source("parsed node lists have source positions")
@@ -1319,6 +1320,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let mut use_strict_directive: Option<P<'db, Node<'db>>> = None;
             if let Some(body) = body
                 && is_block(body)
+                && body.statements().first().is_some_and(|&s| ast::is_prologue_directive(s))
             {
                 use_strict_directive = binder::find_use_strict_prologue(
                     ast::get_source_file_of_node(node).unwrap(),
@@ -1380,33 +1382,28 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         node: P<'db, Node<'db>>,
     ) -> bool {
         // Prevent cascading error by short-circuit
-        let file = ast::get_source_file_of_node(node).unwrap();
         let func_data = node.function_like_data().unwrap();
         self.check_grammar_modifiers(node)
-            || self.check_grammar_type_parameter_list(func_data.type_parameters.get(), file)
+            || self.check_grammar_type_parameter_list(node, func_data.type_parameters.get())
             || self.check_grammar_parameter_list(func_data.parameters.get().unwrap())
-            || self.check_grammar_arrow_function(node, file)
+            || self.check_grammar_arrow_function(node)
             || (ast::is_function_like_declaration(node)
                 && self.check_grammar_for_use_strict_simple_parameter_list(node))
     }
 
     // grammarchecks.go:767
     pub(crate) fn check_grammar_class_like_declaration(&mut self, node: P<'db, Node<'db>>) -> bool {
-        let file = ast::get_source_file_of_node(node).unwrap();
-        self.check_grammar_class_declaration_heritage_clauses(node, file)
-            || self.check_grammar_type_parameter_list(node.type_parameter_list(), file)
+        self.check_grammar_class_declaration_heritage_clauses(node)
+            || self.check_grammar_type_parameter_list(node, node.type_parameter_list())
     }
 
     // grammarchecks.go:772
-    fn check_grammar_arrow_function(
-        &mut self,
-        node: P<'db, Node<'db>>,
-        file: P<'db, SourceFile<'db>>,
-    ) -> bool {
+    fn check_grammar_arrow_function(&mut self, node: P<'db, Node<'db>>) -> bool {
         if !is_arrow_function(node) {
             return false;
         }
 
+        let file = ast::get_source_file_of_node(node).unwrap();
         let arrow_func = node.as_arrow_function();
         let type_parameters = arrow_func.function_like_base.type_parameters.get();
         if let Some(type_parameters) = type_parameters {
@@ -1622,7 +1619,6 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     fn check_grammar_class_declaration_heritage_clauses(
         &mut self,
         node: P<'db, Node<'db>>,
-        _file: P<'db, SourceFile<'db>>,
     ) -> bool {
         let mut seen_extends_clause = false;
         let mut seen_implements_clause = false;
@@ -2691,10 +2687,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return self.grammar_error_on_node(exclamation_token, message, &[]);
         }
 
-        if self.emit_module_format_of_file(ast::get_source_file_of_node(node).unwrap())
-            < ModuleKind::SYSTEM
-            && !grandparent.flags().intersects(NodeFlags::Ambient)
+        if !grandparent.flags().intersects(NodeFlags::Ambient)
             && ast::has_syntactic_modifier(grandparent, ModifierFlags::Export)
+            && self.emit_module_format_of_file(ast::get_source_file_of_node(node).unwrap())
+                < ModuleKind::SYSTEM
         {
             self.check_grammar_for_es_module_marker_in_binding_name(decl.name);
         }

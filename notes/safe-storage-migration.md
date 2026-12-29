@@ -1,5 +1,40 @@
 # Safe storage migration
 
+## Checking syntax and typed reference targets
+
+The checker tests whether a diagnostic is possible before walking from a
+declaration to its file. Generated-name checks read the name once. They
+use the containing file when testing the output module format. Tuple
+and mapped-type checks use the immutable payload tags. Debug builds
+compare those two decisions with the original flag checks.
+
+The comparison starts with the symbol snapshot and crate safety changes.
+Postponing the grammar lookups alone changed median instructions by less
+than 0.01%. Adding the name checks saved 0.07% and saved 0.23% time
+relative to that build. The tags saved a further 0.18% instructions and
+0.20% peak RSS, with a 1.09% increase in elapsed time. The table compares
+the first and last of those four builds. Median instructions fell 0.34%,
+peak RSS fell 0.15% and time rose 0.71%. Output and status agreed on
+all 288 invocations using the parser screen's workload and sampling.
+
+With debug assertions enabled, all 22 catalog projects produced the
+original single-checker output and exit status. The compiler suites in
+checked, forced lazy and fast mode matched the known differences on
+15,854 variants each. All 260 regressions passed. Integration runs
+passed 431 cases with four ignored.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.44 / 71.74 (+0.42%) | 2087.0 / 2084.0 (−0.15%) | 1105.9 / 1125.0 (+1.72%) |
+| xstate-main | 5.45 / 5.43 (−0.34%) | 218.9 / 219.5 (+0.30%) | 130.5 / 130.6 (+0.09%) |
+| webpack | 9.36 / 9.31 (−0.56%) | 408.4 / 409.1 (+0.18%) | 169.5 / 175.6 (+3.62%) |
+| Compiler | 1.50 / 1.49 (−0.45%) | 73.9 / 73.8 (−0.19%) | 61.6 / 60.6 (−1.62%) |
+| Compiler-Unions | 2.47 / 2.46 (−0.43%) | 79.0 / 78.5 (−0.53%) | 91.4 / 89.4 (−2.15%) |
+| supabase-studio | 40.48 / 40.37 (−0.25%) | 1367.5 / 1373.0 (+0.40%) | 891.9 / 905.9 (+1.58%) |
+| mikro-orm | 37.43 / 37.29 (−0.36%) | 1389.0 / 1403.8 (+1.06%) | 710.3 / 669.7 (−5.72%) |
+| drizzle-orm | 1.50 / 1.51 (+0.55%) | 92.3 / 92.1 (−0.20%) | 45.8 / 46.2 (+0.87%) |
+| date-fns | 2.85 / 2.84 (−0.22%) | 135.2 / 134.0 (−0.90%) | 115.7 / 116.5 (+0.71%) |
+
 ## Reading the symbol link with the payload
 
 A checked payload lookup can now return the link that supplied its

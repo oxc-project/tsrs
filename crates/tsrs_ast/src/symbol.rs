@@ -48,8 +48,11 @@ pub struct SymbolData<'db> {
 
 impl<'db> SymbolData<'db> {
     #[inline]
-    fn new(db: crate::Db<'db>, name: &'db str) -> Self {
-        Self { name: OwnedCell::new(PackedStr::new(db, name)), declarations: OwnedCell::default() }
+    fn new(writer: crate::FileWriter<'db>, name: &'db str) -> Self {
+        Self {
+            name: OwnedCell::new(PackedStr::new_in(writer.local, name)),
+            declarations: OwnedCell::default(),
+        }
     }
 }
 
@@ -141,10 +144,11 @@ impl<'db> Symbol<'db> {
             0,
             "check flags overlap the symbol layout tags"
         );
+        let writer = db.into();
         let s = Symbol::alloc(
-            db,
+            writer,
             flags,
-            SymbolData::new(db, name),
+            SymbolData::new(writer, name),
             SymbolLink::new(check_flags.bits(), Target::Direct(None)),
         );
         if tsrs_core::sharedgraph::on_seed_thread() {
@@ -156,18 +160,22 @@ impl<'db> Symbol<'db> {
     /// Construct a binder symbol with its first declaration and parent already
     /// installed. A new symbol cannot have lazy members or a prior value.
     pub fn new_declared(
-        db: crate::Db<'db>,
+        writer: impl Into<crate::FileWriter<'db>>,
         flags: SymbolFlags,
         name: &'db str,
         parent: Option<P<'db, Symbol<'db>>>,
         declaration: &'db P<'db, Node<'db>>,
     ) -> P<'db, Symbol<'db>> {
+        let writer = writer.into();
         let data = SymbolData {
-            declarations: OwnedCell::new(ThinSlice::new(db, std::slice::from_ref(declaration))),
-            ..SymbolData::new(db, name)
+            declarations: OwnedCell::new(ThinSlice::new_in(
+                writer.local,
+                std::slice::from_ref(declaration),
+            )),
+            name: OwnedCell::new(PackedStr::new_in(writer.local, name)),
         };
         let tags = if flags.intersects(SymbolFlags::Value) { TAG_VALUE_FIRST } else { 0 };
-        let s = Symbol::alloc(db, flags, data, SymbolLink::new(tags, Target::Direct(parent)));
+        let s = Symbol::alloc(writer, flags, data, SymbolLink::new(tags, Target::Direct(parent)));
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
         }
@@ -185,10 +193,11 @@ impl<'db> Symbol<'db> {
         target: P<'db, Symbol<'db>>,
     ) -> P<'db, Symbol<'db>> {
         // Read back by SymbolMapEntry::proxy_target.
+        let writer = db.into();
         Symbol::alloc(
-            db,
+            writer,
             SymbolFlags::NameProxy,
-            SymbolData::new(db, name),
+            SymbolData::new(writer, name),
             SymbolLink::new(0, Target::Direct(Some(target))),
         )
     }
@@ -196,7 +205,7 @@ impl<'db> Symbol<'db> {
     /// An ordinary data owner without an id.
     #[inline]
     fn alloc(
-        db: crate::Db<'db>,
+        writer: crate::FileWriter<'db>,
         flags: SymbolFlags,
         data: SymbolData<'db>,
         link: SymbolLink<'db>,
@@ -207,8 +216,8 @@ impl<'db> Symbol<'db> {
             data,
         );
         let record = tsrs_core::shared_graph!(
-            block.allocate(&crate::storage::symbols(db).split().0),
-            block.allocate_local(db.local())
+            block.allocate(&crate::storage::symbols(writer.db).split().0),
+            block.allocate_local(writer.local)
         );
         record.handle(Self::ref_cast(record))
     }
@@ -1520,7 +1529,7 @@ impl<'db> SymbolTable<'db> {
     #[inline]
     pub fn declare_if_absent(
         &self,
-        db: crate::Db<'db>,
+        writer: impl Into<crate::FileWriter<'db>>,
         name: &'db str,
         flags: SymbolFlags,
         parent: Option<P<'db, Symbol<'db>>>,
@@ -1532,7 +1541,7 @@ impl<'db> SymbolTable<'db> {
             return Err(entry.symbol());
         }
         // The new symbol's own name is the key, so it never needs a proxy.
-        let symbol = Symbol::new_declared(db, flags, name, parent, allocate_slot());
+        let symbol = Symbol::new_declared(writer, flags, name, parent, allocate_slot());
         map.push(SymbolMapEntry { stored: symbol, metadata: KeyPrint::of(hash).0 }, hash);
         Ok(symbol)
     }

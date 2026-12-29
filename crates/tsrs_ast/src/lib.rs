@@ -50,4 +50,4 @@ pub use visitor::*;
 
 mod storage;
 pub(crate) use storage::store_local;
-pub use storage::{Db, FileRecord, FileStorage, store};
+pub use storage::{Db, FileRecord, FileStorage, FileWriter, store};

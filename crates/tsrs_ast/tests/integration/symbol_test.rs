@@ -2,6 +2,32 @@ use tsrs_ast::*;
 use tsrs_core::P;
 
 #[test]
+fn file_writer_records_outlive_the_binding_thread() {
+    let graph = tsrs_core::arena::GraphBuffer::new(8192);
+    let db: &FileStorage<'_> = &graph.graph();
+    let declaration = NodeFactory::fresh(db).new_identifier("member");
+    let (table, flow) = std::thread::scope(|scope| {
+        scope
+            .spawn(move || {
+                let writer = FileWriter::from(db);
+                let slot = writer.alloc_ref_dropless(declaration);
+                let member =
+                    Symbol::new_declared(writer, SymbolFlags::Property, "member", None, slot);
+                let table = writer.store(SymbolTable::default());
+                table.set(db, member.name(), member);
+                let flow = writer.store(FlowNode::new(FlowFlags::Start, Some(declaration), None));
+                (table, flow)
+            })
+            .join()
+            .unwrap()
+    });
+    let member = table.lookup("member").unwrap();
+    assert_eq!(member.declarations(), &[declaration]);
+    assert_eq!(member.value_declaration(), Some(declaration));
+    assert_eq!(flow.node(), Some(declaration));
+}
+
+#[test]
 fn optional_symbol_tables_allocate_only_for_values() {
     let db = &tsrs_ast::FileStorage::new(8192);
 

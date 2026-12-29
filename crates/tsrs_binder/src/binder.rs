@@ -49,6 +49,7 @@ pub struct ExpandoAssignmentInfo<'db> {
 }
 
 struct Binder<'db> {
+    writer: ast::FileWriter<'db>,
     file: P<'db, SourceFile<'db>>,
     has_parse_diagnostics: bool,
     unreachable_flow: P<'db, FlowNode<'db>>,
@@ -197,6 +198,7 @@ impl<'db> Binder<'db> {
         bind_diagnostics: Vec<P<'db, Diagnostic<'db>>>,
     ) -> Binder<'db> {
         Binder {
+            writer: file.db.into(),
             file,
             has_parse_diagnostics: !file.diagnostics().is_empty(),
             unreachable_flow,
@@ -236,7 +238,7 @@ impl<'db> Binder<'db> {
                 assert!(std::mem::size_of::<OnceCell<P<Node>>>() == std::mem::size_of::<P<Node>>());
             }
             self.single_declarations =
-                tsrs_core::alloc(self.file.db, [const { OnceCell::new() }; 8]);
+                self.writer.alloc_ref_dropless([const { OnceCell::new() }; 8]);
         }
         // Only the binder sees the cells. Publish an immutable reference
         // after consuming a fresh slot from this block.
@@ -337,7 +339,7 @@ impl<'db> Binder<'db> {
             } else {
                 includes
             };
-            match symbol_table.declare_if_absent(self.file.db, name, flags, parent, || {
+            match symbol_table.declare_if_absent(self.writer, name, flags, parent, || {
                 self.new_single_declaration(node)
             }) {
                 Ok(symbol) => {
@@ -812,16 +814,16 @@ impl<'db> Binder<'db> {
         }
     }
 
-    fn new_flow_node(db: tsrs_ast::Db<'db>, flags: FlowFlags) -> P<'db, FlowNode<'db>> {
-        new_flow_node_value(db, flags, None, None)
+    fn new_flow_node(&self, flags: FlowFlags) -> P<'db, FlowNode<'db>> {
+        self.writer.store(FlowNode::new(flags, None, None))
     }
 
-    fn create_loop_label(db: tsrs_ast::Db<'db>) -> P<'db, FlowNode<'db>> {
-        Self::new_flow_node(db, FlowFlags::LoopLabel)
+    fn create_loop_label(&self) -> P<'db, FlowNode<'db>> {
+        self.new_flow_node(FlowFlags::LoopLabel)
     }
 
-    fn create_branch_label(db: tsrs_ast::Db<'db>) -> P<'db, FlowNode<'db>> {
-        Self::new_flow_node(db, FlowFlags::BranchLabel)
+    fn create_branch_label(&self) -> P<'db, FlowNode<'db>> {
+        self.new_flow_node(FlowFlags::BranchLabel)
     }
 
     fn create_reduce_label(
@@ -865,7 +867,7 @@ impl<'db> Binder<'db> {
             return antecedent;
         }
         set_flow_node_referenced(antecedent);
-        new_flow_node_value(self.file.db, flags, Some(expression), Some(antecedent))
+        self.writer.store(FlowNode::new(flags, Some(expression), Some(antecedent)))
     }
 
     fn create_flow_mutation(
@@ -876,7 +878,7 @@ impl<'db> Binder<'db> {
     ) -> P<'db, FlowNode<'db>> {
         set_flow_node_referenced(antecedent);
         self.has_flow_effects = true;
-        let result = new_flow_node_value(self.file.db, flags, Some(node), Some(antecedent));
+        let result = self.writer.store(FlowNode::new(flags, Some(node), Some(antecedent)));
         if self.current_exception_target.is_some() {
             Self::add_antecedent(self.file.db, self.current_exception_target, result);
         }
@@ -906,7 +908,7 @@ impl<'db> Binder<'db> {
     ) -> P<'db, FlowNode<'db>> {
         set_flow_node_referenced(antecedent);
         self.has_flow_effects = true;
-        new_flow_node_value(self.file.db, FlowFlags::Call, Some(node), Some(antecedent))
+        self.writer.store(FlowNode::new(FlowFlags::Call, Some(node), Some(antecedent)))
     }
 
     fn new_flow_list(
@@ -1030,7 +1032,7 @@ impl<'db> Binder<'db> {
             [] => self.unreachable_flow,
             [only] => *only,
             incoming => {
-                let label = Self::create_branch_label(self.file.db);
+                let label = self.create_branch_label();
                 let mut list = None;
                 for &flow in incoming.iter().rev() {
                     list = Some(Self::new_flow_list(self.file.db, flow, list));
@@ -2494,7 +2496,7 @@ impl<'db> Binder<'db> {
             // A non-async, non-generator IIFE is considered part of the containing control flow. Return statements behave
             // similarly to break statements that exit to a label just past the statement body.
             if !is_immediately_invoked {
-                let flow_start = Self::new_flow_node(self.file.db, FlowFlags::Start);
+                let flow_start = self.new_flow_node(FlowFlags::Start);
                 self.current_flow = Some(flow_start);
                 if container_flags.intersects(
                     ContainerFlags::IsFunctionExpression
@@ -2506,8 +2508,7 @@ impl<'db> Binder<'db> {
             // We create a return control flow graph for IIFEs and constructors. For constructors
             // we use the return control flow graph in strict property initialization checks.
             if is_immediately_invoked || node.kind() == Kind::Constructor {
-                self.current_return_target =
-                    Some(Self::new_flow_node(self.file.db, FlowFlags::BranchLabel));
+                self.current_return_target = Some(self.new_flow_node(FlowFlags::BranchLabel));
             } else {
                 self.current_return_target = None;
             }
@@ -2967,7 +2968,7 @@ impl<'db> Binder<'db> {
 
     fn bind_while_statement(&mut self, node: P<'db, Node<'db>>) {
         let stmt = node.as_while_statement();
-        let loop_label = Self::create_loop_label(self.file.db);
+        let loop_label = self.create_loop_label();
         let pre_while_label = self.set_continue_target(node, loop_label);
         let [pre_body_label, post_while_label] = self.create_local_labels();
         Self::add_antecedent(self.file.db, Some(pre_while_label), self.current_flow());
@@ -2985,8 +2986,8 @@ impl<'db> Binder<'db> {
 
     fn bind_do_statement(&mut self, node: P<'db, Node<'db>>) {
         let stmt = node.as_do_statement();
-        let pre_do_label = Self::create_loop_label(self.file.db);
-        let branch_label = Self::create_branch_label(self.file.db);
+        let pre_do_label = self.create_loop_label();
+        let branch_label = self.create_branch_label();
         let pre_condition_label = self.set_continue_target(node, branch_label);
         let [post_do_label] = self.create_local_labels();
         Self::add_antecedent(self.file.db, Some(pre_do_label), self.current_flow());
@@ -3020,7 +3021,7 @@ impl<'db> Binder<'db> {
             self.bind(stmt.incrementor());
             return;
         }
-        let loop_label = Self::create_loop_label(self.file.db);
+        let loop_label = self.create_loop_label();
         let pre_loop_label = self.set_continue_target(node, loop_label);
         let [pre_body_label, pre_incrementor_label, post_loop_label] = self.create_local_labels();
         Self::add_antecedent(self.file.db, Some(pre_loop_label), self.current_flow());
@@ -3052,7 +3053,7 @@ impl<'db> Binder<'db> {
             self.bind(stmt.statement());
             return;
         }
-        let loop_label = Self::create_loop_label(self.file.db);
+        let loop_label = self.create_loop_label();
         let pre_loop_label = self.set_continue_target(node, loop_label);
         let [post_loop_label] = self.create_local_labels();
         Self::add_antecedent(self.file.db, Some(pre_loop_label), self.current_flow());
@@ -3160,9 +3161,9 @@ impl<'db> Binder<'db> {
         let stmt = node.as_try_statement();
         let save_return_target = self.current_return_target;
         let save_exception_target = self.current_exception_target;
-        let normal_exit_label = Self::create_branch_label(self.file.db);
-        let return_label = Self::create_branch_label(self.file.db);
-        let mut exception_label = Self::create_branch_label(self.file.db);
+        let normal_exit_label = self.create_branch_label();
+        let return_label = self.create_branch_label();
+        let mut exception_label = self.create_branch_label();
         if stmt.finally_block().is_some() {
             self.current_return_target = Some(return_label);
         }
@@ -3176,7 +3177,7 @@ impl<'db> Binder<'db> {
             // The currentExceptionTarget now represents control flows from exceptions in the catch clause.
             // Effectively, in a try-catch-finally, if an exception occurs in the try block, the catch block
             // acts like a second try block.
-            exception_label = Self::create_branch_label(self.file.db);
+            exception_label = self.create_branch_label();
             Self::add_antecedent(self.file.db, Some(exception_label), self.current_flow());
             self.current_exception_target = Some(exception_label);
             self.bind(stmt.catch_clause());
@@ -3199,7 +3200,7 @@ impl<'db> Binder<'db> {
             // inject a ReduceLabel node into the control flow graph. This node contains an alternate reduced
             // set of antecedents for the pre-finally label. As control flow analysis passes by a ReduceLabel
             // node, the pre-finally label is temporarily switched to the reduced antecedent set.
-            let finally_label = Self::create_branch_label(self.file.db);
+            let finally_label = self.create_branch_label();
             let rest = Self::combine_flow_lists(
                 self.file.db,
                 exception_label.antecedents(),
@@ -3259,7 +3260,7 @@ impl<'db> Binder<'db> {
 
     fn bind_switch_statement(&mut self, node: P<'db, Node<'db>>) {
         let stmt = node.as_switch_statement();
-        let post_switch_label = Self::create_branch_label(self.file.db);
+        let post_switch_label = self.create_branch_label();
         self.bind(stmt.expression());
         let save_break_target = self.current_break_target;
         let save_pre_switch_case_flow = self.pre_switch_case_flow;
@@ -3306,7 +3307,7 @@ impl<'db> Binder<'db> {
                 self.bind(clauses[i]);
                 i += 1;
             }
-            let pre_case_label = Self::create_branch_label(self.file.db);
+            let pre_case_label = self.create_branch_label();
             let mut pre_case_flow = self.pre_switch_case_flow.unwrap();
             if is_narrowing_switch {
                 pre_case_flow = Self::create_flow_switch_clause(
@@ -3365,7 +3366,7 @@ impl<'db> Binder<'db> {
 
     fn bind_labeled_statement(&mut self, node: P<'db, Node<'db>>) {
         let stmt = node.as_labeled_statement();
-        let post_statement_label = Self::create_branch_label(self.file.db);
+        let post_statement_label = self.create_branch_label();
         self.active_label_list.push(ActiveLabel {
             name: stmt.label().text(),
             break_target: Some(post_statement_label),
@@ -3781,7 +3782,7 @@ impl<'db> Binder<'db> {
         if entry_flow == Some(self.unreachable_flow) || entry_flow == self.current_flow {
             return;
         }
-        let exit_flow = Self::create_branch_label(self.file.db);
+        let exit_flow = self.create_branch_label();
         Self::add_antecedent(self.file.db, Some(exit_flow), entry_flow.unwrap());
         Self::add_antecedent(self.file.db, Some(exit_flow), self.current_flow());
         self.current_flow = Some(self.finish_flow_label(exit_flow));

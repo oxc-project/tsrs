@@ -1,5 +1,52 @@
 # Safe storage migration
 
+## Borrowing the file worker during binding
+
+A binder borrows the current worker from the file graph once. It uses
+that borrow to construct symbols, their first declaration slots and flow
+nodes. The borrow cannot leave the thread. Published records still borrow
+the graph, and records with destructors use its typed writer. A scoped
+thread case builds a symbol and a flow node using a buffered graph. The
+owner then reads the table, declaration and flow node after the thread
+has exited.
+
+The default, shared-graph and plain-pointer selections passed 222, 667
+and 653 cases including that case. Strict-provenance Miri passed it and
+17 other symbol cases. The separate exhaustive growth and deletion case
+also finished successfully under Miri on the earlier symbol build. The
+three compiler runs covered 15,854 variants each with three, three and
+five known differences. All 260 regression runs passed.
+
+I compared the same baseline as the resolver catalog (`abfd082b3`) with
+the file worker change and two separate experiments. Release settings,
+machine and checker modes match that catalog. One warmup per mode preceded
+two single-checker measurements and four default measurements, rotating
+the four builds. All 288 invocations agreed on diagnostics and exit status.
+
+With the file worker, median instructions fell 0.22% (all nine projects),
+peak RSS fell 0.16% (seven projects) and wall time fell 0.34% (six
+projects). A preliminary binder build also reduced instructions on all
+nine. A few individual instruction counts varied between runs of the
+same build, especially on vscode.
+
+The other two experiments remain out of the build. A name filter on
+spread types in contextual lookups changed the medians by +0.03%,
+−0.07% and +0.46% for instructions, RSS and time. Storing union property
+names and result slices in the checker graph changed them by +0.02%,
+−0.01% and +0.45%. The table compares the baseline and file worker.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.63 / 70.47 (−0.23%) | 2082.9 / 2081.1 (−0.09%) | 895.3 / 893.4 (−0.21%) |
+| xstate-main | 5.40 / 5.39 (−0.10%) | 218.5 / 218.8 (+0.14%) | 121.9 / 121.4 (−0.48%) |
+| webpack | 9.24 / 9.22 (−0.22%) | 407.3 / 407.1 (−0.05%) | 145.4 / 146.2 (+0.54%) |
+| Compiler | 1.47 / 1.47 (−0.44%) | 74.2 / 74.0 (−0.18%) | 61.2 / 61.0 (−0.34%) |
+| Compiler-Unions | 2.44 / 2.43 (−0.17%) | 79.1 / 78.8 (−0.40%) | 89.3 / 89.9 (+0.73%) |
+| supabase-studio | 40.72 / 40.13 (−1.43%) | 1371.9 / 1363.2 (−0.64%) | 839.4 / 820.3 (−2.28%) |
+| mikro-orm | 37.12 / 37.10 (−0.05%) | 1391.7 / 1398.5 (+0.48%) | 601.1 / 596.9 (−0.69%) |
+| drizzle-orm | 1.50 / 1.49 (−0.42%) | 92.2 / 92.1 (−0.16%) | 47.4 / 47.1 (−0.72%) |
+| date-fns | 2.86 / 2.86 (−0.03%) | 135.1 / 134.6 (−0.40%) | 122.3 / 124.5 (+1.76%) |
+
 ## Catalog after the resolver changes
 
 The three columns show the original compiler (`9cb24ea7c20d`), the

@@ -40,6 +40,35 @@ tsrs_core::shared_graph!(items
     }
 );
 
+/// A file graph and the current worker's allocator.
+///
+/// Each binder borrows its own worker, including when binding deferred members.
+/// Records with destructors still use the graph's typed writer.
+#[derive(Clone, Copy)]
+pub struct FileWriter<'db> {
+    pub(crate) db: Db<'db>,
+    pub(crate) local: &'db RecordArena,
+}
+
+impl<'db> From<Db<'db>> for FileWriter<'db> {
+    #[inline]
+    fn from(db: Db<'db>) -> Self {
+        Self { db, local: db.local() }
+    }
+}
+
+impl<'db> FileWriter<'db> {
+    #[inline]
+    pub fn store<T: FileRecord<'db>>(self, record: T) -> P<'db, T> {
+        store_local(self.db, self.local, record)
+    }
+
+    #[inline]
+    pub fn alloc_ref_dropless<T>(self, value: T) -> &'db T {
+        self.local.alloc_ref_dropless(value)
+    }
+}
+
 pub trait FileRecord<'db>: Send + Sized + 'db {
     fn store(self, db: Db<'db>, local: Option<&'db RecordArena>) -> P<'db, Self>;
 }

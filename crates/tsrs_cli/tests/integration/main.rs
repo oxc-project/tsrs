@@ -25,6 +25,7 @@ mod circular_constraint_location;
 mod cli_option_name_unicode_lowercase;
 mod common_source_dir_config_dir;
 mod dead_return_inference;
+mod declaration_paths_names;
 mod declaration_specifier_caret_directory;
 mod default_emit;
 mod deferred_type_argument_check;

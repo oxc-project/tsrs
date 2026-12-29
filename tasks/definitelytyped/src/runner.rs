@@ -289,10 +289,10 @@ fn run_worker(
         }
         if Instant::now() >= deadline {
             #[cfg(unix)]
-            // SAFETY: the child was started as a new Unix process group. The negative
-            // PID addresses that group, including both compiler subprocesses.
-            unsafe {
-                libc::kill(-(child.id() as i32), libc::SIGKILL);
+            {
+                use rustix::process::{Pid, Signal, kill_process_group};
+                // The worker leads its own group, including both compiler subprocesses.
+                let _ = kill_process_group(Pid::from_child(&child), Signal::KILL);
             }
             let _ = child.kill();
             let _ = child.wait();

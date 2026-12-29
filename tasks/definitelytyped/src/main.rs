@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use tsrs_definitelytyped::runner;
 
 fn main() -> std::process::ExitCode {

@@ -1309,7 +1309,7 @@ name = "tsrs_definitelytyped"
 version = "0.25.0"
 dependencies = [
  "base64",
- "libc",
+ "rustix",
  "serde",
  "serde_json",
  "tsrs_api_codec",

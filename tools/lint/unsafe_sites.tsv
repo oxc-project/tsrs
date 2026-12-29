@@ -90,4 +90,3 @@ crates/tsrs_vfs/src/osvfs/os.rs	is_reserved_name	block	boundary	`p` is a NUL-ter
 crates/tsrs_wasm/src/host.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/host.rs	call	block	boundary	the host reads `arg.len()` bytes at `arg.as_ptr()` during the call and keeps no reference to them.	keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/host.rs	call	block	boundary	the host staged exactly `n` bytes for this call; `fs_take` copies them into `out`, which has `n` bytes.	keep	OS, FFI or allocator call
-tasks/definitelytyped/src/runner.rs	run_worker	block	boundary	the child was started as a new Unix process group. The negative	keep	kill of the child's process group

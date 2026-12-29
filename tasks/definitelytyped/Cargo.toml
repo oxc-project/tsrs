@@ -21,7 +21,7 @@ tsrs_printer.workspace = true
 tsrs_scanner.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc.workspace = true
+rustix = { workspace = true, features = ["process"] }
 
 [lib]
 test = false

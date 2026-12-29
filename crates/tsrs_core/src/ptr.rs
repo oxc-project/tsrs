@@ -180,13 +180,11 @@ impl<'owner, T> ArenaPtr<'owner, T> {
                 off < crate::reserve::RESERVE && off & 7 == 0 && off != 0,
                 "arena allocation outside the reservation"
             );
-            // SAFETY: Allocation carries the address returned by Arena::write_value
-            // with p_layout alignment, also for views of the same record.
-            // The reserved range excludes the first granule from allocation.
+            // The first granule is reserved. Keep the zero niche checked even
+            // in optimized builds so a bad cursor cannot create a null handle.
+            let units = (off >> crate::reserve::UNIT_SHIFT) as u32;
             ArenaPtr(
-                unsafe {
-                    std::num::NonZeroU32::new_unchecked((off >> crate::reserve::UNIT_SHIFT) as u32)
-                },
+                std::num::NonZeroU32::new(units).expect("arena handle in first granule"),
                 std::marker::PhantomData,
             )
         }

@@ -1,5 +1,34 @@
 # Safe storage migration
 
+## Checking compressed handles
+
+The arena reserves offset zero for a missing handle. Its constructor now
+checks that niche in release builds too. This removes the unchecked
+`NonZeroU32` conversion. The existing chunk bounds and alignment rules
+still apply. The source inventory counts 130 remaining sites.
+
+The nine-project run compared the allocation cursor prototype above
+with the checked handle and the final UTF-8 error path. Each mode had
+a warmup, then two single-checker instruction runs and four default
+checker runs for RSS and elapsed time. The four builds ran in balanced
+order with the same release settings. Output and status matched on all
+288 invocations. Median changes were −0.06% instructions, −0.15% peak RSS
+and +0.06% elapsed time. The run does not establish a speedup. Core passed
+235 default, 225 plain and 239 shared cases, and the Linux and WebAssembly
+cross-checks passed.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.29 / 72.42 (+0.17%) | 2087.5 / 2089.4 (+0.09%) | 1066.3 / 1013.2 (−4.98%) |
+| xstate-main | 5.46 / 5.47 (+0.22%) | 220.5 / 220.6 (+0.05%) | 121.6 / 121.7 (+0.06%) |
+| webpack | 9.42 / 9.43 (+0.12%) | 417.3 / 415.8 (−0.38%) | 159.5 / 160.7 (+0.73%) |
+| Compiler | 1.52 / 1.51 (−0.37%) | 74.1 / 74.0 (−0.21%) | 61.8 / 63.1 (+2.18%) |
+| Compiler-Unions | 2.49 / 2.49 (+0.15%) | 79.2 / 79.1 (−0.15%) | 91.9 / 91.2 (−0.70%) |
+| supabase-studio | 41.14 / 40.60 (−1.31%) | 1390.1 / 1388.0 (−0.16%) | 846.3 / 844.1 (−0.27%) |
+| mikro-orm | 38.05 / 37.91 (−0.36%) | 1399.9 / 1416.4 (+1.18%) | 630.8 / 636.1 (+0.84%) |
+| drizzle-orm | 1.51 / 1.50 (−0.08%) | 92.2 / 92.1 (−0.11%) | 45.0 / 45.0 (−0.10%) |
+| date-fns | 2.85 / 2.85 (−0.06%) | 134.3 / 134.1 (−0.16%) | 122.5 / 122.9 (+0.35%) |
+
 ## Allocation cursor and owned UTF-8 decoding
 
 The cursor computes aligned addresses within the current chunk. It

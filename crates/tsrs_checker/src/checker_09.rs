@@ -2996,49 +2996,27 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     types = std::slice::from_ref(smallest_type);
                 }
             }
-            let mut tables = false;
-            let mut tables_epoch = self.members_reset_epoch;
-            let allow_js = self.compiler_options.get_allow_js();
-            for (idx, &current) in types.iter().enumerate() {
-                let current_props = self.get_properties_of_type(current);
-                for &prop in current_props {
-                    if is_intersection && (!tables || self.members_reset_epoch != tables_epoch) {
-                        tables_epoch = self.members_reset_epoch;
-                        tables = types.iter().all(|&ty| Self::has_plain_member_table(ty));
+            let intersection = t.flags().intersects(TypeFlags::Intersection);
+            for &current in types {
+                let members = self.get_properties_of_type(current);
+                // Start with the representative's names. Subsequent constituents
+                // can have the same keys, so grow only for new names.
+                if checked.is_empty() {
+                    checked.reserve(members.len());
+                    if intersection {
+                        props.reserve(members.len());
                     }
-                    // Design after FTL TS `is_member_of_one`: an intersection property present in only one
-                    // constituent's resolved member table needs no synthetic combination or `property_cache` entry.
-                    if is_intersection
-                        && tables
-                        && self.members_reset_epoch == tables_epoch
-                        && prop.flags().intersects(SymbolFlags::Value)
-                        && (!allow_js
-                            || !prop.declarations().iter().any(|&decl| is_call_expression(decl)))
+                }
+                for &prop in members {
+                    let name = prop.name();
+                    if checked.insert(name)
+                        && let Some(property) = self.get_property_of_union_or_intersection_type(
+                            t,
+                            name,
+                            intersection, /*skipObjectFunctionPropertyAugment*/
+                        )
                     {
-                        let name = prop.name();
-                        let key = HashedName::new(name);
-                        if types.iter().enumerate().all(|(j, &other)| {
-                            j == idx || !Self::has_member_in_plain_table(other, key)
-                        }) && d
-                            .property_cache(true)
-                            .is_none_or(|c| c.lookup_hashed(key).is_none())
-                        {
-                            if self.may_be_augment_member(key) || self.members_resolving != 0 {
-                                d.property_cache_for_write(true).set(name, prop);
-                            }
-                            props.push(prop);
-                            continue;
-                        }
-                    }
-                    if checked.insert(prop.name())
-                        && let Some(combined_prop) = self
-                            .get_property_of_union_or_intersection_type(
-                                t,
-                                prop.name(),
-                                is_intersection, /*skipObjectFunctionPropertyAugment*/
-                            )
-                    {
-                        props.push(combined_prop);
+                        props.push(property);
                     }
                 }
             }

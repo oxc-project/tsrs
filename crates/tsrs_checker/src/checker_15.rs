@@ -662,7 +662,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let name = node.name().unwrap();
         let is_private = ast::is_private_identifier(name);
         let name_type = if is_private {
-            self.get_string_literal_type(name.text())
+            self.get_borrowed_string_literal_type(name.text())
         } else {
             self.get_literal_type_from_property_name(name)
         };
@@ -819,7 +819,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let name = element.name().unwrap();
         match name.kind() {
             Kind::Identifier | Kind::NumericLiteral | Kind::StringLiteral => {
-                return self.get_string_literal_type(name.text());
+                return self.get_borrowed_string_literal_type(name.text());
             }
             Kind::ComputedPropertyName => {
                 let name_type = self.check_computed_property_name(name);

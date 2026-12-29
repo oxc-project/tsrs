@@ -1045,7 +1045,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let property_name = property.name();
             if let Some(property_name) = property_name {
                 if ast::is_jsx_namespaced_name(property_name) {
-                    name_type = Some(self.get_string_literal_type(property_name.text()));
+                    name_type = Some(self.get_borrowed_string_literal_type(property_name.text()));
                 } else {
                     name_type = Some(self.get_literal_type_from_property_name(property_name));
                 }

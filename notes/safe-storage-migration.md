@@ -1,5 +1,63 @@
 # Safe storage migration
 
+## Borrowing names and literal values
+
+A symbol table keeps a hash of its key next to the symbol. Changing
+the symbol's name after insertion could leave the stored hash stale.
+The symbol now borrows one immutable name. The two integration cases
+that changed it use the same alias representation as the compiler.
+This removes the Rust `Symbol::set_name` method. Union and intersection
+property collection reads the name once and sizes its set from the first
+nonempty constituent.
+
+The literal payload in a compressed build shrank from 32 to 24 bytes.
+A string or bigint borrows its text through a packed descriptor.
+The shared fresh link stays in the checker overlay. The intern table
+uses the lookup hash on a miss. Tokens and symbol names already in
+the file graph need no extra copy. Temporary strings are still copied
+on a miss. A compiler integration case checks signed bigints and
+strings on both sides of the 65,535-byte boundary.
+
+The following comparison includes the preceding storage step and
+support for reopening inferred projects, which the command-line
+workload does not invoke. Against `e6b7663a1` the median change
+was −0.21% instructions, −0.41% peak RSS and +0.17% elapsed time.
+Compared with just the storage step, eight of ten projects retired
+fewer instructions, nine used less memory, and seven took less time.
+All 320 outputs and statuses agreed. Against `9cb24ea7c20d` medians
+were +2.47%, −0.78% and +4.29%. VS Code still used 10.15% more
+memory and took 5.74% longer than that original.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.82 → 72.64 (−0.24%) | 2083.1 → 2069.3 (−0.67%) | 894.5 → 900.6 (+0.68%) |
+| xstate-main | 5.51 → 5.50 (−0.32%) | 219.3 → 218.7 (−0.30%) | 122.2 → 122.4 (+0.15%) |
+| webpack | 9.50 → 9.49 (−0.20%) | 408.8 → 406.5 (−0.57%) | 145.6 → 144.0 (−1.09%) |
+| Compiler | 1.52 → 1.52 (−0.21%) | 73.8 → 73.2 (−0.79%) | 61.8 → 62.4 (+1.00%) |
+| Compiler-Unions | 2.54 → 2.53 (−0.39%) | 78.7 → 78.2 (−0.63%) | 95.0 → 90.8 (−4.45%) |
+| supabase-studio | 38.63 → 38.52 (−0.29%) | 1366.5 → 1365.4 (−0.08%) | 802.7 → 804.1 (+0.18%) |
+| mikro-orm | 38.37 → 38.32 (−0.13%) | 1397.7 → 1409.0 (+0.81%) | 614.2 → 611.9 (−0.38%) |
+| drizzle-orm | 5.51 → 5.51 (+0.01%) | 465.7 → 466.8 (+0.23%) | 158.7 → 159.1 (+0.27%) |
+| date-fns | 4.25 → 4.25 (+0.01%) | 169.3 → 168.4 (−0.52%) | 129.5 → 131.1 (+1.23%) |
+| sentry | 75.43 → 76.13 (+0.92%) | 1960.1 → 1954.1 (−0.31%) | 1151.3 → 1147.3 (−0.35%) |
+
+The configured API comparison against `e6b7663a1` used four to
+seven rounds per workload after warmup.
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.611 → 1.606 (−0.25%) | 17.61 → 17.70 (+0.53%) | 159.3 → 160.1 (+0.49%) |
+| 80 × 600 | 1.607 → 1.605 (−0.14%) | 19.92 → 19.97 (+0.24%) | 115.8 → 114.5 (−1.18%) |
+| 60 × 1,200 | 2.300 → 2.295 (−0.22%) | 23.66 → 23.70 (+0.20%) | 150.1 → 148.4 (−1.09%) |
+| 120 × 250 with library | 2.758 → 2.755 (−0.13%) | 83.33 → 84.08 (+0.90%) | 200.3 → 197.8 (−1.21%) |
+| 2,500 × 100 | 11.113 → 11.124 (+0.11%) | 17.50 → 17.60 (+0.58%) | 1084.1 → 1077.2 (−0.64%) |
+
+Six integration suites passed 741 cases with four ignored. Both
+shared-graph pointer modes passed the two fork tests and the new
+literal case. The pinned compiler runs retained the same three,
+three and five known differences, with 262 poisoned regression
+passes and 4,243 FourSlash passes with 408 skips.
+
 ## Owning vectors and cloning checker slots
 
 A graph now copies `Copy` elements through the standard library. For

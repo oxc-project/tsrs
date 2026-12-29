@@ -2037,10 +2037,10 @@ type RegularLink<'db, 'cx> = tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>
 #[repr(u8)]
 enum LiteralRecord<'db, 'cx> {
     Computed(RegularLink<'db, 'cx>),
-    String(RegularLink<'db, 'cx>, &'db str),
+    String(RegularLink<'db, 'cx>, tsrs_core::PackedStr<'db>),
     Number(RegularLink<'db, 'cx>, jsnum::Number),
     Boolean(RegularLink<'db, 'cx>, bool),
-    BigInt(bool, RegularLink<'db, 'cx>, &'db str),
+    BigInt(bool, RegularLink<'db, 'cx>, tsrs_core::PackedStr<'db>),
 }
 
 impl Default for LiteralRecord<'_, '_> {
@@ -2057,21 +2057,25 @@ pub struct LiteralType<'db, 'cx> {
 }
 
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(!tsrs_core::COMPRESSED_PTRS || std::mem::size_of::<LiteralType>() == 32);
+    assert!(!tsrs_core::COMPRESSED_PTRS || std::mem::size_of::<LiteralType>() == 24);
 };
 
 impl<'db: 'cx, 'cx> LiteralType<'db, 'cx> {
     #[inline]
-    pub(crate) fn new(value: Option<LiteralValue<'db>>) -> Self {
+    pub(crate) fn new(db: tsrs_tsoptions::ConfigDb<'db>, value: Option<LiteralValue<'db>>) -> Self {
         let link = RegularLink::default();
         let record = match value {
             None => LiteralRecord::Computed(link),
-            Some(LiteralValue::String(s)) => LiteralRecord::String(link, s),
+            Some(LiteralValue::String(s)) => {
+                LiteralRecord::String(link, tsrs_core::PackedStr::new(db, s))
+            }
             Some(LiteralValue::Number(n)) => LiteralRecord::Number(link, n),
             Some(LiteralValue::Boolean(b)) => LiteralRecord::Boolean(link, b),
-            Some(LiteralValue::BigInt(n)) => {
-                LiteralRecord::BigInt(n.negative, link, n.base10_value)
-            }
+            Some(LiteralValue::BigInt(n)) => LiteralRecord::BigInt(
+                n.negative,
+                link,
+                tsrs_core::PackedStr::new(db, n.base10_value),
+            ),
         };
         Self { record, ..Default::default() }
     }
@@ -2091,11 +2095,14 @@ impl<'db: 'cx, 'cx> LiteralType<'db, 'cx> {
     pub fn value(&self) -> Option<LiteralValue<'db>> {
         Some(match self.record {
             LiteralRecord::Computed(_) => return None,
-            LiteralRecord::String(_, value) => LiteralValue::String(value),
+            LiteralRecord::String(_, value) => LiteralValue::String(value.as_str()),
             LiteralRecord::Number(_, value) => LiteralValue::Number(value),
             LiteralRecord::Boolean(_, value) => LiteralValue::Boolean(value),
             LiteralRecord::BigInt(negative, _, base10_value) => {
-                LiteralValue::BigInt(jsnum::PseudoBigInt { negative, base10_value })
+                LiteralValue::BigInt(jsnum::PseudoBigInt {
+                    negative,
+                    base10_value: base10_value.as_str(),
+                })
             }
         })
     }

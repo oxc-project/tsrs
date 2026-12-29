@@ -2438,7 +2438,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 if self.is_skip_direct_inference_node(node) {
                     return self.blocked_string_type;
                 }
-                let t = self.get_string_literal_type(node.text());
+                let t = self.get_borrowed_string_literal_type(node.text());
                 self.get_fresh_type_of_literal_type(t)
             }
             Kind::NumericLiteral => {
@@ -2764,7 +2764,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let LiteralValue::String(s) = evaluated else {
                 panic!("evaluated template expression is not a string");
             };
-            let t = self.get_string_literal_type(s);
+            let t = self.get_borrowed_string_literal_type(s);
             return self.get_fresh_type_of_literal_type(t);
         }
         if self.is_const_context(node) || Self::is_template_literal_context(node) || {

@@ -1468,7 +1468,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let member_table = SymbolTable::new(self.db.config);
         let new_symbol = self.new_symbol(SymbolFlags::Alias, INTERNAL_SYMBOL_NAME_DEFAULT);
         new_symbol.set_parent(original_symbol);
-        let name_type = self.get_string_literal_type("default");
+        let name_type = self.get_borrowed_string_literal_type("default");
         self.value_symbol_links.get(new_symbol).set_name_type(self.db, Some(name_type));
         let alias_target = self.resolve_symbol(symbol);
         self.alias_symbol_links.get(new_symbol).alias_target.set(Some(alias_target));

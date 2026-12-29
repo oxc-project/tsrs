@@ -124,7 +124,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             if let Some(element_type_constraint) = element_type_constraint {
                 let tag_name = node.tag_name();
                 let tag_type = if is_jsx_intrinsic_tag_name(tag_name) {
-                    self.get_string_literal_type(tag_name.text())
+                    self.get_borrowed_string_literal_type(tag_name.text())
                 } else {
                     self.check_expression(tag_name)
                 };
@@ -450,7 +450,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             if !ast::is_jsx_spread_attribute(prop)
                 && !is_hyphenated_jsx_name(prop.name().unwrap().text())
             {
-                let name_type = self.get_string_literal_type(prop.name().unwrap().text());
+                let name_type = self.get_borrowed_string_literal_type(prop.name().unwrap().text());
                 if !name_type.flags().intersects(TypeFlags::Never) {
                     reported_error = self.elaborate_element(
                         source,

@@ -595,3 +595,30 @@ const bad: Box<number> = { value: 'not a number' };";
         }
     }
 }
+
+#[test]
+fn literal_values_keep_short_and_long_text_after_interning() {
+    use tsrs_checker::LiteralValue;
+    use tsrs_core::jsnum::PseudoBigInt;
+    let config = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
+    let program = checker_program(db, "export {};");
+    program.bind_source_files();
+    let mut checker = tsrs_checker::new_checker(db, program.checker_host());
+    for len in [0, 1, 65_534, 65_535, 65_536] {
+        let text = "6".repeat(len);
+        let string = checker.get_string_literal_type_exported(&text);
+        assert_eq!(string.as_literal_type().value(), Some(LiteralValue::String(&text)));
+        assert_eq!(string.as_literal_type().regular_type(), Some(string));
+        assert_eq!(checker.get_string_literal_type_exported(&text), string);
+        for negative in [false, true] {
+            if negative && text.is_empty() {
+                continue;
+            }
+            let bigint = checker.get_big_int_literal_type_exported(negative, &text);
+            let value = PseudoBigInt { negative, base10_value: &text };
+            assert_eq!(bigint.as_literal_type().value(), Some(LiteralValue::BigInt(value)));
+            assert_eq!(checker.get_big_int_literal_type_exported(negative, &text), bigint);
+        }
+    }
+}

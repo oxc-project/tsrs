@@ -2792,7 +2792,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         value: Option<LiteralValue<'db>>,
         regular_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        let data = LiteralType::new(value);
+        let data = LiteralType::new(self.db.config, value);
         let t = self.new_type(flags, ObjectFlags::None, data);
         let data = t.as_literal_type();
         if regular_type.is_some() {
@@ -3266,17 +3266,28 @@ pub(crate) fn may_widen_in_mutable_location<'db: 'cx, 'cx>(t: P<'cx, Type<'db, '
 impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:25775
     pub(crate) fn get_string_literal_type(&mut self, value: &str) -> P<'cx, Type<'db, 'cx>> {
-        let mut t = self.string_literal_types.get(value);
-        if t.is_none() {
-            let literal = self.new_literal_type(
-                TypeFlags::StringLiteral,
-                Some(LiteralValue::String(alloc_str(self.db.config, value))),
-                None,
-            );
-            self.string_literal_types.insert_new(literal);
-            t = Some(literal);
-        }
-        t.unwrap()
+        let (found, hash) = self.string_literal_types.lookup(value);
+        found.unwrap_or_else(|| self.cache_string_literal(alloc_str(self.db.config, value), hash))
+    }
+
+    /// A name or literal already borrowed from the file graph lives at
+    /// least as long as any checker that interns it.
+    pub(crate) fn get_borrowed_string_literal_type(
+        &mut self,
+        value: &'db str,
+    ) -> P<'cx, Type<'db, 'cx>> {
+        let (found, hash) = self.string_literal_types.lookup(value);
+        found.unwrap_or_else(|| self.cache_string_literal(value, hash))
+    }
+
+    fn cache_string_literal(&mut self, value: &'db str, hash: u64) -> P<'cx, Type<'db, 'cx>> {
+        let literal = self.new_literal_type(
+            TypeFlags::StringLiteral,
+            Some(LiteralValue::String(value)),
+            None,
+        );
+        self.string_literal_types.insert_new(hash, literal);
+        literal
     }
 
     // checker.go:25784

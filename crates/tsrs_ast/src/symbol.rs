@@ -40,7 +40,9 @@ pub struct SymbolFields {
 
 #[repr(C)]
 pub struct SymbolData<'db> {
-    name: OwnedCell<PackedStr<'db>>,
+    // A table can store this symbol directly and cache a fingerprint of
+    // its name. Aliases use a name proxy, leaving this key immutable.
+    name: PackedStr<'db>,
     // Go slice: shared by copies, replaced (not mutated) on append. ThinSlice keeps this 8 bytes
     // with compressed and plain pointers, with a long form for unusually large declaration lists.
     declarations: OwnedCell<ThinSlice<'db, P<'db, Node<'db>>>>,
@@ -49,10 +51,7 @@ pub struct SymbolData<'db> {
 impl<'db> SymbolData<'db> {
     #[inline]
     fn new(writer: crate::FileWriter<'db>, name: &'db str) -> Self {
-        Self {
-            name: OwnedCell::new(PackedStr::new_in(writer.local, name)),
-            declarations: OwnedCell::default(),
-        }
+        Self { name: PackedStr::new_in(writer.local, name), declarations: OwnedCell::default() }
     }
 }
 
@@ -172,7 +171,7 @@ impl<'db> Symbol<'db> {
                 writer.local,
                 std::slice::from_ref(declaration),
             )),
-            name: OwnedCell::new(PackedStr::new_in(writer.local, name)),
+            name: PackedStr::new_in(writer.local, name),
         };
         let tags = if flags.intersects(SymbolFlags::Value) { TAG_VALUE_FIRST } else { 0 };
         let s = Symbol::alloc(writer, flags, data, SymbolLink::new(tags, Target::Direct(parent)));
@@ -369,11 +368,7 @@ impl<'db> Symbol<'db> {
     }
     #[inline]
     pub fn name(&self) -> &'db str {
-        self.with_data(|data, _| data.name.get().as_str())
-    }
-    #[inline]
-    pub fn set_name(&self, db: crate::Db<'db>, name: &'db str) {
-        self.with_data(|data, _| data.name.set(PackedStr::new(db, name)));
+        self.with_data(|data, _| data.name.as_str())
     }
     #[inline]
     pub fn declarations(&self) -> &'db [P<'db, Node<'db>>] {

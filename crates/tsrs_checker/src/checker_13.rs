@@ -2413,14 +2413,14 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let mut t = self.value_symbol_links.get(late_bound).name_type();
             if t.is_none() {
                 if prop.name() == INTERNAL_SYMBOL_NAME_DEFAULT {
-                    t = Some(self.get_string_literal_type("default"));
+                    t = Some(self.get_borrowed_string_literal_type("default"));
                 } else {
                     let name = get_name_of_declaration(prop.value_declaration());
                     if let Some(name) = name {
                         t = Some(self.get_literal_type_from_property_name(name));
                     }
                     if t.is_none() && !is_known_symbol(prop) {
-                        t = Some(self.get_string_literal_type(symbol_name(prop)));
+                        t = Some(self.get_borrowed_string_literal_type(symbol_name(prop)));
                     }
                 }
             }
@@ -2451,7 +2451,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         let property_name = get_property_name_for_property_name_node(name);
         if property_name != INTERNAL_SYMBOL_NAME_MISSING {
-            return self.get_string_literal_type(&property_name);
+            return match property_name {
+                std::borrow::Cow::Borrowed(text) => self.get_borrowed_string_literal_type(text),
+                std::borrow::Cow::Owned(text) => self.get_string_literal_type(&text),
+            };
         }
         if is_expression(name) {
             let t = self.check_expression(name);

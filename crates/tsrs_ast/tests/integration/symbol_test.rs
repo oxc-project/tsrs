@@ -109,10 +109,14 @@ fn instantiated_symbol_shares_data_but_not_identity_or_flags() {
     assert_eq!(source.members(), Some(members));
     assert_eq!(instance.exports(), Some(exports));
 
-    source.set_name(db, "renamed");
+    let aliases = SymbolTable::new(db);
+    aliases.set(db, source.name(), source);
+    aliases.set(db, "renamed", instance);
     instance.set_declarations(db, &[second]);
-    assert_eq!(instance.name(), "renamed");
-    assert_eq!(nested.name(), "renamed");
+    assert_eq!(instance.name(), "original");
+    assert_eq!(nested.name(), "original");
+    assert_eq!(aliases.lookup("original"), Some(source));
+    assert_eq!(aliases.lookup("renamed"), Some(instance));
     assert_eq!(source.declarations(), &[second]);
     // Replacing the first declaration preserves the old value declaration in the tail.
     assert_eq!(instance.value_declaration(), Some(first));
@@ -126,7 +130,7 @@ fn instantiated_symbol_shares_data_but_not_identity_or_flags() {
     source.set_flags(SymbolFlags::Class);
     source.set_check_flags(CheckFlags::Readonly);
     instance.set_check_flags(CheckFlags::None);
-    assert_eq!(instance.name(), "renamed");
+    assert_eq!(instance.name(), "original");
     assert_eq!(instance.declarations(), &[second]);
     instance.set_check_flags(CheckFlags::Instantiated | CheckFlags::Late);
     assert_eq!(source.flags(), SymbolFlags::Class);
@@ -141,7 +145,7 @@ fn instantiated_symbol_shares_data_but_not_identity_or_flags() {
     source.set_check_flags(CheckFlags::all());
     assert_eq!(nested.check_flags().bits(), 0);
     assert_eq!(source.check_flags(), CheckFlags::all());
-    assert_eq!(nested.name(), "renamed");
+    assert_eq!(nested.name(), "original");
     assert_eq!(instance.declarations(), &[second]);
     assert!(source.tables().is_some());
     assert!(!source.shares_data());
@@ -234,29 +238,30 @@ fn symbol_check_flags_reject_layout_bit_without_changing_data() {
 fn shared_symbol_names_and_layout_survive_check_flag_changes() {
     let db = &tsrs_ast::FileStorage::new(8192);
 
-    let name = tsrs_core::alloc_str(db, &"x".repeat(16_383));
-    let renamed = tsrs_core::alloc_str(db, &"y".repeat(65_535));
-    let source = Symbol::new(db, SymbolFlags::Property, name);
-    let instance = Symbol::new_shared_data(db, source);
-    assert!(std::ptr::eq(instance.name(), name));
-    let first = NodeFactory::fresh(db).new_identifier("first");
-    let members = SymbolTable::new(db);
-    source.set_check_flags(CheckFlags::all());
-    instance.set_declarations(db, &[first]);
-    instance.set_value_declaration(db, Some(first));
-    source.set_members(db, Some(members));
-    assert_eq!(source.check_flags(), CheckFlags::all());
-    assert_eq!(instance.check_flags(), CheckFlags::None);
+    for len in [16_383, 65_535] {
+        let name = tsrs_core::alloc_str(db, &"x".repeat(len));
+        let source = Symbol::new(db, SymbolFlags::Property, name);
+        let instance = Symbol::new_shared_data(db, source);
+        assert!(std::ptr::eq(instance.name(), name));
+        let first = NodeFactory::fresh(db).new_identifier("first");
+        let members = SymbolTable::new(db);
+        source.set_check_flags(CheckFlags::all());
+        instance.set_declarations(db, &[first]);
+        instance.set_value_declaration(db, Some(first));
+        source.set_members(db, Some(members));
+        assert_eq!(source.check_flags(), CheckFlags::all());
+        assert_eq!(instance.check_flags(), CheckFlags::None);
 
-    instance.set_name(db, renamed);
-    source.set_check_flags(CheckFlags::None);
-    instance.set_check_flags(CheckFlags::Readonly);
-    assert!(std::ptr::eq(source.name(), renamed));
-    assert_eq!(source.check_flags(), CheckFlags::None);
-    assert_eq!(instance.check_flags(), CheckFlags::Readonly);
-    assert_eq!(instance.members(), Some(members));
-    assert_eq!(instance.value_declaration(), Some(first));
-    assert_eq!(instance.declarations_and_value_declaration(), (&[first][..], Some(first)));
+        source.set_check_flags(CheckFlags::None);
+        instance.set_check_flags(CheckFlags::Readonly);
+        assert!(std::ptr::eq(source.name(), name));
+        assert!(std::ptr::eq(instance.name(), name));
+        assert_eq!(source.check_flags(), CheckFlags::None);
+        assert_eq!(instance.check_flags(), CheckFlags::Readonly);
+        assert_eq!(instance.members(), Some(members));
+        assert_eq!(instance.value_declaration(), Some(first));
+        assert_eq!(instance.declarations_and_value_declaration(), (&[first][..], Some(first)));
+    }
 }
 
 #[test]

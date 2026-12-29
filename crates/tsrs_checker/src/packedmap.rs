@@ -196,16 +196,20 @@ impl<'db: 'cx, 'cx> StringLiteralTypes<'db, 'cx> {
 
     #[inline]
     pub(crate) fn get(&self, value: &str) -> Option<P<'cx, Type<'db, 'cx>>> {
+        self.lookup(value).0
+    }
+
+    /// Return the hash too, so a miss can insert with the same hash.
+    #[inline]
+    pub(crate) fn lookup(&self, value: &str) -> (Option<P<'cx, Type<'db, 'cx>>>, u64) {
         let h = Self::hash(value);
-        match self.table.find(h, |&t| Self::value_of(t) == value) {
-            Some(&t) => Some(t),
-            None => self
-                .base
+        let found = self.table.find(h, |&t| Self::value_of(t) == value).or_else(|| {
+            self.base
                 .as_ref()
                 .filter(|_| tsrs_core::sharedgraph::COMPILED_IN)?
                 .find(h, |&t| Self::value_of(t) == value)
-                .copied(),
-        }
+        });
+        (found.copied(), h)
     }
 
     /// Shared graph: an empty table that reads through to `self` (frozen).
@@ -217,9 +221,8 @@ impl<'db: 'cx, 'cx> StringLiteralTypes<'db, 'cx> {
     }
 
     /// Adds a string literal type whose value is not in the table yet.
-    pub(crate) fn insert_new(&mut self, t: P<'cx, Type<'db, 'cx>>) {
-        let value = Self::value_of(t);
-        debug_assert!(self.get(value).is_none());
-        self.table.insert_unique(Self::hash(value), t, |&t| Self::hash(Self::value_of(t)));
+    pub(crate) fn insert_new(&mut self, hash: u64, t: P<'cx, Type<'db, 'cx>>) {
+        debug_assert_eq!(self.lookup(Self::value_of(t)), (None, hash));
+        self.table.insert_unique(hash, t, |&t| Self::hash(Self::value_of(t)));
     }
 }

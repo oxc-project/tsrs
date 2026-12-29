@@ -55,6 +55,7 @@ mod lsp_edit_resolutions;
 mod maproot_not_resolved;
 mod memmove;
 mod merged_interface_check_site;
+mod no_emit_on_error_batch;
 mod nonblocking_stdout;
 mod npm_lib_path;
 mod outdir_drive_like_segment;

@@ -320,6 +320,25 @@ fn reference_kinds_accumulate_in_their_slots() {
     assert_eq!(store.slots.len(), symbols.len() - symbols.len().div_ceil(3));
 }
 
+#[test]
+fn dense_group_reservation_preserves_holes_in_both_copies() {
+    let mut original = IdLinkStore::<Cell<u32>>::default();
+    for id in [0, 1, 2, 3, 4, 5, 6, 127, 8] {
+        original.get(id).set(id + 1);
+    }
+    let mut fork = original.clone();
+    assert!(original.try_get(7).is_none());
+    assert!(fork.try_get(9).is_none());
+    original.get(9).set(10);
+    fork.get(7).set(8);
+    assert!(original.try_get(7).is_none());
+    assert!(fork.try_get(9).is_none());
+    for store in [&original, &fork] {
+        assert_eq!(store.try_get(8).map(Cell::get), Some(9));
+        assert_eq!(store.try_get(127).map(Cell::get), Some(128));
+    }
+}
+
 // A wrong index hands out another id's links: the checker would read a foreign symbol's type without any visible
 // error. Every id must map to the slot it was given, in a scrambled order across many groups.
 #[test]

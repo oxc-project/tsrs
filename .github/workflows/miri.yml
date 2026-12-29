@@ -43,7 +43,8 @@ jobs:
           cargo miri test --locked -p tsrs_core -p tsrs_ast --features tsrs_core/plain-ptrs --test integration -- \
             ptr_test::field_borrow ptr_test::pointer_pair ptr_test::tagged_link ptr_test::link_flags \
             ptr_test::published_links ptr_test::typed_pairs symbol_test::nested_symbol \
-            symbol_test::symbol_constructors symbol_test::instantiated_symbol symbol_test::inline_tag \
+            symbol_test::file_writer_records symbol_test::symbol_constructors \
+            symbol_test::instantiated_symbol symbol_test::inline_tag \
             identifier_test::changing_parents identifier_test::flow_links
 
       - name: Parser storage
@@ -92,5 +93,5 @@ jobs:
           cargo miri test --locked -p tsrs_checker --features tsrs_core/plain-ptrs --test integration -- \
             types_test::typed_payloads types_test::union_and_intersection \
             types_test::value_symbol_links types_test::forked_value_symbol_links \
-            types_test::wide_symbol_links \
+            types_test::wide_symbol_links links_test::dense_group_reservation \
             mapper_test::lazy_inference_mappers_follow_the_context_across_nested_regions

@@ -356,7 +356,16 @@ impl<V> IdLinkStore<V> {
         let n = group.values.len();
         assert_eq!(group.slots[i], MISSING);
         if n == group.values.capacity() {
-            let extra = if n < 16 { n.max(4) } else { 16 };
+            // The ninth insertion landing at offset eight predicts a dense
+            // block of IDs. Reserve the rest once. Earlier IDs can still be
+            // missing, so only a push assigns a slot.
+            let extra = if n == 8 && i == n {
+                ID_GROUP - n
+            } else if n < 16 {
+                n.max(4)
+            } else {
+                16
+            };
             group.values.reserve_exact(extra.min(ID_GROUP - n));
             self.group_bytes += (group.values.capacity() - n) * size_of::<V>();
         }

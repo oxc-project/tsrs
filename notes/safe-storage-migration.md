@@ -1,5 +1,54 @@
 # Safe storage migration
 
+## Reserving storage for sequential checker links
+
+A group maps 128 IDs to initialized values. At the ninth insertion the
+store used to grow its vector from eight to 16 entries and then add 16 at
+a time. When that ninth insertion is for ID offset eight, it now reserves
+space for the whole group once. Other insertions keep the smaller growth
+steps. The prediction affects capacity only. Every absent slot keeps its
+sentinel, including in copies of a partially filled group.
+
+In a separate instrumented run with the default checker count, I counted
+symbol groups with the ninth value at offset eight and checked how many
+eventually had at least 120 entries.
+
+| Project | Groups matching the prediction | Groups reaching 120 entries |
+| --- | ---: | ---: |
+| vscode | 27,684 | 26,482 |
+| supabase-studio | 26,472 | 25,938 |
+| webpack | 7,061 | 6,748 |
+| sentry | 38,386 | 37,742 |
+
+The table below isolates this change against `abfd082b3` with the same
+four-build method as the file worker comparison. All 288 invocations
+matched. Instructions fell on all nine projects, by 0.11% at the median.
+Median RSS fell 0.02% and elapsed time fell 0.68%, with five reductions
+each. Reserving symbol IDs early yielded −0.05%, −0.09% and +1.10%
+respectively. Testing a spread filter in the ordinary member lookup
+yielded +0.11%, +0.01% and −0.01%. Neither experiment landed.
+
+The combined binder and link changes passed 346 checker, compiler and
+project cases. Three compiler runs of 15,854 variants each had the usual
+three, three and five known differences. All 260 regression runs passed.
+The Miri workflow passed 77 cases with seven ignored, including the
+cross-thread file writer case and a group with a missing earlier ID.
+The pinned nightly had warned about reaching its recursion limit while
+checking the payloads' thread safety. The checker integration harness
+now permits depth 256 and the workflow ran without warnings.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.64 / 70.56 (−0.11%) | 2084.7 / 2083.3 (−0.07%) | 990.1 / 974.1 (−1.62%) |
+| xstate-main | 5.40 / 5.39 (−0.12%) | 219.0 / 218.4 (−0.27%) | 122.3 / 120.9 (−1.20%) |
+| webpack | 9.24 / 9.23 (−0.15%) | 409.0 / 408.3 (−0.17%) | 149.0 / 149.0 (+0.04%) |
+| Compiler | 1.47 / 1.47 (−0.09%) | 74.0 / 74.0 (+0.06%) | 63.0 / 61.0 (−3.07%) |
+| Compiler-Unions | 2.44 / 2.44 (−0.07%) | 79.1 / 79.0 (−0.02%) | 89.5 / 89.9 (+0.38%) |
+| supabase-studio | 40.19 / 40.18 (−0.04%) | 1364.5 / 1368.0 (+0.25%) | 871.2 / 840.6 (−3.52%) |
+| mikro-orm | 37.13 / 37.07 (−0.17%) | 1393.0 / 1410.5 (+1.26%) | 603.1 / 598.9 (−0.68%) |
+| drizzle-orm | 1.50 / 1.50 (−0.12%) | 92.2 / 92.2 (−0.03%) | 47.6 / 47.8 (+0.57%) |
+| date-fns | 2.86 / 2.86 (−0.05%) | 134.5 / 134.9 (+0.27%) | 118.4 / 121.9 (+2.92%) |
+
 ## Borrowing the file worker during binding
 
 A binder borrows the current worker from the file graph once. It uses

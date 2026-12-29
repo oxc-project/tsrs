@@ -1371,6 +1371,39 @@ impl<'db> Program<'db> {
         self.get_checker_pool().get_checker(ctx, None)
     }
 
+    /// Run a query whose result can reference the program but cannot
+    /// keep the checker's private types. The project pool may reclaim
+    /// those records when it disposes of its idle checker.
+    pub fn with_type_checker<R>(
+        &self,
+        ctx: &Context,
+        file: Option<P<'db, SourceFile<'db>>>,
+        f: impl for<'cx> FnOnce(&mut Checker<'db, 'cx>) -> R,
+    ) -> R {
+        if let Some(pool) = self.compiler_checker_pool() {
+            let mut checker = match file {
+                Some(file) => pool.get_checker_for_file_non_exclusive(file),
+                None => pool.get_checker_non_exclusive(),
+            };
+            return f(&mut checker);
+        }
+        self.with_project_checker(ctx, file, f)
+    }
+
+    fn with_project_checker<R>(
+        &self,
+        ctx: &Context,
+        file: Option<P<'db, SourceFile<'db>>>,
+        f: impl for<'cx> FnOnce(&mut Checker<'db, 'cx>) -> R,
+    ) -> R {
+        let mut result = None;
+        let mut query = Some(f);
+        self.get_checker_pool().with_checker(ctx, file, &mut |checker| {
+            result = Some(query.take().expect("checker query must run once")(checker));
+        });
+        result.expect("checker pool did not run query")
+    }
+
     // program.go:605
     pub fn for_each_checker_parallel(&self, cb: impl Fn(usize, &mut Checker<'db, 'db>) + Sync) {
         if let Some(pool) = self.compiler_checker_pool() {
@@ -1602,12 +1635,12 @@ impl<'db> Program<'db> {
             if self.skip_type_checking(source_file, false) {
                 return Vec::new();
             }
-            let mut c = self.get_type_checker_for_file_exclusive(ctx, source_file);
-            if ctx.is_canceled() {
-                return Vec::new();
-            }
-            let result = collect(ctx, &mut c, source_file);
-            drop(c);
+            let result = self.with_project_checker(ctx, Some(source_file), |c| {
+                if ctx.is_canceled() {
+                    return Vec::new();
+                }
+                collect(ctx, c, source_file)
+            });
             return filter_and_sort_diagnostics(&result);
         }
         filter_and_sort_diagnostics(
@@ -1662,12 +1695,11 @@ impl<'db> Program<'db> {
                 if ctx.is_canceled() || self.skip_type_checking(file, false) {
                     return;
                 }
-                let mut c = self.get_checker_pool().get_checker(ctx, Some(file));
-                if ctx.is_canceled() {
-                    return;
-                }
-                *diagnostics[i].lock().unwrap() = collect(ctx, &mut c, file);
-                drop(c);
+                self.get_checker_pool().with_checker(ctx, Some(file), &mut |c| {
+                    if !ctx.is_canceled() {
+                        *diagnostics[i].lock().unwrap() = collect(ctx, c, file);
+                    }
+                });
             };
             if self.single_threaded() {
                 // Go's single-threaded work group runs queued functions last-queued first.

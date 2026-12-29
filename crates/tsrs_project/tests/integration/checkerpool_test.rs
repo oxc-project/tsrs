@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tsrs_core::arena::Region;
 
-use tsrs_compiler::{CheckerHandle, Program};
+use tsrs_compiler::Program;
 use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime, with_request_id};
 use tsrs_core::tspath::Path;
 use tsrs_lsproto as lsproto;
@@ -913,8 +913,76 @@ fn interrupted_check_does_not_keep_its_request_lease_alive() {
     });
 }
 
+#[test]
+fn query_records_belong_to_the_slot_and_survive_reacquisition() {
+    tsrs_compiler::with_session(|db| {
+        let (session, pool) = setup_checker_pool_session(
+            db,
+            CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(30) },
+        );
+        let program = program_of(db, &session);
+        let file = program.get_source_file("/src/index.ts").unwrap();
+        let ctx = ctx_with("query", CheckerLifetime::Temporary);
+        let before = db.checker.local_records().used_bytes();
+        let id = program.with_type_checker(&ctx, Some(file), |checker| {
+            assert!(checker.db.local_records().used_bytes() > 0);
+            checker.owner_id()
+        });
+        assert_eq!(pool.checker_id(1), Some(id));
+        assert_eq!(pool.query_sem_used(), 0);
+        assert_eq!(pool.region_counts(), (0, 0, 0));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            program.with_type_checker(&ctx, Some(file), |_| panic!("end query"));
+        }));
+        assert!(result.is_err());
+        assert_eq!(pool.query_sem_used(), 0);
+        pool.with_checker(&ctx, Some(file), |checker| {
+            assert_eq!(checker.owner_id(), id);
+            cancel_checker(checker, file);
+        });
+        assert_eq!(pool.checker_id(1), None);
+        assert_eq!(pool.region_counts(), (0, 0, 0));
+        let next = pool.with_checker(&ctx, Some(file), |checker| checker.owner_id());
+        assert_ne!(next, id);
+        assert_eq!(db.checker.local_records().used_bytes(), before);
+
+        // Direct clients may keep a type. They need the program's storage.
+        let handle = pool.get_checker(&ctx, Some(file));
+        let retained = handle.owner_id();
+        assert_ne!(retained, next);
+        assert!(std::ptr::eq(handle.db, &raw const db.checker));
+        drop(handle);
+        assert_eq!(program.with_type_checker(&ctx, Some(file), |c| c.owner_id()), retained);
+        session.close();
+    });
+}
+
+#[test]
+fn diagnostics_outlive_canceled_checker_records() {
+    tsrs_compiler::with_session(|db| {
+        let (session, pool) = setup_checker_pool_session(db, CheckerPoolOptions::default());
+        let program = program_of(db, &session);
+        let file = program.get_source_file("/src/index.ts").unwrap();
+        let ctx = ctx_with("diagnostics", CheckerLifetime::Diagnostics);
+        let before = db.checker.local_records().used_bytes();
+        program.get_semantic_diagnostics(&ctx, Some(file));
+        let id = pool.checker_id(0).unwrap();
+        let globals = pool.get_global_diagnostics();
+        program.with_type_checker(&ctx, Some(file), |checker| {
+            assert_eq!(checker.owner_id(), id);
+            cancel_checker(checker, file);
+        });
+        assert_eq!(pool.checker_id(0), None);
+        assert_eq!(pool.region_counts(), (0, 0, 0));
+        assert_eq!(pool.get_global_diagnostics(), globals);
+        assert!(globals.iter().any(|d| d.code() != 0));
+        assert_eq!(db.checker.local_records().used_bytes(), before);
+        session.close();
+    });
+}
+
 fn cancel_checker<'db>(
-    c: &mut CheckerHandle<'db, '_>,
+    c: &mut tsrs_checker::Checker<'db, '_>,
     source_file: tsrs_core::P<'db, tsrs_ast::SourceFile<'db>>,
 ) {
     let (canceled_ctx, cancel) = Context::background().with_cancel();

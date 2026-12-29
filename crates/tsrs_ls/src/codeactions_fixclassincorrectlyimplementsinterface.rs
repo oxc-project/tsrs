@@ -56,43 +56,45 @@ fn get_code_actions_to_fix_class_incorrectly_implements_interface(
 
     let implements_types = ast::get_implements_heritage_clause_elements(class_declaration);
 
-    let mut type_checker =
-        fix_context.program.get_type_checker_for_file(context, fix_context.source_file);
+    fix_context.program.with_type_checker(context, Some(fix_context.source_file), |type_checker| {
+        let mut actions = Vec::new();
+        for &implemented_type_node in implements_types {
+            let mut change_tracker = change::new_tracker(
+                db,
+                context,
+                &fix_context.program.options(),
+                fix_context.ls.format_options(),
+                Arc::clone(&fix_context.ls.converters),
+            );
+            let mut import_adder = create_import_adder(context, fix_context)?;
 
-    let mut actions = Vec::new();
-    for &implemented_type_node in implements_types {
-        let mut change_tracker = change::new_tracker(
-            db,
-            context,
-            &fix_context.program.options(),
-            fix_context.ls.format_options(),
-            Arc::clone(&fix_context.ls.converters),
-        );
-        let mut import_adder = create_import_adder(context, fix_context)?;
+            add_changes(
+                context,
+                fix_context,
+                &mut change_tracker,
+                import_adder.as_deref_mut(),
+                type_checker,
+                class_declaration,
+                implemented_type_node,
+            );
+            let changes = get_changes(
+                &mut change_tracker,
+                import_adder.as_deref_mut(),
+                fix_context.source_file,
+            );
+            if changes.is_empty() {
+                continue;
+            }
 
-        add_changes(
-            context,
-            fix_context,
-            &mut change_tracker,
-            import_adder.as_deref_mut(),
-            &mut type_checker,
-            class_declaration,
-            implemented_type_node,
-        );
-        let changes =
-            get_changes(&mut change_tracker, import_adder.as_deref_mut(), fix_context.source_file);
-        if changes.is_empty() {
-            continue;
+            actions.push(CodeAction {
+                description: diagnostics::IMPLEMENT_INTERFACE_0
+                    .localize(&[&scanner::get_text_of_node(implemented_type_node)]),
+                changes,
+                fix_id: FIX_CLASS_INCORRECTLY_IMPLEMENTS_INTERFACE_FIX_ID.to_string(),
+            });
         }
-
-        actions.push(CodeAction {
-            description: diagnostics::IMPLEMENT_INTERFACE_0
-                .localize(&[&scanner::get_text_of_node(implemented_type_node)]),
-            changes,
-            fix_id: FIX_CLASS_INCORRECTLY_IMPLEMENTS_INTERFACE_FIX_ID.to_string(),
-        });
-    }
-    Ok(actions)
+        Ok(actions)
+    })
 }
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:69
@@ -103,56 +105,56 @@ fn get_all_code_actions_to_fix_class_incorrectly_implements_interface<'db>(
     let db = fix_context.program.db;
     let all_diags = get_all_diagnostics(context, fix_context.program, fix_context.source_file);
 
-    let mut type_checker =
-        fix_context.program.get_type_checker_for_file(context, fix_context.source_file);
+    fix_context.program.with_type_checker(context, Some(fix_context.source_file), |type_checker| {
+        let mut change_tracker = change::new_tracker(
+            db,
+            context,
+            &fix_context.program.options(),
+            fix_context.ls.format_options(),
+            Arc::clone(&fix_context.ls.converters),
+        );
+        let mut import_adder = create_import_adder(context, fix_context)?;
 
-    let mut change_tracker = change::new_tracker(
-        db,
-        context,
-        &fix_context.program.options(),
-        fix_context.ls.format_options(),
-        Arc::clone(&fix_context.ls.converters),
-    );
-    let mut import_adder = create_import_adder(context, fix_context)?;
+        let mut seen_class_declarations: Set<P<'db, Node<'db>>> = Set::new();
 
-    let mut seen_class_declarations: Set<P<'db, Node<'db>>> = Set::new();
-
-    for diag in all_diags {
-        if is_fixable_diagnostic(diag, fix_class_incorrectly_implements_interface_error_codes()) {
-            let Some(diag_loc) = diag.loc() else {
-                continue;
-            };
-            let Some(class_declaration) = get_class(fix_context.source_file, diag_loc) else {
-                continue;
-            };
-            if seen_class_declarations.add_if_absent(class_declaration) {
-                let implements_types =
-                    ast::get_implements_heritage_clause_elements(class_declaration);
-                for &implemented_type_node in implements_types {
-                    add_changes(
-                        context,
-                        fix_context,
-                        &mut change_tracker,
-                        import_adder.as_deref_mut(),
-                        &mut type_checker,
-                        class_declaration,
-                        implemented_type_node,
-                    );
+        for diag in all_diags {
+            if is_fixable_diagnostic(diag, fix_class_incorrectly_implements_interface_error_codes())
+            {
+                let Some(diag_loc) = diag.loc() else {
+                    continue;
+                };
+                let Some(class_declaration) = get_class(fix_context.source_file, diag_loc) else {
+                    continue;
+                };
+                if seen_class_declarations.add_if_absent(class_declaration) {
+                    let implements_types =
+                        ast::get_implements_heritage_clause_elements(class_declaration);
+                    for &implemented_type_node in implements_types {
+                        add_changes(
+                            context,
+                            fix_context,
+                            &mut change_tracker,
+                            import_adder.as_deref_mut(),
+                            type_checker,
+                            class_declaration,
+                            implemented_type_node,
+                        );
+                    }
                 }
             }
         }
-    }
 
-    let changes =
-        get_changes(&mut change_tracker, import_adder.as_deref_mut(), fix_context.source_file);
-    if changes.is_empty() {
-        return Ok(None);
-    }
+        let changes =
+            get_changes(&mut change_tracker, import_adder.as_deref_mut(), fix_context.source_file);
+        if changes.is_empty() {
+            return Ok(None);
+        }
 
-    Ok(Some(CombinedCodeActions {
-        description: diagnostics::IMPLEMENT_ALL_UNIMPLEMENTED_INTERFACES.localize(&[]),
-        changes,
-    }))
+        Ok(Some(CombinedCodeActions {
+            description: diagnostics::IMPLEMENT_ALL_UNIMPLEMENTED_INTERFACES.localize(&[]),
+            changes,
+        }))
+    })
 }
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:112
@@ -164,7 +166,7 @@ fn add_changes<'db>(
     fix_context: &CodeFixContext<'db, '_>,
     change_tracker: &mut change::Tracker<'db>,
     mut import_adder: Option<&mut (dyn ImportAdder<'db> + 'db)>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     class_declaration: P<'db, Node<'db>>,
     implemented_type_node: P<'db, Node<'db>>,
 ) {
@@ -315,10 +317,10 @@ fn get_constructor<'db>(class_declaration: Option<P<'db, Node<'db>>>) -> Option<
 }
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:185
-fn get_missing_members<'db>(
-    type_checker: &mut Checker<'db, 'db>,
+fn get_missing_members<'db, 'cx>(
+    type_checker: &mut Checker<'db, 'cx>,
     class_declaration: P<'db, Node<'db>>,
-    implemented_types: &[P<'db, Type<'db, 'db>>],
+    implemented_types: &[P<'cx, Type<'db, 'cx>>],
 ) -> Vec<P<'db, Symbol<'db>>> {
     let inherited_members = get_inherited_members(type_checker, class_declaration);
     let mut seen_members: FxHashMap<&'db str, P<'db, Symbol<'db>>> = FxHashMap::default();
@@ -353,7 +355,7 @@ fn get_missing_members<'db>(
 
 // codeactions_fixclassincorrectlyimplementsinterface.go:216
 fn get_inherited_members<'db>(
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     class_declaration: P<'db, Node<'db>>,
 ) -> FxHashMap<&'db str, P<'db, Symbol<'db>>> {
     let Some(type_node) = ast::get_class_extends_heritage_element(class_declaration) else {

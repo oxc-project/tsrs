@@ -146,10 +146,6 @@ impl<'db> LanguageService<'db> {
     }
 
     // rename.go:98
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "Language service operations share the fallible response signature used by LSP and cross-project dispatch."
-    )]
     fn symbol_and_entries_to_rename(
         &self,
         ctx: &Context,
@@ -180,96 +176,96 @@ impl<'db> LanguageService<'db> {
         }
 
         let mut mapped_edits: Vec<MappedRenameEdit> = Vec::new();
-        let mut ch = program.get_type_checker(ctx);
-        let ch: &mut Checker<'db, 'db> = &mut ch;
+        program.with_type_checker(ctx, None, |ch| {
+            let quote_preference =
+                lsutil::get_quote_preference(source_file, self.user_preferences());
+            let use_aliases_for_rename =
+                self.user_preferences().use_aliases_for_rename.is_true_or_unknown();
 
-        let quote_preference = lsutil::get_quote_preference(source_file, self.user_preferences());
-        let use_aliases_for_rename =
-            self.user_preferences().use_aliases_for_rename.is_true_or_unknown();
-
-        let non_identifier = use_aliases_for_rename && !is_identifier_text(&params.new_name);
-        let mut entries = Vec::new();
-        for group in &data.symbols_and_entries {
-            if non_identifier
-                && let Some(symbol) = group.definition_symbol()
-                && let Some(spec) = ast::get_declaration_of_kind(symbol, Kind::ImportSpecifier)
-                && spec.property_name().is_none()
-                && !is_renaming_import_specifier_local(original_node, spec, ch)
-            {
-                entries.extend(group.references.iter().filter(|entry| {
-                    entry.kind != EntryKind::Range
-                        && entry.node.is_some()
-                        && ast::get_reparsed_node_for_node(entry.node) == spec.name()
-                }));
-            } else {
-                entries.extend(&group.references);
-            }
-        }
-        mapped_edits.extend(entries.into_iter().filter_map(|entry| {
-            let uri = self.get_file_name_of_entry(entry);
-            if self.user_preferences().allow_rename_of_import_path != Tristate::True
-                && entry.node.is_some_and(|node| {
-                    ast::is_string_literal_like(node)
-                        && ast::try_get_import_from_module_specifier(node).is_some()
-                })
-            {
-                return None;
-            }
-            let mut jsx_text = String::new();
-            if entry.kind != EntryKind::Range
-                && let Some(node) = entry.node
-                && ast::is_string_literal(node)
-                && node.parent().is_some_and(ast::is_jsx_attribute)
-            {
-                let file = ast::get_source_file_of_node(node).unwrap();
-                let start = tsrs_scanner::get_token_pos_of_node(node, file, false);
-                if crate::string_completions::jsx_attribute_string_can_contain(
-                    &params.new_name,
-                    file.text().as_bytes()[start as usize],
-                ) {
-                    jsx_text.clone_from(&params.new_name);
+            let non_identifier = use_aliases_for_rename && !is_identifier_text(&params.new_name);
+            let mut entries = Vec::new();
+            for group in &data.symbols_and_entries {
+                if non_identifier
+                    && let Some(symbol) = group.definition_symbol()
+                    && let Some(spec) = ast::get_declaration_of_kind(symbol, Kind::ImportSpecifier)
+                    && spec.property_name().is_none()
+                    && !is_renaming_import_specifier_local(original_node, spec, ch)
+                {
+                    entries.extend(group.references.iter().filter(|entry| {
+                        entry.kind != EntryKind::Range
+                            && entry.node.is_some()
+                            && ast::get_reparsed_node_for_node(entry.node) == spec.name()
+                    }));
                 } else {
-                    entry.set_range(
-                        file,
-                        TextRange::new(start, node.end().expect_source("parsed node")),
-                    );
-                    jsx_text = crate::string_completions::jsx_attribute_initializer_text(
-                        file,
-                        self.user_preferences(),
-                        &params.new_name,
-                    );
+                    entries.extend(&group.references);
                 }
             }
-            let Some(rng) = self.rename_edit_range(entry) else {
-                // The occurrence lies outside a verbatim span of a content-mapped file, so it cannot be
-                // written back to the original text. Skip it and keep renaming the remaining occurrences.
-                return None;
-            };
-            let text_edit = lsproto::TextEdit {
-                range: rng,
-                new_text: if jsx_text.is_empty() {
-                    Self::get_text_for_rename(
-                        original_node,
-                        entry,
+            mapped_edits.extend(entries.into_iter().filter_map(|entry| {
+                let uri = self.get_file_name_of_entry(entry);
+                if self.user_preferences().allow_rename_of_import_path != Tristate::True
+                    && entry.node.is_some_and(|node| {
+                        ast::is_string_literal_like(node)
+                            && ast::try_get_import_from_module_specifier(node).is_some()
+                    })
+                {
+                    return None;
+                }
+                let mut jsx_text = String::new();
+                if entry.kind != EntryKind::Range
+                    && let Some(node) = entry.node
+                    && ast::is_string_literal(node)
+                    && node.parent().is_some_and(ast::is_jsx_attribute)
+                {
+                    let file = ast::get_source_file_of_node(node).unwrap();
+                    let start = tsrs_scanner::get_token_pos_of_node(node, file, false);
+                    if crate::string_completions::jsx_attribute_string_can_contain(
                         &params.new_name,
-                        ch,
-                        quote_preference,
-                        use_aliases_for_rename,
-                    )
-                } else {
-                    jsx_text
-                },
+                        file.text().as_bytes()[start as usize],
+                    ) {
+                        jsx_text.clone_from(&params.new_name);
+                    } else {
+                        entry.set_range(
+                            file,
+                            TextRange::new(start, node.end().expect_source("parsed node")),
+                        );
+                        jsx_text = crate::string_completions::jsx_attribute_initializer_text(
+                            file,
+                            self.user_preferences(),
+                            &params.new_name,
+                        );
+                    }
+                }
+                let Some(rng) = self.rename_edit_range(entry) else {
+                    // The occurrence lies outside a verbatim span of a content-mapped file, so it cannot be
+                    // written back to the original text. Skip it and keep renaming the remaining occurrences.
+                    return None;
+                };
+                let text_edit = lsproto::TextEdit {
+                    range: rng,
+                    new_text: if jsx_text.is_empty() {
+                        Self::get_text_for_rename(
+                            original_node,
+                            entry,
+                            &params.new_name,
+                            ch,
+                            quote_preference,
+                            use_aliases_for_rename,
+                        )
+                    } else {
+                        jsx_text
+                    },
+                };
+                Some(MappedRenameEdit { uri, edit: text_edit })
+            }));
+            let Some(changes) = deduplicate_rename_edits(mapped_edits) else {
+                return Ok(lsproto::WorkspaceEditOrNull::default());
             };
-            Some(MappedRenameEdit { uri, edit: text_edit })
-        }));
-        let Some(changes) = deduplicate_rename_edits(mapped_edits) else {
-            return Ok(lsproto::WorkspaceEditOrNull::default());
-        };
-        Ok(lsproto::WorkspaceEditOrNull {
-            workspace_edit: Some(lsproto::WorkspaceEdit {
-                changes: Some(changes),
-                ..Default::default()
-            }),
+            Ok(lsproto::WorkspaceEditOrNull {
+                workspace_edit: Some(lsproto::WorkspaceEdit {
+                    changes: Some(changes),
+                    ..Default::default()
+                }),
+            })
         })
     }
 
@@ -307,60 +303,70 @@ impl<'db> LanguageService<'db> {
         source_file: P<'db, SourceFile<'db>>,
         program: &Program<'db>,
     ) -> Option<RenameInfo> {
-        let mut ch = program.get_type_checker(ctx);
-        let ch: &mut Checker<'db, 'db> = &mut ch;
-
-        let symbol = ch.get_symbol_at_location_exported(node);
-        let Some(symbol) = symbol else {
-            if ast::is_string_literal_like(node) {
-                // Allow renaming of string literal types with contextual string literal types
-                let typ = get_contextual_type_from_parent_or_ancestor_type_node(node, ch);
-                if let Some(typ) = typ
-                    && (typ.is_string_literal()
-                        || (typ.is_union()
-                            && typ
-                                .types()
-                                .iter()
-                                .all(|t: &P<'db, Type<'db, 'db>>| t.is_string_literal())))
-                {
+        program.with_type_checker(ctx, None, |ch| {
+            let symbol = ch.get_symbol_at_location_exported(node);
+            let Some(symbol) = symbol else {
+                if ast::is_string_literal_like(node) {
+                    // Allow renaming of string literal types with contextual string literal types
+                    let typ = get_contextual_type_from_parent_or_ancestor_type_node(node, ch);
+                    if let Some(typ) = typ
+                        && (typ.is_string_literal()
+                            || (typ.is_union()
+                                && typ
+                                    .types()
+                                    .iter()
+                                    .all(|t: &P<'_, Type<'db, '_>>| t.is_string_literal())))
+                    {
+                        return Some(get_rename_info_success(
+                            node,
+                            source_file,
+                            node.text(),
+                            &self.converters,
+                        ));
+                    }
+                } else if ast::is_label_name(node) {
+                    let name = node.text();
                     return Some(get_rename_info_success(
                         node,
                         source_file,
-                        node.text(),
+                        name,
                         &self.converters,
                     ));
                 }
-            } else if ast::is_label_name(node) {
-                let name = node.text();
-                return Some(get_rename_info_success(node, source_file, name, &self.converters));
+                return None;
+            };
+
+            // Only allow a symbol to be renamed if it actually has at least one declaration.
+            if symbol.declarations().is_empty() {
+                return None;
             }
-            return None;
-        };
 
-        // Only allow a symbol to be renamed if it actually has at least one declaration.
-        if symbol.declarations().is_empty() {
-            return None;
-        }
-
-        if let Some(msg) = self.rename_blocked_reason(source_file, node, symbol, ch, program) {
-            return Some(get_rename_info_error(ctx, msg));
-        }
-
-        if ast::is_string_literal_like(node)
-            && ast::try_get_import_from_module_specifier(node).is_some()
-        {
-            if self.user_preferences().allow_rename_of_import_path.is_true() {
-                return self.get_rename_info_for_module(ctx, new_name, node, source_file, symbol);
+            if let Some(msg) = self.rename_blocked_reason(source_file, node, symbol, ch, program) {
+                return Some(get_rename_info_error(ctx, msg));
             }
-            return None;
-        }
 
-        Some(get_rename_info_success(
-            node,
-            source_file,
-            &ch.symbol_to_string_exported(symbol),
-            &self.converters,
-        ))
+            if ast::is_string_literal_like(node)
+                && ast::try_get_import_from_module_specifier(node).is_some()
+            {
+                if self.user_preferences().allow_rename_of_import_path.is_true() {
+                    return self.get_rename_info_for_module(
+                        ctx,
+                        new_name,
+                        node,
+                        source_file,
+                        symbol,
+                    );
+                }
+                return None;
+            }
+
+            Some(get_rename_info_success(
+                node,
+                source_file,
+                &ch.symbol_to_string_exported(symbol),
+                &self.converters,
+            ))
+        })
     }
 }
 
@@ -389,7 +395,7 @@ impl<'db> LanguageService<'db> {
         source_file: P<'db, SourceFile<'db>>,
         node: P<'db, Node<'db>>,
         symbol: P<'db, Symbol<'db>>,
-        ch: &mut Checker<'db, 'db>,
+        ch: &mut Checker<'db, '_>,
         program: &Program<'db>,
     ) -> Option<&'static Message> {
         if let Some(result) = symbol.declarations().iter().find_map(|&declaration| {
@@ -433,7 +439,7 @@ fn is_defined_in_library_file<'db>(program: &Program<'db>, declaration: P<'db, N
 fn would_rename_in_other_node_modules<'db>(
     original_file: P<'db, SourceFile<'db>>,
     symbol: P<'db, Symbol<'db>>,
-    ch: &mut Checker<'db, 'db>,
+    ch: &mut Checker<'db, '_>,
     preferences: &UserPreferences,
 ) -> Option<&'static Message> {
     let mut sym = symbol;
@@ -611,7 +617,7 @@ impl<'db> LanguageService<'db> {
         original_node: P<'db, Node<'db>>,
         entry: &ReferenceEntry<'db>,
         new_text: &str,
-        ch: &mut Checker<'db, 'db>,
+        ch: &mut Checker<'db, '_>,
         quote_preference: QuotePreference,
         use_aliases_for_rename: bool,
     ) -> String {
@@ -731,7 +737,7 @@ pub fn try_remove_index_file_name(file_name: &str) -> String {
 fn is_renaming_import_specifier_local<'db>(
     original: P<'db, Node<'db>>,
     spec: P<'db, Node<'db>>,
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
 ) -> bool {
     let symbol = if let Some(parent) =
         original.parent().filter(|&parent| ast::is_export_specifier(parent))

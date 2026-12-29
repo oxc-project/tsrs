@@ -95,97 +95,98 @@ impl<'db> LanguageService<'db> {
             );
         }
 
-        let mut c = program.get_type_checker_for_file(ctx, file);
-        let c: &mut Checker<'db, 'db> = &mut c;
-
-        if node.kind() == Kind::OverrideKeyword
-            && let Some(sym) = get_symbol_for_overridden_member(c, node)
-        {
-            return self.create_definition_locations(
-                origin_selection_range,
-                client_supports_link,
-                sym.declarations(),
-                None, /*reference*/
-                Feature::Definition,
-            );
-        }
-
-        if ast::is_jump_statement_target(node)
-            && let Some(label) = get_target_label(node.parent(), node.text())
-        {
-            return self.create_definition_locations(
-                origin_selection_range,
-                client_supports_link,
-                &[label],
-                None, /*reference*/
-                Feature::Definition,
-            );
-        }
-
-        if (node.kind() == Kind::CaseKeyword
-            || node.kind() == Kind::DefaultKeyword
-                && ast::is_default_clause(node.parent().unwrap()))
-            && let Some(stmt) = ast::find_ancestor(node.parent(), ast::is_switch_statement)
-        {
-            let file = ast::get_source_file_of_node(stmt).unwrap();
-            return self.create_location_from_file_and_range(
-                file,
-                scanner::get_range_of_token_at_position(
-                    file,
-                    stmt.pos().expect_source("parsed switch statements have source positions"),
-                ),
-                Feature::Definition,
-            );
-        }
-
-        if (node.kind() == Kind::ReturnKeyword
-            || node.kind() == Kind::YieldKeyword
-            || node.kind() == Kind::AwaitKeyword)
-            && let Some(f) = ast::find_ancestor(node, ast::is_function_like_declaration)
-        {
-            return self.create_definition_locations(
-                origin_selection_range,
-                client_supports_link,
-                &[f],
-                None, /*reference*/
-                Feature::Definition,
-            );
-        }
-
-        let mut declarations = get_declarations_from_location(c, node);
-        let called_declaration = try_get_signature_declaration(c, node);
-        if let Some(called_declaration) = called_declaration
-            && !(ast::is_jsx_opening_like_element(node.parent().unwrap())
-                && is_jsx_constructor_like(called_declaration))
-        {
-            let symbol = c.get_symbol_at_location_exported(get_declaration_name_for_keyword(node));
-            let matches = match symbol {
-                Some(symbol) => c.get_root_symbols(symbol).into_iter().any(|root_symbol| {
-                    symbol_matches_signature(Some(root_symbol), Some(called_declaration))
-                }),
-                None => false,
-            };
-            if matches {
-                if ast::is_constructor_declaration(called_declaration) {
-                    declarations.retain(|&node| {
-                        node != called_declaration
-                            && (ast::is_class_declaration(node) || ast::is_class_expression(node))
-                    });
-                } else {
-                    declarations.clear();
-                }
-            } else {
-                declarations.retain(|&node| node != called_declaration);
+        program.with_type_checker(ctx, Some(file), |c| {
+            if node.kind() == Kind::OverrideKeyword
+                && let Some(sym) = get_symbol_for_overridden_member(c, node)
+            {
+                return self.create_definition_locations(
+                    origin_selection_range,
+                    client_supports_link,
+                    sym.declarations(),
+                    None, /*reference*/
+                    Feature::Definition,
+                );
             }
-            declarations.push(called_declaration);
-        }
-        self.create_definition_locations(
-            origin_selection_range,
-            client_supports_link,
-            &declarations,
-            reference.as_ref(),
-            Feature::Definition,
-        )
+
+            if ast::is_jump_statement_target(node)
+                && let Some(label) = get_target_label(node.parent(), node.text())
+            {
+                return self.create_definition_locations(
+                    origin_selection_range,
+                    client_supports_link,
+                    &[label],
+                    None, /*reference*/
+                    Feature::Definition,
+                );
+            }
+
+            if (node.kind() == Kind::CaseKeyword
+                || node.kind() == Kind::DefaultKeyword
+                    && ast::is_default_clause(node.parent().unwrap()))
+                && let Some(stmt) = ast::find_ancestor(node.parent(), ast::is_switch_statement)
+            {
+                let file = ast::get_source_file_of_node(stmt).unwrap();
+                return self.create_location_from_file_and_range(
+                    file,
+                    scanner::get_range_of_token_at_position(
+                        file,
+                        stmt.pos().expect_source("parsed switch statements have source positions"),
+                    ),
+                    Feature::Definition,
+                );
+            }
+
+            if (node.kind() == Kind::ReturnKeyword
+                || node.kind() == Kind::YieldKeyword
+                || node.kind() == Kind::AwaitKeyword)
+                && let Some(f) = ast::find_ancestor(node, ast::is_function_like_declaration)
+            {
+                return self.create_definition_locations(
+                    origin_selection_range,
+                    client_supports_link,
+                    &[f],
+                    None, /*reference*/
+                    Feature::Definition,
+                );
+            }
+
+            let mut declarations = get_declarations_from_location(c, node);
+            let called_declaration = try_get_signature_declaration(c, node);
+            if let Some(called_declaration) = called_declaration
+                && !(ast::is_jsx_opening_like_element(node.parent().unwrap())
+                    && is_jsx_constructor_like(called_declaration))
+            {
+                let symbol =
+                    c.get_symbol_at_location_exported(get_declaration_name_for_keyword(node));
+                let matches = match symbol {
+                    Some(symbol) => c.get_root_symbols(symbol).into_iter().any(|root_symbol| {
+                        symbol_matches_signature(Some(root_symbol), Some(called_declaration))
+                    }),
+                    None => false,
+                };
+                if matches {
+                    if ast::is_constructor_declaration(called_declaration) {
+                        declarations.retain(|&node| {
+                            node != called_declaration
+                                && (ast::is_class_declaration(node)
+                                    || ast::is_class_expression(node))
+                        });
+                    } else {
+                        declarations = Vec::new();
+                    }
+                } else {
+                    declarations.retain(|&node| node != called_declaration);
+                }
+                declarations.push(called_declaration);
+            }
+            self.create_definition_locations(
+                origin_selection_range,
+                client_supports_link,
+                &declarations,
+                reference.as_ref(),
+                Feature::Definition,
+            )
+        })
     }
 
     // definition.go:113
@@ -241,42 +242,42 @@ impl<'db> LanguageService<'db> {
         }
         let (origin_selection_range, _) = self.create_lsp_range_from_node(node, file);
 
-        let mut c = program.get_type_checker_for_file(ctx, file);
-        let c: &mut Checker<'db, 'db> = &mut c;
+        program.with_type_checker(ctx, Some(file), |c| {
+            let node = get_declaration_name_for_keyword(node);
 
-        let node = get_declaration_name_for_keyword(node);
+            if let Some(symbol) = c.get_symbol_at_location_exported(node) {
+                let symbol_type = get_type_of_symbol_at_location(c, symbol, node);
+                let mut declarations = get_declarations_from_type(symbol_type);
+                if let Some(type_argument) = c.get_first_type_argument_from_known_type(symbol_type)
+                {
+                    let mut d = get_declarations_from_type(type_argument);
+                    d.extend(declarations);
+                    declarations = d;
+                }
+                if !declarations.is_empty() {
+                    return self.create_definition_locations(
+                        origin_selection_range,
+                        client_supports_link,
+                        &declarations,
+                        None, /*reference*/
+                        Feature::TypeDefinition,
+                    );
+                }
+                if !symbol.flags().intersects(SymbolFlags::Value)
+                    && symbol.flags().intersects(SymbolFlags::Type)
+                {
+                    return self.create_definition_locations(
+                        origin_selection_range,
+                        client_supports_link,
+                        symbol.declarations(),
+                        None, /*reference*/
+                        Feature::TypeDefinition,
+                    );
+                }
+            }
 
-        if let Some(symbol) = c.get_symbol_at_location_exported(node) {
-            let symbol_type = get_type_of_symbol_at_location(c, symbol, node);
-            let mut declarations = get_declarations_from_type(symbol_type);
-            if let Some(type_argument) = c.get_first_type_argument_from_known_type(symbol_type) {
-                let mut d = get_declarations_from_type(type_argument);
-                d.extend(declarations);
-                declarations = d;
-            }
-            if !declarations.is_empty() {
-                return self.create_definition_locations(
-                    origin_selection_range,
-                    client_supports_link,
-                    &declarations,
-                    None, /*reference*/
-                    Feature::TypeDefinition,
-                );
-            }
-            if !symbol.flags().intersects(SymbolFlags::Value)
-                && symbol.flags().intersects(SymbolFlags::Type)
-            {
-                return self.create_definition_locations(
-                    origin_selection_range,
-                    client_supports_link,
-                    symbol.declarations(),
-                    None, /*reference*/
-                    Feature::TypeDefinition,
-                );
-            }
-        }
-
-        lsproto::LocationOrLocationsOrDefinitionLinksOrNull::default()
+            lsproto::LocationOrLocationsOrDefinitionLinksOrNull::default()
+        })
     }
 }
 
@@ -510,7 +511,7 @@ impl<'db> LanguageService<'db> {
 
 // definition.go:306
 pub fn get_declarations_from_location<'db>(
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Vec<P<'db, Node<'db>>> {
     if ast::is_identifier(node) && ast::is_shorthand_property_assignment(node.parent().unwrap()) {
@@ -547,7 +548,7 @@ pub fn get_declarations_from_location<'db>(
             && let Some(name) = ast::try_get_text_of_property_name(node)
         {
             let t = c.get_type_at_location(parent.parent().unwrap());
-            let types: Vec<P<'db, Type<'db, 'db>>> =
+            let types: Vec<P<'_, Type<'db, '_>>> =
                 if t.is_union() { t.types().to_vec() } else { vec![t] };
             let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
             result.extend(
@@ -598,7 +599,7 @@ pub fn get_declarations_from_location<'db>(
 // of an object literal element, if available.
 // definition.go:380
 fn get_declarations_from_object_literal_element<'db>(
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Vec<P<'db, Node<'db>>> {
     let Some(element) = get_containing_object_literal_element(node) else {
@@ -653,7 +654,7 @@ fn get_ancestor_call_like_expression<'db>(node: P<'db, Node<'db>>) -> Option<P<'
 
 // definition.go:421
 pub fn try_get_signature_declaration<'db>(
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Node<'db>>> {
     let call_like = get_ancestor_call_like_expression(node);
@@ -702,7 +703,7 @@ fn symbol_matches_signature<'db>(
 
 // definition.go:463
 fn get_symbol_for_overridden_member<'db>(
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Symbol<'db>>> {
     let class_element = ast::find_ancestor(node, ast::is_class_element)?;
@@ -726,11 +727,11 @@ fn get_symbol_for_overridden_member<'db>(
 }
 
 // definition.go:493
-fn get_type_of_symbol_at_location<'db>(
-    c: &mut Checker<'db, 'db>,
+fn get_type_of_symbol_at_location<'db, 'cx>(
+    c: &mut Checker<'db, 'cx>,
     symbol: P<'db, Symbol<'db>>,
     node: P<'db, Node<'db>>,
-) -> P<'db, Type<'db, 'db>> {
+) -> P<'cx, Type<'db, 'cx>> {
     let t = c.get_type_of_symbol_at_location(symbol, Some(node)).unwrap();
     // If the type is just a function's inferred type, go-to-type should go to the return type instead since
     // go-to-definition takes you to the function anyway.
@@ -750,7 +751,7 @@ fn get_type_of_symbol_at_location<'db>(
 }
 
 // definition.go:506
-fn get_declarations_from_type<'db>(t: P<'db, Type<'db, 'db>>) -> Vec<P<'db, Node<'db>>> {
+fn get_declarations_from_type<'db, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> Vec<P<'db, Node<'db>>> {
     let mut result: Vec<P<'db, Node<'db>>> = Vec::new();
     for t in t.distributed() {
         if let Some(symbol) = t.symbol() {

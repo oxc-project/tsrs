@@ -105,57 +105,49 @@ enum TypePrintMode {
 }
 
 // codeactions_fixmissingtypeannotation.go:88
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "CodeFixRegistration callbacks share a fallible result so the dispatcher propagates errors from other fixes."
-)]
 fn get_isolated_declarations_code_actions(
     ctx: &Context,
     fix_context: &CodeFixContext<'_, '_>,
 ) -> Result<Vec<CodeAction>, lsproto::Error> {
     let db = fix_context.program.db;
-    let mut ch = fix_context.program.get_type_checker_for_file(ctx, fix_context.source_file);
+    fix_context.program.with_type_checker(ctx, Some(fix_context.source_file), |ch| {
+        let mut fixes: Vec<CodeAction> = Vec::new();
 
-    let mut fixes: Vec<CodeAction> = Vec::new();
+        let mut add_fix = |action: Option<CodeAction>| {
+            if let Some(action) = action {
+                fixes.push(action);
+            }
+        };
 
-    let mut add_fix = |action: Option<CodeAction>| {
-        if let Some(action) = action {
-            fixes.push(action);
+        // Match TS ordering: Full annotation, Relative annotation, Widened annotation,
+        // Full inline, Relative inline, Widened inline, Full extract
+        let modes = [TypePrintMode::Full, TypePrintMode::Relative, TypePrintMode::Widened];
+
+        for mode in modes {
+            add_fix(try_code_action(ctx, fix_context, ch, &mut |f| {
+                f.type_print_mode = mode;
+                f.add_type_annotation(db, fix_context.span)
+            }));
         }
-    };
 
-    // Match TS ordering: Full annotation, Relative annotation, Widened annotation,
-    // Full inline, Relative inline, Widened inline, Full extract
-    let modes = [TypePrintMode::Full, TypePrintMode::Relative, TypePrintMode::Widened];
+        for mode in modes {
+            add_fix(try_code_action(ctx, fix_context, ch, &mut |f| {
+                f.type_print_mode = mode;
+                f.add_inline_assertion(db, fix_context.span)
+            }));
+        }
 
-    for mode in modes {
-        add_fix(try_code_action(ctx, fix_context, &mut ch, &mut |f| {
-            f.type_print_mode = mode;
-            f.add_type_annotation(db, fix_context.span)
+        // extractAsVariable only in Full mode
+        add_fix(try_code_action(ctx, fix_context, ch, &mut |f| {
+            f.type_print_mode = TypePrintMode::Full;
+            f.extract_as_variable(fix_context.span)
         }));
-    }
 
-    for mode in modes {
-        add_fix(try_code_action(ctx, fix_context, &mut ch, &mut |f| {
-            f.type_print_mode = mode;
-            f.add_inline_assertion(db, fix_context.span)
-        }));
-    }
-
-    // extractAsVariable only in Full mode
-    add_fix(try_code_action(ctx, fix_context, &mut ch, &mut |f| {
-        f.type_print_mode = TypePrintMode::Full;
-        f.extract_as_variable(fix_context.span)
-    }));
-
-    Ok(fixes)
+        Ok(fixes)
+    })
 }
 
 // codeactions_fixmissingtypeannotation.go:128
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "CodeFixRegistration callbacks share a fallible result so the dispatcher propagates errors from other fixes."
-)]
 fn get_all_isolated_declarations_code_actions(
     ctx: &Context,
     fix_context: &CodeFixContext<'_, '_>,
@@ -163,62 +155,62 @@ fn get_all_isolated_declarations_code_actions(
     let db = fix_context.program.db;
     let all_diags = get_all_diagnostics(ctx, fix_context.program, fix_context.source_file);
 
-    let mut ch = fix_context.program.get_type_checker_for_file(ctx, fix_context.source_file);
+    fix_context.program.with_type_checker(ctx, Some(fix_context.source_file), |ch| {
+        let mut change_tracker = change::new_tracker(
+            db,
+            ctx,
+            &fix_context.program.options(),
+            fix_context.ls.format_options(),
+            Arc::clone(&fix_context.ls.converters),
+        );
 
-    let mut change_tracker = change::new_tracker(
-        db,
-        ctx,
-        &fix_context.program.options(),
-        fix_context.ls.format_options(),
-        Arc::clone(&fix_context.ls.converters),
-    );
+        let mut fixer = IsolatedDeclarationsFixer {
+            source_file: fix_context.source_file,
+            checker: ch,
+            change_tracker: &mut change_tracker,
+            fixed_nodes: FxHashMap::default(),
+            type_print_mode: TypePrintMode::Full,
+            symbols_to_import: Vec::new(),
+            mutated_target: false,
+        };
 
-    let mut fixer = IsolatedDeclarationsFixer {
-        source_file: fix_context.source_file,
-        checker: &mut ch,
-        change_tracker: &mut change_tracker,
-        fixed_nodes: FxHashMap::default(),
-        type_print_mode: TypePrintMode::Full,
-        symbols_to_import: Vec::new(),
-        mutated_target: false,
-    };
-
-    for diag in all_diags {
-        if is_fixable_diagnostic(diag, isolated_declarations_fix_error_codes())
-            && let Some(span) = diag.loc()
-        {
-            fixer.add_type_annotation(db, span);
+        for diag in all_diags {
+            if is_fixable_diagnostic(diag, isolated_declarations_fix_error_codes())
+                && let Some(span) = diag.loc()
+            {
+                fixer.add_type_annotation(db, span);
+            }
         }
-    }
 
-    let symbols_to_import = fixer.symbols_to_import.clone();
-    for sym in symbols_to_import {
-        fixer.add_symbol_to_existing_import(Some(sym));
-    }
+        let symbols_to_import = fixer.symbols_to_import.clone();
+        for sym in symbols_to_import {
+            fixer.add_symbol_to_existing_import(Some(sym));
+        }
 
-    let (mut changes, _) = change_tracker.get_changes();
-    let file_changes = changes
-        .shift_remove(crate::lsconv::Script::original_file_name(&fix_context.source_file))
-        .unwrap_or_default();
-    if file_changes.is_empty() {
-        return Ok(None);
-    }
+        let (mut changes, _) = change_tracker.get_changes();
+        let file_changes = changes
+            .shift_remove(crate::lsconv::Script::original_file_name(&fix_context.source_file))
+            .unwrap_or_default();
+        if file_changes.is_empty() {
+            return Ok(None);
+        }
 
-    Ok(Some(CombinedCodeActions {
-        description: diagnostics::ADD_ALL_MISSING_TYPE_ANNOTATIONS.localize(&[]),
-        changes: file_changes,
-    }))
+        Ok(Some(CombinedCodeActions {
+            description: diagnostics::ADD_ALL_MISSING_TYPE_ANNOTATIONS.localize(&[]),
+            changes: file_changes,
+        }))
+    })
 }
 
 // codeactions_fixmissingtypeannotation.go:170
-fn try_code_action<'db>(
+fn try_code_action<'db, 'cx>(
     ctx: &Context,
     fix_context: &CodeFixContext<'db, '_>,
-    ch: &mut Checker<'db, 'db>,
-    f: &mut dyn FnMut(&mut IsolatedDeclarationsFixer<'db, '_>) -> String,
+    ch: &mut Checker<'db, 'cx>,
+    f: &mut dyn FnMut(&mut IsolatedDeclarationsFixer<'db, 'cx, '_>) -> String,
 ) -> Option<CodeAction> {
     let mut change_tracker = change::new_tracker(
-        ch.db,
+        ch.db.config,
         ctx,
         &fix_context.program.options(),
         fix_context.ls.format_options(),
@@ -269,9 +261,9 @@ fn try_code_action<'db>(
 // codeactions_fixmissingtypeannotation.go:220
 // isolatedDeclarationsFixer encapsulates the state for fixing isolated declarations errors.
 // (Go's `importAdder` field is never set, its `program` field is never read and its `locale` is English here.)
-struct IsolatedDeclarationsFixer<'db, 'a> {
+struct IsolatedDeclarationsFixer<'db, 'cx, 'a> {
     source_file: P<'db, SourceFile<'db>>,
-    checker: &'a mut Checker<'db, 'db>,
+    checker: &'a mut Checker<'db, 'cx>,
     change_tracker: &'a mut change::Tracker<'db>,
     fixed_nodes: FxHashMap<P<'db, Node<'db>>, bool>,
     type_print_mode: TypePrintMode,
@@ -279,7 +271,7 @@ struct IsolatedDeclarationsFixer<'db, 'a> {
     mutated_target: bool, // set by inferType/relativeType when the target was mutated (e.g., spread decomposition)
 }
 
-impl<'db> IsolatedDeclarationsFixer<'db, '_> {
+impl<'db, 'cx> IsolatedDeclarationsFixer<'db, 'cx, '_> {
     fn factory(&self) -> NodeFactory<'db> {
         self.change_tracker.node_factory.clone()
     }
@@ -1092,7 +1084,7 @@ impl<'db> IsolatedDeclarationsFixer<'db, '_> {
         &mut self,
         db: tsrs_ast::Db<'db>,
         node: P<'db, Node<'db>>,
-        variable_type: Option<P<'db, Type<'db, 'db>>>,
+        variable_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> Option<P<'db, Node<'db>>> {
         self.mutated_target = false;
 
@@ -1101,7 +1093,7 @@ impl<'db> IsolatedDeclarationsFixer<'db, '_> {
             return self.relative_type(node);
         }
 
-        let t: Option<P<'db, Type<'db, 'db>>> = if is_value_signature_declaration(Some(node)) {
+        let t: Option<P<'cx, Type<'db, 'cx>>> = if is_value_signature_declaration(Some(node)) {
             let signature = self.checker.get_signature_from_declaration_exported(node);
             if let Some(type_predicate) =
                 self.checker.get_type_predicate_of_signature_exported(signature)
@@ -1156,7 +1148,7 @@ impl<'db> IsolatedDeclarationsFixer<'db, '_> {
     }
 
     // codeactions_fixmissingtypeannotation.go:922
-    fn get_extra_flags(node: P<'db, Node<'db>>, t: P<'db, Type<'db, 'db>>) -> Flags {
+    fn get_extra_flags(node: P<'db, Node<'db>>, t: P<'cx, Type<'db, 'cx>>) -> Flags {
         if (ast::is_variable_declaration(node)
             || (ast::is_property_declaration(node)
                 && ast::has_syntactic_modifier(
@@ -1461,7 +1453,7 @@ impl<'db> IsolatedDeclarationsFixer<'db, '_> {
     fn type_to_minimized_reference_type(
         &mut self,
         db: tsrs_ast::Db<'db>,
-        t: P<'db, Type<'db, 'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         enclosing_decl: P<'db, Node<'db>>,
         flags: Flags,
     ) -> Option<P<'db, Node<'db>>> {
@@ -1648,7 +1640,7 @@ fn is_expando_property_declaration_for_fix<'db>(node: Option<P<'db, Node<'db>>>)
 
 // codeactions_fixmissingtypeannotation.go:490
 fn find_expando_function<'db>(
-    ch: &mut Checker<'db, 'db>,
+    ch: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Node<'db>>> {
     let expando_declaration = ast::find_ancestor_or_quit(node, |n| {
@@ -1724,9 +1716,9 @@ fn is_const_assertion<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
 // endOfRequiredTypeParameters finds the number of type arguments that are
 // actually required (i.e., differ from their defaults). Ported from TS's
 // services/codefixes/helpers.ts endOfRequiredTypeParameters.
-fn end_of_required_type_parameters<'db>(
-    ch: &mut Checker<'db, 'db>,
-    t: P<'db, Type<'db, 'db>>,
+fn end_of_required_type_parameters<'db, 'cx>(
+    ch: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
 ) -> usize {
     let type_args = ch.get_type_arguments_exported(t);
     if type_args.is_empty() {
@@ -1769,7 +1761,7 @@ fn end_of_required_type_parameters<'db>(
 
 // codeactions_fixmissingtypeannotation.go:1250
 // typeParamHasDefault checks if a type parameter has a default type declaration.
-fn type_param_has_default<'db>(tp: P<'db, Type<'db, 'db>>) -> bool {
+fn type_param_has_default<'cx>(tp: P<'cx, Type<'_, 'cx>>) -> bool {
     let Some(sym) = tp.symbol() else {
         return false;
     };

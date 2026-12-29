@@ -173,7 +173,7 @@ fn get_call_hierarchy_declaration_reference_node<'db>(
 // Gets the symbol for a call hierarchy declaration.
 // callhierarchy.go:149
 fn get_symbol_of_call_hierarchy_declaration<'db>(
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Symbol<'db>>> {
     if ast::is_class_static_block_declaration(node) {
@@ -226,14 +226,14 @@ fn get_call_hierarchy_item_name<'db>(
                 .expect_source("call-hierarchy declarations have source positions"),
         );
         let end = pos + 6; // "static".length
-        let mut c = program.get_type_checker_for_file(&Context::background(), source_file);
-        let c: &mut Checker<'db, 'db> = &mut c;
-        let symbol = c.get_symbol_at_location_exported(node.parent().unwrap());
-        let mut prefix = String::new();
-        if let Some(symbol) = symbol {
-            prefix = c.symbol_to_string_exported(symbol) + " ";
-        }
-        return (prefix + "static {}", pos, end);
+        return program.with_type_checker(&Context::background(), Some(source_file), |c| {
+            let symbol = c.get_symbol_at_location_exported(node.parent().unwrap());
+            let mut prefix = String::new();
+            if let Some(symbol) = symbol {
+                prefix = c.symbol_to_string_exported(symbol) + " ";
+            }
+            (prefix + "static {}", pos, end)
+        });
     }
 
     let decl_name = if is_assigned_expression(Some(node)) {
@@ -298,17 +298,16 @@ fn get_text_of_call_hierarchy_name<'db>(
     }
 
     {
-        let mut c = program.get_type_checker_for_file(
+        if let Some(text) = program.with_type_checker(
             &Context::background(),
-            ast::get_source_file_of_node(source_node).unwrap(),
-        );
-        let c: &mut Checker<'db, 'db> = &mut c;
-        let symbol = c.get_symbol_at_location_exported(name);
-        if let Some(symbol) = symbol {
-            let text = c.symbol_to_string_exported(symbol);
-            if !text.is_empty() {
-                return text;
-            }
+            Some(ast::get_source_file_of_node(source_node).unwrap()),
+            |c| {
+                let symbol = c.get_symbol_at_location_exported(name)?;
+                let text = c.symbol_to_string_exported(symbol);
+                (!text.is_empty()).then_some(text)
+            },
+        ) {
+            return text;
         }
     }
 
@@ -409,7 +408,7 @@ fn move_range_past_modifiers<'db>(node: P<'db, Node<'db>>) -> TextRange {
 // Finds the implementation of a function-like declaration, if one exists.
 // callhierarchy.go:307
 fn find_implementation<'db>(
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     node: Option<P<'db, Node<'db>>>,
 ) -> Option<P<'db, Node<'db>>> {
     let node = node?;
@@ -443,7 +442,7 @@ fn find_implementation<'db>(
 // Go returns nil when there is no symbol (or no declarations) and a nil slice when none is valid; both are `None`.
 // callhierarchy.go:337
 fn find_all_initial_declarations<'db>(
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Option<Vec<P<'db, Node<'db>>>> {
     #[derive(Clone)]
@@ -504,7 +503,7 @@ fn find_all_initial_declarations<'db>(
 // Find the implementation or the first declaration for a call hierarchy declaration.
 // callhierarchy.go:388
 fn find_implementation_or_all_initial_declarations<'db>(
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> CallHierarchyDeclarations<'db> {
     if ast::is_class_static_block_declaration(node) {
@@ -547,86 +546,90 @@ pub fn resolve_call_hierarchy_declaration<'db>(
     // If a call is contained in a non-named callable Node (function expression, arrow function, etc.), then
     // its containing `CallHierarchyItem` is a containing function or SourceFile that matches the above list.
 
-    let mut c = program.get_type_checker(&Context::background());
-    let c: &mut Checker<'db, 'db> = &mut c;
+    program.with_type_checker(&Context::background(), None, |c| {
+        let mut following_symbol = false;
+        let mut location = location;
 
-    let mut following_symbol = false;
-    let mut location = location;
-
-    loop {
-        if is_valid_call_hierarchy_declaration(Some(location)) {
-            return Some(find_implementation_or_all_initial_declarations(c, location));
-        }
-
-        if is_possible_call_hierarchy_declaration(Some(location)) {
-            let ancestor = ast::find_ancestor(Some(location), |n| {
-                is_valid_call_hierarchy_declaration(Some(n))
-            });
-            if let Some(ancestor) = ancestor {
-                return Some(find_implementation_or_all_initial_declarations(c, ancestor));
+        loop {
+            if is_valid_call_hierarchy_declaration(Some(location)) {
+                return Some(find_implementation_or_all_initial_declarations(c, location));
             }
-        }
 
-        if ast::is_declaration_name(location) {
-            let parent = location.parent();
-            if is_valid_call_hierarchy_declaration(parent) {
-                return Some(find_implementation_or_all_initial_declarations(c, parent.unwrap()));
-            }
-            if is_possible_call_hierarchy_declaration(parent) {
-                let ancestor =
-                    ast::find_ancestor(parent, |n| is_valid_call_hierarchy_declaration(Some(n)));
+            if is_possible_call_hierarchy_declaration(Some(location)) {
+                let ancestor = ast::find_ancestor(Some(location), |n| {
+                    is_valid_call_hierarchy_declaration(Some(n))
+                });
                 if let Some(ancestor) = ancestor {
                     return Some(find_implementation_or_all_initial_declarations(c, ancestor));
                 }
             }
-            if is_variable_like(parent) {
-                let initializer = parent.unwrap().initializer();
-                if let Some(initializer) = initializer.filter(|&i| is_assigned_expression(Some(i)))
-                {
-                    return Some(CallHierarchyDeclarations::Node(initializer));
+
+            if ast::is_declaration_name(location) {
+                let parent = location.parent();
+                if is_valid_call_hierarchy_declaration(parent) {
+                    return Some(find_implementation_or_all_initial_declarations(
+                        c,
+                        parent.unwrap(),
+                    ));
+                }
+                if is_possible_call_hierarchy_declaration(parent) {
+                    let ancestor = ast::find_ancestor(parent, |n| {
+                        is_valid_call_hierarchy_declaration(Some(n))
+                    });
+                    if let Some(ancestor) = ancestor {
+                        return Some(find_implementation_or_all_initial_declarations(c, ancestor));
+                    }
+                }
+                if is_variable_like(parent) {
+                    let initializer = parent.unwrap().initializer();
+                    if let Some(initializer) =
+                        initializer.filter(|&i| is_assigned_expression(Some(i)))
+                    {
+                        return Some(CallHierarchyDeclarations::Node(initializer));
+                    }
+                }
+                return None;
+            }
+
+            if ast::is_constructor_declaration(location) {
+                if is_valid_call_hierarchy_declaration(location.parent()) {
+                    return Some(CallHierarchyDeclarations::Node(location.parent().unwrap()));
+                }
+                return None;
+            }
+
+            if location.kind() == Kind::StaticKeyword
+                && ast::is_class_static_block_declaration(location.parent().unwrap())
+            {
+                location = location.parent().unwrap();
+                continue;
+            }
+
+            // #39453
+            if ast::is_variable_declaration(location)
+                && let Some(initializer) =
+                    location.initializer().filter(|&i| is_assigned_expression(Some(i)))
+            {
+                return Some(CallHierarchyDeclarations::Node(initializer));
+            }
+
+            if !following_symbol {
+                let symbol = c.get_symbol_at_location_exported(location);
+                if let Some(mut symbol) = symbol {
+                    if symbol.flags().intersects(SymbolFlags::Alias) {
+                        symbol = c.get_aliased_symbol(symbol);
+                    }
+                    if let Some(value_declaration) = symbol.value_declaration() {
+                        following_symbol = true;
+                        location = value_declaration;
+                        continue;
+                    }
                 }
             }
+
             return None;
         }
-
-        if ast::is_constructor_declaration(location) {
-            if is_valid_call_hierarchy_declaration(location.parent()) {
-                return Some(CallHierarchyDeclarations::Node(location.parent().unwrap()));
-            }
-            return None;
-        }
-
-        if location.kind() == Kind::StaticKeyword
-            && ast::is_class_static_block_declaration(location.parent().unwrap())
-        {
-            location = location.parent().unwrap();
-            continue;
-        }
-
-        // #39453
-        if ast::is_variable_declaration(location)
-            && let Some(initializer) =
-                location.initializer().filter(|&i| is_assigned_expression(Some(i)))
-        {
-            return Some(CallHierarchyDeclarations::Node(initializer));
-        }
-
-        if !following_symbol {
-            let symbol = c.get_symbol_at_location_exported(location);
-            if let Some(mut symbol) = symbol {
-                if symbol.flags().intersects(SymbolFlags::Alias) {
-                    symbol = c.get_aliased_symbol(symbol);
-                }
-                if let Some(value_declaration) = symbol.value_declaration() {
-                    following_symbol = true;
-                    location = value_declaration;
-                    continue;
-                }
-            }
-        }
-
-        return None;
-    }
+    })
 }
 
 impl<'db> LanguageService<'db> {
@@ -1149,7 +1152,7 @@ impl<'db> CallSiteCollector<'db, '_> {
 // callhierarchy.go:869
 fn collect_call_sites<'db>(
     program: &Program<'db>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Vec<CallSite<'db>> {
     let mut collector = CallSiteCollector { program, call_sites: Vec::new() };
@@ -1277,10 +1280,9 @@ impl<'db> LanguageService<'db> {
             return Vec::new();
         }
 
-        let mut c = program.get_type_checker(&Context::background());
-        let c: &mut Checker<'db, 'db> = &mut c;
-
-        let call_sites = collect_call_sites(program, c, declaration);
+        let call_sites = program.with_type_checker(&Context::background(), None, |c| {
+            collect_call_sites(program, c, declaration)
+        });
 
         if call_sites.is_empty() {
             return Vec::new();

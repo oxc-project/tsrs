@@ -191,25 +191,26 @@ pub(crate) fn get_resolved_package_names(ctx: &Context, program: &Program<'_>) -
     }
 
     if !unresolved_package_names.is_empty() {
-        let mut checker = program.get_type_checker(ctx);
-        // read-only globals lookup, then adds to a set; Go ranges the set too
-        resolved_package_names.m.extend(unresolved_package_names.keys().iter().filter_map(
-            |name| {
-                if let Some(symbol) = checker.try_find_ambient_module_exported(name) {
-                    let declaring_file = ast::get_source_file_of_module(symbol).unwrap();
-                    let package_name = tsrs_modulespecifiers::get_package_name_from_directory(
-                        declaring_file.file_name(),
-                    );
-                    if package_name.is_empty() {
-                        None
+        program.with_type_checker(ctx, None, |checker| {
+            // read-only globals lookup, then adds to a set; Go ranges the set too
+            resolved_package_names.m.extend(unresolved_package_names.keys().iter().filter_map(
+                |name| {
+                    if let Some(symbol) = checker.try_find_ambient_module_exported(name) {
+                        let declaring_file = ast::get_source_file_of_module(symbol).unwrap();
+                        let package_name = tsrs_modulespecifiers::get_package_name_from_directory(
+                            declaring_file.file_name(),
+                        );
+                        if package_name.is_empty() {
+                            None
+                        } else {
+                            Some(module::get_package_name_from_types_package_name(&package_name))
+                        }
                     } else {
-                        Some(module::get_package_name_from_types_package_name(&package_name))
+                        None
                     }
-                } else {
-                    None
-                }
-            },
-        ));
+                },
+            ));
+        });
     }
     resolved_package_names
 }

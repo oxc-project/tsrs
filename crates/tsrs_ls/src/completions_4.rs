@@ -30,7 +30,7 @@ use crate::lsconv;
 use crate::lsutil::{self, FormatCodeSettings, QuotePreference, UserPreferences};
 use crate::utilities::{is_in_string, new_case_clause_tracker};
 
-impl<'db> LanguageService<'db> {
+impl LanguageService<'_> {
     // completions.go:5489
     pub fn resolve_completion_item(
         &self,
@@ -55,17 +55,20 @@ impl<'db> LanguageService<'db> {
             )));
         };
 
-        let mut checker_handle = program.get_type_checker_for_file(ctx, file);
-        let checker: &mut Checker<'db, 'db> = &mut checker_handle;
-        Ok(self.get_completion_item_details(
-            ctx,
-            program,
-            checker,
-            lsconv::snap_to_char_boundary(file.text(), u32::try_from(data.position).unwrap_or(0)),
-            file,
-            item,
-            data,
-        ))
+        program.with_type_checker(ctx, Some(file), |checker| {
+            Ok(self.get_completion_item_details(
+                ctx,
+                program,
+                checker,
+                lsconv::snap_to_char_boundary(
+                    file.text(),
+                    u32::try_from(data.position).unwrap_or(0),
+                ),
+                file,
+                item,
+                data,
+            ))
+        })
     }
 }
 
@@ -86,7 +89,7 @@ impl<'db> LanguageService<'db> {
         &self,
         ctx: &Context,
         program: &Program<'db>,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
         position: u32,
         file: P<'db, SourceFile<'db>>,
         mut item: lsproto::CompletionItem,
@@ -208,7 +211,7 @@ impl<'db> LanguageService<'db> {
     fn get_symbol_completion_from_item_data(
         &self,
         ctx: &Context,
-        ch: &mut Checker<'db, 'db>,
+        ch: &mut Checker<'db, '_>,
         file: P<'db, SourceFile<'db>>,
         position: u32,
         item_data: &lsproto::CompletionItemData,
@@ -346,7 +349,7 @@ impl<'db> LanguageService<'db> {
         &self,
         item: lsproto::CompletionItem,
         symbol: P<'db, Symbol<'db>>,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
         location: P<'db, Node<'db>>,
         _position: u32,
         doc_format: lsproto::MarkupKind,
@@ -838,7 +841,7 @@ pub(crate) fn get_jsdoc_parameter_completions<'db>(
     _ctx: &Context,
     file: P<'db, SourceFile<'db>>,
     position: u32,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     options: P<'db, CompilerOptions>,
     preferences: &UserPreferences,
     tag_name_only: bool,
@@ -999,7 +1002,7 @@ fn get_jsdoc_param_annotation<'db>(
     is_js: bool,
     is_object: bool,
     is_snippet: bool,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     _options: P<'db, CompilerOptions>,
     preferences: &UserPreferences,
     mut tabstop_counter: Option<&mut usize>,
@@ -1041,8 +1044,9 @@ fn get_jsdoc_param_annotation<'db>(
                         None, /*idToSymbol*/
                     );
                     if let Some(type_node) = type_node {
-                        let emit_context = emit_context
-                            .get_or_insert_with(|| printer::new_emit_context(type_checker.db));
+                        let emit_context = emit_context.get_or_insert_with(|| {
+                            printer::new_emit_context(type_checker.db.config)
+                        });
                         // !!! snippet p
                         let mut p = printer::new_printer(
                             emit_context.factory.db,
@@ -1115,7 +1119,7 @@ fn generate_jsdoc_param_tags_for_destructuring<'db>(
     dot_dot_dot_token: Option<P<'db, Node<'db>>>,
     is_js: bool,
     is_snippet: bool,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     options: P<'db, CompilerOptions>,
     preferences: &UserPreferences,
 ) -> Vec<String> {
@@ -1159,7 +1163,7 @@ fn js_doc_param_pattern_worker<'db>(
     dot_dot_dot_token: Option<P<'db, Node<'db>>>,
     is_js: bool,
     is_snippet: bool,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     options: P<'db, CompilerOptions>,
     preferences: &UserPreferences,
     counter: &mut usize,
@@ -1233,7 +1237,7 @@ fn js_doc_param_element_worker<'db>(
     _dot_dot_dot_token: Option<P<'db, Node<'db>>>,
     is_js: bool,
     is_snippet: bool,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     options: P<'db, CompilerOptions>,
     preferences: &UserPreferences,
     counter: &mut usize,
@@ -1340,7 +1344,7 @@ impl<'db> LanguageService<'db> {
         case_block: P<'db, Node<'db>>,
         file: P<'db, SourceFile<'db>>,
         position: u32,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, '_>,
     ) -> Result<Option<lsproto::CompletionItem>, lsproto::Error> {
         let clauses = case_block.as_case_block().clauses.nodes();
         let switch_type =

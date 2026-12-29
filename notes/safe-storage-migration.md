@@ -1,5 +1,31 @@
 # Safe storage migration
 
+## Project checker ownership
+
+All 28 language service acquisitions now borrow a checker in a callback.
+The callback is generic over the semantic lifetime. A pooled query or
+diagnostics checker owns its private graph, which can survive several
+requests for the same project. The pool releases the graph on cancellation,
+idle disposal or project teardown. A query that unwinds still returns its
+slot. The program owns the resulting diagnostics and the files they refer
+to. Global diagnostics are read before taking the pool mutex.
+
+A direct client may hold types past a request. Its checkout replaces a
+callback-only checker with a checker that borrows the program's storage.
+The persistent API checker uses program storage from the start. Direct
+handles retain their scratch-region and lease protocol.
+
+Two project integration cases check that temporary checkers allocate
+outside the session checker graph. After reuse and cancellation the
+session graph had the same used bytes as before either query, with no
+parked checker regions. The diagnostic codes were still readable after
+the checker had gone away. The checks measure ownership and leave process
+memory outside their scope.
+
+The pinned Go fourslash suite passed 4,243 cases with 408 skipped. The
+Node API suite passed 1,178 with four skips and two todos. Three existing
+soft differences remained in profiling and oversized transport frames.
+
 ## Sharing scratch regions
 
 A worker's private graph owns its allocation state directly. A shared

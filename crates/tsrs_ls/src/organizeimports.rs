@@ -210,14 +210,15 @@ fn organize_imports_worker<'db>(
 
     let mut processed_imports = old_import_decls.to_vec();
     if should_remove {
-        let mut type_checker = program.get_type_checker_for_file(ctx, source_file);
-        processed_imports = remove_unused_imports(
-            &processed_imports,
-            source_file,
-            &mut type_checker,
-            program,
-            change_tracker,
-        );
+        program.with_type_checker(ctx, Some(source_file), |type_checker| {
+            processed_imports = remove_unused_imports(
+                &processed_imports,
+                source_file,
+                type_checker,
+                program,
+                change_tracker,
+            );
+        });
     }
 
     let mut new_import_decls: Vec<P<'db, Node<'db>>> = Vec::new();
@@ -335,7 +336,7 @@ fn group_by_module_specifier<'db>(imports: &[P<'db, Node<'db>>]) -> Vec<Vec<P<'d
 fn remove_unused_imports<'db>(
     old_imports: &[P<'db, Node<'db>>],
     source_file: P<'db, SourceFile<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     program: &Program<'db>,
     change_tracker: &change::Tracker<'db>,
 ) -> Vec<P<'db, Node<'db>>> {
@@ -452,7 +453,7 @@ fn remove_unused_imports<'db>(
 // organizeimports.go:322
 fn filter_used_import_specifiers<'db>(
     elements: &[P<'db, Node<'db>>],
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     source_file: P<'db, SourceFile<'db>>,
     jsx_elements_present: bool,
     jsx_mode_needs_explicit_import: bool,

@@ -395,7 +395,6 @@ fn import_adder_edits<'db>(
     // Resolve symbols against the working program (Go resolves through a checker-less checkerSetup).
     let symbols = validate(sd, program)?;
     let ctx = host.context();
-    let mut checker = program.get_type_checker(&ctx);
     let preferences = working.user_preferences().clone();
     let view = tsrs_ls::autoimport::new_view(
         Some(registry),
@@ -413,15 +412,16 @@ fn import_adder_edits<'db>(
         working.converters(),
         preferences,
     );
-    for (symbol, valid) in symbols {
-        adder.add_import_from_exported_symbol(&mut checker, symbol, valid);
-    }
+    program.with_type_checker(&ctx, None, |checker| {
+        for (symbol, valid) in symbols {
+            adder.add_import_from_exported_symbol(checker, symbol, valid);
+        }
+    });
     if !adder.has_fixes() {
         return Ok(Value::Array(Vec::new()));
     }
     let edits = adder.edits();
     drop(adder);
-    drop(checker);
     Ok(to_api_text_edits(source_file, &edits))
 }
 

@@ -48,37 +48,38 @@ impl LanguageService<'_> {
         let mut result = Vec::with_capacity(mapped_ranges.len());
         result.extend(mapped_ranges.iter().flat_map(|mapped| {
             let projection = mapped.script;
-            let mut checker = program.get_type_checker_for_file(ctx, projection);
-            let mut inlay_hint_state = InlayHintState {
-                ctx,
-                span: mapped.span,
-                preferences: inlay_hint_preferences,
-                quote_preference,
-                file: projection,
-                checker: &mut checker,
-                converters: &self.converters,
-                result: Vec::new(),
-            };
-            inlay_hint_state.visit(projection.as_node());
-            inlay_hint_state.result
+            program.with_type_checker(ctx, Some(projection), |checker| {
+                let mut inlay_hint_state = InlayHintState {
+                    ctx,
+                    span: mapped.span,
+                    preferences: inlay_hint_preferences,
+                    quote_preference,
+                    file: projection,
+                    checker,
+                    converters: &self.converters,
+                    result: Vec::new(),
+                };
+                inlay_hint_state.visit(projection.as_node());
+                inlay_hint_state.result
+            })
         }));
         Ok(lsproto::InlayHintsOrNull { inlay_hints: Some(result) })
     }
 }
 
 // inlay_hints.go:60
-struct InlayHintState<'db, 'a> {
+struct InlayHintState<'db, 'cx, 'a> {
     ctx: &'a Context,
     span: TextRange,
     preferences: &'a InlayHintsPreferences,
     quote_preference: QuotePreference,
     file: P<'db, SourceFile<'db>>,
-    checker: &'a mut Checker<'db, 'db>,
+    checker: &'a mut Checker<'db, 'cx>,
     converters: &'a Converters,
     result: Vec<lsproto::InlayHint>,
 }
 
-impl<'db> InlayHintState<'db, '_> {
+impl<'db, 'cx> InlayHintState<'db, 'cx, '_> {
     // inlay_hints.go:71
     fn visit(&mut self, node: P<'db, Node<'db>>) -> bool {
         if node.end() == node.pos() || node.flags().intersects(ast::NodeFlags::Reparsed) {
@@ -386,7 +387,7 @@ impl<'db> InlayHintState<'db, '_> {
     // inlay_hints.go:330
     fn type_to_inlay_hint_parts(
         &mut self,
-        t: P<'db, Type<'db, 'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
     ) -> lsproto::StringOrInlayHintLabelParts {
         let flags = Flags::IgnoreErrors
             | Flags::AllowUniqueESSymbolType
@@ -410,7 +411,7 @@ impl<'db> InlayHintState<'db, '_> {
     // inlay_hints.go:342
     fn type_predicate_to_inlay_hint_parts(
         &mut self,
-        type_predicate: P<'db, TypePredicate<'db, 'db>>,
+        type_predicate: P<'cx, TypePredicate<'db, 'cx>>,
     ) -> lsproto::StringOrInlayHintLabelParts {
         let flags = Flags::IgnoreErrors
             | Flags::AllowUniqueESSymbolType
@@ -576,13 +577,13 @@ fn is_hintable_literal<'db>(node: P<'db, Node<'db>>) -> bool {
 }
 
 // inlay_hints.go:448
-fn is_module_reference_type<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
+fn is_module_reference_type<'cx>(t: P<'cx, Type<'_, 'cx>>) -> bool {
     t.symbol().is_some_and(|symbol| symbol.flags().intersects(SymbolFlags::Module))
 }
 
 // The closures of getInlayHintLabelParts share `parts`.
-struct LabelPartsBuilder<'db, 'a, 'b> {
-    state: &'a InlayHintState<'db, 'b>,
+struct LabelPartsBuilder<'db, 'cx, 'a, 'b> {
+    state: &'a InlayHintState<'db, 'cx, 'b>,
     id_to_symbol: &'a FxHashMap<P<'db, Node<'db>>, P<'db, Symbol<'db>>>,
     parts: Vec<lsproto::InlayHintLabelPart>,
 }
@@ -591,7 +592,7 @@ fn part(value: impl Into<String>) -> lsproto::InlayHintLabelPart {
     lsproto::InlayHintLabelPart { value: value.into(), ..Default::default() }
 }
 
-impl<'db> LabelPartsBuilder<'db, '_, '_> {
+impl<'db> LabelPartsBuilder<'db, '_, '_, '_> {
     fn visit_for_display_parts(&mut self, node: Option<P<'db, Node<'db>>>) {
         let Some(node) = node else {
             return;
@@ -973,7 +974,7 @@ impl<'db> LabelPartsBuilder<'db, '_, '_> {
     }
 }
 
-impl<'db> InlayHintState<'db, '_> {
+impl<'db> InlayHintState<'db, '_, '_> {
     // inlay_hints.go:453
     fn get_inlay_hint_label_parts(
         &self,
@@ -1052,11 +1053,11 @@ struct ParameterInfo<'db> {
     is_rest_parameter: bool,
 }
 
-impl<'db> InlayHintState<'db, '_> {
+impl<'db, 'cx> InlayHintState<'db, 'cx, '_> {
     // inlay_hints.go:846
     fn get_parameter_identifier_info_at_position(
         &mut self,
-        signature: P<'db, Signature<'db, 'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         pos: usize,
         argument_count: Option<usize>,
         offset_from_end: Option<usize>,
@@ -1203,7 +1204,7 @@ fn identifier_or_access_expression_postfix_matches_parameter_name<'db>(
     false
 }
 
-impl<'db> InlayHintState<'db, '_> {
+impl<'db> InlayHintState<'db, '_, '_> {
     // inlay_hints.go:965
     fn leading_comments_contains_parameter_name(
         &self,

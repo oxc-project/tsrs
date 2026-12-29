@@ -518,7 +518,7 @@ pub fn is_for_rename_with_prefix_and_suffix_text(options: RefOptions) -> bool {
 pub fn skip_past_export_or_import_specifier_or_union<'db>(
     symbol: P<'db, Symbol<'db>>,
     node: Option<P<'db, Node<'db>>>,
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     use_local_symbol_for_export_specifier: bool,
 ) -> Option<P<'db, Symbol<'db>>> {
     let node = node?;
@@ -745,39 +745,39 @@ impl<'db> LanguageService<'db> {
         }
 
         let program = self.get_program();
-        let mut checker = program.get_type_checker(ctx);
-        let checker: &mut Checker<'db, 'db> = &mut checker;
-        let emit_resolver = checker.new_emit_resolver(printer::new_emit_context(db));
-        if let Some(result) =
-            entry.definition.as_ref().unwrap().symbol.unwrap().declarations().iter().find_map(
-                |&d| {
-                    if is_definition_visible(&emit_resolver, checker, d) {
-                        let (file, start_pos) = get_file_and_start_pos_from_declaration(d);
-                        let file_name = file.file_name();
-                        let (lsp_position, fidelity) =
-                            self.converters.to_lsp_position(&file, start_pos);
-                        if fidelity.is_none() {
-                            return None;
+        program.with_type_checker(ctx, None, |checker| {
+            let emit_resolver = checker.new_emit_resolver(printer::new_emit_context(db));
+            if let Some(result) =
+                entry.definition.as_ref().unwrap().symbol.unwrap().declarations().iter().find_map(
+                    |&d| {
+                        if is_definition_visible(&emit_resolver, checker, d) {
+                            let (file, start_pos) = get_file_and_start_pos_from_declaration(d);
+                            let file_name = file.file_name();
+                            let (lsp_position, fidelity) =
+                                self.converters.to_lsp_position(&file, start_pos);
+                            if fidelity.is_none() {
+                                return None;
+                            }
+                            return Some(Some(NonLocalDefinition {
+                                position: Position {
+                                    uri: lsconv::file_name_to_document_uri(file_name),
+                                    pos: lsp_position,
+                                },
+                                file_name: file_name.to_string(),
+                                start_pos,
+                                source_position: OnceCell::new(),
+                                generated_position: OnceCell::new(),
+                            }));
                         }
-                        return Some(Some(NonLocalDefinition {
-                            position: Position {
-                                uri: lsconv::file_name_to_document_uri(file_name),
-                                pos: lsp_position,
-                            },
-                            file_name: file_name.to_string(),
-                            start_pos,
-                            source_position: OnceCell::new(),
-                            generated_position: OnceCell::new(),
-                        }));
-                    }
 
-                    None
-                },
-            )
-        {
-            return result;
-        }
-        None
+                        None
+                    },
+                )
+            {
+                return result;
+            }
+            None
+        })
     }
 }
 
@@ -785,9 +785,9 @@ impl<'db> LanguageService<'db> {
 // By default arrows (and such other ast kinds) are not visible as declaration emitter doesnt need them
 // But we want to handle them specially so that they are visible if their parent is visible
 // findallreferences.go:561
-pub fn is_definition_visible<'db>(
-    emit_resolver: &EmitResolver<'db, 'db>,
-    c: &mut Checker<'db, 'db>,
+pub fn is_definition_visible<'db, 'cx>(
+    emit_resolver: &EmitResolver<'db, 'cx>,
+    c: &mut Checker<'db, 'cx>,
     declaration: P<'db, Node<'db>>,
 ) -> bool {
     if emit_resolver.is_declaration_visible_exported(c, declaration) {
@@ -1384,33 +1384,32 @@ impl<'db> LanguageService<'db> {
         vs_capability: bool,
     ) -> lsproto::VSClassifiedTextElement {
         let program = self.get_program();
-        let mut c = program.get_type_checker(ctx);
-        let c: &mut Checker<'db, 'db> = &mut c;
+        program.with_type_checker(ctx, None, |c| {
+            let meaning = get_intersecting_meaning_from_declarations(
+                Some(original_node),
+                symbol,
+                SemanticMeaning::All,
+            );
 
-        let meaning = get_intersecting_meaning_from_declarations(
-            Some(original_node),
-            symbol,
-            SemanticMeaning::All,
-        );
+            let info = get_quick_info_and_declaration_at_location(
+                c,
+                Some(symbol),
+                original_node,
+                None,
+                vs_capability,
+                meaning,
+            );
 
-        let info = get_quick_info_and_declaration_at_location(
-            c,
-            Some(symbol),
-            original_node,
-            None,
-            vs_capability,
-            meaning,
-        );
-
-        if vs_capability {
-            return lsproto::VSClassifiedTextElement {
-                runs: info.display_parts.get_runs().to_vec(),
-                ..Default::default()
-            };
-        }
-        // Fallback: single unclassified run with the full text
-        let text = info.display_parts.as_str().to_string();
-        single_run(&text, lsproto::ClassificationTypeName::TEXT)
+            if vs_capability {
+                return lsproto::VSClassifiedTextElement {
+                    runs: info.display_parts.get_runs().to_vec(),
+                    ..Default::default()
+                };
+            }
+            // Fallback: single unclassified run with the full text
+            let text = info.display_parts.as_str().to_string();
+            single_run(&text, lsproto::ClassificationTypeName::TEXT)
+        })
     }
 
     // findallreferences.go:1016
@@ -1814,154 +1813,156 @@ impl<'db> LanguageService<'db> {
             );
         }
 
-        let mut checker = program.get_type_checker(ctx);
-        let checker: &mut Checker<'db, 'db> = &mut checker;
+        program.with_type_checker(ctx, None, |checker| {
+            if node.kind() == Kind::SourceFile {
+                let resolved_ref =
+                    get_reference_at_position(node.as_source_file_p(), position, program);
+                let Some(resolved_ref) = resolved_ref else {
+                    return Vec::new();
+                };
+                let Some(resolved_file) = resolved_ref.file else {
+                    return Vec::new();
+                };
 
-        if node.kind() == Kind::SourceFile {
-            let resolved_ref =
-                get_reference_at_position(node.as_source_file_p(), position, program);
-            let Some(resolved_ref) = resolved_ref else {
+                if let Some(module_symbol) =
+                    resolved_file.as_node().symbol().map(|s| checker.get_merged_symbol_exported(s))
+                {
+                    return Self::get_referenced_symbols_for_module(
+                        checker,
+                        program,
+                        module_symbol,
+                        false, /*excludeImportTypeOfExportEquals*/
+                        source_files,
+                        &source_files_set,
+                    );
+                }
+
+                // !!! not implemented
+                // fileIncludeReasons := program.getFileIncludeReasons();
+                // if (!fileIncludeReasons) {
+                // 	return nil
+                // }
+                return vec![SymbolAndEntries {
+                    definition: Some(Definition {
+                        kind: DefinitionKind::TripleSlashReference,
+                        symbol: None,
+                        node: None,
+                        triple_slash_file_ref: Some(TripleSlashDefinition {
+                            reference: resolved_ref.reference,
+                            file: None,
+                        }),
+                    }),
+                    references: get_references_for_non_module(
+                        resolved_file,
+                        program, /*fileIncludeReasons,*/
+                    ),
+                }];
+            }
+
+            if !options.implementations {
+                // !!! cancellationToken
+                if let Some(special) = get_referenced_symbols_special(node, source_files) {
+                    return special;
+                }
+            }
+
+            // constructors should use the class symbol, detected by name, if present
+            let location =
+                if node.kind() == Kind::Constructor && node.parent().unwrap().name().is_some() {
+                    node.parent().unwrap().name().unwrap()
+                } else {
+                    node
+                };
+            let symbol = checker.get_symbol_at_location_exported(location);
+            // Could not find a symbol e.g. unknown identifier
+            let Some(symbol) = symbol else {
+                // String literal might be a property (and thus have a symbol), so do this here rather than in getReferencedSymbolsSpecial.
+                if !options.implementations && ast::is_string_literal_like(node) {
+                    if is_module_specifier_like(node) {
+                        // !!! not implemented
+                        // fileIncludeReasons := program.GetFileIncludeReasons()
+                        // if referencedFile := program.GetResolvedModuleFromModuleSpecifier(node, nil /*sourceFile*/); referencedFile != nil {
+                        // return []*SymbolAndEntries{{
+                        // 	definition: &Definition{Kind: definitionKindString, node: node},
+                        // 	references: getReferencesForNonModule(referencedFile, program /*fileIncludeReasons,*/),
+                        // }}
+                        // }
+                        // Fall through to string literal references. This is not very likely to return
+                        // anything useful, but I guess it's better than nothing, and there's an existing
+                        // test that expects this to happen (fourslash/cases/untypedModuleImport.ts).
+                    }
+                    return Self::get_references_for_string_literal(
+                        ctx,
+                        node,
+                        source_files,
+                        checker,
+                    );
+                }
                 return Vec::new();
             };
-            let Some(resolved_file) = resolved_ref.file else {
-                return Vec::new();
-            };
 
-            if let Some(module_symbol) =
-                resolved_file.as_node().symbol().map(|s| checker.get_merged_symbol_exported(s))
-            {
+            if symbol.name() == ast::INTERNAL_SYMBOL_NAME_EXPORT_EQUALS {
+                let Some(parent) = symbol.parent() else {
+                    return Vec::new();
+                };
                 return Self::get_referenced_symbols_for_module(
                     checker,
                     program,
-                    module_symbol,
+                    parent,
                     false, /*excludeImportTypeOfExportEquals*/
                     source_files,
                     source_files_set,
                 );
             }
 
-            // !!! not implemented
-            // fileIncludeReasons := program.getFileIncludeReasons();
-            // if (!fileIncludeReasons) {
-            // 	return nil
-            // }
-            return vec![SymbolAndEntries {
-                definition: Some(Definition {
-                    kind: DefinitionKind::TripleSlashReference,
-                    symbol: None,
-                    node: None,
-                    triple_slash_file_ref: Some(TripleSlashDefinition {
-                        reference: resolved_ref.reference,
-                        file: None,
-                    }),
-                }),
-                references: get_references_for_non_module(
-                    resolved_file,
-                    program, /*fileIncludeReasons,*/
-                ),
-            }];
-        }
-
-        if !options.implementations {
-            // !!! cancellationToken
-            if let Some(special) = get_referenced_symbols_special(node, source_files) {
-                return special;
+            let module_references = self
+                .get_referenced_symbols_for_module_if_declared_by_source_file(
+                    ctx,
+                    Some(symbol),
+                    program,
+                    source_files,
+                    checker,
+                    options,
+                    &source_files_set,
+                );
+            if let Some(module_references) = &module_references
+                && !symbol.flags().intersects(SymbolFlags::Transient)
+            {
+                return module_references.clone();
             }
-        }
 
-        // constructors should use the class symbol, detected by name, if present
-        let location =
-            if node.kind() == Kind::Constructor && node.parent().unwrap().name().is_some() {
-                node.parent().unwrap().name().unwrap()
-            } else {
-                node
-            };
-        let symbol = checker.get_symbol_at_location_exported(location);
-        // Could not find a symbol e.g. unknown identifier
-        let Some(symbol) = symbol else {
-            // String literal might be a property (and thus have a symbol), so do this here rather than in getReferencedSymbolsSpecial.
-            if !options.implementations && ast::is_string_literal_like(node) {
-                if is_module_specifier_like(node) {
-                    // !!! not implemented
-                    // fileIncludeReasons := program.GetFileIncludeReasons()
-                    // if referencedFile := program.GetResolvedModuleFromModuleSpecifier(node, nil /*sourceFile*/); referencedFile != nil {
-                    // return []*SymbolAndEntries{{
-                    // 	definition: &Definition{Kind: definitionKindString, node: node},
-                    // 	references: getReferencesForNonModule(referencedFile, program /*fileIncludeReasons,*/),
-                    // }}
-                    // }
-                    // Fall through to string literal references. This is not very likely to return
-                    // anything useful, but I guess it's better than nothing, and there's an existing
-                    // test that expects this to happen (fourslash/cases/untypedModuleImport.ts).
-                }
-                return Self::get_references_for_string_literal(ctx, node, source_files, checker);
-            }
-            return Vec::new();
-        };
+            let aliased_symbol =
+                get_merged_aliased_symbol_of_namespace_export_declaration(node, symbol, checker);
+            let module_references_of_export_target = self
+                .get_referenced_symbols_for_module_if_declared_by_source_file(
+                    ctx,
+                    aliased_symbol,
+                    program,
+                    source_files,
+                    checker,
+                    options,
+                    &source_files_set,
+                );
 
-        if symbol.name() == ast::INTERNAL_SYMBOL_NAME_EXPORT_EQUALS {
-            let Some(parent) = symbol.parent() else {
-                return Vec::new();
-            };
-            return Self::get_referenced_symbols_for_module(
-                checker,
-                program,
-                parent,
-                false, /*excludeImportTypeOfExportEquals*/
-                source_files,
-                source_files_set,
-            );
-        }
-
-        let module_references = self.get_referenced_symbols_for_module_if_declared_by_source_file(
-            ctx,
-            Some(symbol),
-            program,
-            source_files,
-            checker,
-            options,
-            source_files_set,
-            search_cache,
-        );
-        if let Some(module_references) = &module_references
-            && !symbol.flags().intersects(SymbolFlags::Transient)
-        {
-            return module_references.clone();
-        }
-
-        let aliased_symbol =
-            get_merged_aliased_symbol_of_namespace_export_declaration(node, symbol, checker);
-        let module_references_of_export_target = self
-            .get_referenced_symbols_for_module_if_declared_by_source_file(
+            let references = get_referenced_symbols_for_symbol(
                 ctx,
-                aliased_symbol,
                 program,
+                symbol,
+                Some(node),
                 source_files,
+                &source_files_set,
                 checker,
                 options,
-                source_files_set,
-                search_cache,
             );
-
-        let references = get_referenced_symbols_for_symbol(
-            ctx,
-            program,
-            symbol,
-            Some(node),
-            source_files,
-            source_files_set,
-            checker,
-            options,
-            search_cache,
-        );
-        self.merge_references(
-            program,
-            vec![
-                module_references.unwrap_or_default(),
-                references,
-                module_references_of_export_target.unwrap_or_default(),
-            ],
-        )
+            self.merge_references(
+                program,
+                vec![
+                    module_references.unwrap_or_default(),
+                    references,
+                    module_references_of_export_target.unwrap_or_default(),
+                ],
+            )
+        })
     }
 
     // findallreferences.go:1354
@@ -1969,7 +1970,7 @@ impl<'db> LanguageService<'db> {
         ctx: &Context,
         node: P<'db, Node<'db>>, /*StringLiteralLike*/
         source_files: &[P<'db, SourceFile<'db>>],
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
     ) -> Vec<SymbolAndEntries<'db>> {
         let t = get_contextual_type_from_parent_or_ancestor_type_node(node, checker);
         let mut references: Vec<Rc<ReferenceEntry<'db>>> = Vec::new();
@@ -2024,7 +2025,7 @@ impl<'db> LanguageService<'db> {
 // findallreferences.go:1394
 pub fn is_string_literal_property_reference<'db>(
     node: P<'db, Node<'db>>, /*StringLiteralLike*/
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
 ) -> bool {
     let parent = node.parent().unwrap();
     if ast::is_property_signature_declaration(parent) {
@@ -2043,7 +2044,7 @@ impl<'db> LanguageService<'db> {
         symbol: Option<P<'db, Symbol<'db>>>,
         program: &Program<'db>,
         source_files: &[P<'db, SourceFile<'db>>],
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
         options: RefOptions,
         source_files_set: &Set<String>,
     ) -> Option<Vec<SymbolAndEntries<'db>>> {
@@ -2489,7 +2490,7 @@ pub fn get_references_for_non_module<'db>(
 pub fn get_merged_aliased_symbol_of_namespace_export_declaration<'db>(
     node: P<'db, Node<'db>>,
     symbol: P<'db, Symbol<'db>>,
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
 ) -> Option<P<'db, Symbol<'db>>> {
     if node.parent().is_some_and(|parent| parent.kind() == Kind::NamespaceExportDeclaration)
         && let (Some(aliased_symbol), true) = checker.resolve_alias_exported(Some(symbol))
@@ -2505,7 +2506,7 @@ pub fn get_merged_aliased_symbol_of_namespace_export_declaration<'db>(
 impl<'db> LanguageService<'db> {
     // findallreferences.go:1735
     fn get_referenced_symbols_for_module(
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
         program: &Program<'db>,
         symbol: P<'db, Symbol<'db>>,
         exclude_import_type_of_export_equals: bool,
@@ -2664,7 +2665,7 @@ pub fn get_referenced_symbols_for_symbol<'db>(
     node: Option<P<'db, Node<'db>>>,
     source_files: &[P<'db, SourceFile<'db>>],
     source_files_set: &Set<String>,
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     options: RefOptions,
 ) -> Vec<SymbolAndEntries<'db>> {
     // Core find-all-references algorithm for a normal symbol.
@@ -2866,11 +2867,11 @@ pub struct InheritKey<'db> {
 }
 
 // findallreferences.go:1908
-pub struct RefState<'db, 'a> {
+pub struct RefState<'db, 'cx, 'a> {
     source_files: &'a [P<'db, SourceFile<'db>>],
     source_files_set: &'a Set<String>,
     special_search_kind: &'db str, // "none", "constructor", or "class"
-    checker: &'a mut Checker<'db, 'db>,
+    checker: &'a mut Checker<'db, 'cx>,
     ctx: &'a Context,
     program: &'a Program<'db>,
     search_meaning: SemanticMeaning,
@@ -2886,16 +2887,16 @@ pub struct RefState<'db, 'a> {
 }
 
 // findallreferences.go:1926
-pub fn new_state<'db, 'a>(
+pub fn new_state<'db, 'a, 'cx>(
     ctx: &'a Context,
     program: &'a Program<'db>,
     source_files: &'a [P<'db, SourceFile<'db>>],
     source_files_set: &'a Set<String>,
     node: Option<P<'db, Node<'db>>>,
-    checker: &'a mut Checker<'db, 'db>,
+    checker: &'a mut Checker<'db, 'cx>,
     search_meaning: SemanticMeaning,
     options: RefOptions,
-) -> RefState<'db, 'a> {
+) -> RefState<'db, 'cx, 'a> {
     RefState {
         search_cache,
         source_files,
@@ -2916,7 +2917,7 @@ pub fn new_state<'db, 'a>(
     }
 }
 
-impl<'db> RefState<'db, '_> {
+impl<'db> RefState<'db, '_, '_> {
     // findallreferences.go:1942
     fn includes_source_file(&self, source_file: P<'db, SourceFile<'db>>) -> bool {
         self.source_files_set.has(&source_file.file_name().to_string())
@@ -3045,7 +3046,7 @@ impl<'db> RefState<'db, '_> {
 // findallreferences.go:2017
 pub fn get_reference_entries_for_shorthand_property_assignment<'db>(
     node: P<'db, Node<'db>>,
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     add_reference: &mut dyn FnMut(P<'db, Node<'db>>),
 ) {
     let Some(ref_symbol) = checker.get_symbol_at_location_exported(node) else {
@@ -3175,7 +3176,7 @@ pub fn for_each_descendant_of_kind<'db>(
     });
 }
 
-impl<'db> RefState<'db, '_> {
+impl<'db, 'cx> RefState<'db, 'cx, '_> {
     // findallreferences.go:2110
     fn add_implementation_references(
         &mut self,
@@ -3600,7 +3601,7 @@ impl<'db> RefState<'db, '_> {
             return;
         }
 
-        let add_ref = |state: &mut RefState<'db, '_>| {
+        let add_ref = |state: &mut RefState<'db, 'cx, '_>| {
             if add_references_here {
                 state.add_reference(reference_location, local_symbol.unwrap(), EntryKind::Node);
             }
@@ -3894,7 +3895,7 @@ impl<'db> RefState<'db, '_> {
             Option<P<'db, Symbol<'db>>>,
             Option<P<'db, Symbol<'db>>>,
         ) -> Option<P<'db, Symbol<'db>>>,
-        allow_base_types: &mut dyn FnMut(&mut RefState<'db, '_>, P<'db, Symbol<'db>>) -> bool,
+        allow_base_types: &mut dyn FnMut(&mut RefState<'db, 'cx, '_>, P<'db, Symbol<'db>>) -> bool,
         sym: P<'db, Symbol<'db>>,
     ) -> Option<P<'db, Symbol<'db>>> {
         // If this is a union property:
@@ -3944,7 +3945,7 @@ impl<'db> RefState<'db, '_> {
             Option<P<'db, Symbol<'db>>>,
             Option<P<'db, Symbol<'db>>>,
         ) -> Option<P<'db, Symbol<'db>>>,
-        allow_base_types: &mut dyn FnMut(&mut RefState<'db, '_>, P<'db, Symbol<'db>>) -> bool,
+        allow_base_types: &mut dyn FnMut(&mut RefState<'db, 'cx, '_>, P<'db, Symbol<'db>>) -> bool,
     ) -> (Option<P<'db, Symbol<'db>>>, EntryKind) {
         if let Some(containing_object_literal_element) =
             get_containing_object_literal_element(location)

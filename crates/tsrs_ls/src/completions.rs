@@ -619,120 +619,119 @@ impl<'db> LanguageService<'db> {
 
         // !!! see if incomplete completion list and continue or clean
 
-        let mut checker_handle = self.get_program().get_type_checker_for_file(ctx, file);
-        let checker: &mut Checker<'db, 'db> = &mut checker_handle;
-
-        let string_completions = self.get_string_literal_completions(
-            ctx,
-            file,
-            position,
-            previous_token,
-            checker,
-            compiler_options,
-            include_symbols,
-        );
-        if string_completions.is_some() {
-            return Ok(string_completions);
-        }
-
-        if let Some(previous_token) = previous_token
-            && (previous_token.kind() == Kind::BreakKeyword
-                || previous_token.kind() == Kind::ContinueKeyword
-                || previous_token.kind() == Kind::Identifier)
-            && ast::is_break_or_continue_statement(previous_token.parent().unwrap())
-        {
-            return Ok(self.get_label_completions_at_position(
+        self.get_program().with_type_checker(ctx, Some(file), |checker| {
+            let string_completions = self.get_string_literal_completions(
                 ctx,
-                previous_token.parent().unwrap(),
                 file,
                 position,
-                self.get_optional_replacement_span(Some(previous_token), file),
-            ));
-        }
+                previous_token,
+                checker,
+                compiler_options,
+                include_symbols,
+            );
+            if string_completions.is_some() {
+                return Ok(string_completions);
+            }
 
-        let preferences = self.user_preferences().clone();
-        let data = self.get_completion_data(
-            ctx,
-            checker,
-            file,
-            position,
-            &preferences,
-            false, /*forItemResolve*/
-        )?;
-        let Some(data) = data else {
-            return Ok(None);
-        };
+            if let Some(previous_token) = previous_token
+                && (previous_token.kind() == Kind::BreakKeyword
+                    || previous_token.kind() == Kind::ContinueKeyword
+                    || previous_token.kind() == Kind::Identifier)
+                && ast::is_break_or_continue_statement(previous_token.parent().unwrap())
+            {
+                return Ok(self.get_label_completions_at_position(
+                    ctx,
+                    previous_token.parent().unwrap(),
+                    file,
+                    position,
+                    self.get_optional_replacement_span(Some(previous_token), file),
+                ));
+            }
 
-        match data {
-            CompletionData::Data(mut data) => {
-                let optional_replacement_span =
-                    self.get_optional_replacement_span(Some(data.location), file);
-                let response = self.completion_info_from_data(
-                    ctx,
-                    checker,
-                    file,
-                    compiler_options,
-                    &mut data,
-                    position,
-                    optional_replacement_span,
-                    include_symbols,
-                )?;
-                Ok(response)
-            }
-            CompletionData::Keyword(data) => {
-                let optional_replacement_span =
-                    self.get_optional_replacement_span(previous_token, file);
-                Ok(Some(self.specific_keyword_completion_info(
-                    ctx,
-                    position,
-                    file,
-                    data.keyword_completions,
-                    data.is_new_identifier_location,
-                    optional_replacement_span,
-                )))
-            }
-            CompletionData::JSDocTagName => {
-                // If the current position is a jsDoc tag name, only tag names should be provided for completion
-                let mut items = get_jsdoc_tag_name_completions();
-                items.extend(get_jsdoc_parameter_completions(
-                    ctx,
-                    file,
-                    position,
-                    checker,
-                    compiler_options,
-                    &preferences,
-                    true, /*tagNameOnly*/
-                ));
-                Ok(Some(self.js_doc_completion_info(ctx, position, file, items)))
-            }
-            CompletionData::JSDocTag => {
-                // If the current position is a jsDoc tag, only tags should be provided for completion
-                let mut items = get_jsdoc_tag_completions();
-                items.extend(get_jsdoc_parameter_completions(
-                    ctx,
-                    file,
-                    position,
-                    checker,
-                    compiler_options,
-                    &preferences,
-                    false, /*tagNameOnly*/
-                ));
-                Ok(Some(self.js_doc_completion_info(ctx, position, file, items)))
-            }
-            CompletionData::JSDocParameterName(data) => Ok(Some(self.js_doc_completion_info(
+            let preferences = self.user_preferences().clone();
+            let data = self.get_completion_data(
                 ctx,
-                position,
+                checker,
                 file,
-                get_jsdoc_parameter_name_completions(data.tag),
-            ))),
-        }
+                position,
+                &preferences,
+                false, /*forItemResolve*/
+            )?;
+            let Some(data) = data else {
+                return Ok(None);
+            };
+
+            match data {
+                CompletionData::Data(mut data) => {
+                    let optional_replacement_span =
+                        self.get_optional_replacement_span(Some(data.location), file);
+                    let response = self.completion_info_from_data(
+                        ctx,
+                        checker,
+                        file,
+                        compiler_options,
+                        &mut data,
+                        position,
+                        optional_replacement_span,
+                        include_symbols,
+                    )?;
+                    Ok(response)
+                }
+                CompletionData::Keyword(data) => {
+                    let optional_replacement_span =
+                        self.get_optional_replacement_span(previous_token, file);
+                    Ok(Some(self.specific_keyword_completion_info(
+                        ctx,
+                        position,
+                        file,
+                        data.keyword_completions,
+                        data.is_new_identifier_location,
+                        optional_replacement_span,
+                    )))
+                }
+                CompletionData::JSDocTagName => {
+                    // If the current position is a jsDoc tag name, only tag names should be provided for completion
+                    let mut items = get_jsdoc_tag_name_completions();
+                    items.extend(get_jsdoc_parameter_completions(
+                        ctx,
+                        file,
+                        position,
+                        checker,
+                        compiler_options,
+                        &preferences,
+                        true, /*tagNameOnly*/
+                    ));
+                    Ok(Some(self.js_doc_completion_info(ctx, position, file, items)))
+                }
+                CompletionData::JSDocTag => {
+                    // If the current position is a jsDoc tag, only tags should be provided for completion
+                    let mut items = get_jsdoc_tag_completions();
+                    items.extend(get_jsdoc_parameter_completions(
+                        ctx,
+                        file,
+                        position,
+                        checker,
+                        compiler_options,
+                        &preferences,
+                        false, /*tagNameOnly*/
+                    ));
+                    Ok(Some(self.js_doc_completion_info(ctx, position, file, items)))
+                }
+                CompletionData::JSDocParameterName(data) => Ok(Some(self.js_doc_completion_info(
+                    ctx,
+                    position,
+                    file,
+                    get_jsdoc_parameter_name_completions(data.tag),
+                ))),
+            }
+        })
     }
 
     // completions.go:528
     pub(crate) fn get_completion_data(
         &self,
         ctx: &Context,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
         file: P<'db, SourceFile<'db>>,
         position: u32,
         preferences: &UserPreferences,
@@ -1162,7 +1161,7 @@ impl<'db> LanguageService<'db> {
             }
         }
 
-        let mut contextual_type_or_constraint: Option<P<'db, Type<'db, 'db>>> = None;
+        let mut contextual_type_or_constraint: Option<P<'_, Type<'db, '_>>> = None;
         if let Some(previous_token) = previous_token {
             contextual_type_or_constraint =
                 get_contextual_type(previous_token, position, file, type_checker);
@@ -1179,7 +1178,7 @@ impl<'db> LanguageService<'db> {
             && !is_jsx_identifier_expected;
         let mut literals: Vec<LiteralValue<'db>> = Vec::new();
         if is_literal_expected {
-            let mut types: Vec<P<'db, Type<'db, 'db>>> = Vec::new();
+            let mut types: Vec<P<'_, Type<'db, '_>>> = Vec::new();
             if let Some(t) = contextual_type_or_constraint {
                 if t.is_union() {
                     types = t.types().to_vec();
@@ -1308,7 +1307,7 @@ impl<'db> GetCompletionDataState<'db> {
     // completions.go:812
     fn add_property_symbol(
         &mut self,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
         symbol: P<'db, Symbol<'db>>,
         insert_await: bool,
         insert_question_dot: bool,
@@ -1380,10 +1379,10 @@ impl<'db> GetCompletionDataState<'db> {
     }
 
     // completions.go:862
-    fn add_type_properties(
+    fn add_type_properties<'cx>(
         &mut self,
-        type_checker: &mut Checker<'db, 'db>,
-        t: P<'db, Type<'db, 'db>>,
+        type_checker: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
         insert_await: bool,
         insert_question_dot: bool,
     ) {
@@ -1458,7 +1457,7 @@ impl<'db> GetCompletionDataState<'db> {
     }
 
     // completions.go:912
-    fn get_type_script_member_symbols(&mut self, type_checker: &mut Checker<'db, 'db>) {
+    fn get_type_script_member_symbols(&mut self, type_checker: &mut Checker<'db, '_>) {
         // Right of dot member completion list
         self.completion_kind = CompletionKind::PropertyAccess;
         let node = self.node;
@@ -1613,7 +1612,7 @@ impl<'db> GetCompletionDataState<'db> {
     )]
     fn try_get_object_type_literal_in_type_argument_completion_symbols(
         &mut self,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let Some(type_literal_node) = try_get_type_literal_node(self.context_token) else {
             return Ok(GlobalsSearch::Continue);
@@ -1663,7 +1662,7 @@ impl<'db> GetCompletionDataState<'db> {
         &mut self,
         l: &LanguageService<'db>,
         ctx: &Context,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         if let Some(context_token) = self.context_token
             && context_token.kind() == Kind::DotDotDotToken
@@ -1876,7 +1875,7 @@ impl<'db> GetCompletionDataState<'db> {
     fn collect_auto_imports(
         &mut self,
         l: &LanguageService<'db>,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
     ) -> Result<(), lsproto::Error> {
         // `completionItem/resolve` for auto-import completions should be resolved via the completion item data,
         // so we don't need to collect auto-import entries again.
@@ -1931,7 +1930,7 @@ impl<'db> GetCompletionDataState<'db> {
     fn try_get_import_completion_symbols(
         &mut self,
         l: &LanguageService<'db>,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         if self.import_statement_completion.is_none() {
             return Ok(GlobalsSearch::Continue);
@@ -1959,7 +1958,7 @@ impl<'db> GetCompletionDataState<'db> {
     )]
     fn try_get_import_or_export_clause_completion_symbols(
         &mut self,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let Some(context_token) = self.context_token else {
             return Ok(GlobalsSearch::Continue);
@@ -2048,7 +2047,7 @@ impl<'db> GetCompletionDataState<'db> {
     )]
     fn try_get_import_attributes_completion_symbols(
         &mut self,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let Some(context_token) = self.context_token else {
             return Ok(GlobalsSearch::Continue);
@@ -2162,7 +2161,7 @@ impl<'db> GetCompletionDataState<'db> {
     )]
     fn try_get_class_like_completion_symbols(
         &mut self,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let file = self.file;
         let position = self.position;
@@ -2292,7 +2291,7 @@ impl<'db> GetCompletionDataState<'db> {
     )]
     fn try_get_jsx_completion_symbols(
         &mut self,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let Some(jsx_container) = try_get_containing_jsx_element(self.context_token, self.file)
         else {
@@ -2345,7 +2344,7 @@ impl<'db> GetCompletionDataState<'db> {
     fn get_global_completions(
         &mut self,
         l: &LanguageService<'db>,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
     ) -> Result<GlobalsSearch, lsproto::Error> {
         let file = self.file;
         let position = self.position;
@@ -2491,7 +2490,7 @@ impl<'db> GetCompletionDataState<'db> {
         &mut self,
         l: &LanguageService<'db>,
         ctx: &Context,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
     ) -> Result<bool, lsproto::Error> {
         let mut result = GlobalsSearch::Continue;
         for index in 0..10 {

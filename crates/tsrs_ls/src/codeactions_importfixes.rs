@@ -69,37 +69,37 @@ fn get_import_code_actions(
     ctx: &Context,
     fix_context: &CodeFixContext<'_, '_>,
 ) -> Result<Vec<CodeAction>, lsproto::Error> {
-    let mut ch = fix_context.program.get_type_checker(ctx);
-
-    let info = get_fix_infos(
-        &mut ch,
-        fix_context,
-        fix_context.error_code,
-        fix_context.span.pos().expect_source("code-fix spans have source positions"),
-    )?;
-    if info.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let mut actions = Vec::new();
-    actions.extend(info.iter().filter_map(|fix_info| {
-        let (edits, description, ok) = fix_info.fix.edits(
-            ctx,
-            fix_context.source_file,
-            fix_context.program.options(),
-            fix_context.ls.format_options(),
-            &fix_context.ls.converters,
-            fix_context.ls.user_preferences(),
-            fix_info.symbol_name != fix_info.error_identifier_text,
-        );
-
-        if ok {
-            Some(CodeAction { description, changes: edits, fix_id: IMPORT_FIX_ID.to_string() })
-        } else {
-            None
+    fix_context.program.with_type_checker(ctx, None, |ch| {
+        let info = get_fix_infos(
+            ch,
+            fix_context,
+            fix_context.error_code,
+            fix_context.span.pos().expect_source("code-fix spans have source positions"),
+        )?;
+        if info.is_empty() {
+            return Ok(Vec::new());
         }
-    }));
-    Ok(actions)
+
+        let mut actions = Vec::new();
+        actions.extend(info.iter().filter_map(|fix_info| {
+            let (edits, description, ok) = fix_info.fix.edits(
+                ctx,
+                fix_context.source_file,
+                fix_context.program.options(),
+                fix_context.ls.format_options(),
+                &fix_context.ls.converters,
+                fix_context.ls.user_preferences(),
+                fix_info.symbol_name != fix_info.error_identifier_text,
+            );
+
+            if ok {
+                Some(CodeAction { description, changes: edits, fix_id: IMPORT_FIX_ID.to_string() })
+            } else {
+                None
+            }
+        }));
+        Ok(actions)
+    })
 }
 
 // codeactions_importfixes.go:96
@@ -125,37 +125,37 @@ fn get_all_import_code_actions<'db>(
         return Ok(None);
     }
 
-    let mut ch = fix_context.program.get_type_checker(ctx);
+    fix_context.program.with_type_checker(ctx, None, |ch| {
+        // Go falls back to the current view when the prepared view is nil; a prepared view is never nil.
+        let view = fix_context.ls.get_prepared_auto_import_view(fix_context.source_file)?;
 
-    // Go falls back to the current view when the prepared view is nil; a prepared view is never nil.
-    let view = fix_context.ls.get_prepared_auto_import_view(fix_context.source_file)?;
+        let mut import_adder = autoimport::new_import_adder(
+            ctx,
+            view,
+            fix_context.ls.format_options(),
+            Arc::clone(&fix_context.ls.converters),
+            fix_context.ls.user_preferences().clone(),
+        );
 
-    let mut import_adder = autoimport::new_import_adder(
-        ctx,
-        view,
-        fix_context.ls.format_options(),
-        Arc::clone(&fix_context.ls.converters),
-        fix_context.ls.user_preferences().clone(),
-    );
+        for diag in &import_diags {
+            add_import_from_diagnostic(ch, &mut *import_adder, *diag, fix_context)?;
+        }
 
-    for diag in &import_diags {
-        add_import_from_diagnostic(&mut ch, &mut *import_adder, *diag, fix_context)?;
-    }
+        if !import_adder.has_fixes() {
+            return Ok(None);
+        }
 
-    if !import_adder.has_fixes() {
-        return Ok(None);
-    }
-
-    Ok(Some(CombinedCodeActions {
-        description: diagnostics::ADD_ALL_MISSING_IMPORTS.localize(&[]),
-        changes: import_adder.edits(),
-    }))
+        Ok(Some(CombinedCodeActions {
+            description: diagnostics::ADD_ALL_MISSING_IMPORTS.localize(&[]),
+            changes: import_adder.edits(),
+        }))
+    })
 }
 
 // codeactions_importfixes.go:150
 // addImportFromDiagnostic finds the best import fix for a diagnostic and adds it to the adder.
 fn add_import_from_diagnostic<'db>(
-    ch: &mut Checker<'db, 'db>,
+    ch: &mut Checker<'db, '_>,
     import_adder: &mut dyn ImportAdder<'db>,
     diag: P<'db, Diagnostic<'db>>,
     fix_context: &CodeFixContext<'db, '_>,
@@ -186,7 +186,7 @@ fn add_import_from_diagnostic<'db>(
 
 // codeactions_importfixes.go:169
 fn get_fix_infos<'db>(
-    ch: &mut Checker<'db, 'db>,
+    ch: &mut Checker<'db, '_>,
     fix_context: &CodeFixContext<'db, '_>,
     error_code: i32,
     pos: u32,
@@ -263,7 +263,7 @@ fn get_fix_infos<'db>(
 fn get_fixes_info_for_umd_import<'db>(
     token: P<'db, Node<'db>>,
     view: &View<'db>,
-    ch: &mut Checker<'db, 'db>,
+    ch: &mut Checker<'db, '_>,
 ) -> Vec<FixInfo<'db>> {
     let Some(umd_symbol) = get_umd_symbol(token, ch) else {
         return Vec::new();
@@ -294,7 +294,7 @@ fn get_fixes_info_for_umd_import<'db>(
 // codeactions_importfixes.go:264
 fn get_umd_symbol<'db>(
     token: P<'db, Node<'db>>,
-    ch: &mut Checker<'db, 'db>,
+    ch: &mut Checker<'db, '_>,
 ) -> Option<P<'db, Symbol<'db>>> {
     // try the identifier to see if it is the umd symbol
     let mut umd_symbol: Option<P<'db, Symbol<'db>>> = None;
@@ -337,7 +337,7 @@ fn get_fixes_info_for_non_umd_import<'db>(
     fix_context: &CodeFixContext<'db, '_>,
     symbol_token: P<'db, Node<'db>>,
     view: &View<'db>,
-    ch: &mut Checker<'db, 'db>,
+    ch: &mut Checker<'db, '_>,
 ) -> Vec<FixInfo<'db>> {
     let compiler_options = fix_context.program.options();
 
@@ -404,7 +404,7 @@ fn get_type_only_promotion_fix<'db>(
     source_file: P<'db, SourceFile<'db>>,
     symbol_token: P<'db, Node<'db>>,
     symbol_name: &str,
-    ch: &mut Checker<'db, 'db>,
+    ch: &mut Checker<'db, '_>,
 ) -> Option<autoimport::Fix<'db>> {
     // Get the symbol at the token location
     let symbol = ch.resolve_name_exported(
@@ -439,7 +439,7 @@ struct SymbolNameInfo {
 // codeactions_importfixes.go:377
 fn get_symbol_names_to_import<'db>(
     source_file: P<'db, SourceFile<'db>>,
-    ch: &mut Checker<'db, 'db>,
+    ch: &mut Checker<'db, '_>,
     symbol_token: P<'db, Node<'db>>,
     compiler_options: &CompilerOptions,
 ) -> Vec<SymbolNameInfo> {
@@ -502,7 +502,7 @@ fn get_symbol_names_to_import<'db>(
 fn needs_jsx_namespace_fix<'db>(
     jsx_namespace: &str,
     symbol_token: P<'db, Node<'db>>,
-    ch: &mut Checker<'db, 'db>,
+    ch: &mut Checker<'db, '_>,
 ) -> bool {
     if scanner::is_intrinsic_jsx_name(symbol_token.text()) {
         return true;

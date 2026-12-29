@@ -134,15 +134,16 @@ impl<'db> LanguageService<'db> {
         files.extend_from_slice(supplemental);
         let mut tokens: Vec<SemanticToken<'db>> = Vec::with_capacity(files.len());
         for projection in files {
-            let mut c = program.get_type_checker_for_file(ctx, projection);
-            tokens.extend(
-                Self::collect_semantic_tokens(ctx, &mut c, projection, program).into_iter().map(
-                    |mut token| {
-                        token.file = Some(projection);
-                        token
-                    },
-                ),
-            );
+            program.with_type_checker(ctx, Some(projection), |c| {
+                tokens.extend(
+                    Self::collect_semantic_tokens(ctx, c, projection, program).into_iter().map(
+                        |mut token| {
+                            token.file = Some(projection);
+                            token
+                        },
+                    ),
+                );
+            });
         }
         sort_semantic_tokens(&mut tokens, &self.converters);
 
@@ -180,28 +181,29 @@ impl<'db> LanguageService<'db> {
         let mut seen: FxHashSet<SemanticToken<'db>> = FxHashSet::default();
         for mapped in &mapped_ranges {
             let projection = mapped.script;
-            let mut c = program.get_type_checker_for_file(ctx, projection);
-            tokens.extend(
-                Self::collect_semantic_tokens_in_range(
-                    ctx,
-                    &mut c,
-                    projection,
-                    program,
-                    mapped
-                        .span
-                        .pos()
-                        .expect_source("mapped semantic-token ranges have source positions"),
-                    mapped
-                        .span
-                        .end()
-                        .expect_source("mapped semantic-token ranges have source positions"),
-                )
-                .into_iter()
-                .filter_map(|mut token| {
-                    token.file = Some(projection);
-                    if seen.insert(token) { Some(token) } else { None }
-                }),
-            );
+            program.with_type_checker(ctx, Some(projection), |c| {
+                tokens.extend(
+                    Self::collect_semantic_tokens_in_range(
+                        ctx,
+                        c,
+                        projection,
+                        program,
+                        mapped
+                            .span
+                            .pos()
+                            .expect_source("mapped semantic-token ranges have source positions"),
+                        mapped
+                            .span
+                            .end()
+                            .expect_source("mapped semantic-token ranges have source positions"),
+                    )
+                    .into_iter()
+                    .filter_map(|mut token| {
+                        token.file = Some(projection);
+                        if seen.insert(token) { Some(token) } else { None }
+                    }),
+                );
+            });
         }
         sort_semantic_tokens(&mut tokens, &self.converters);
 
@@ -282,7 +284,7 @@ impl<'db> LanguageService<'db> {
     // semantictokens.go:222
     fn collect_semantic_tokens(
         ctx: &Context,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, '_>,
         file: P<'db, SourceFile<'db>>,
         program: &Program<'db>,
     ) -> Vec<SemanticToken<'db>> {
@@ -299,7 +301,7 @@ impl<'db> LanguageService<'db> {
     // semantictokens.go:226
     fn collect_semantic_tokens_in_range(
         ctx: &Context,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, '_>,
         file: P<'db, SourceFile<'db>>,
         program: &Program<'db>,
         span_start: u32,
@@ -329,9 +331,9 @@ impl<'db> LanguageService<'db> {
 }
 
 // The `visit` closure of collectSemanticTokensInRange and the state it captures.
-struct SemanticTokensVisitor<'db, 'a> {
+struct SemanticTokensVisitor<'db, 'cx, 'a> {
     ctx: &'a Context,
-    c: &'a mut Checker<'db, 'db>,
+    c: &'a mut Checker<'db, 'cx>,
     file: P<'db, SourceFile<'db>>,
     program: &'a Program<'db>,
     span_start: u32,
@@ -340,7 +342,7 @@ struct SemanticTokensVisitor<'db, 'a> {
     in_jsx_element: bool,
 }
 
-impl<'db> SemanticTokensVisitor<'db, '_> {
+impl<'db> SemanticTokensVisitor<'db, '_, '_> {
     fn visit(&mut self, node: P<'db, Node<'db>>) -> bool {
         // Check for cancellation
         if self.ctx.err().is_some() {
@@ -520,16 +522,16 @@ fn token_from_declaration_mapping(kind: Kind) -> Option<TokenType> {
 }
 
 // semantictokens.go:418
-fn reclassify_by_type<'db>(
-    c: &mut Checker<'db, 'db>,
+fn reclassify_by_type<'db, 'cx>(
+    c: &mut Checker<'db, 'cx>,
     node: P<'db, Node<'db>>,
     tt: TokenType,
 ) -> TokenType {
     // Type-based reclassification for variables, properties, and parameters
     if tt == TOKEN_TYPE_VARIABLE || tt == TOKEN_TYPE_PROPERTY || tt == TOKEN_TYPE_PARAMETER {
         let typ = c.get_type_at_location(node);
-        let test = |c: &mut Checker<'db, 'db>,
-                    condition: &dyn Fn(&mut Checker<'db, 'db>, P<'db, Type<'db, 'db>>) -> bool|
+        let test = |c: &mut Checker<'db, 'cx>,
+                    condition: &dyn Fn(&mut Checker<'db, 'cx>, P<'cx, Type<'db, 'cx>>) -> bool|
          -> bool {
             if condition(c, typ) {
                 return true;

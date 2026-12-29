@@ -29,9 +29,9 @@ bitflags::bitflags! {
 }
 
 // codeactions_missingmemberfixer.go:26
-pub struct MissingMemberFixer<'db, 'a> {
+pub struct MissingMemberFixer<'db, 'cx, 'a> {
     change_tracker: &'a change::Tracker<'db>,
-    type_checker: &'a mut Checker<'db, 'db>,
+    type_checker: &'a mut Checker<'db, 'cx>,
     program: &'a Program<'db>,
     preferences: UserPreferences,
     import_adder: Option<&'a mut (dyn ImportAdder<'db> + 'db)>,
@@ -43,24 +43,24 @@ pub struct MissingMemberFixer<'db, 'a> {
 }
 
 // codeactions_missingmemberfixer.go:35
-pub fn new_missing_member_fixer<'db, 'a>(
+pub fn new_missing_member_fixer<'db, 'a, 'cx>(
     change_tracker: &'a change::Tracker<'db>,
     program: &'a Program<'db>,
-    type_checker: &'a mut Checker<'db, 'db>,
+    type_checker: &'a mut Checker<'db, 'cx>,
     preferences: UserPreferences,
     import_adder: Option<&'a mut (dyn ImportAdder<'db> + 'db)>,
     locale: Locale,
-) -> MissingMemberFixer<'db, 'a> {
+) -> MissingMemberFixer<'db, 'cx, 'a> {
     MissingMemberFixer { change_tracker, type_checker, program, preferences, import_adder, locale }
 }
 
-impl<'db, 'a> MissingMemberFixer<'db, 'a> {
+impl<'db, 'cx, 'a> MissingMemberFixer<'db, 'cx, 'a> {
     fn factory(&self) -> &'a NodeFactory<'db> {
         &self.change_tracker.node_factory
     }
 
     // codeactions_missingmemberfixer.go:46
-    fn create_node_builder(&self) -> (std::rc::Rc<NodeBuilder<'db, 'db>>, IdToSymbol<'db>) {
+    fn create_node_builder(&self) -> (std::rc::Rc<NodeBuilder<'db, 'cx>>, IdToSymbol<'db>) {
         let id_to_symbol = IdToSymbol::default();
         let node_builder = checker::new_node_builder_ex(
             self.type_checker,
@@ -328,8 +328,8 @@ impl<'db, 'a> MissingMemberFixer<'db, 'a> {
     // codeactions_missingmemberfixer.go:170
     fn get_call_signatures(
         &mut self,
-        t: P<'db, Type<'db, 'db>>,
-    ) -> Vec<P<'db, Signature<'db, 'db>>> {
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> Vec<P<'cx, Signature<'db, 'cx>>> {
         if t.is_union() {
             let mut result = Vec::new();
             result.extend(
@@ -346,10 +346,10 @@ impl<'db, 'a> MissingMemberFixer<'db, 'a> {
     fn create_type_node(
         &mut self,
         db: tsrs_ast::Db<'db>,
-        t: P<'db, Type<'db, 'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
         enclosing_declaration: P<'db, Node<'db>>,
         flags: Flags,
-        node_builder: &NodeBuilder<'db, 'db>,
+        node_builder: &NodeBuilder<'db, 'cx>,
         id_to_symbol: &IdToSymbol<'db>,
     ) -> Option<P<'db, Node<'db>>> {
         let type_node = node_builder.type_to_type_node(
@@ -407,7 +407,7 @@ impl<'db, 'a> MissingMemberFixer<'db, 'a> {
     // codeactions_missingmemberfixer.go:208
     fn create_signature_declaration_from_signature(
         &mut self,
-        signature: P<'db, Signature<'db, 'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
         kind: Kind,
         source_file: P<'db, SourceFile<'db>>,
         enclosing_declaration: P<'db, Node<'db>>,
@@ -578,7 +578,7 @@ impl<'db, 'a> MissingMemberFixer<'db, 'a> {
     fn create_signature_declaration_from_signatures(
         &mut self,
         db: tsrs_ast::Db<'db>,
-        signatures: &[P<'db, Signature<'db, 'db>>],
+        signatures: &[P<'cx, Signature<'db, 'cx>>],
         name: Option<P<'db, Node<'db>>>,
         optional: bool,
         modifiers: Option<P<'db, ast::ModifierList<'db>>>,
@@ -693,16 +693,16 @@ impl<'db, 'a> MissingMemberFixer<'db, 'a> {
     fn get_return_type_from_signatures(
         &mut self,
         db: tsrs_ast::Db<'db>,
-        signatures: &[P<'db, Signature<'db, 'db>>],
+        signatures: &[P<'cx, Signature<'db, 'cx>>],
         enclosing_declaration: P<'db, Node<'db>>,
-        node_builder: &NodeBuilder<'db, 'db>,
+        node_builder: &NodeBuilder<'db, 'cx>,
         id_to_symbol: &IdToSymbol<'db>,
     ) -> Option<P<'db, Node<'db>>> {
         if signatures.is_empty() {
             return None;
         }
 
-        let mut return_types: Vec<P<'db, Type<'db, 'db>>> = Vec::with_capacity(signatures.len());
+        let mut return_types: Vec<P<'cx, Type<'db, 'cx>>> = Vec::with_capacity(signatures.len());
         return_types.extend(
             signatures.iter().map(|&signature| {
                 self.type_checker.get_return_type_of_signature_exported(signature)
@@ -782,10 +782,10 @@ impl<'db, 'a> MissingMemberFixer<'db, 'a> {
     pub(crate) fn create_index_signature_declaration_from_type(
         &mut self,
         class_declaration: P<'db, Node<'db>>,
-        implemented_type: P<'db, Type<'db, 'db>>,
-        key_type: P<'db, Type<'db, 'db>>,
+        implemented_type: P<'cx, Type<'db, 'cx>>,
+        key_type: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'db, Node<'db>>> {
-        let index_info: P<'db, IndexInfo<'db, 'db>> =
+        let index_info: P<'cx, IndexInfo<'db, 'cx>> =
             self.type_checker.get_index_info_of_type_exported(implemented_type, key_type)?;
 
         let builder = checker::new_node_builder(
@@ -900,7 +900,7 @@ pub fn create_dummy_parameters<'db>(
 // codeactions_missingmemberfixer.go:489
 pub fn create_declaration_name<'db>(
     factory: &NodeFactory<'db>,
-    type_checker: &Checker<'db, 'db>,
+    type_checker: &Checker<'db, '_>,
     symbol: Option<P<'db, Symbol<'db>>>,
     declaration: Option<P<'db, Node<'db>>>,
     quote_preference: QuotePreference,

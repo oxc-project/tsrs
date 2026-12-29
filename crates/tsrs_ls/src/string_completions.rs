@@ -35,8 +35,8 @@ use crate::utilities::{
 };
 
 // string_completions.go:30
-pub struct CompletionsFromTypes<'db> {
-    types: Vec<P<'db, Type<'db, 'db>>>,
+pub struct CompletionsFromTypes<'db, 'cx> {
+    types: Vec<P<'cx, Type<'db, 'cx>>>,
     is_new_identifier: bool,
 }
 
@@ -61,14 +61,14 @@ pub struct PathCompletions {
 
 // string_completions.go:51
 #[derive(Default)]
-pub struct StringLiteralCompletions<'db> {
-    from_types: Option<CompletionsFromTypes<'db>>,
+pub struct StringLiteralCompletions<'db, 'cx> {
+    from_types: Option<CompletionsFromTypes<'db, 'cx>>,
     from_properties: Option<CompletionsFromProperties<'db>>,
     from_paths: Option<PathCompletions>,
 }
 
 // The string value of a checker StringLiteralType (Go `t.AsLiteralType().Value().(string)`).
-fn string_literal_value<'db>(t: P<'db, Type<'db, 'db>>) -> &'db str {
+fn string_literal_value<'db, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> &'db str {
     match t.as_literal_type().value() {
         Some(LiteralValue::String(s)) => s,
         _ => panic!("interface conversion: interface {{}} is not string"),
@@ -83,7 +83,7 @@ impl<'db> LanguageService<'db> {
         file: P<'db, SourceFile<'db>>,
         position: u32,
         context_token: Option<P<'db, Node<'db>>>,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
         compiler_options: P<'db, CompilerOptions>,
         include_symbols: bool,
     ) -> Option<CompletionList<'db>> {
@@ -123,14 +123,14 @@ impl<'db> LanguageService<'db> {
     }
 
     // string_completions.go:95
-    fn convert_string_literal_completions(
+    fn convert_string_literal_completions<'cx>(
         &self,
         ctx: &Context,
-        completion: Option<StringLiteralCompletions<'db>>,
+        completion: Option<StringLiteralCompletions<'db, 'cx>>,
         context_token: P<'db, Node<'db>>,
         file: P<'db, SourceFile<'db>>,
         position: u32,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, 'cx>,
         options: P<'db, CompilerOptions>,
         include_symbols: bool,
     ) -> Option<CompletionList<'db>> {
@@ -386,14 +386,14 @@ impl<'db> LanguageService<'db> {
     }
 
     // string_completions.go:263
-    fn get_string_literal_completion_entries(
+    fn get_string_literal_completion_entries<'cx>(
         &self,
         _ctx: &Context,
         file: P<'db, SourceFile<'db>>,
         node: P<'db, Node<'db>>,
         position: u32,
-        type_checker: &mut Checker<'db, 'db>,
-    ) -> Option<StringLiteralCompletions<'db>> {
+        type_checker: &mut Checker<'db, 'cx>,
+    ) -> Option<StringLiteralCompletions<'db, 'cx>> {
         let parent = walk_up_parentheses(node.parent().unwrap());
         let mut kind = parent.kind();
         // Go's `fallthrough` from the call case into the module-name case.
@@ -532,7 +532,7 @@ impl<'db> LanguageService<'db> {
                 );
                 let contextual_types =
                     from_contextual_type(ContextFlags::IgnoreNodeInferences, node, type_checker)?;
-                let literals: Vec<P<'db, Type<'db, 'db>>> = contextual_types
+                let literals: Vec<P<'_, Type<'db, '_>>> = contextual_types
                     .types
                     .into_iter()
                     .filter(|&t| {
@@ -632,11 +632,11 @@ impl<'db> LanguageService<'db> {
 }
 
 // string_completions.go:440
-fn from_contextual_type<'db>(
+fn from_contextual_type<'db, 'cx>(
     context_flags: ContextFlags,
     node: P<'db, Node<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
-) -> Option<CompletionsFromTypes<'db>> {
+    type_checker: &mut Checker<'db, 'cx>,
+) -> Option<CompletionsFromTypes<'db, 'cx>> {
     // Get completion for string literal from string literal type
     // i.e. var x: "hi" | "hello" = "/*completion position*/"
     let contextual = get_contextual_type_from_parent(node, type_checker, context_flags);
@@ -644,9 +644,9 @@ fn from_contextual_type<'db>(
 }
 
 // string_completions.go:446
-fn to_completions_from_types<'db>(
-    types: Vec<P<'db, Type<'db, 'db>>>,
-) -> Option<CompletionsFromTypes<'db>> {
+fn to_completions_from_types<'db, 'cx>(
+    types: Vec<P<'cx, Type<'db, 'cx>>>,
+) -> Option<CompletionsFromTypes<'db, 'cx>> {
     if types.is_empty() {
         return None;
     }
@@ -654,20 +654,20 @@ fn to_completions_from_types<'db>(
 }
 
 // string_completions.go:456
-fn to_string_literal_completions_from_types<'db>(
-    types: Vec<P<'db, Type<'db, 'db>>>,
-) -> Option<StringLiteralCompletions<'db>> {
+fn to_string_literal_completions_from_types<'db, 'cx>(
+    types: Vec<P<'cx, Type<'db, 'cx>>>,
+) -> Option<StringLiteralCompletions<'db, 'cx>> {
     let result = to_completions_from_types(types)?;
     Some(StringLiteralCompletions { from_types: Some(result), ..Default::default() })
 }
 
 // string_completions.go:466
-fn from_unionable_literal_type<'db>(
+fn from_unionable_literal_type<'db, 'cx>(
     grandparent: P<'db, Node<'db>>,
     parent: P<'db, Node<'db>>,
     position: u32,
-    type_checker: &mut Checker<'db, 'db>,
-) -> Option<StringLiteralCompletions<'db>> {
+    type_checker: &mut Checker<'db, 'cx>,
+) -> Option<StringLiteralCompletions<'db, 'cx>> {
     match grandparent.kind() {
         Kind::CallExpression
         | Kind::ExpressionWithTypeArguments
@@ -762,7 +762,7 @@ fn from_unionable_literal_type<'db>(
 
 // string_completions.go:555
 fn string_literal_completions_for_object_literal<'db>(
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     object_literal_expression: P<'db, Node<'db>>,
 ) -> Option<CompletionsFromProperties<'db>> {
     let contextual_type =
@@ -786,9 +786,9 @@ fn string_literal_completions_for_object_literal<'db>(
 }
 
 // string_completions.go:578
-fn string_literal_completions_from_properties<'db>(
-    t: P<'db, Type<'db, 'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+fn string_literal_completions_from_properties<'db, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
+    type_checker: &mut Checker<'db, 'cx>,
 ) -> CompletionsFromProperties<'db> {
     CompletionsFromProperties {
         symbols: type_checker
@@ -807,13 +807,13 @@ fn string_literal_completions_from_properties<'db>(
 
 impl<'db> LanguageService<'db> {
     // string_completions.go:587
-    fn get_string_literal_completions_from_module_names(
+    fn get_string_literal_completions_from_module_names<'cx>(
         &self,
         file: P<'db, SourceFile<'db>>,
         node: P<'db, Node<'db>>,
         program: &Program<'db>,
-        checker: &mut Checker<'db, 'db>,
-    ) -> Option<StringLiteralCompletions<'db>> {
+        checker: &mut Checker<'db, 'cx>,
+    ) -> Option<StringLiteralCompletions<'db, 'cx>> {
         let replacement_span = self.path_completion_replacement_span(
             file,
             get_directory_fragment_range_of_literal(file, node),
@@ -945,7 +945,7 @@ impl<'db> LanguageService<'db> {
         file: P<'db, SourceFile<'db>>,
         node: P<'db, Node<'db>>,
         program: &Program<'db>,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
     ) -> Vec<ModuleCompletionNameAndKind> {
         let literal_value = tspath::normalize_slashes(node.text());
         let mut mode = RESOLUTION_MODE_NONE;
@@ -1001,7 +1001,7 @@ impl<'db> LanguageService<'db> {
         script_path: &str,
         mode: ResolutionMode,
         program: &Program<'db>,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
         extension_options: &ExtensionOptions<'db>,
     ) -> Vec<ModuleCompletionNameAndKind> {
         let compiler_options = program.options();
@@ -1460,7 +1460,7 @@ impl<'db> LanguageService<'db> {
         reference_kind: ReferenceKind,
         file: P<'db, SourceFile<'db>>,
         mode: ResolutionMode,
-        mut checker: Option<&mut Checker<'db, 'db>>,
+        mut checker: Option<&mut Checker<'db, '_>>,
     ) -> ExtensionOptions<'db> {
         let extensions_to_search = get_supported_extensions_for_module_resolution(
             options,
@@ -2514,11 +2514,11 @@ fn walk_up_parentheses<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
 }
 
 // string_completions.go:1922
-fn get_string_literal_types<'db>(
-    t: Option<P<'db, Type<'db, 'db>>>,
+fn get_string_literal_types<'db, 'cx>(
+    t: Option<P<'cx, Type<'db, 'cx>>>,
     uniques: Option<&mut FxHashSet<String>>,
-    type_checker: &mut Checker<'db, 'db>,
-) -> Vec<P<'db, Type<'db, 'db>>> {
+    type_checker: &mut Checker<'db, 'cx>,
+) -> Vec<P<'cx, Type<'db, 'cx>>> {
     let Some(t) = t else {
         return Vec::new();
     };
@@ -2529,7 +2529,7 @@ fn get_string_literal_types<'db>(
     };
     let t = skip_constraint(t, type_checker);
     if t.is_union() {
-        let mut types: Vec<P<'db, Type<'db, 'db>>> = Vec::new();
+        let mut types: Vec<P<'_, Type<'db, '_>>> = Vec::new();
         types.extend(t.types().iter().flat_map(|&element_type| {
             get_string_literal_types(Some(element_type), Some(uniques), type_checker)
         }));
@@ -2566,9 +2566,9 @@ fn get_already_used_types_in_string_literal_union<'db>(
 }
 
 // string_completions.go:1958
-fn has_index_signature<'db>(
-    t: P<'db, Type<'db, 'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+fn has_index_signature<'db, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
+    type_checker: &mut Checker<'db, 'cx>,
 ) -> bool {
     type_checker.get_string_index_type(t).is_some()
         || type_checker.get_number_index_type(t).is_some()
@@ -2611,12 +2611,12 @@ fn kind_modifiers_from_extension(extension: &str) -> ScriptElementKindModifier {
 }
 
 // string_completions.go:2004
-fn get_string_literal_completions_from_signature<'db>(
+fn get_string_literal_completions_from_signature<'db, 'cx>(
     call: P<'db, Node<'db>>,
     arg: P<'db, Node<'db>>,
     argument_info: &ArgumentInfoForCompletions<'db>,
-    type_checker: &mut Checker<'db, 'db>,
-) -> Option<CompletionsFromTypes<'db>> {
+    type_checker: &mut Checker<'db, 'cx>,
+) -> Option<CompletionsFromTypes<'db, 'cx>> {
     let mut is_new_identifier = false;
     let mut uniques: FxHashSet<String> = FxHashSet::default();
     let editing_argument = if ast::is_jsx_opening_like_element(call) {
@@ -2629,7 +2629,7 @@ fn get_string_literal_completions_from_signature<'db>(
     };
     let candidates = type_checker
         .get_candidate_signatures_for_string_literal_completions(call, editing_argument);
-    let mut types: Vec<P<'db, Type<'db, 'db>>> = Vec::new();
+    let mut types: Vec<P<'_, Type<'db, '_>>> = Vec::new();
     for candidate in candidates {
         if !candidate.has_rest_parameter()
             && argument_info.argument_count > candidate.parameters().len()
@@ -2661,7 +2661,7 @@ impl<'db> LanguageService<'db> {
     pub(crate) fn get_string_literal_completion_details(
         &self,
         ctx: &Context,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
         item: lsproto::CompletionItem,
         name: &str,
         file: P<'db, SourceFile<'db>>,
@@ -2691,15 +2691,15 @@ impl<'db> LanguageService<'db> {
     }
 
     // string_completions.go:2072
-    fn string_literal_completion_details(
+    fn string_literal_completion_details<'cx>(
         &self,
         item: lsproto::CompletionItem,
         name: &str,
         location: P<'db, Node<'db>>,
         position: u32,
-        completion: &StringLiteralCompletions<'db>,
+        completion: &StringLiteralCompletions<'db, 'cx>,
         _file: P<'db, SourceFile<'db>>,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, 'cx>,
         doc_format: lsproto::MarkupKind,
     ) -> lsproto::CompletionItem {
         if completion.from_paths.is_some() {
@@ -2817,7 +2817,7 @@ impl<'db> LanguageService<'db> {
         file: P<'db, SourceFile<'db>>,
         position: u32,
         program: &Program<'db>,
-        _checker: &mut Checker<'db, 'db>,
+        _checker: &mut Checker<'db, '_>,
     ) -> Option<PathCompletions> {
         let compiler_options = program.options();
         let token = astnav::get_token_at_position(file, position);

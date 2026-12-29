@@ -354,66 +354,69 @@ impl<'db> LanguageService<'db> {
         old_to_new: &PathUpdater,
     ) {
         let all_files = program.get_source_files();
-        let mut checker = program.get_type_checker(&Context::background());
-        let module_specifier_preferences = self.user_preferences().module_specifier_preferences();
+        program.with_type_checker(&Context::background(), None, |checker| {
+            let module_specifier_preferences =
+                self.user_preferences().module_specifier_preferences();
 
-        let mut moved_files: Vec<MovedFile<'db>> = Vec::new();
-        moved_files.extend(all_files.iter().filter_map(|&source_file| {
-            old_to_new(crate::lsconv::Script::original_file_name(&source_file))
-                .map(|new_file_name| MovedFile { source_file, new_file_name })
-        }));
+            let mut moved_files: Vec<MovedFile<'db>> = Vec::new();
+            moved_files.extend(all_files.iter().filter_map(|&source_file| {
+                old_to_new(crate::lsconv::Script::original_file_name(&source_file))
+                    .map(|new_file_name| MovedFile { source_file, new_file_name })
+            }));
 
-        for &source_file in all_files {
-            let old_file_name = crate::lsconv::Script::original_file_name(&source_file).to_string();
-            let new_from_old = old_to_new(&old_file_name);
-            let file_moved = new_from_old.is_some();
-            let new_import_from_path = new_from_old.unwrap_or_else(|| old_file_name.clone());
+            for &source_file in all_files {
+                let old_file_name =
+                    crate::lsconv::Script::original_file_name(&source_file).to_string();
+                let new_from_old = old_to_new(&old_file_name);
+                let file_moved = new_from_old.is_some();
+                let new_import_from_path = new_from_old.unwrap_or_else(|| old_file_name.clone());
 
-            for r in source_file.referenced_files() {
-                if !tspath::is_external_module_name_relative(&r.file_name)
-                    || !(file_moved
-                        || relative_target_moved(old_to_new, &old_file_name, &r.file_name))
-                {
-                    continue;
-                }
-                let updated = self.update_relative_path(
-                    old_to_new,
-                    &old_file_name,
-                    &new_import_from_path,
-                    &r.file_name,
-                );
-                if updated != r.file_name
-                    && let Some((range, text)) =
-                        get_reference_path_edit(source_file, r.text_range, &updated)
-                {
-                    change_tracker.replace_text_range_with_text(source_file, range, &text);
-                }
-            }
-
-            for &import_string_literal in source_file.imports() {
-                let updated = self.get_updated_import_specifier(
-                    program,
-                    &mut checker,
-                    source_file,
-                    import_string_literal,
-                    old_to_new,
-                    &moved_files,
-                    &new_import_from_path,
-                    file_moved,
-                    &module_specifier_preferences,
-                );
-                if !updated.is_empty() && updated != import_string_literal.text() {
-                    change_tracker.replace_text_range_with_text(
-                        source_file,
-                        create_string_text_range(source_file, import_string_literal),
-                        &crate::lsutil::escape_string(
-                            &updated,
-                            crate::lsutil::quote_char_of_literal(import_string_literal),
-                        ),
+                for r in source_file.referenced_files() {
+                    if !tspath::is_external_module_name_relative(&r.file_name)
+                        || !(file_moved
+                            || relative_target_moved(old_to_new, &old_file_name, &r.file_name))
+                    {
+                        continue;
+                    }
+                    let updated = self.update_relative_path(
+                        old_to_new,
+                        &old_file_name,
+                        &new_import_from_path,
+                        &r.file_name,
                     );
+                    if updated != r.file_name
+                        && let Some((range, text)) =
+                            get_reference_path_edit(source_file, r.text_range, &updated)
+                    {
+                        change_tracker.replace_text_range_with_text(source_file, range, &text);
+                    }
+                }
+
+                for &import_string_literal in source_file.imports() {
+                    let updated = self.get_updated_import_specifier(
+                        program,
+                        checker,
+                        source_file,
+                        import_string_literal,
+                        old_to_new,
+                        &moved_files,
+                        &new_import_from_path,
+                        file_moved,
+                        &module_specifier_preferences,
+                    );
+                    if !updated.is_empty() && updated != import_string_literal.text() {
+                        change_tracker.replace_text_range_with_text(
+                            source_file,
+                            create_string_text_range(source_file, import_string_literal),
+                            &crate::lsutil::escape_string(
+                                &updated,
+                                crate::lsutil::quote_char_of_literal(import_string_literal),
+                            ),
+                        );
+                    }
                 }
             }
-        }
+        });
     }
 
     // file_rename.go:264
@@ -421,7 +424,7 @@ impl<'db> LanguageService<'db> {
     fn get_updated_import_specifier(
         &self,
         program: &Program<'db>,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
         source_file: P<'db, SourceFile<'db>>, // old importing source file
         import_literal: P<'db, Node<'db>>,
         old_to_new: &PathUpdater,

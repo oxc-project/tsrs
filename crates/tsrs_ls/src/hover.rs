@@ -93,101 +93,105 @@ impl<'db> LanguageService<'db> {
                 // Avoid giving quickInfo for the sourceFile as a whole or inside the comment of a/**/.b
                 continue;
             }
-            let mut c = program.get_type_checker_for_file(ctx, file);
-            let range_node = get_node_for_quick_info(node);
-            let symbol = get_symbol_at_location_for_quick_info(&mut c, range_node);
+            program.with_type_checker(ctx, Some(file), |c| {
+                let range_node = get_node_for_quick_info(node);
+                let symbol = get_symbol_at_location_for_quick_info(c, range_node);
 
-            // Always create VerbosityContext for hover so that canExpandSymbol can signal
-            // canIncreaseVerbosity even at Level 0. The nodebuilder also detects expandable
-            // types at Level 0 via shouldExpandType (maxExpansionDepth = 0).
-            let max_trunc_len = usize::try_from(self.user_preferences().maximum_hover_length)
-                .ok()
-                .filter(|&length| length > 0)
-                .unwrap_or(500);
-            let vc = new_verbosity_context(db, verbosity_level, max_trunc_len);
+                // Always create VerbosityContext for hover so that canExpandSymbol can signal
+                // canIncreaseVerbosity even at Level 0. The nodebuilder also detects expandable
+                // types at Level 0 via shouldExpandType (maxExpansionDepth = 0).
+                let max_trunc_len = usize::try_from(self.user_preferences().maximum_hover_length)
+                    .ok()
+                    .filter(|&length| length > 0)
+                    .unwrap_or(500);
+                let vc = new_verbosity_context(db, verbosity_level, max_trunc_len);
 
-            let vs_capability = caps.vs_supports_visual_studio_extensions;
-            let (quick_info, documentation, vs_documentation, quick_info_runs) = self
-                .get_quick_info_and_documentation_for_symbol(
-                    &mut c,
-                    symbol,
-                    range_node,
-                    &content_format,
-                    Some(vc),
-                    vs_capability,
+                let vs_capability = caps.vs_supports_visual_studio_extensions;
+                let (quick_info, documentation, vs_documentation, quick_info_runs) = self
+                    .get_quick_info_and_documentation_for_symbol(
+                        c,
+                        symbol,
+                        range_node,
+                        &content_format,
+                        Some(vc),
+                        vs_capability,
+                    );
+                if quick_info.is_empty() {
+                    return;
+                }
+                let range_file = ast::get_source_file_of_node(range_node).unwrap();
+                let text_range =
+                    get_range_of_node(range_node, Some(range_file), None /*endNode*/);
+                let (hover_range, hover_fidelity) = self.converters.to_lsp_range_for_feature(
+                    &range_file,
+                    text_range,
+                    Feature::Hover,
                 );
-            if quick_info.is_empty() {
-                drop(c);
-                continue;
-            }
-            let range_file = ast::get_source_file_of_node(range_node).unwrap();
-            let text_range = get_range_of_node(range_node, Some(range_file), None /*endNode*/);
-            let (hover_range, hover_fidelity) =
-                self.converters.to_lsp_range_for_feature(&range_file, text_range, Feature::Hover);
 
-            let content = if content_format == lsproto::MarkupKind::MARKDOWN {
-                format_quick_info(&quick_info) + &documentation
-            } else {
-                quick_info + &documentation
-            };
+                let content = if content_format == lsproto::MarkupKind::MARKDOWN {
+                    format_quick_info(&quick_info) + &documentation
+                } else {
+                    quick_info + &documentation
+                };
 
-            let mut hover = lsproto::Hover {
-                contents: lsproto::MarkupContentOrStringOrMarkedStringWithLanguageOrMarkedStrings {
-                    markup_content: Some(lsproto::MarkupContent {
-                        kind: content_format.clone(),
-                        value: content,
-                    }),
+                let mut hover = lsproto::Hover {
+                    contents:
+                        lsproto::MarkupContentOrStringOrMarkedStringWithLanguageOrMarkedStrings {
+                            markup_content: Some(lsproto::MarkupContent {
+                                kind: content_format.clone(),
+                                value: content,
+                            }),
+                            ..Default::default()
+                        },
                     ..Default::default()
-                },
-                ..Default::default()
-            };
-            if hover_fidelity.is_single_segment() {
-                hover.range = Some(hover_range);
-            }
+                };
+                if hover_fidelity.is_single_segment() {
+                    hover.range = Some(hover_range);
+                }
 
-            if caps.experimental.hover_verbosity_level {
-                hover.can_increase_verbosity =
-                    vc.can_increase_verbosity.get() && !vc.truncated.get();
-            }
+                if caps.experimental.hover_verbosity_level {
+                    hover.can_increase_verbosity =
+                        vc.can_increase_verbosity.get() && !vc.truncated.get();
+                }
 
-            // Clients that support Visual Studio extensions (e.g. VS itself, when Corsa/Native TS Preview is
-            // enabled) render `_vs_rawContent` in place of `contents`. Without it, VS shows plain markdown
-            // with no symbol icon and no syntax coloring, unlike the legacy TSServer-backed hover path.
-            if vs_capability && !quick_info_runs.is_empty() {
-                let mut kind = ScriptElementKind::Keyword;
-                let mut modifiers = ScriptElementKindModifier::None;
-                if let Some(symbol) = symbol {
-                    // Resolve aliases to their target before computing the icon kind, so e.g. `import { x }`
-                    // shows the icon for whatever `x` actually is (const, function, ...) rather than a
-                    // generic alias icon. GetSymbolModifiers already accounts for the alias target itself.
-                    let mut icon_symbol = symbol;
-                    if symbol.flags().intersects(SymbolFlags::Alias) {
-                        let resolved = c.get_aliased_symbol(symbol);
-                        if resolved != symbol {
-                            icon_symbol = resolved;
+                // Clients that support Visual Studio extensions (e.g. VS itself, when Corsa/Native TS Preview is
+                // enabled) render `_vs_rawContent` in place of `contents`. Without it, VS shows plain markdown
+                // with no symbol icon and no syntax coloring, unlike the legacy TSServer-backed hover path.
+                if vs_capability && !quick_info_runs.is_empty() {
+                    let mut kind = ScriptElementKind::Keyword;
+                    let mut modifiers = ScriptElementKindModifier::None;
+                    if let Some(symbol) = symbol {
+                        // Resolve aliases to their target before computing the icon kind, so e.g. `import { x }`
+                        // shows the icon for whatever `x` actually is (const, function, ...) rather than a
+                        // generic alias icon. GetSymbolModifiers already accounts for the alias target itself.
+                        let mut icon_symbol = symbol;
+                        if symbol.flags().intersects(SymbolFlags::Alias) {
+                            let resolved = c.get_aliased_symbol(symbol);
+                            if resolved != symbol {
+                                icon_symbol = resolved;
+                            }
                         }
+                        kind = lsutil::get_symbol_kind(Some(c), icon_symbol, range_node);
+                        modifiers = lsutil::get_symbol_modifiers(Some(c), Some(symbol));
                     }
-                    kind = lsutil::get_symbol_kind(Some(&mut c), icon_symbol, range_node);
-                    modifiers = lsutil::get_symbol_modifiers(Some(&mut c), Some(symbol));
+                    let image_id = get_vs_hover_image_id(kind, modifiers);
+                    let mut documentation_runs: Vec<lsproto::VSClassifiedTextRun> = Vec::new();
+                    let doc_text = vs_documentation.trim_start_matches('\n');
+                    if !doc_text.is_empty() {
+                        documentation_runs = vec![lsproto::VSClassifiedTextRun {
+                            classification_type_name: lsproto::ClassificationTypeName::TEXT
+                                .0
+                                .to_string(),
+                            text: doc_text.to_string(),
+                            ..Default::default()
+                        }];
+                    }
+                    hover.vs_raw_content =
+                        build_vs_hover_raw_content(image_id, quick_info_runs, documentation_runs);
                 }
-                let image_id = get_vs_hover_image_id(kind, modifiers);
-                let mut documentation_runs: Vec<lsproto::VSClassifiedTextRun> = Vec::new();
-                let doc_text = vs_documentation.trim_start_matches('\n');
-                if !doc_text.is_empty() {
-                    documentation_runs = vec![lsproto::VSClassifiedTextRun {
-                        classification_type_name: lsproto::ClassificationTypeName::TEXT
-                            .0
-                            .to_string(),
-                        text: doc_text.to_string(),
-                        ..Default::default()
-                    }];
-                }
-                hover.vs_raw_content =
-                    build_vs_hover_raw_content(image_id, quick_info_runs, documentation_runs);
-            }
 
-            drop(c);
-            hovers.push(hover);
+                hovers.push(hover);
+            });
         }
         if hovers.is_empty() {
             return Ok(lsproto::HoverOrNull::default());
@@ -251,7 +255,7 @@ impl<'db> LanguageService<'db> {
     // hover.go:174
     pub(crate) fn get_quick_info_and_documentation_for_symbol(
         &self,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, '_>,
         symbol: Option<P<'db, Symbol<'db>>>,
         node: P<'db, Node<'db>>,
         content_format: &lsproto::MarkupKind,
@@ -330,7 +334,7 @@ pub type DocumentationLocationMapper<'db, 'a> =
 // @tag section.
 fn get_documentation_for_symbol<'db>(
     get_mapped_location: DocumentationLocationMapper<'db, '_>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     symbol: Option<P<'db, Symbol<'db>>>,
     node: P<'db, Node<'db>>,
     declaration: Option<P<'db, Node<'db>>>,
@@ -381,7 +385,7 @@ fn get_documentation_for_symbol<'db>(
 // hover.go:231
 fn documentation_from_signature<'db>(
     get_mapped_location: DocumentationLocationMapper<'db, '_>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     symbol: Option<P<'db, Symbol<'db>>>,
     node: Option<P<'db, Node<'db>>>,
     location: P<'db, Node<'db>>,
@@ -414,7 +418,7 @@ fn documentation_from_signature<'db>(
 // hover.go:249
 fn documentation_from_alias<'db>(
     get_mapped_location: DocumentationLocationMapper<'db, '_>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     symbol: Option<P<'db, Symbol<'db>>>,
     node: P<'db, Node<'db>>,
     content_format: &lsproto::MarkupKind,
@@ -466,7 +470,7 @@ fn documentation_from_alias<'db>(
 // hover.go:278
 fn documentation_from_root_symbols<'db>(
     get_mapped_location: DocumentationLocationMapper<'db, '_>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     symbol: Option<P<'db, Symbol<'db>>>,
     node: P<'db, Node<'db>>,
     content_format: &lsproto::MarkupKind,
@@ -510,7 +514,7 @@ fn documentation_from_root_symbols<'db>(
 // hover.go:306
 pub fn get_documentation_from_declaration<'db>(
     get_mapped_location: DocumentationLocationMapper<'db, '_>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     _symbol: Option<P<'db, Symbol<'db>>>,
     declaration: Option<P<'db, Node<'db>>>,
     _location: Option<P<'db, Node<'db>>>,
@@ -711,10 +715,10 @@ impl<'db> QuickInfoWriter<'db> {
     // writeTypeClassified writes a type to dpw with proper classification (punctuation, symbols, keywords).
     // Falls back to flat text when vsCapability is false or when TypeToTypeNode fails.
     // hover.go:444
-    fn write_type_classified(
+    fn write_type_classified<'cx>(
         &mut self,
-        c: &mut Checker<'db, 'db>,
-        t: P<'db, Type<'db, 'db>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
         enclosing: Option<P<'db, Node<'db>>>,
         mut flags: TypeFormatFlags,
     ) {
@@ -737,7 +741,7 @@ impl<'db> QuickInfoWriter<'db> {
             return;
         };
         let mut p = printer::new_printer(
-            c.db,
+            c.db.config,
             printer::PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
             printer::PrintHandlers::default(),
             Some(emit_context),
@@ -750,10 +754,10 @@ impl<'db> QuickInfoWriter<'db> {
 
     // writeSignatureClassified writes a signature to dpw with proper classification.
     // hover.go:466
-    fn write_signature_classified(
+    fn write_signature_classified<'cx>(
         &mut self,
-        c: &mut Checker<'db, 'db>,
-        sig: P<'db, Signature<'db, 'db>>,
+        c: &mut Checker<'db, 'cx>,
+        sig: P<'cx, Signature<'db, 'cx>>,
         enclosing: Option<P<'db, Node<'db>>>,
         mut flags: TypeFormatFlags,
     ) {
@@ -791,7 +795,7 @@ impl<'db> QuickInfoWriter<'db> {
             return;
         };
         let mut p = printer::new_printer(
-            c.db,
+            c.db.config,
             printer::PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
             printer::PrintHandlers::default(),
             Some(emit_context),
@@ -806,7 +810,7 @@ impl<'db> QuickInfoWriter<'db> {
     // hover.go:506
     fn write_symbol_classified(
         &mut self,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, '_>,
         symbol: P<'db, Symbol<'db>>,
         enclosing: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
@@ -870,10 +874,10 @@ impl<'db> QuickInfoWriter<'db> {
     }
 
     // hover.go:565
-    fn write_signatures(
+    fn write_signatures<'cx>(
         &mut self,
-        c: &mut Checker<'db, 'db>,
-        signatures: &[P<'db, Signature<'db, 'db>>],
+        c: &mut Checker<'db, 'cx>,
+        signatures: &[P<'cx, Signature<'db, 'cx>>],
         prefix: &str,
         parenthesized: bool,
         symbol: P<'db, Symbol<'db>>,
@@ -913,7 +917,11 @@ impl<'db> QuickInfoWriter<'db> {
     }
 
     // hover.go:586
-    fn write_type_params(&mut self, c: &mut Checker<'db, 'db>, params: &[P<'db, Type<'db, 'db>>]) {
+    fn write_type_params<'cx>(
+        &mut self,
+        c: &mut Checker<'db, 'cx>,
+        params: &[P<'cx, Type<'db, 'cx>>],
+    ) {
         if !params.is_empty() {
             self.dpw.write_punctuation("<");
             for (i, &tp) in params.iter().enumerate() {
@@ -941,7 +949,7 @@ impl<'db> QuickInfoWriter<'db> {
     }
 
     // hover.go:609
-    fn can_expand_symbol(&self, c: &mut Checker<'db, 'db>, symbol: P<'db, Symbol<'db>>) -> bool {
+    fn can_expand_symbol(&self, c: &mut Checker<'db, '_>, symbol: P<'db, Symbol<'db>>) -> bool {
         // (Go returns false for a nil vc; hover always passes one, and a nil vc was replaced above.)
         // Only offer symbol-level expansion for types that tryExpandSymbol handles:
         // class, interface, enum, namespace/module. For functions/variables/properties,
@@ -973,7 +981,7 @@ impl<'db> QuickInfoWriter<'db> {
     // hover.go:637
     fn try_expand_symbol(
         &mut self,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, '_>,
         symbol: P<'db, Symbol<'db>>,
         meaning: SymbolFlags,
     ) -> bool {
@@ -982,7 +990,7 @@ impl<'db> QuickInfoWriter<'db> {
         }
         if self.can_expand_symbol(c, symbol) {
             let expand_vc = new_verbosity_context(
-                c.db,
+                c.db.config,
                 self.vc.level.get() - 1,
                 self.vc.max_truncation_length.get(),
             );
@@ -1001,7 +1009,7 @@ impl<'db> QuickInfoWriter<'db> {
     }
 
     // hover.go:658
-    fn write_symbol(&mut self, c: &mut Checker<'db, 'db>, symbol: P<'db, Symbol<'db>>) {
+    fn write_symbol(&mut self, c: &mut Checker<'db, '_>, symbol: P<'db, Symbol<'db>>) {
         let node = self.node;
         let container = self.container;
         // Recursively write all meanings of alias
@@ -1134,7 +1142,7 @@ impl<'db> QuickInfoWriter<'db> {
                 {
                     if self.vc.level.get() > 0 {
                         let expand_vc = new_verbosity_context(
-                            c.db,
+                            c.db.config,
                             self.vc.level.get() - 1,
                             self.vc.max_truncation_length.get(),
                         );
@@ -1213,7 +1221,7 @@ impl<'db> QuickInfoWriter<'db> {
                 let signatures = vec![c.get_signature_from_declaration_exported(parent)];
                 self.write_signatures(c, &signatures, "constructor ", false, symbol);
             } else {
-                let mut signatures: Vec<P<'db, Signature<'db, 'db>>> = Vec::new();
+                let mut signatures: Vec<P<'_, Signature<'db, '_>>> = Vec::new();
                 if flags.intersects(SymbolFlags::Class)
                     && get_call_or_new_expression(node).is_some()
                 {
@@ -1326,7 +1334,7 @@ impl<'db> QuickInfoWriter<'db> {
                     SymbolFlags::None,
                     SYMBOL_FORMAT_FLAGS,
                 );
-                self.write_module_import_attributes(c.db, symbol);
+                self.write_module_import_attributes(c.db.config, symbol);
             }
             self.set_declaration(
                 symbol.declarations().iter().copied().find(|&d| ast::is_module_declaration(d)),
@@ -1469,7 +1477,7 @@ impl<'db> QuickInfoWriter<'db> {
 // When vsCapability is false, it still builds the plain text string but skips classification runs.
 // hover.go:426
 pub fn get_quick_info_and_declaration_at_location<'db>(
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     symbol: Option<P<'db, Symbol<'db>>>,
     node: P<'db, Node<'db>>,
     vc: Option<P<'db, VerbosityContext>>,
@@ -1477,14 +1485,14 @@ pub fn get_quick_info_and_declaration_at_location<'db>(
     meaning: SemanticMeaning,
 ) -> SymbolDisplayInfo<'db> {
     let container = get_container_node(node);
-    let vc = vc.unwrap_or_else(|| P::new(c.db, VerbosityContext::default()));
+    let vc = vc.unwrap_or_else(|| P::new(c.db.config, VerbosityContext::default()));
     let dpw = new_display_parts_writer(vs_capability);
 
     // Source file for printer context
     let source_file = ast::get_source_file_of_node(node);
 
     let mut w = QuickInfoWriter {
-        db: c.db,
+        db: c.db.config,
         display_emit_context: std::cell::OnceCell::new(),
         dpw,
         vs_capability,
@@ -1522,9 +1530,9 @@ pub fn get_quick_info_and_declaration_at_location<'db>(
 
 // typeParameterToString renders a type parameter declaration (e.g., "T extends FooType").
 // hover.go:951
-fn type_parameter_to_string<'db>(
-    c: &mut Checker<'db, 'db>,
-    t: P<'db, Type<'db, 'db>>,
+fn type_parameter_to_string<'db, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
     enclosing_declaration: Option<P<'db, Node<'db>>>,
     vc: Option<P<'db, VerbosityContext>>,
 ) -> String {
@@ -1553,7 +1561,7 @@ fn get_node_for_quick_info<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
 
 // hover.go:974
 fn get_symbol_at_location_for_quick_info<'db>(
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Symbol<'db>>> {
     if let Some(object_element) = get_containing_object_literal_element(node)
@@ -1573,12 +1581,12 @@ fn get_symbol_at_location_for_quick_info<'db>(
 }
 
 // hover.go:985
-fn get_signatures_at_location<'db>(
-    c: &mut Checker<'db, 'db>,
+fn get_signatures_at_location<'db, 'cx>(
+    c: &mut Checker<'db, 'cx>,
     symbol: P<'db, Symbol<'db>>,
     kind: SignatureKind,
     node: P<'db, Node<'db>>,
-) -> Vec<P<'db, Signature<'db, 'db>>> {
+) -> Vec<P<'cx, Signature<'db, 'cx>>> {
     let t = c.get_type_of_symbol_exported(symbol);
     let t = c.remove_missing_or_undefined_type_exported(t);
     let signatures = c.get_signatures_of_type_exported(t, kind);
@@ -1646,7 +1654,7 @@ fn write_code(b: &mut String, lang: &str, code: &str) {
 fn write_comments<'db>(
     get_mapped_location: DocumentationLocationMapper<'db, '_>,
     b: &mut String,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     comments: &[P<'db, Node<'db>>],
     is_markdown: bool,
 ) {
@@ -1678,7 +1686,7 @@ fn write_comments<'db>(
 fn write_jsdoc_link<'db>(
     get_mapped_location: DocumentationLocationMapper<'db, '_>,
     b: &mut String,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     link: P<'db, Node<'db>>,
     quote: bool,
     is_markdown: bool,
@@ -1721,7 +1729,7 @@ fn write_jsdoc_link<'db>(
 fn write_name_link<'db>(
     get_mapped_location: DocumentationLocationMapper<'db, '_>,
     b: &mut String,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     name: P<'db, Node<'db>>,
     text: &str,
     quote: bool,

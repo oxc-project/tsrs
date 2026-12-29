@@ -25,7 +25,7 @@ pub struct JSDocTagInfo {
 // consumers resolve aliases themselves (via getAliasedSymbol) and re-query if desired.
 // jsdoc.go:28
 pub fn get_symbol_documentation_comment<'db>(
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     symbol: Option<P<'db, Symbol<'db>>>,
 ) -> String {
     let Some(symbol) = symbol else {
@@ -188,7 +188,7 @@ pub fn get_jsdoc<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
 
 // jsdoc.go:166
 pub fn get_jsdoc_or_tag<'db>(
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     node: Option<P<'db, Node<'db>>>,
     seen_symbols: &mut FxHashSet<P<'db, Symbol<'db>>>,
 ) -> Option<P<'db, Node<'db>>> {
@@ -308,7 +308,7 @@ pub fn get_jsdoc_or_tag<'db>(
 
 // jsdoc.go:230
 fn get_matching_jsdoc_tag<'db>(
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
     name: &str,
     match_: fn(P<'db, Node<'db>>, &str) -> bool,
@@ -331,7 +331,7 @@ fn get_matching_jsdoc_tag<'db>(
 // Since binding patterns don't have a simple name, we match the @param tag at the same index as the parameter.
 // jsdoc.go:245
 fn get_jsdoc_parameter_tag_by_position<'db>(
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
     param: P<'db, Node<'db>>,
 ) -> Option<P<'db, Node<'db>>> {
     let parent = param.parent()?;

@@ -207,7 +207,8 @@ See [borrowed compiler graphs](../notes/safe-storage-migration.md#borrowed-compi
 | Object | Go lifetime | tsrs lifetime |
 | --- | --- | --- |
 | Parsed file version | Parse cache and live programs | The parse cache indexes the version. Its source text, AST, symbols, flow nodes and lazy data belong to the file graph. |
-| Pooled checker | Reachable checker and results | Each checker owns its link tables and caches. The program checker graph owns its types and signatures. Symbols and synthetic nodes borrow the file graph. |
+| Query or diagnostic checker | Reachable checker and results | The pool slot owns its types, signatures, link tables and caches. A request borrows them through `Program::with_type_checker`. Symbols, synthetic nodes and diagnostics borrow the file graph. |
+| Direct checker handle | Handles can outlive the request | The API checker and other direct handles use the program checker graph for types and signatures. The pool replaces a callback-only slot on its first direct checkout. |
 | Program | Reachable program | Projects and active requests keep a shared program alive. Dropping a program releases the collections that belong to it. Versions can share file handles. |
 | Auto-import update | Working data for one update | An extraction checker borrows local semantic storage. Package extraction returns owned export data. The file graph owns the syntax it indexes. |
 | auto-import registry versions | GC | Each directory shares its package.json entry with the versions that still use it. Dropping the last reference releases the entry. |
@@ -230,14 +231,16 @@ Two lifetimes matter when editing the server.
 - A language service can still use an older project after the corresponding
   snapshot releases its cache references. Evicting a parse-cache entry
   removes the lookup. A file handle borrowed from the session remains valid.
-- A request may convert diagnostics after returning its checker. The dispatch
-  loop gives each message a `CheckerDataLease`. The pool waits for the last
-  lease before disposing of a checker. A checker held without a lease, such
-  as the API checker, is pinned. The pool parks a disposed checker until
-  pool teardown if it is pinned or its scratch region escaped.
+- A request may convert diagnostics after returning its checker. A query
+  callback can return file handles and owned values. It cannot return a
+  borrowed type or signature. The slot stays warm for the next request.
+  Cancellation or idle cleanup releases its semantic records, even while
+  a request still holds its diagnostics. Direct handles keep their existing
+  scratch regions and leases. A pinned or escaped region lives until pool
+  teardown.
 
-A scratch region can release its own buffers independently. The compiler
-graphs retain their records across edits until the session ends. For example,
+A scratch region can release its own buffers independently. The session's
+file and program graphs retain their records across edits. For example,
 a drop in the parse-cache entry count does not imply the same drop in resident
 memory. Use `TSRS_MEM_SPLIT=1` to distinguish graph allocations from the heap.
 

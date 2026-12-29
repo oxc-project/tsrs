@@ -43,18 +43,18 @@ pub struct TypeArgsInvocation<'db> {
 
 // signaturehelp.go:37
 #[derive(Clone, Copy)]
-pub struct ContextualInvocation<'db> {
-    signature: P<'db, Signature<'db, 'db>>,
+pub struct ContextualInvocation<'db, 'cx> {
+    signature: P<'cx, Signature<'db, 'cx>>,
     node: P<'db, Node<'db>>, // Just for enclosingDeclaration for printing types
     symbol: P<'db, Symbol<'db>>,
 }
 
 // signaturehelp.go:43
 #[derive(Clone, Copy, Default)]
-pub struct Invocation<'db> {
+pub struct Invocation<'db, 'cx> {
     pub(crate) call_invocation: Option<CallInvocation<'db>>,
     type_args_invocation: Option<TypeArgsInvocation<'db>>,
-    contextual_invocation: Option<ContextualInvocation<'db>>,
+    contextual_invocation: Option<ContextualInvocation<'db, 'cx>>,
 }
 
 impl<'db> LanguageService<'db> {
@@ -111,123 +111,123 @@ impl<'db> LanguageService<'db> {
             Retriggered,    // was "retrigger"
         }
 
-        let mut checker_handle = program.get_type_checker_for_file(ctx, source_file);
-        let type_checker: &mut Checker<'db, 'db> = &mut checker_handle;
+        program.with_type_checker(ctx, Some(source_file), |type_checker| {
+            // Decide whether to show signature help
+            // We are at the beginning of the file
+            let starting_token = astnav::find_preceding_token(source_file, position)?;
 
-        // Decide whether to show signature help
-        // We are at the beginning of the file
-        let starting_token = astnav::find_preceding_token(source_file, position)?;
-
-        // Emulate VS Code's toTsTriggerReason.
-        let mut trigger_reason_kind = SignatureHelpTriggerReasonKind::None;
-        if let Some(context) = context {
-            trigger_reason_kind = match context.trigger_kind {
-                lsproto::SignatureHelpTriggerKind::TRIGGER_CHARACTER => {
-                    if context.trigger_character.is_some() {
+            // Emulate VS Code's toTsTriggerReason.
+            let mut trigger_reason_kind = SignatureHelpTriggerReasonKind::None;
+            if let Some(context) = context {
+                trigger_reason_kind = match context.trigger_kind {
+                    lsproto::SignatureHelpTriggerKind::TRIGGER_CHARACTER => {
+                        if context.trigger_character.is_some() {
+                            if context.is_retrigger {
+                                SignatureHelpTriggerReasonKind::Retriggered
+                            } else {
+                                SignatureHelpTriggerReasonKind::CharacterTyped
+                            }
+                        } else {
+                            SignatureHelpTriggerReasonKind::Invoked
+                        }
+                    }
+                    lsproto::SignatureHelpTriggerKind::CONTENT_CHANGE => {
                         if context.is_retrigger {
                             SignatureHelpTriggerReasonKind::Retriggered
                         } else {
                             SignatureHelpTriggerReasonKind::CharacterTyped
                         }
-                    } else {
+                    }
+                    lsproto::SignatureHelpTriggerKind::INVOKED => {
                         SignatureHelpTriggerReasonKind::Invoked
                     }
+                    _ => SignatureHelpTriggerReasonKind::Invoked,
+                };
+            }
+
+            // Only need to be careful if the user typed a character and signature help wasn't showing.
+            let only_use_syntactic_owners =
+                trigger_reason_kind == SignatureHelpTriggerReasonKind::CharacterTyped;
+
+            // Bail out quickly in the middle of a string or comment, don't provide signature help unless the user explicitly requested it.
+            if only_use_syntactic_owners
+                && (is_in_string(source_file, position, Some(starting_token))
+                    || is_in_comment(source_file, position, starting_token).is_some())
+            {
+                return None;
+            }
+
+            let is_manually_invoked =
+                trigger_reason_kind == SignatureHelpTriggerReasonKind::Invoked;
+            let argument_info = get_containing_argument_info(
+                starting_token,
+                source_file,
+                type_checker,
+                is_manually_invoked,
+                position,
+            )?;
+
+            if ctx.err().is_some() {
+                return None;
+            }
+
+            // Extra syntactic and semantic filtering of signature help
+            let candidate_info = get_candidate_or_type_info(
+                &argument_info,
+                type_checker,
+                source_file,
+                starting_token,
+                only_use_syntactic_owners,
+            );
+
+            if ctx.err().is_some() {
+                return None;
+            }
+
+            let Some(candidate_info) = candidate_info else {
+                // For JS files, try a fallback that searches all source files for declarations
+                // with matching names that have call signatures. This is a heuristic for untyped JS code.
+                if ast::is_source_file_js(source_file) {
+                    return self.create_js_signature_help_items(
+                        ctx,
+                        &argument_info,
+                        program,
+                        type_checker,
+                    );
                 }
-                lsproto::SignatureHelpTriggerKind::CONTENT_CHANGE => {
-                    if context.is_retrigger {
-                        SignatureHelpTriggerReasonKind::Retriggered
-                    } else {
-                        SignatureHelpTriggerReasonKind::CharacterTyped
-                    }
-                }
-                lsproto::SignatureHelpTriggerKind::INVOKED => {
-                    SignatureHelpTriggerReasonKind::Invoked
-                }
-                _ => SignatureHelpTriggerReasonKind::Invoked,
+                return None;
             };
-        }
 
-        // Only need to be careful if the user typed a character and signature help wasn't showing.
-        let only_use_syntactic_owners =
-            trigger_reason_kind == SignatureHelpTriggerReasonKind::CharacterTyped;
-
-        // Bail out quickly in the middle of a string or comment, don't provide signature help unless the user explicitly requested it.
-        if only_use_syntactic_owners
-            && (is_in_string(source_file, position, Some(starting_token))
-                || is_in_comment(source_file, position, starting_token).is_some())
-        {
-            return None;
-        }
-
-        let is_manually_invoked = trigger_reason_kind == SignatureHelpTriggerReasonKind::Invoked;
-        let argument_info = get_containing_argument_info(
-            starting_token,
-            source_file,
-            type_checker,
-            is_manually_invoked,
-            position,
-        )?;
-
-        if ctx.err().is_some() {
-            return None;
-        }
-
-        // Extra syntactic and semantic filtering of signature help
-        let candidate_info = get_candidate_or_type_info(
-            &argument_info,
-            type_checker,
-            source_file,
-            starting_token,
-            only_use_syntactic_owners,
-        );
-
-        if ctx.err().is_some() {
-            return None;
-        }
-
-        let Some(candidate_info) = candidate_info else {
-            // For JS files, try a fallback that searches all source files for declarations
-            // with matching names that have call signatures. This is a heuristic for untyped JS code.
-            if ast::is_source_file_js(source_file) {
-                return self.create_js_signature_help_items(
+            // return typeChecker.runWithCancellationToken(cancellationToken, typeChecker =>
+            if let Some(candidate_info) = candidate_info.candidate_info {
+                return self.create_signature_help_items(
                     ctx,
+                    &candidate_info.candidates,
+                    candidate_info.resolved_signature,
                     &argument_info,
-                    program,
+                    source_file,
                     type_checker,
+                    only_use_syntactic_owners,
                 );
             }
-            return None;
-        };
-
-        // return typeChecker.runWithCancellationToken(cancellationToken, typeChecker =>
-        if let Some(candidate_info) = candidate_info.candidate_info {
-            return self.create_signature_help_items(
+            create_type_help_items(
                 ctx,
-                &candidate_info.candidates,
-                candidate_info.resolved_signature,
+                candidate_info.type_info.unwrap(),
                 &argument_info,
                 source_file,
                 type_checker,
-                only_use_syntactic_owners,
-            );
-        }
-        create_type_help_items(
-            ctx,
-            candidate_info.type_info.unwrap(),
-            &argument_info,
-            source_file,
-            type_checker,
-        )
+            )
+        })
     }
 }
 
 // signaturehelp.go:169
-fn create_type_help_items<'db>(
+fn create_type_help_items<'db, 'cx>(
     ctx: &Context,
     symbol: P<'db, Symbol<'db>>,
-    argument_info: &ArgumentListInfo<'db>,
+    argument_info: &ArgumentListInfo<'db, 'cx>,
     source_file: P<'db, SourceFile<'db>>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, 'cx>,
 ) -> Option<lsproto::SignatureHelp> {
     let type_parameters =
         c.get_local_type_parameters_of_class_or_interface_or_type_alias_exported(symbol);
@@ -280,12 +280,12 @@ fn create_type_help_items<'db>(
 }
 
 // signaturehelp.go:211
-fn get_type_help_item<'db>(
+fn get_type_help_item<'db, 'cx>(
     symbol: P<'db, Symbol<'db>>,
-    type_parameter: &[P<'db, Type<'db, 'db>>],
+    type_parameter: &[P<'cx, Type<'db, 'cx>>],
     enclosing_declaration: P<'db, Node<'db>>,
     source_file: P<'db, SourceFile<'db>>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, 'cx>,
 ) -> SignatureInformationBuilder {
     let emit_context = printer::new_emit_context(source_file.db);
     let builder = checker::new_node_builder(c, std::rc::Rc::clone(&emit_context));
@@ -336,12 +336,12 @@ impl<'db> LanguageService<'db> {
     // doesn't produce results. It searches all source files for declarations with matching names
     // that have call signatures.
     // signaturehelp.go:244
-    fn create_js_signature_help_items(
+    fn create_js_signature_help_items<'cx>(
         &self,
         ctx: &Context,
-        argument_info: &ArgumentListInfo<'db>,
+        argument_info: &ArgumentListInfo<'db, 'cx>,
         program: &Program<'db>,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, 'cx>,
     ) -> Option<lsproto::SignatureHelp> {
         if argument_info.invocation.contextual_invocation.is_some() {
             return None;
@@ -371,22 +371,22 @@ impl<'db> LanguageService<'db> {
     }
 
     // signaturehelp.go:267
-    fn find_signature_help_from_named_declarations(
+    fn find_signature_help_from_named_declarations<'cx>(
         &self,
         ctx: &Context,
         source_file: P<'db, SourceFile<'db>>,
         name: &str,
-        argument_info: &ArgumentListInfo<'db>,
-        c: &mut Checker<'db, 'db>,
+        argument_info: &ArgumentListInfo<'db, 'cx>,
+        c: &mut Checker<'db, 'cx>,
     ) -> Option<lsproto::SignatureHelp> {
-        fn visit<'db>(
+        fn visit<'db, 'cx>(
             l: &LanguageService<'db>,
             ctx: &Context,
             node: P<'db, Node<'db>>,
             source_file: P<'db, SourceFile<'db>>,
             name: &str,
-            argument_info: &ArgumentListInfo<'db>,
-            c: &mut Checker<'db, 'db>,
+            argument_info: &ArgumentListInfo<'db, 'cx>,
+            c: &mut Checker<'db, 'cx>,
             result: &mut Option<lsproto::SignatureHelp>,
         ) -> bool {
             if result.is_some() {
@@ -423,14 +423,14 @@ impl<'db> LanguageService<'db> {
     }
 
     // signaturehelp.go:295
-    fn create_signature_help_items(
+    fn create_signature_help_items<'cx>(
         &self,
         ctx: &Context,
-        candidates: &[P<'db, Signature<'db, 'db>>],
-        resolved_signature: Option<P<'db, Signature<'db, 'db>>>,
-        argument_info: &ArgumentListInfo<'db>,
+        candidates: &[P<'cx, Signature<'db, 'cx>>],
+        resolved_signature: Option<P<'cx, Signature<'db, 'cx>>>,
+        argument_info: &ArgumentListInfo<'db, 'cx>,
         source_file: P<'db, SourceFile<'db>>,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, 'cx>,
         use_full_prefix: bool,
     ) -> Option<lsproto::SignatureHelp> {
         let caps = lsproto::get_client_capabilities(ctx);
@@ -622,15 +622,15 @@ impl<'db> LanguageService<'db> {
     }
 
     // signaturehelp.go:449
-    fn get_signature_help_item(
+    fn get_signature_help_item<'cx>(
         &self,
-        candidate: P<'db, Signature<'db, 'db>>,
+        candidate: P<'cx, Signature<'db, 'cx>>,
         is_type_parameter_list: bool,
         call_target_symbol: &str,
         call_target_sym: Option<P<'db, Symbol<'db>>>,
         enclosing_declaration: P<'db, Node<'db>>,
         source_file: P<'db, SourceFile<'db>>,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, 'cx>,
         doc_format: &lsproto::MarkupKind,
         vs_capability: bool,
     ) -> Vec<SignatureInformationBuilder> {
@@ -706,9 +706,9 @@ impl<'db> LanguageService<'db> {
 }
 
 // signaturehelp.go:488
-fn return_type_to_display_parts<'db>(
-    candidate_signature: P<'db, Signature<'db, 'db>>,
-    c: &mut Checker<'db, 'db>,
+fn return_type_to_display_parts<'db, 'cx>(
+    candidate_signature: P<'cx, Signature<'db, 'cx>>,
+    c: &mut Checker<'db, 'cx>,
     enclosing_declaration: P<'db, Node<'db>>,
     source_file: P<'db, SourceFile<'db>>,
     vs_capability: bool,
@@ -732,7 +732,7 @@ fn return_type_to_display_parts<'db>(
         );
         if let Some(type_node) = type_node {
             let mut p = printer::new_printer(
-                c.db,
+                c.db.config,
                 PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
                 printer::PrintHandlers::default(),
                 Some(emit_context),
@@ -750,9 +750,9 @@ fn return_type_to_display_parts<'db>(
 
 impl<'db> LanguageService<'db> {
     // signaturehelp.go:513
-    fn item_info_for_type_parameters(
-        candidate_signature: P<'db, Signature<'db, 'db>>,
-        c: &mut Checker<'db, 'db>,
+    fn item_info_for_type_parameters<'cx>(
+        candidate_signature: P<'cx, Signature<'db, 'cx>>,
+        c: &mut Checker<'db, 'cx>,
         enclosing_declaration: P<'db, Node<'db>>,
         source_file: P<'db, SourceFile<'db>>,
         _doc_format: &lsproto::MarkupKind,
@@ -761,13 +761,13 @@ impl<'db> LanguageService<'db> {
     ) -> Vec<SignatureHelpItemInfo> {
         let builder = checker::new_node_builder(c, std::rc::Rc::clone(&emit_context));
         let mut p = printer::new_printer(
-            c.db,
+            c.db.config,
             PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
             printer::PrintHandlers::default(),
             Some(emit_context),
         );
 
-        let type_parameters: &[P<'db, Type<'db, 'db>>] =
+        let type_parameters: &[P<'_, Type<'db, '_>>] =
             if let Some(target) = candidate_signature.target() {
                 target.type_parameters()
             } else {
@@ -846,10 +846,10 @@ impl<'db> LanguageService<'db> {
     }
 
     // signaturehelp.go:588
-    fn item_info_for_parameters(
+    fn item_info_for_parameters<'cx>(
         &self,
-        candidate_signature: P<'db, Signature<'db, 'db>>,
-        c: &mut Checker<'db, 'db>,
+        candidate_signature: P<'cx, Signature<'db, 'cx>>,
+        c: &mut Checker<'db, 'cx>,
         enclosing_declaratipn: P<'db, Node<'db>>,
         source_file: P<'db, SourceFile<'db>>,
         doc_format: &lsproto::MarkupKind,
@@ -858,7 +858,7 @@ impl<'db> LanguageService<'db> {
     ) -> Vec<SignatureHelpItemInfo> {
         let builder = checker::new_node_builder(c, std::rc::Rc::clone(&emit_context));
         let mut p = printer::new_printer(
-            c.db,
+            c.db.config,
             PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
             printer::PrintHandlers::default(),
             Some(emit_context),
@@ -907,7 +907,7 @@ impl<'db> LanguageService<'db> {
 
         let lists_len = lists.len();
         let is_variadic =
-            |c: &mut Checker<'db, 'db>, parameter_list: &[P<'db, Symbol<'db>>]| -> bool {
+            |c: &mut Checker<'db, 'cx>, parameter_list: &[P<'db, Symbol<'db>>]| -> bool {
                 if !c.has_effective_rest_parameter_exported(candidate_signature) {
                     return false;
                 }
@@ -981,7 +981,7 @@ impl<'db> LanguageService<'db> {
         &self,
         parameter: P<'db, Symbol<'db>>,
         label: &str,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, '_>,
         doc_format: &lsproto::MarkupKind,
     ) -> SignatureHelpParameter {
         let is_rest = parameter.check_flags().intersects(CheckFlags::RestParameter);
@@ -1021,12 +1021,12 @@ impl<'db> LanguageService<'db> {
 }
 
 // signaturehelp.go:699
-fn create_signature_help_parameter_for_type_parameter<'db>(
-    t: P<'db, Type<'db, 'db>>,
+fn create_signature_help_parameter_for_type_parameter<'db, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
     source_file: P<'db, SourceFile<'db>>,
     enclosing_declaration: P<'db, Node<'db>>,
-    builder: &checker::NodeBuilder<'db, 'db>,
-    c: &mut Checker<'db, 'db>,
+    builder: &checker::NodeBuilder<'db, 'cx>,
+    c: &mut Checker<'db, 'cx>,
     p: &mut Printer<'db>,
 ) -> SignatureHelpParameter {
     let node = builder
@@ -1084,7 +1084,7 @@ struct SignatureHelpParameter {
 
 // signaturehelp.go:740
 fn get_enclosing_declaration_from_invocation<'db>(
-    invocation: &Invocation<'db>,
+    invocation: &Invocation<'db, '_>,
 ) -> P<'db, Node<'db>> {
     if let Some(call_invocation) = invocation.call_invocation {
         call_invocation.node
@@ -1096,7 +1096,9 @@ fn get_enclosing_declaration_from_invocation<'db>(
 }
 
 // signaturehelp.go:750
-fn get_expression_from_invocation<'db>(argument_info: &ArgumentListInfo<'db>) -> P<'db, Node<'db>> {
+fn get_expression_from_invocation<'db>(
+    argument_info: &ArgumentListInfo<'db, '_>,
+) -> P<'db, Node<'db>> {
     if let Some(call_invocation) = argument_info.invocation.call_invocation {
         return ast::get_invoked_expression(call_invocation.node);
     }
@@ -1104,25 +1106,25 @@ fn get_expression_from_invocation<'db>(argument_info: &ArgumentListInfo<'db>) ->
 }
 
 // signaturehelp.go:757
-struct CandidateInfo<'db> {
-    candidates: Vec<P<'db, Signature<'db, 'db>>>,
-    resolved_signature: Option<P<'db, Signature<'db, 'db>>>,
+struct CandidateInfo<'db, 'cx> {
+    candidates: Vec<P<'cx, Signature<'db, 'cx>>>,
+    resolved_signature: Option<P<'cx, Signature<'db, 'cx>>>,
 }
 
 // signaturehelp.go:762
-struct CandidateOrTypeInfo<'db> {
-    candidate_info: Option<CandidateInfo<'db>>,
+struct CandidateOrTypeInfo<'db, 'cx> {
+    candidate_info: Option<CandidateInfo<'db, 'cx>>,
     type_info: Option<P<'db, Symbol<'db>>>,
 }
 
 // signaturehelp.go:767
-fn get_candidate_or_type_info<'db>(
-    info: &ArgumentListInfo<'db>,
-    c: &mut Checker<'db, 'db>,
+fn get_candidate_or_type_info<'db, 'cx>(
+    info: &ArgumentListInfo<'db, 'cx>,
+    c: &mut Checker<'db, 'cx>,
     source_file: P<'db, SourceFile<'db>>,
     starting_token: P<'db, Node<'db>>,
     only_use_syntactic_owners: bool,
-) -> Option<CandidateOrTypeInfo<'db>> {
+) -> Option<CandidateOrTypeInfo<'db, 'cx>> {
     if let Some(call_invocation) = info.invocation.call_invocation {
         if only_use_syntactic_owners
             && !is_syntactic_owner(starting_token, call_invocation.node, source_file)
@@ -1234,14 +1236,14 @@ fn contains_preceding_token<'db>(
 }
 
 // signaturehelp.go:861
-fn get_containing_argument_info<'db>(
+fn get_containing_argument_info<'db, 'cx>(
     node: P<'db, Node<'db>>,
     source_file: P<'db, SourceFile<'db>>,
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, 'cx>,
     is_manually_invoked: bool,
     position: u32,
-) -> Option<ArgumentListInfo<'db>> {
-    let mut first_argument_info: Option<ArgumentListInfo<'db>> = None;
+) -> Option<ArgumentListInfo<'db, 'cx>> {
+    let mut first_argument_info: Option<ArgumentListInfo<'db, '_>> = None;
     let mut n = node;
     while !ast::is_source_file(n) && (is_manually_invoked || !ast::is_block(n)) {
         // If the node is not a subspan of its parent, this is a big problem.
@@ -1296,12 +1298,12 @@ fn get_containing_argument_info<'db>(
 }
 
 // signaturehelp.go:904
-fn get_immediately_containing_argument_or_contextual_parameter_info<'db>(
+fn get_immediately_containing_argument_or_contextual_parameter_info<'db, 'cx>(
     node: P<'db, Node<'db>>,
     position: u32,
     source_file: P<'db, SourceFile<'db>>,
-    checker: &mut Checker<'db, 'db>,
-) -> Option<ArgumentListInfo<'db>> {
+    checker: &mut Checker<'db, 'cx>,
+) -> Option<ArgumentListInfo<'db, 'cx>> {
     let result = try_get_parameter_info(node, source_file, checker);
     if result.is_none() {
         return get_immediately_containing_argument_info(node, position, source_file, checker);
@@ -1311,9 +1313,9 @@ fn get_immediately_containing_argument_or_contextual_parameter_info<'db>(
 
 // signaturehelp.go:912
 #[derive(Clone, Copy)]
-pub struct ArgumentListInfo<'db> {
+pub struct ArgumentListInfo<'db, 'cx> {
     pub(crate) is_type_parameter_list: bool,
-    pub(crate) invocation: Invocation<'db>,
+    pub(crate) invocation: Invocation<'db, 'cx>,
     arguments_span: TextRange,
     pub(crate) argument_index: usize,
     // argumentCount is the *apparent* number of arguments.
@@ -1323,12 +1325,12 @@ pub struct ArgumentListInfo<'db> {
 // Returns relevant information for the argument list and the current argument if we are
 // in the argument of an invocation; returns undefined otherwise.
 // signaturehelp.go:923
-pub fn get_immediately_containing_argument_info<'db>(
+pub fn get_immediately_containing_argument_info<'db, 'cx>(
     node: P<'db, Node<'db>>,
     position: u32,
     source_file: P<'db, SourceFile<'db>>,
-    c: &mut Checker<'db, 'db>,
-) -> Option<ArgumentListInfo<'db>> {
+    c: &mut Checker<'db, 'cx>,
+) -> Option<ArgumentListInfo<'db, 'cx>> {
     let parent = node.parent().unwrap();
     if ast::is_call_or_new_expression(parent) {
         // There are 3 cases to handle:
@@ -1513,15 +1515,15 @@ fn get_adjusted_node<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> 
 }
 
 // signaturehelp.go:1067
-struct ContextualSignatureLocationInfo<'db> {
-    contextual_type: P<'db, Type<'db, 'db>>,
+struct ContextualSignatureLocationInfo<'db, 'cx> {
+    contextual_type: P<'cx, Type<'db, 'cx>>,
     argument_index: usize,
     argument_count: usize,
     arguments_span: TextRange,
 }
 
 // signaturehelp.go:1081
-fn get_spread_element_count<'db>(node: P<'db, Node<'db>>, c: &mut Checker<'db, 'db>) -> usize {
+fn get_spread_element_count<'db>(node: P<'db, Node<'db>>, c: &mut Checker<'db, '_>) -> usize {
     let spread_type = c.get_type_at_location(node.expression().unwrap());
     if checker::is_tuple_type_exported(spread_type) {
         let target = spread_type.target().unwrap();
@@ -1545,7 +1547,7 @@ fn get_argument_index<'db>(
     node: P<'db, Node<'db>>,
     arguments: Option<P<'db, NodeList<'db>>>,
     source_file: P<'db, SourceFile<'db>>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
 ) -> usize {
     get_argument_index_or_count(
         &get_token_from_node_list(arguments, node.parent(), source_file),
@@ -1559,7 +1561,7 @@ fn get_argument_count<'db>(
     node: P<'db, Node<'db>>,
     arguments: Option<P<'db, NodeList<'db>>>,
     source_file: P<'db, SourceFile<'db>>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
 ) -> usize {
     get_argument_index_or_count(
         &get_token_from_node_list(arguments, node.parent(), source_file),
@@ -1572,7 +1574,7 @@ fn get_argument_count<'db>(
 fn get_argument_index_or_count<'db>(
     arguments: &[P<'db, Node<'db>>],
     node: Option<P<'db, Node<'db>>>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
 ) -> usize {
     let mut argument_index = 0;
     let mut skip_comma = false;
@@ -1627,7 +1629,7 @@ struct ArgumentOrParameterListInfo<'db> {
 fn get_argument_or_parameter_list_info<'db>(
     node: P<'db, Node<'db>>,
     source_file: P<'db, SourceFile<'db>>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
 ) -> Option<ArgumentOrParameterListInfo<'db>> {
     let info = get_argument_or_parameter_list_and_index(node, source_file, c)?;
     let list = info.list;
@@ -1699,7 +1701,7 @@ struct ArgumentOrParameterListAndIndex<'db> {
 fn get_argument_or_parameter_list_and_index<'db>(
     node: P<'db, Node<'db>>,
     source_file: P<'db, SourceFile<'db>>,
-    c: &mut Checker<'db, 'db>,
+    c: &mut Checker<'db, '_>,
 ) -> Option<ArgumentOrParameterListAndIndex<'db>> {
     if node.kind() == Kind::LessThanToken || node.kind() == Kind::OpenParenToken {
         // Find the list that starts right *after* the < or ( token.
@@ -1737,11 +1739,11 @@ fn get_child_list_that_starts_with_opener_token<'db>(
 }
 
 // signaturehelp.go:1261
-fn try_get_parameter_info<'db>(
+fn try_get_parameter_info<'db, 'cx>(
     starting_token: P<'db, Node<'db>>,
     source_file: P<'db, SourceFile<'db>>,
-    c: &mut Checker<'db, 'db>,
-) -> Option<ArgumentListInfo<'db>> {
+    c: &mut Checker<'db, 'cx>,
+) -> Option<ArgumentListInfo<'db, 'cx>> {
     let node = get_adjusted_node(starting_token)?;
     let info = get_contextual_signature_location_info(node, source_file, c)?;
 
@@ -1795,11 +1797,11 @@ fn choose_better_symbol<'db>(s: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
 }
 
 // signaturehelp.go:1313
-fn get_contextual_signature_location_info<'db>(
+fn get_contextual_signature_location_info<'db, 'cx>(
     node: P<'db, Node<'db>>,
     source_file: P<'db, SourceFile<'db>>,
-    c: &mut Checker<'db, 'db>,
-) -> Option<ContextualSignatureLocationInfo<'db>> {
+    c: &mut Checker<'db, 'cx>,
+) -> Option<ContextualSignatureLocationInfo<'db, 'cx>> {
     let parent = node.parent().unwrap();
     match parent.kind() {
         Kind::ParenthesizedExpression
@@ -1914,11 +1916,11 @@ fn get_token_from_node_list<'db>(
 }
 
 // signaturehelp.go:1399
-fn get_argument_list_info_for_template<'db>(
+fn get_argument_list_info_for_template<'db, 'cx>(
     tag_expression: P<'db, Node<'db>>,
     argument_index: usize,
     source_file: P<'db, SourceFile<'db>>,
-) -> ArgumentListInfo<'db> {
+) -> ArgumentListInfo<'db, 'cx> {
     // argumentCount is either 1 or (numSpans + 1) to account for the template strings array argument.
     let template = tag_expression.as_tagged_template_expression().template;
     let mut argument_count = 1;

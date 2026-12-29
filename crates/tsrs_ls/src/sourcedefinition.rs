@@ -5,7 +5,7 @@ use tsrs_ast::{
     self as ast, FileReference, JSDeclarationKind, Kind, ModifierFlags, Node, SourceFile,
     SourceFileParseOptions,
 };
-use tsrs_checker::{self as checker, Checker};
+use tsrs_checker as checker;
 use tsrs_compiler::{Program, projectreferencefilemapper::resolution_host_for};
 use tsrs_core::context::Context;
 use tsrs_core::{
@@ -352,62 +352,63 @@ fn get_source_def_checker_info<'db>(
     file: P<'db, SourceFile<'db>>,
     node: P<'db, Node<'db>>,
 ) -> (Vec<P<'db, Node<'db>>>, String) {
-    let mut c = program.get_type_checker_for_file(ctx, file);
-    let c: &mut Checker<'db, 'db> = &mut c;
-
-    let mut declarations = get_declarations_from_location(c, node);
-    let is_property_name =
-        node.parent().is_some_and(|p| ast::is_access_expression(p) && p.name() == Some(node));
-    if declarations.is_empty()
-        && is_property_name
-        && let Some(left) = node.parent().unwrap().expression()
-    {
-        let t = c.get_type_at_location(left);
-        if let Some(prop) = c.get_property_of_type_exported(t, node.text()) {
-            declarations = prop.declarations().to_vec();
-        }
-    }
-    if let Some(called_declaration) = try_get_signature_declaration(c, node) {
-        let mut non_function_declarations: Vec<P<'db, Node<'db>>> =
-            declarations.into_iter().filter(|&node| !ast::is_function_like(Some(node))).collect();
-        non_function_declarations.push(called_declaration);
-        declarations = non_function_declarations;
-    }
-
-    // Extract module specifier from the import that brought this symbol into
-    // scope. For property access (obj.prop), walk up the access chain to the
-    // root expression's symbol.
-    let mut module_specifier = String::new();
-    let mut resolve_node = node;
-    if is_property_name {
-        let mut expr = node.parent().unwrap().expression();
-        while let Some(e) = expr {
-            if !ast::is_access_expression(e) {
-                break;
-            }
-            expr = e.expression();
-        }
-        if let Some(expr) = expr {
-            resolve_node = expr;
-        }
-    }
-    if let Some(sym) = c.get_symbol_at_location_exported(resolve_node) {
-        for &d in sym.declarations() {
-            if !ast::is_import_specifier(d)
-                && !ast::is_import_clause(d)
-                && !ast::is_namespace_import(d)
-                && !ast::is_import_equals_declaration(d)
-            {
-                continue;
-            }
-            if let Some(spec) = checker::try_get_module_specifier_from_declaration(d) {
-                module_specifier = spec.text().to_string();
-                break;
+    program.with_type_checker(ctx, Some(file), |c| {
+        let mut declarations = get_declarations_from_location(c, node);
+        let is_property_name =
+            node.parent().is_some_and(|p| ast::is_access_expression(p) && p.name() == Some(node));
+        if declarations.is_empty()
+            && is_property_name
+            && let Some(left) = node.parent().unwrap().expression()
+        {
+            let t = c.get_type_at_location(left);
+            if let Some(prop) = c.get_property_of_type_exported(t, node.text()) {
+                declarations = prop.declarations().to_vec();
             }
         }
-    }
+        if let Some(called_declaration) = try_get_signature_declaration(c, node) {
+            let mut non_function_declarations: Vec<P<'db, Node<'db>>> = declarations
+                .into_iter()
+                .filter(|&node| !ast::is_function_like(Some(node)))
+                .collect();
+            non_function_declarations.push(called_declaration);
+            declarations = non_function_declarations;
+        }
 
-    (declarations, module_specifier)
+        // Extract module specifier from the import that brought this symbol into
+        // scope. For property access (obj.prop), walk up the access chain to the
+        // root expression's symbol.
+        let mut module_specifier = String::new();
+        let mut resolve_node = node;
+        if is_property_name {
+            let mut expr = node.parent().unwrap().expression();
+            while let Some(e) = expr {
+                if !ast::is_access_expression(e) {
+                    break;
+                }
+                expr = e.expression();
+            }
+            if let Some(expr) = expr {
+                resolve_node = expr;
+            }
+        }
+        if let Some(sym) = c.get_symbol_at_location_exported(resolve_node) {
+            for &d in sym.declarations() {
+                if !ast::is_import_specifier(d)
+                    && !ast::is_import_clause(d)
+                    && !ast::is_namespace_import(d)
+                    && !ast::is_import_equals_declaration(d)
+                {
+                    continue;
+                }
+                if let Some(spec) = checker::try_get_module_specifier_from_declaration(d) {
+                    module_specifier = spec.text().to_string();
+                    break;
+                }
+            }
+        }
+
+        (declarations, module_specifier)
+    })
 }
 
 impl<'db> SourceDefResolver<'db, '_> {

@@ -27,7 +27,7 @@ pub trait ImportAdder<'db> {
     fn has_fixes(&self) -> bool;
     fn add_import_from_exported_symbol(
         &mut self,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
         symbol: P<'db, Symbol<'db>>,
         is_valid_type_only_use_site: bool,
     );
@@ -112,7 +112,7 @@ impl<'db> ImportAdder<'db> for ImportAdderImpl<'db> {
     // !!! referenceImport
     fn add_import_from_exported_symbol(
         &mut self,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
         exported_symbol: P<'db, Symbol<'db>>,
         is_valid_type_only_use_site: bool,
     ) {
@@ -428,7 +428,7 @@ impl<'db> ImportAdderImpl<'db> {
     // import_adder.go:374
     fn get_all_exports_for_symbol(
         &self,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
         symbol: P<'db, Symbol<'db>>,
     ) -> Vec<Arc<Export>> {
         if let Some(export) = symbol_to_export(symbol, checker) {
@@ -440,7 +440,7 @@ impl<'db> ImportAdderImpl<'db> {
     // import_adder.go:490
     fn get_import_fix_for_symbol(
         &self,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, '_>,
         exports: &[Arc<Export>],
         is_valid_type_only_use_site: bool,
     ) -> Option<Fix<'db>> {
@@ -463,10 +463,10 @@ impl<'db> ImportAdderImpl<'db> {
 }
 
 // import_adder.go:382
-pub(crate) fn type_to_auto_importable_type_node<'db>(
-    c: &mut Checker<'db, 'db>,
+pub(crate) fn type_to_auto_importable_type_node<'db, 'cx>(
+    c: &mut Checker<'db, 'cx>,
     import_adder: Option<&mut (dyn ImportAdder<'db> + 'db)>,
-    t: P<'db, Type<'db, 'db>>,
+    t: P<'cx, Type<'db, 'cx>>,
     context_node: P<'db, Node<'db>>, // !!! flags
 ) -> Option<P<'db, Node<'db>>> {
     let id_to_symbol = IdToSymbol::default();
@@ -478,13 +478,17 @@ pub(crate) fn type_to_auto_importable_type_node<'db>(
 // TypeNodeToAutoImportableTypeNode converts import type references in a type node to
 // simple type references and registers needed imports with the import adder.
 fn type_node_to_auto_importable_type_node<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     mut type_node: P<'db, Node<'db>>,
     import_adder: Option<&mut (dyn ImportAdder<'db> + 'db)>,
     id_to_symbol: &IdToSymbol<'db>,
 ) -> P<'db, Node<'db>> {
     let (reference_type_node, importable_symbols) =
-        try_get_auto_importable_reference_from_type_node(checker.db, Some(type_node), id_to_symbol);
+        try_get_auto_importable_reference_from_type_node(
+            checker.db.config,
+            Some(type_node),
+            id_to_symbol,
+        );
     if let Some(reference_type_node) = reference_type_node {
         if let Some(import_adder) = import_adder {
             import_symbols(checker, import_adder, &importable_symbols);
@@ -498,7 +502,7 @@ fn type_node_to_auto_importable_type_node<'db>(
 
 // import_adder.go:415
 fn import_symbols<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     import_adder: &mut dyn ImportAdder<'db>,
     symbols: &[P<'db, Symbol<'db>>],
 ) {

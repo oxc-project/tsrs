@@ -48,7 +48,7 @@ impl<'db> LanguageService<'db> {
     pub(crate) fn completion_info_from_data(
         &self,
         ctx: &Context,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
         file: P<'db, SourceFile<'db>>,
         compiler_options: P<'db, CompilerOptions>,
         data: &mut CompletionDataData<'db>,
@@ -210,7 +210,7 @@ impl<'db> LanguageService<'db> {
     pub(crate) fn get_completion_entries_from_symbols(
         &self,
         ctx: &Context,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
         data: &CompletionDataData<'db>,
         replacement_token: Option<P<'db, Node<'db>>>,
         position: u32,
@@ -522,7 +522,7 @@ impl<'db> LanguageService<'db> {
     fn create_completion_item(
         &self,
         ctx: &Context,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
         symbol: P<'db, Symbol<'db>>,
         mut sort_text: SortText,
         replacement_token: Option<P<'db, Node<'db>>>,
@@ -922,14 +922,14 @@ impl<'db> LanguageService<'db> {
     fn get_entry_for_object_literal_method_completion(
         &self,
         ctx: &Context,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: P<'db, Node<'db>>,
         file: P<'db, SourceFile<'db>>,
     ) -> Option<SymbolOriginInfoObjectLiteralMethod> {
         let is_snippet = client_supports_item_snippet(ctx);
         let mut snippet_printer = create_snippet_printer(
-            type_checker.db,
+            type_checker.db.config,
             printer::PrinterOptions {
                 remove_comments: true,
                 new_line: tsrs_core::get_new_line_kind(&self.format_options().new_line_character),
@@ -974,7 +974,7 @@ impl<'db> LanguageService<'db> {
     fn create_object_literal_method(
         &self,
         snippet_printer: &SnippetPrinter<'db>,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: P<'db, Node<'db>>,
         file: P<'db, SourceFile<'db>>,
@@ -999,7 +999,7 @@ impl<'db> LanguageService<'db> {
                 .get_union_type_ex_exported(effective_type.types(), UnionReduction::Subtype);
         }
         if effective_type.flags().intersects(TypeFlags::Union) {
-            let mut function_type: Option<P<'db, Type<'db, 'db>>> = None;
+            let mut function_type: Option<P<'_, Type<'db, '_>>> = None;
             for &union_type in effective_type.types() {
                 if type_checker
                     .get_signatures_of_type_exported(union_type, SignatureKind::Call)
@@ -1096,7 +1096,7 @@ impl<'db> LanguageService<'db> {
     pub(crate) fn collect_object_literal_method_symbols(
         &self,
         ctx: &Context,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
         members: &[P<'db, Symbol<'db>>],
         enclosing_declaration: P<'db, Node<'db>>,
         file: P<'db, SourceFile<'db>>,
@@ -1181,7 +1181,7 @@ impl<'db> LanguageService<'db> {
     fn get_entry_for_member_completion(
         &self,
         ctx: &Context,
-        type_checker: &mut Checker<'db, 'db>,
+        type_checker: &mut Checker<'db, '_>,
         symbol: P<'db, Symbol<'db>>,
         name: &str,
         location: P<'db, Node<'db>>,
@@ -1196,7 +1196,7 @@ impl<'db> LanguageService<'db> {
         let mut import_adder = self.create_import_adder(ctx, file)?;
 
         let change_tracker = change::new_tracker(
-            type_checker.db,
+            type_checker.db.config,
             ctx,
             &self.get_program().options(),
             self.format_options(),
@@ -1304,7 +1304,7 @@ impl<'db> LanguageService<'db> {
         modifiers |= allowed_and_present;
         let new_line = self.format_options().new_line_character.clone();
         let mut snippet_printer = create_snippet_printer(
-            type_checker.db,
+            type_checker.db.config,
             printer::PrinterOptions {
                 remove_comments: true,
                 new_line: tsrs_core::get_new_line_kind(&new_line),
@@ -1511,7 +1511,7 @@ impl<'db> LanguageService<'db> {
 fn is_recommended_completion_match<'db>(
     local_symbol: P<'db, Symbol<'db>>,
     recommended_completion: Option<P<'db, Symbol<'db>>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
 ) -> bool {
     Some(local_symbol) == recommended_completion
         || local_symbol.flags().intersects(SymbolFlags::ExportValue)
@@ -1761,7 +1761,7 @@ fn is_class_like_member_completion<'db>(
 // completions.go:3060
 fn symbol_appears_to_be_type_only<'db>(
     symbol: P<'db, Symbol<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
 ) -> bool {
     let flags = checker::skip_alias(symbol, type_checker).combined_local_and_export_symbol_flags();
     !flags.intersects(SymbolFlags::Value)
@@ -1776,7 +1776,7 @@ fn should_include_symbol<'db>(
     data: &CompletionDataData<'db>,
     closest_symbol_declaration: Option<P<'db, Node<'db>>>,
     file: P<'db, SourceFile<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     compiler_options: &CompilerOptions,
 ) -> bool {
     let mut all_flags = symbol.flags();
@@ -2131,7 +2131,7 @@ pub(crate) fn is_context_token_value_location<'db>(
 pub(crate) fn is_possibly_type_argument_position<'db>(
     token: Option<P<'db, Node<'db>>>,
     source_file: P<'db, SourceFile<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
 ) -> bool {
     let Some(info) = get_possible_type_arguments_info(token, source_file) else {
         return false;
@@ -2186,7 +2186,7 @@ fn seen_modules_add_if_absent(s: &mut SeenModules, id: SymbolId) -> bool {
 // completions.go:3376
 pub(crate) fn symbol_can_be_referenced_at_type_location<'db>(
     symbol: P<'db, Symbol<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     seen_modules: SeenModules,
 ) -> bool {
     // Since an alias can be merged with a local declaration, we need to test both the alias and its target.
@@ -2201,7 +2201,7 @@ pub(crate) fn symbol_can_be_referenced_at_type_location<'db>(
 // completions.go:3387
 fn non_alias_can_be_referenced_at_type_location<'db>(
     symbol: P<'db, Symbol<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
     mut seen_modules: SeenModules,
 ) -> bool {
     if symbol.flags().intersects(SymbolFlags::Type) || type_checker.is_unknown_symbol(symbol) {
@@ -2221,9 +2221,9 @@ fn non_alias_can_be_referenced_at_type_location<'db>(
 // Gets all properties on a type, but if that type is a union of several types,
 // excludes array-like types or callable/constructable types.
 // completions.go:3398
-pub(crate) fn get_properties_for_completion<'db>(
-    t: P<'db, Type<'db, 'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+pub(crate) fn get_properties_for_completion<'db, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
+    type_checker: &mut Checker<'db, 'cx>,
 ) -> Vec<P<'db, Symbol<'db>>> {
     if t.is_union() {
         type_checker.get_all_possible_properties_of_types(t.types())
@@ -2248,7 +2248,7 @@ pub(crate) fn get_left_most_name<'db>(e: P<'db, Node<'db>>) -> Option<P<'db, Nod
 pub(crate) fn get_first_symbol_in_chain<'db>(
     symbol: P<'db, Symbol<'db>>,
     enclosing_declaration: Option<P<'db, Node<'db>>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
 ) -> Option<P<'db, Symbol<'db>>> {
     let chain = type_checker.get_accessible_symbol_chain_exported(
         symbol,
@@ -2296,12 +2296,12 @@ pub(crate) fn is_static_property<'db>(symbol: P<'db, Symbol<'db>>) -> bool {
 // getContextualTypeForConditionalExpression handles completion within a conditional expression
 // (ternary operator) by using the parent expression to find the contextual type.
 // completions.go:3455
-pub(crate) fn get_contextual_type_for_conditional_expression<'db>(
+pub(crate) fn get_contextual_type_for_conditional_expression<'db, 'cx>(
     conditional_expr: P<'db, Node<'db>>,
     position: u32,
     file: P<'db, SourceFile<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
-) -> Option<P<'db, Type<'db, 'db>>> {
+    type_checker: &mut Checker<'db, 'cx>,
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     let arg_info =
         get_argument_info_for_completions(conditional_expr, position, file, type_checker);
     if let Some(arg_info) = arg_info {

@@ -22,12 +22,12 @@ use crate::signaturehelp::get_immediately_containing_argument_info;
 use crate::utilities::{position_belongs_to_node, quote};
 
 // completions.go:3468
-pub(crate) fn get_contextual_type<'db>(
+pub(crate) fn get_contextual_type<'db, 'cx>(
     previous_token: P<'db, Node<'db>>,
     position: u32,
     file: P<'db, SourceFile<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
-) -> Option<P<'db, Type<'db, 'db>>> {
+    type_checker: &mut Checker<'db, 'cx>,
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     let parent = previous_token.parent().unwrap();
     match previous_token.kind() {
         Kind::Identifier => return crate::utilities::get_contextual_type_from_parent(previous_token, type_checker, ContextFlags::None),
@@ -126,10 +126,10 @@ pub(crate) fn get_contextual_type<'db>(
 }
 
 // completions.go:3557
-pub(crate) fn get_switched_type<'db>(
+pub(crate) fn get_switched_type<'db, 'cx>(
     case_clause: P<'db, Node<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
-) -> P<'db, Type<'db, 'db>> {
+    type_checker: &mut Checker<'db, 'cx>,
+) -> P<'cx, Type<'db, 'cx>> {
     type_checker
         .get_type_at_location(case_clause.parent().unwrap().parent().unwrap().expression().unwrap())
 }
@@ -147,17 +147,17 @@ pub(crate) fn is_equality_operator_kind(kind: Kind) -> bool {
 
 // We disregard boolean literals for completion purposes.
 // completions.go:3572
-pub(crate) fn is_literal<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
+pub(crate) fn is_literal<'cx>(t: P<'cx, Type<'_, 'cx>>) -> bool {
     t.is_string_literal() || t.is_number_literal() || t.is_big_int_literal()
 }
 
 // completions.go:3576
-pub(crate) fn get_recommended_completion<'db>(
+pub(crate) fn get_recommended_completion<'db, 'cx>(
     previous_token: P<'db, Node<'db>>,
-    contextual_type: P<'db, Type<'db, 'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    contextual_type: P<'cx, Type<'db, 'cx>>,
+    type_checker: &mut Checker<'db, 'cx>,
 ) -> Option<P<'db, Symbol<'db>>> {
-    let types: Vec<P<'db, Type<'db, 'db>>> = if contextual_type.is_union() {
+    let types: Vec<P<'_, Type<'db, '_>>> = if contextual_type.is_union() {
         contextual_type.types().to_vec()
     } else {
         vec![contextual_type]
@@ -275,7 +275,7 @@ pub(crate) fn is_in_type_parameter_default<'db>(context_token: Option<P<'db, Nod
 // completions.go:3669
 pub(crate) fn is_deprecated<'db>(
     symbol: P<'db, Symbol<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
 ) -> bool {
     let declarations = checker::skip_alias(symbol, type_checker).declarations();
     !declarations.is_empty()
@@ -355,9 +355,9 @@ pub(crate) fn quote_property_name<'db>(
 // is not reduced by the checker as a special case used for supporting string literal completions
 // for string type.
 // completions.go:3720
-pub(crate) fn is_string_and_empty_anonymous_object_intersection<'db>(
-    type_checker: &mut Checker<'db, 'db>,
-    t: P<'db, Type<'db, 'db>>,
+pub(crate) fn is_string_and_empty_anonymous_object_intersection<'db, 'cx>(
+    type_checker: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
 ) -> bool {
     if !t.is_intersection() {
         return false;
@@ -376,10 +376,10 @@ pub(crate) fn is_string_and_empty_anonymous_object_intersection<'db>(
 }
 
 // completions.go:3730
-fn are_intersected_types_avoiding_string_reduction<'db>(
-    type_checker: &mut Checker<'db, 'db>,
-    t1: P<'db, Type<'db, 'db>>,
-    t2: P<'db, Type<'db, 'db>>,
+fn are_intersected_types_avoiding_string_reduction<'db, 'cx>(
+    type_checker: &mut Checker<'db, 'cx>,
+    t1: P<'cx, Type<'db, 'cx>>,
+    t2: P<'cx, Type<'db, 'cx>>,
 ) -> bool {
     t1.is_string() && type_checker.is_empty_anonymous_object_type(t2)
 }
@@ -979,10 +979,10 @@ pub(crate) fn get_scope_node<'db>(
 
 // Determines if a type is exactly the same type resolved by the global 'self', 'global', or 'globalThis'.
 // completions.go:4252
-pub(crate) fn is_probably_global_type<'db>(
-    t: P<'db, Type<'db, 'db>>,
+pub(crate) fn is_probably_global_type<'db, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
     file: P<'db, SourceFile<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, 'cx>,
 ) -> bool {
     // The type of `self` and `window` is the same in lib.dom.d.ts, but `window` does not exist in
     // lib.webworker.d.ts, so checking against `self` is also a check against `window` when it exists.
@@ -1047,10 +1047,10 @@ pub(crate) fn try_get_type_literal_node<'db>(
 }
 
 // completions.go:4290
-pub(crate) fn get_constraint_of_type_argument_property<'db>(
+pub(crate) fn get_constraint_of_type_argument_property<'db, 'cx>(
     node: Option<P<'db, Node<'db>>>,
-    type_checker: &mut Checker<'db, 'db>,
-) -> Option<P<'db, Type<'db, 'db>>> {
+    type_checker: &mut Checker<'db, 'cx>,
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     let node = node?;
 
     if ast::is_type_node(node) {
@@ -1176,10 +1176,10 @@ pub(crate) fn try_get_object_like_completion_container<'db>(
 }
 
 // completions.go:4396
-pub(crate) fn try_get_object_literal_contextual_type<'db>(
+pub(crate) fn try_get_object_literal_contextual_type<'db, 'cx>(
     node: P<'db, Node<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
-) -> Option<P<'db, Type<'db, 'db>>> {
+    type_checker: &mut Checker<'db, 'cx>,
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     let t = type_checker.get_contextual_type_exported(node, ContextFlags::None);
     if t.is_some() {
         return t;
@@ -1202,20 +1202,20 @@ pub(crate) fn try_get_object_literal_contextual_type<'db>(
 }
 
 // completions.go:4417
-pub(crate) fn get_properties_for_object_expression<'db>(
-    contextual_type: P<'db, Type<'db, 'db>>,
-    completions_type: Option<P<'db, Type<'db, 'db>>>,
+pub(crate) fn get_properties_for_object_expression<'db, 'cx>(
+    contextual_type: P<'cx, Type<'db, 'cx>>,
+    completions_type: Option<P<'cx, Type<'db, 'cx>>>,
     obj: P<'db, Node<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, 'cx>,
 ) -> Vec<P<'db, Symbol<'db>>> {
     let has_completions_type =
         completions_type.is_some() && completions_type != Some(contextual_type);
-    let types: Vec<P<'db, Type<'db, 'db>>> = if contextual_type.is_union() {
+    let types: Vec<P<'_, Type<'db, '_>>> = if contextual_type.is_union() {
         contextual_type.types().to_vec()
     } else {
         vec![contextual_type]
     };
-    let filtered: Vec<P<'db, Type<'db, 'db>>> = types
+    let filtered: Vec<P<'_, Type<'db, '_>>> = types
         .into_iter()
         .filter(|&t| type_checker.get_promised_type_of_promise(t).is_none())
         .collect();
@@ -1253,15 +1253,15 @@ pub(crate) fn get_properties_for_object_expression<'db>(
 }
 
 // completions.go:4463
-fn get_apparent_properties<'db>(
-    t: P<'db, Type<'db, 'db>>,
+fn get_apparent_properties<'db, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
     node: P<'db, Node<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, 'cx>,
 ) -> Vec<P<'db, Symbol<'db>>> {
     if !t.is_union() {
         return type_checker.get_apparent_properties(t);
     }
-    let mut filtered: Vec<P<'db, Type<'db, 'db>>> = Vec::new();
+    let mut filtered: Vec<P<'_, Type<'db, '_>>> = Vec::new();
     filtered.extend(t.types().iter().filter_map(|&member_type| {
         let excluded = member_type.flags().intersects(TypeFlags::Primitive)
             || type_checker.is_array_like_type_exported(member_type)
@@ -1292,7 +1292,7 @@ pub(crate) fn filter_object_members_list<'db>(
     existing_members: &[P<'db, Node<'db>>],
     file: P<'db, SourceFile<'db>>,
     position: u32,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
 ) -> (Vec<P<'db, Symbol<'db>>>, FxHashSet<String>) {
     if existing_members.is_empty() {
         return (contextual_member_symbols.to_vec(), FxHashSet::default());
@@ -1371,11 +1371,11 @@ pub(crate) fn is_currently_editing_node<'db>(
 fn set_member_declared_by_spread_assignment<'db>(
     declaration: P<'db, Node<'db>>,
     members: &mut FxHashSet<String>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
 ) {
     let expression = declaration.expression().unwrap();
     let symbol = type_checker.get_symbol_at_location_exported(expression);
-    let mut t: Option<P<'db, Type<'db, 'db>>> = None;
+    let mut t: Option<P<'_, Type<'db, '_>>> = None;
     if let Some(symbol) = symbol {
         t = type_checker.get_type_of_symbol_at_location(symbol, Some(expression));
     }
@@ -1711,7 +1711,7 @@ pub(crate) fn filter_jsx_attributes<'db>(
     attributes: &[P<'db, Node<'db>>],
     file: P<'db, SourceFile<'db>>,
     position: u32,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
 ) -> (Vec<P<'db, Symbol<'db>>>, FxHashSet<String>) {
     let mut existing_names: FxHashSet<&'db str> = FxHashSet::default();
     let mut members_declared_by_spread_assignment: FxHashSet<String> = FxHashSet::default();
@@ -2127,7 +2127,7 @@ pub(crate) fn is_completion_list_blocker<'db>(
     location: P<'db, Node<'db>>,
     file: P<'db, SourceFile<'db>>,
     position: u32,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
 ) -> bool {
     is_in_string_or_regular_expression_or_template_literal(context_token, position)
         || is_solely_identifier_definition_location(
@@ -2166,7 +2166,7 @@ fn is_solely_identifier_definition_location<'db>(
     previous_token: Option<P<'db, Node<'db>>>,
     file: P<'db, SourceFile<'db>>,
     position: u32,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
 ) -> bool {
     let parent = context_token.parent().unwrap();
     let containing_node_kind = parent.kind();
@@ -2355,7 +2355,7 @@ fn is_solely_identifier_definition_location<'db>(
 fn is_variable_declaration_list_but_not_type_argument<'db>(
     node: P<'db, Node<'db>>,
     file: P<'db, SourceFile<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
 ) -> bool {
     node.parent().unwrap().kind() == Kind::VariableDeclarationList
         && !is_possibly_type_argument_position(Some(node), file, type_checker)
@@ -2501,7 +2501,7 @@ pub(crate) fn get_argument_info_for_completions<'db>(
     node: P<'db, Node<'db>>,
     position: u32,
     file: P<'db, SourceFile<'db>>,
-    type_checker: &mut Checker<'db, 'db>,
+    type_checker: &mut Checker<'db, '_>,
 ) -> Option<ArgumentInfoForCompletions<'db>> {
     let info = get_immediately_containing_argument_info(node, position, file, type_checker)?;
     if info.is_type_parameter_list || info.invocation.call_invocation.is_none() {

@@ -26,6 +26,16 @@ fn new_checker<'db>(program: &Program<'db>) -> Box<Checker<'db, 'db>> {
 // Go returns `(*checker.Checker, func())`; the Rust pool returns a `CheckerHandle` that derefs to the checker
 // and runs the release function when dropped.
 pub trait CheckerPool<'db>: Send + Sync {
+    /// Invoke a query exactly once. Its types cannot outlive the checkout.
+    fn with_checker(
+        &self,
+        ctx: &Context,
+        file: Option<P<'db, SourceFile<'db>>>,
+        run: &mut dyn for<'cx> FnMut(&mut Checker<'db, 'cx>),
+    ) {
+        run(&mut self.get_checker(ctx, file));
+    }
+
     fn get_checker(
         &self,
         ctx: &Context,

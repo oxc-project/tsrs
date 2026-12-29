@@ -9,11 +9,16 @@ resolved to a symbol that marking leaves alone, which `resolves_to_settled_symbo
 
 | project (emit) | wall | instructions | peak |
 | --- | --- | --- | --- |
-| vscode | 3.137 -> 3.062 s | 136.2 -> 130.4 G | 2074 -> 2058 M |
+| vscode | 2.941 -> 2.810 s | 136.8 -> 130.7 G | 2076 -> 2058 M |
 | supabase-studio | 1.640 -> 1.635 s | 61.9 -> 61.6 G | 1246 -> 1242 M |
+| mui-docs | 1.623 -> 1.616 s | 61.0 -> 60.9 G | 1019 -> 1016 M |
+| t3code-server | 1.526 -> 1.524 s | 62.0 -> 61.9 G | 1206 -> 1201 M |
+| cal-diy | 0.946 -> 0.944 s | 41.2 -> 41.2 G | 1089 -> 1091 M |
+
+Only vscode gains clearly. The other catalog projects were not measured this way.
 
 35,773 emitted files of six projects are identical, and so are those of 5,804 runs over TypeScript's own test cases with
-declaration emit, `--noCheck`, `isolatedModules`, decorator metadata and `--fast`. With declaration emit the dropped
+declaration emit, `--noCheck`, `isolatedModules`, decorator metadata and `--fast`. The dropped
 property lookups can lower the counts of `--extendedDiagnostics` slightly (one type and 12 symbols of 790,200 and 841,063 on
 a corpus of TypeScript's test cases).
 

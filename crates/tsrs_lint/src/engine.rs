@@ -1430,7 +1430,28 @@ fn merge_timings(into: &mut BTreeMap<String, (u64, u64)>, from: BTreeMap<String,
     }
 }
 
+/// Whether the rules of a file share the types they ask for (`Checker::remember_types_at_locations`);
+/// `TSRS_LINT_TYPE_MEMO=0` turns it off.
+fn share_types_between_rules() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("TSRS_LINT_TYPE_MEMO").is_none_or(|value| value != "0"))
+}
+
 fn lint_file(
+    program: &'static Program,
+    file: P<SourceFile>,
+    configured: &[ConfiguredRule],
+    options: Options,
+    checker: &mut tsrs_checker::Checker,
+    timings: &mut BTreeMap<String, (u64, u64)>,
+) -> Result<Vec<Diagnostic>, String> {
+    checker.remember_types_at_locations(share_types_between_rules());
+    let result = run_rules(program, file, configured, options, checker, timings);
+    checker.remember_types_at_locations(false);
+    result
+}
+
+fn run_rules(
     program: &'static Program,
     file: P<SourceFile>,
     configured: &[ConfiguredRule],

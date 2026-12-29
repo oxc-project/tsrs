@@ -2710,7 +2710,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // #64526 (behind `Checker::lazy_members`)
     fn append_mapped_type_index_info(
         &mut self,
-        index_infos: Vec<P<'cx, IndexInfo<'db, 'cx>>>,
+        index_infos: &mut Vec<P<'cx, IndexInfo<'db, 'cx>>>,
         t: P<'cx, Type<'db, 'cx>>,
         modifiers_type: P<'cx, Type<'db, 'cx>>,
         type_parameter: P<'cx, Type<'db, 'cx>>,
@@ -2718,12 +2718,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         template_modifiers: MappedTypeModifiers,
         key_type: P<'cx, Type<'db, 'cx>>,
         prop_name_type: P<'cx, Type<'db, 'cx>>,
-    ) -> Vec<P<'cx, IndexInfo<'db, 'cx>>> {
-        let mut index_infos = index_infos;
+    ) {
         if !self.is_valid_index_key_type(prop_name_type)
             && !prop_name_type.flags().intersects(TypeFlags::Any | TypeFlags::Enum)
         {
-            return index_infos;
+            return;
         }
         let mut index_key_type = prop_name_type;
         if prop_name_type.flags().intersects(TypeFlags::Any | TypeFlags::String) {
@@ -2744,7 +2743,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 && modifiers_index_info.is_some_and(|i| i.is_readonly);
         let index_info =
             Self::new_index_info(self.db, index_key_type, prop_type, is_readonly, None, &[]);
-        self.append_index_info(&mut index_infos, index_info, true /*union*/)
+        self.append_index_info(index_infos, index_info, true /*union*/);
     }
 
     fn new_mapped_type_member(
@@ -3003,23 +3002,18 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let template_type =
             self.get_template_type_from_mapped_type(t.as_mapped_type().target.get().unwrap_or(t));
         let mut index_infos: Vec<P<'cx, IndexInfo<'db, 'cx>>> = Vec::new();
-        index_infos = self.get_index_infos_of_type(lazy.modifiers_type).iter().fold(
-            index_infos,
-            |mut index_infos, info| {
-                index_infos = self.append_mapped_type_index_info(
-                    index_infos,
-                    t,
-                    lazy.modifiers_type,
-                    lazy.type_parameter,
-                    template_type,
-                    lazy.template_modifiers,
-                    info.key_type(),
-                    info.key_type(),
-                );
-
-                index_infos
-            },
-        );
+        for info in self.get_index_infos_of_type(lazy.modifiers_type) {
+            self.append_mapped_type_index_info(
+                &mut index_infos,
+                t,
+                lazy.modifiers_type,
+                lazy.type_parameter,
+                template_type,
+                lazy.template_modifiers,
+                info.key_type(),
+                info.key_type(),
+            );
+        }
         self.end_members_resolving();
         if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
             return Some(t.as_structured_type().index_infos());
@@ -3092,9 +3086,8 @@ fn mapped_type_add_member_for_key_type_worker<'db: 'cx, 'cx>(
             c.mapped_symbol_links[mapped_links].key_type.set(Some(key_type_union));
         }
     } else if st.lazy.as_ref().is_none_or(|lazy| lazy.index_infos.is_none()) {
-        let index_infos = std::mem::take(&mut st.index_infos);
-        st.index_infos = c.append_mapped_type_index_info(
-            index_infos,
+        c.append_mapped_type_index_info(
+            &mut st.index_infos,
             t,
             st.modifiers_type,
             st.type_parameter,
@@ -3722,10 +3715,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             // '{ new(...args: any[]) => A } & { new(s: string) => B }' has a single construct signature
             // 'new(s: string) => A & B'.
             if !mixin_flags[i] {
-                let mut signatures =
-                    self.get_signatures_of_type(t, SignatureKind::Construct).to_vec();
+                let signatures = self.get_signatures_of_type(t, SignatureKind::Construct);
                 if !signatures.is_empty() && mixin_count > 0 {
-                    signatures = signatures
+                    // Resolve every mixin before comparing any of the new signatures.
+                    let mixed: Vec<_> = signatures
                         .iter()
                         .map(|&s| {
                             let clone = self.clone_signature(s);
@@ -3739,20 +3732,16 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                             clone
                         })
                         .collect();
+                    self.append_signatures(&mut construct_signatures, &mixed);
+                } else {
+                    self.append_signatures(&mut construct_signatures, signatures);
                 }
-                construct_signatures = self.append_signatures(&construct_signatures, &signatures);
             }
             let call = self.get_signatures_of_type(t, SignatureKind::Call);
-            call_signatures = self.append_signatures(&call_signatures, call);
-            index_infos = self.get_index_infos_of_type(t).iter().copied().fold(
-                index_infos,
-                |mut index_infos, info| {
-                    index_infos =
-                        self.append_index_info(&mut index_infos, info, false /*union*/);
-
-                    index_infos
-                },
-            );
+            self.append_signatures(&mut call_signatures, call);
+            for &info in self.get_index_infos_of_type(t) {
+                self.append_index_info(&mut index_infos, info, false /*union*/);
+            }
         }
         self.set_structured_type_members(
             t,
@@ -3766,43 +3755,32 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:21676
     fn append_signatures(
         &mut self,
-        signatures: &[P<'cx, Signature<'db, 'cx>>],
+        signatures: &mut Vec<P<'cx, Signature<'db, 'cx>>>,
         new_signatures: &[P<'cx, Signature<'db, 'cx>>],
-    ) -> Vec<P<'cx, Signature<'db, 'cx>>> {
-        let mut signatures = signatures.to_vec();
+    ) {
         for &sig in new_signatures {
-            let mut all_different = true;
-            if !signatures.is_empty() {
-                for element in &signatures {
-                    let s = *element;
-                    if self.compare_signatures_identical(
-                        s,
-                        sig,
-                        false, /*partialMatch*/
-                        false, /*ignoreThisTypes*/
-                        false, /*ignoreReturnTypes*/
-                        super::checker::Checker::compare_types_identical,
-                    ) != Ternary::FALSE
-                    {
-                        all_different = false;
-                        break;
-                    }
-                }
-            }
-            if signatures.is_empty() || all_different {
+            if signatures.iter().all(|&s| {
+                self.compare_signatures_identical(
+                    s,
+                    sig,
+                    false, /*partialMatch*/
+                    false, /*ignoreThisTypes*/
+                    false, /*ignoreReturnTypes*/
+                    Self::compare_types_identical,
+                ) == Ternary::FALSE
+            }) {
                 signatures.push(sig);
             }
         }
-        signatures
     }
 
     // checker.go:21687
     fn append_index_info(
         &mut self,
-        index_infos: &mut [P<'cx, IndexInfo<'db, 'cx>>],
+        index_infos: &mut Vec<P<'cx, IndexInfo<'db, 'cx>>>,
         new_info: P<'cx, IndexInfo<'db, 'cx>>,
         union: bool,
-    ) -> Vec<P<'cx, IndexInfo<'db, 'cx>>> {
+    ) {
         for info_slot in index_infos.iter_mut() {
             let info = *info_slot;
             if info.key_type == new_info.key_type {
@@ -3825,12 +3803,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     None,
                     &[],
                 );
-                return index_infos.to_vec();
+                return;
             }
         }
-        let mut result = index_infos.to_vec();
-        result.push(new_info);
-        result
+        index_infos.push(new_info);
     }
 
     // checker.go:21706

@@ -1,5 +1,92 @@
 # Safe storage migration
 
+## Reusing checker storage while combining and ordering members
+
+Intersection member resolution now appends signatures and index
+information to the result vectors in place. It borrows construct
+signatures unless it has to construct mixin signatures. This avoids
+copying the entire accumulated prefix for each append. The identity
+checks, merge order and handling of duplicate indices are unchanged.
+
+The stable sort still uses the order in `compare_symbols_worker`.
+In particular, it can assign IDs during comparisons. The earlier
+[sort experiment](perf-round2-followups.md) changed the algorithm.
+This change keeps it and shrinks the keys from 40 to 16 bytes with
+compressed handles on arm64. It reads names only for ties, uses an
+unreachable file index for symbols without declarations and retains
+space for at most 1,024 keys per checker. An unindexed declaration
+still takes the Go comparison path.
+
+### Measurements
+
+Two single-checker runs per build in opposite order with
+`MIMALLOC_SHOW_STATS=1` gave the following approximate cumulative
+allocation volumes. They sum the allocator's rounded size classes.
+The middle column isolates the member merge. The right column includes
+both changes. These figures measure allocation traffic over a process
+lifetime. The reductions in peak memory were much smaller.
+
+| Project | `753c567c0`, MiB | In-place merge, MiB | Both, MiB |
+| --- | ---: | ---: | ---: |
+| sentry | 1,792.6 / 1,782.7 | 1,759.6 / 1,767.4 | 1,618.6 / 1,611.8 |
+| vscode | 1,096.5 / 1,066.9 | 1,105.6 / 1,070.7 | 1,043.6 / 1,025.2 |
+
+On the same M3 Max, with unstripped release builds and full symbols,
+all 480 compiler invocations matched their controls on output and
+exit status. Medians after warmup use two single-checker runs for
+instructions and four default-checker runs for peak RSS and time.
+The median changes across these ten projects were −0.13%, −0.05%
+and −0.21%, respectively. The left side is `753c567c0`.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.93 → 73.39 (+0.63%) | 2084.3 → 2083.1 (−0.06%) | 899.6 → 912.3 (+1.41%) |
+| xstate-main | 5.52 → 5.51 (−0.20%) | 218.7 → 219.2 (+0.24%) | 122.0 → 121.6 (−0.34%) |
+| webpack | 9.52 → 9.52 (+0.01%) | 409.1 → 409.3 (+0.04%) | 145.4 → 146.6 (+0.80%) |
+| Compiler | 1.52 → 1.52 (−0.06%) | 74.1 → 73.8 (−0.39%) | 63.5 → 63.4 (−0.07%) |
+| Compiler-Unions | 2.54 → 2.54 (−0.05%) | 79.1 → 79.0 (−0.17%) | 92.8 → 91.4 (−1.50%) |
+| supabase-studio | 38.71 → 39.13 (+1.08%) | 1368.3 → 1367.6 (−0.05%) | 799.4 → 800.1 (+0.09%) |
+| mikro-orm | 38.63 → 38.56 (−0.19%) | 1408.0 → 1407.9 (−0.01%) | 615.6 → 611.1 (−0.73%) |
+| drizzle-orm | 5.53 → 5.51 (−0.19%) | 456.4 → 456.2 (−0.05%) | 158.3 → 156.5 (−1.13%) |
+| date-fns | 4.27 → 4.25 (−0.41%) | 169.5 → 169.0 (−0.28%) | 130.7 → 131.5 (+0.60%) |
+| sentry | 76.30 → 76.05 (−0.32%) | 1962.5 → 1965.2 (+0.13%) | 1179.5 → 1155.2 (−2.06%) |
+
+A second comparison on three projects used three single-checker and
+six default-checker runs. Sentry retired fewer instructions and ran
+faster in both comparisons. VS Code and webpack ran slower in both.
+All 99 invocations matched.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 73.95 → 72.84 (−1.50%) | 2082.4 → 2083.4 (+0.05%) | 903.0 → 918.9 (+1.76%) |
+| webpack | 9.73 → 9.70 (−0.24%) | 408.3 → 408.5 (+0.07%) | 149.7 → 154.4 (+3.14%) |
+| sentry | 75.64 → 75.48 (−0.21%) | 1963.0 → 1964.4 (+0.07%) | 1187.7 → 1179.9 (−0.65%) |
+
+The editor and API workloads below used the same configurations as
+the timer comparison. Editor results still vary with auto-import
+work. In 11 further pairs the 2,500-edit API workload took 1,084.6
+and 1,097.8 ms (+1.22%), retired 11.124 and 11.121 billion
+instructions (−0.02%) and peaked at 17.56 and 17.55 MiB (−0.09%).
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 3.280 → 3.392 (+3.39%) | 93.50 → 97.39 (+4.16%) | 220.2 → 232.6 (+5.64%) |
+| 400, large | 2.787 → 2.779 (−0.30%) | 77.00 → 76.11 (−1.16%) | 218.7 → 217.7 (−0.47%) |
+| 2,000, large | 13.127 → 13.138 (+0.09%) | 80.45 → 81.61 (+1.45%) | 996.0 → 981.4 (−1.46%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.609 → 1.609 (+0.04%) | 17.66 → 17.66 (+0.00%) | 159.0 → 160.7 (+1.12%) |
+| 80 × 600 | 1.608 → 1.608 (−0.01%) | 19.95 → 19.97 (+0.08%) | 115.1 → 117.4 (+1.98%) |
+| 60 × 1,200 | 2.300 → 2.300 (+0.00%) | 23.72 → 23.70 (−0.07%) | 152.9 → 153.5 (+0.36%) |
+| 120 × 250 with library | 2.751 → 2.759 (+0.29%) | 83.77 → 83.83 (+0.07%) | 200.0 → 197.8 (−1.12%) |
+| 2,500 × 100 | 11.107 → 11.101 (−0.05%) | 17.55 → 17.55 (+0.00%) | 1077.6 → 1139.6 (+5.76%) |
+
+Both stages passed 738 integration cases with four ignored, 4,243
+FourSlash cases with 408 skipped and 262 poisoned regressions.
+The three compiler runs per stage each covered 15,854 variants with
+the existing three, three and five known differences.
+
 ## Keeping one deadline per timer
 
 The editor repeatedly stops and restarts its session timers. The old

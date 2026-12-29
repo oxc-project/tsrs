@@ -460,6 +460,15 @@ pub(crate) fn create_symbol_table<'db>(
     Some(result)
 }
 
+// Only tied positions need the name. Keeping it in the symbol saves
+// a string slice per key.
+#[derive(Clone, Copy)]
+pub(crate) struct SymbolSortKey<'db> {
+    file: usize,
+    pos: TextPos,
+    symbol: P<'db, Symbol<'db>>,
+}
+
 impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // utilities.go:361
     pub(crate) fn sort_symbols(&mut self, symbols: &mut [P<'db, Symbol<'db>>]) {
@@ -480,10 +489,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// file of the program indexed, `compare_symbols` orders by (a first declaration, its file's index, its position,
     /// name, id), lexicographically. False (nothing sorted) when a declaration's file has no index.
     fn sort_symbols_by_key(&mut self, symbols: &mut [P<'db, Symbol<'db>>]) -> bool {
-        let mut keyed: Vec<(bool, usize, tsrs_core::TextPos, &'db str, P<'db, Symbol<'db>>)> =
-            Vec::with_capacity(symbols.len());
+        let mut keyed = std::mem::take(&mut self.symbol_sort_keys);
+        keyed.reserve(symbols.len());
         for &symbol in symbols.iter() {
-            let key = match symbol.declarations().first() {
+            let (file, pos) = match symbol.declarations().first() {
                 Some(&d) => {
                     let (file, index) = self.source_file_and_index_of_node(d);
                     // Index 0 is also what a file without one gets.
@@ -494,42 +503,34 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     {
                         return false;
                     }
-                    (false, index, d.pos())
+                    (index, d.pos())
                 }
-                None => (true, 0, tsrs_core::TextPos::Synthetic),
+                // File indices come from enumerating a slice. Missing
+                // declarations sort after every index in that slice.
+                None => (usize::MAX, TextPos::Synthetic),
             };
-            // Neighbors are mostly members of the same declaration, so they are in the same file.
-            let own_parent = declaration.parent();
-            if own_parent.is_none() || own_parent != parent {
-                let node = own_parent.unwrap_or(declaration);
-                let (file, index) = self.source_file_and_index_of_node(node);
-                // Index 0 is also what a file without one gets.
-                all_indexed &= file != 0
-                    && (index != 0
-                        || ast::get_source_file_of_node(node)
-                            .is_some_and(|s| self.file_index_map.contains_key(&s)));
-                parent = own_parent;
-                file_bits = (index as u64) << 32;
-            }
-            (file_bits | u64::from(declaration.pos().order_key()), symbol)
-        }));
-        let compare = |a: &(u64, P<Symbol>), b: &(u64, P<Symbol>)| {
-            a.0.cmp(&b.0).then_with(|| compare_names(a.1.name(), b.1.name()))
-        };
-        let mut is_sorted = all_indexed;
-        // Most lists are already in order.
-        if all_indexed && !placed.is_sorted_by(|a, b| compare(a, b).is_lt()) {
-            // A stable sort is fast on two sorted runs, which is what the members of a spread type are.
-            placed.sort_by(compare);
-            is_sorted = placed.windows(2).all(|pair| compare(&pair[0], &pair[1]).is_lt());
-            if is_sorted {
-                for (slot, &(_, symbol)) in symbols.iter_mut().zip(&placed) {
-                    *slot = symbol;
-                }
-            }
+            keyed.push(SymbolSortKey { file, pos, symbol });
         }
-        self.placed_symbols = placed;
-        is_sorted
+        // Keep the stable sort. Comparing IDs can assign them, so only
+        // request them for distinct symbols tied on location and name.
+        keyed.sort_by(|a, b| {
+            (a.file, a.pos).cmp(&(b.file, b.pos)).then_with(|| {
+                if a.symbol == b.symbol {
+                    return Ordering::Equal;
+                }
+                compare_names(a.symbol.name(), b.symbol.name())
+                    .then_with(|| ast::get_symbol_id(a.symbol).cmp(&ast::get_symbol_id(b.symbol)))
+            })
+        });
+        for (slot, key) in symbols.iter_mut().zip(&keyed) {
+            *slot = key.symbol;
+        }
+        // Do not keep the largest member table of a project in each checker.
+        if keyed.capacity() <= 1024 {
+            keyed.clear();
+            self.symbol_sort_keys = keyed;
+        }
+        true
     }
 
     // utilities.go:365

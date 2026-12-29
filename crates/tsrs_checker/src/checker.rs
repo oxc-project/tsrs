@@ -1362,8 +1362,7 @@ pub struct Checker<'db, 'cx> {
     pub(crate) file_index_map: FxHashMap<P<'db, SourceFile<'db>>, usize>,
     /// `source_file_and_index_of_node` (utilities.rs): (node key, file key, file index); key 0 is an empty slot.
     pub(crate) node_file_cache: Vec<(tsrs_core::ptr::PKey, tsrs_core::ptr::PKey, usize)>,
-    /// Reused buffer of `sort_symbols_by_place`.
-    pub(crate) placed_symbols: Vec<(u64, P<Symbol>)>,
+    pub(crate) symbol_sort_keys: Vec<SymbolSortKey<'db>>,
     pub type_count: u32,
     pub symbol_count: u32,
     pub(crate) signature_count: u32,
@@ -2023,7 +2022,7 @@ pub fn new_checker_with_library<'db: 'cx, 'cx>(
         compiler_options,
         file_index_map,
         node_file_cache: Vec::new(),
-        placed_symbols: Vec::new(),
+        symbol_sort_keys: Vec::new(),
         type_count: 0,
         symbol_count: 0,
         signature_count: 0,
@@ -2703,7 +2702,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             enum_nan_literal_types: base.enum_nan_literal_types.clone(),
             indexed_access_types: base.indexed_access_types.fork(),
             node_file_cache: Vec::new(),
-            placed_symbols: Vec::new(),
+            symbol_sort_keys: Vec::new(),
             last_emit_module_format: None,
             undefined_assignable_to_union: FxHashMap::default(),
             indexed_access_union_memo: FxHashMap::default(),

@@ -1,5 +1,78 @@
 # Safe storage migration
 
+## Checking an AST projection once
+
+The generated accessors now ask the typed record for its payload once.
+A wrong variant still reports the accessor and actual syntax kind.
+The accessor for an empty payload still checks the tag before returning a
+constant. An `IdentifierRef` keeps the checked payload alongside the node
+that supplies its source range. This two-reference view is temporary.
+The stored identifier has the same size.
+
+I measured the accessors separately against the build just after the
+cleanup queue change, before the packed borrow and batch changes below.
+The four binaries ran in rotating order with full release symbols and no
+stripping on the M3 Max. Each had one warmup followed by two runs with
+one checker for instructions and four with the default count for memory
+and time. Output and status agreed in each mode over 320 invocations.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.91 → 73.24 (+0.45%) | 2054.4 → 2051.6 (−0.14%) | 962.2 → 1039.4 (+8.03%) |
+| xstate-main | 5.50 → 5.49 (−0.22%) | 218.0 → 217.6 (−0.23%) | 131.3 → 122.2 (−6.90%) |
+| webpack | 9.45 → 9.43 (−0.18%) | 406.8 → 401.8 (−1.21%) | 155.4 → 148.1 (−4.73%) |
+| Compiler | 1.51 → 1.51 (−0.50%) | 73.0 → 73.0 (−0.01%) | 64.6 → 61.3 (−5.12%) |
+| Compiler-Unions | 2.53 → 2.52 (−0.29%) | 78.0 → 78.1 (+0.13%) | 92.8 → 93.3 (+0.62%) |
+| supabase-studio | 38.47 → 38.82 (+0.92%) | 1357.8 → 1363.0 (+0.38%) | 801.8 → 802.5 (+0.10%) |
+| mikro-orm | 38.24 → 38.21 (−0.09%) | 1386.8 → 1389.1 (+0.16%) | 620.0 → 619.8 (−0.04%) |
+| drizzle-orm | 5.50 → 5.50 (−0.17%) | 461.3 → 456.9 (−0.94%) | 160.3 → 159.2 (−0.69%) |
+| date-fns | 4.24 → 4.24 (+0.02%) | 168.1 → 167.8 (−0.22%) | 129.1 → 129.7 (+0.48%) |
+| sentry | 75.57 → 74.85 (−0.95%) | 1939.7 → 1938.4 (−0.07%) | 1190.1 → 1166.7 (−1.97%) |
+
+The median changes were −0.17% instructions, −0.10% peak RSS and −0.37%
+elapsed time. Against the original `9cb24ea7c20d` they were +2.48%,
+−1.66% and +5.27%. Here is the repeat against the cleanup queue build,
+with three single-checker runs and twelve default runs. The 408
+invocations agreed on output and status. Instructions fell on all six
+projects, with median changes of −0.24% instructions, +0.03% peak RSS
+and +0.48% time. VS Code’s first measured slowdown did not repeat.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.37 → 72.20 (−0.23%) | 2055.1 → 2052.8 (−0.12%) | 951.8 → 944.0 (−0.83%) |
+| xstate-main | 5.49 → 5.48 (−0.19%) | 217.5 → 217.8 (+0.09%) | 122.1 → 122.4 (+0.26%) |
+| webpack | 9.45 → 9.43 (−0.26%) | 405.6 → 403.3 (−0.57%) | 146.7 → 148.8 (+1.44%) |
+| Compiler | 1.51 → 1.50 (−0.38%) | 73.1 → 73.0 (−0.04%) | 61.2 → 62.5 (+2.19%) |
+| Compiler-Unions | 2.53 → 2.52 (−0.25%) | 77.9 → 78.1 (+0.26%) | 91.6 → 91.1 (−0.53%) |
+| supabase-studio | 38.45 → 38.38 (−0.17%) | 1353.8 → 1356.4 (+0.19%) | 807.7 → 813.4 (+0.70%) |
+
+The same isolated change reduced instructions on all three editor cases
+and four of five API cases. The API used 0.09 to 0.30 MiB more memory.
+The measurements used four to seven rounds after warmup.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 1.764 → 1.762 (−0.11%) | 45.88 → 46.02 (+0.31%) | 201.8 → 201.8 (+0.03%) |
+| 400, large | 2.751 → 2.744 (−0.27%) | 67.06 → 67.63 (+0.84%) | 218.5 → 216.1 (−1.08%) |
+| 2,000, large | 13.037 → 12.970 (−0.51%) | 74.78 → 71.69 (−4.14%) | 1025.3 → 1005.1 (−1.97%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.605 → 1.600 (−0.27%) | 17.86 → 17.95 (+0.52%) | 150.2 → 149.6 (−0.42%) |
+| 80 × 600 | 1.599 → 1.591 (−0.53%) | 20.10 → 20.22 (+0.58%) | 114.4 → 115.1 (+0.66%) |
+| 60 × 1,200 | 2.291 → 2.274 (−0.73%) | 23.84 → 23.94 (+0.39%) | 149.3 → 150.0 (+0.49%) |
+| 120 × 250 with library | 2.747 → 2.756 (+0.31%) | 79.86 → 80.16 (+0.37%) | 200.1 → 199.5 (−0.29%) |
+| 2,500 × 100 | 11.088 → 11.028 (−0.53%) | 17.76 → 17.85 (+0.53%) | 1104.0 → 1095.2 (−0.79%) |
+
+The isolated compiler run passed 1,077 Rust cases with four ignored.
+The three 15,854-case runs had three known differences in checked mode,
+three with forced lazy declarations and five in fast mode. All 262
+poisoned regressions passed. FourSlash passed 4,243 cases with 408
+skipped. After combining the accessor and packed borrow changes I
+regenerated the AST from the pinned checkout and checked identifier
+creation, links, tags and text under both Miri borrow models with
+compressed, poisoned and plain pointers.
+
 ## Deriving thread safety for packed borrows
 
 A packed slice keeps its original pointer, including its provenance, in

@@ -7,9 +7,9 @@
 
 use tsrs_core::{OwnedCell, P, PackedStr, TextRange, undefined_text_range};
 
+use crate::NodeFlags;
 use crate::ast::{Node, NodeAlloc, NodeFactory, clone_node};
 use crate::flow::FlowNode;
-use crate::{NodeDataTag, NodeFlags};
 
 /// A shared descriptor allocated with the source file. The parser can also
 /// run without one, for example when parsing an isolated entity name.
@@ -147,22 +147,21 @@ impl<'db> Identifier<'db> {
     }
 }
 
-/// A checked view of an identifier. Keep its node so text decoding has the
-/// source range and the identifier payload stays reachable through the header.
+/// A checked identifier view. Text decoding also needs its source range.
 #[derive(Clone, Copy)]
-pub struct IdentifierRef<'db, 'a>(&'a Node<'db>);
+pub struct IdentifierRef<'db, 'a>(&'a Node<'db>, &'a Identifier<'db>);
 
 impl<'db> Node<'db> {
     #[inline]
     pub(crate) fn try_identifier(&self) -> Option<IdentifierRef<'db, '_>> {
-        (self.data_tag() == NodeDataTag::Identifier).then_some(IdentifierRef(self))
+        self.try_payload().map(|data| IdentifierRef(self, data))
     }
 }
 
 impl<'db, 'a> IdentifierRef<'db, 'a> {
     #[inline]
     fn data(self) -> &'a Identifier<'db> {
-        self.0.payload::<Identifier<'db>>()
+        self.1
     }
 
     #[inline]

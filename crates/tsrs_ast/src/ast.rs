@@ -570,6 +570,10 @@ impl<'db> Node<'db> {
     pub(crate) fn payload<T: NodePayload<'db>>(&self) -> &T {
         self.0.payload(T::VARIANT)
     }
+    #[inline]
+    pub(crate) fn try_payload<T: NodePayload<'db>>(&self) -> Option<&T> {
+        self.0.try_payload(T::VARIANT)
+    }
 }
 
 // Node accessors. Accessors that dispatch over the node data (name(), modifiers(), *_data(), as_*(),

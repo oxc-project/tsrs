@@ -1370,16 +1370,19 @@ function genNodeImpl() {
             continue;
         }
         w(`    pub fn ${fn}(&self) -> &${n.name}${empty ? "" : "<'db>"} {`);
-        w(`        assert!(self.data_tag() == NodeDataTag::${n.name}, "${fn} called on {:?}", self.kind());`);
-        w(empty ? `        &${n.name}` : `        self.payload()`);
+        if (empty) {
+            w(`        assert!(self.data_tag() == NodeDataTag::${n.name}, "${fn} called on {:?}", self.kind());`);
+            w(`        &${n.name}`);
+        } else {
+            w(`        self.try_payload().unwrap_or_else(|| panic!("${fn} called on {:?}", self.kind()))`);
+        }
         w(`    }`);
     }
     for (const e of EXTRA_DATA) {
         const fn = `as_${snake(e)}`;
         w(`    #[inline]`);
         w(`    pub fn ${fn}(&self) -> &${e}<'db> {`);
-        w(`        assert!(self.data_tag() == NodeDataTag::${e}, "${fn} called on {:?}", self.kind());`);
-        w(`        self.payload()`);
+        w(`        self.try_payload().unwrap_or_else(|| panic!("${fn} called on {:?}", self.kind()))`);
         w(`    }`);
     }
     w();

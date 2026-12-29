@@ -6198,854 +6198,469 @@ impl<'db> Node<'db> {
     }
     #[inline]
     pub fn as_private_identifier(&self) -> &PrivateIdentifier<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::PrivateIdentifier,
-            "as_private_identifier called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_private_identifier called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_qualified_name(&self) -> &QualifiedName<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::QualifiedName,
-            "as_qualified_name called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_qualified_name called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_computed_property_name(&self) -> &ComputedPropertyName<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ComputedPropertyName,
-            "as_computed_property_name called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_computed_property_name called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_decorator(&self) -> &Decorator<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::Decorator,
-            "as_decorator called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_decorator called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_if_statement(&self) -> &IfStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::IfStatement,
-            "as_if_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_if_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_do_statement(&self) -> &DoStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::DoStatement,
-            "as_do_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_do_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_while_statement(&self) -> &WhileStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::WhileStatement,
-            "as_while_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_while_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_for_statement(&self) -> &ForStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ForStatement,
-            "as_for_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_for_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_for_in_or_of_statement(&self) -> &ForInOrOfStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ForInOrOfStatement,
-            "as_for_in_or_of_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_for_in_or_of_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_break_statement(&self) -> &BreakStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::BreakStatement,
-            "as_break_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_break_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_continue_statement(&self) -> &ContinueStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ContinueStatement,
-            "as_continue_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_continue_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_return_statement(&self) -> &ReturnStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ReturnStatement,
-            "as_return_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_return_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_with_statement(&self) -> &WithStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::WithStatement,
-            "as_with_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_with_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_switch_statement(&self) -> &SwitchStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::SwitchStatement,
-            "as_switch_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_switch_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_case_block(&self) -> &CaseBlock<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::CaseBlock,
-            "as_case_block called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_case_block called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_case_clause(&self) -> &CaseClause<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::CaseClause,
-            "as_case_clause called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_case_clause called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_default_clause(&self) -> &DefaultClause<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::DefaultClause,
-            "as_default_clause called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_default_clause called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_throw_statement(&self) -> &ThrowStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ThrowStatement,
-            "as_throw_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_throw_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_try_statement(&self) -> &TryStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TryStatement,
-            "as_try_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_try_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_catch_clause(&self) -> &CatchClause<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::CatchClause,
-            "as_catch_clause called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_catch_clause called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_labeled_statement(&self) -> &LabeledStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::LabeledStatement,
-            "as_labeled_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_labeled_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_expression_statement(&self) -> &ExpressionStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ExpressionStatement,
-            "as_expression_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_expression_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_block(&self) -> &Block<'db> {
-        assert!(self.data_tag() == NodeDataTag::Block, "as_block called on {:?}", self.kind());
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_block called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_variable_statement(&self) -> &VariableStatement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::VariableStatement,
-            "as_variable_statement called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_variable_statement called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_variable_declaration(&self) -> &VariableDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::VariableDeclaration,
-            "as_variable_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_variable_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_variable_declaration_list(&self) -> &VariableDeclarationList<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::VariableDeclarationList,
-            "as_variable_declaration_list called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_variable_declaration_list called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_binding_pattern(&self) -> &BindingPattern<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::BindingPattern,
-            "as_binding_pattern called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_binding_pattern called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_parameter_declaration(&self) -> &ParameterDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ParameterDeclaration,
-            "as_parameter_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_parameter_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_binding_element(&self) -> &BindingElement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::BindingElement,
-            "as_binding_element called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_binding_element called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_missing_declaration(&self) -> &MissingDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::MissingDeclaration,
-            "as_missing_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_missing_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_function_declaration(&self) -> &FunctionDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::FunctionDeclaration,
-            "as_function_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_function_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_class_declaration(&self) -> &ClassDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ClassDeclaration,
-            "as_class_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_class_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_class_expression(&self) -> &ClassExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ClassExpression,
-            "as_class_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_class_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_heritage_clause(&self) -> &HeritageClause<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::HeritageClause,
-            "as_heritage_clause called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_heritage_clause called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_interface_declaration(&self) -> &InterfaceDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::InterfaceDeclaration,
-            "as_interface_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_interface_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_type_alias_declaration(&self) -> &TypeAliasDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TypeAliasDeclaration,
-            "as_type_alias_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_type_alias_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_enum_member(&self) -> &EnumMember<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::EnumMember,
-            "as_enum_member called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_enum_member called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_enum_declaration(&self) -> &EnumDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::EnumDeclaration,
-            "as_enum_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_enum_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_module_block(&self) -> &ModuleBlock<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ModuleBlock,
-            "as_module_block called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_module_block called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_import_declaration(&self) -> &ImportDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ImportDeclaration,
-            "as_import_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_import_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_external_module_reference(&self) -> &ExternalModuleReference<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ExternalModuleReference,
-            "as_external_module_reference called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_external_module_reference called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_namespace_import(&self) -> &NamespaceImport<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::NamespaceImport,
-            "as_namespace_import called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_namespace_import called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_named_imports(&self) -> &NamedImports<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::NamedImports,
-            "as_named_imports called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_named_imports called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_export_assignment(&self) -> &ExportAssignment<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ExportAssignment,
-            "as_export_assignment called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_export_assignment called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_namespace_export_declaration(&self) -> &NamespaceExportDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::NamespaceExportDeclaration,
-            "as_namespace_export_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| {
+            panic!("as_namespace_export_declaration called on {:?}", self.kind())
+        })
     }
     #[inline]
     pub fn as_namespace_export(&self) -> &NamespaceExport<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::NamespaceExport,
-            "as_namespace_export called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_namespace_export called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_named_exports(&self) -> &NamedExports<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::NamedExports,
-            "as_named_exports called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_named_exports called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_export_specifier(&self) -> &ExportSpecifier<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ExportSpecifier,
-            "as_export_specifier called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_export_specifier called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_call_signature_declaration(&self) -> &CallSignatureDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::CallSignatureDeclaration,
-            "as_call_signature_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_call_signature_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_construct_signature_declaration(&self) -> &ConstructSignatureDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ConstructSignatureDeclaration,
-            "as_construct_signature_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| {
+            panic!("as_construct_signature_declaration called on {:?}", self.kind())
+        })
     }
     #[inline]
     pub fn as_constructor_declaration(&self) -> &ConstructorDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ConstructorDeclaration,
-            "as_constructor_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_constructor_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_get_accessor_declaration(&self) -> &GetAccessorDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::GetAccessorDeclaration,
-            "as_get_accessor_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_get_accessor_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_set_accessor_declaration(&self) -> &SetAccessorDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::SetAccessorDeclaration,
-            "as_set_accessor_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_set_accessor_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_index_signature_declaration(&self) -> &IndexSignatureDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::IndexSignatureDeclaration,
-            "as_index_signature_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_index_signature_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_method_signature_declaration(&self) -> &MethodSignatureDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::MethodSignatureDeclaration,
-            "as_method_signature_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| {
+            panic!("as_method_signature_declaration called on {:?}", self.kind())
+        })
     }
     #[inline]
     pub fn as_method_declaration(&self) -> &MethodDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::MethodDeclaration,
-            "as_method_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_method_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_property_signature_declaration(&self) -> &PropertySignatureDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::PropertySignatureDeclaration,
-            "as_property_signature_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| {
+            panic!("as_property_signature_declaration called on {:?}", self.kind())
+        })
     }
     #[inline]
     pub fn as_property_declaration(&self) -> &PropertyDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::PropertyDeclaration,
-            "as_property_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_property_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_class_static_block_declaration(&self) -> &ClassStaticBlockDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ClassStaticBlockDeclaration,
-            "as_class_static_block_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| {
+            panic!("as_class_static_block_declaration called on {:?}", self.kind())
+        })
     }
     #[inline]
     pub fn as_keyword_expression(&self) -> &KeywordExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::KeywordExpression,
-            "as_keyword_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_keyword_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_string_literal(&self) -> &StringLiteral<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::StringLiteral,
-            "as_string_literal called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_string_literal called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_numeric_literal(&self) -> &NumericLiteral<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::NumericLiteral,
-            "as_numeric_literal called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_numeric_literal called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_big_int_literal(&self) -> &BigIntLiteral<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::BigIntLiteral,
-            "as_big_int_literal called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_big_int_literal called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_regular_expression_literal(&self) -> &RegularExpressionLiteral<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::RegularExpressionLiteral,
-            "as_regular_expression_literal called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_regular_expression_literal called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_no_substitution_template_literal(&self) -> &NoSubstitutionTemplateLiteral<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::NoSubstitutionTemplateLiteral,
-            "as_no_substitution_template_literal called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| {
+            panic!("as_no_substitution_template_literal called on {:?}", self.kind())
+        })
     }
     #[inline]
     pub fn as_binary_expression(&self) -> &BinaryExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::BinaryExpression,
-            "as_binary_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_binary_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_prefix_unary_expression(&self) -> &PrefixUnaryExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::PrefixUnaryExpression,
-            "as_prefix_unary_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_prefix_unary_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_postfix_unary_expression(&self) -> &PostfixUnaryExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::PostfixUnaryExpression,
-            "as_postfix_unary_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_postfix_unary_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_yield_expression(&self) -> &YieldExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::YieldExpression,
-            "as_yield_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_yield_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_arrow_function(&self) -> &ArrowFunction<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ArrowFunction,
-            "as_arrow_function called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_arrow_function called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_function_expression(&self) -> &FunctionExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::FunctionExpression,
-            "as_function_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_function_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_as_expression(&self) -> &AsExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::AsExpression,
-            "as_as_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_as_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_satisfies_expression(&self) -> &SatisfiesExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::SatisfiesExpression,
-            "as_satisfies_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_satisfies_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_conditional_expression(&self) -> &ConditionalExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ConditionalExpression,
-            "as_conditional_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_conditional_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_property_access_expression(&self) -> &PropertyAccessExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::PropertyAccessExpression,
-            "as_property_access_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_property_access_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_element_access_expression(&self) -> &ElementAccessExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ElementAccessExpression,
-            "as_element_access_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_element_access_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_call_expression(&self) -> &CallExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::CallExpression,
-            "as_call_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_call_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_new_expression(&self) -> &NewExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::NewExpression,
-            "as_new_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_new_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_meta_property(&self) -> &MetaProperty<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::MetaProperty,
-            "as_meta_property called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_meta_property called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_non_null_expression(&self) -> &NonNullExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::NonNullExpression,
-            "as_non_null_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_non_null_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_spread_element(&self) -> &SpreadElement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::SpreadElement,
-            "as_spread_element called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_spread_element called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_template_expression(&self) -> &TemplateExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TemplateExpression,
-            "as_template_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_template_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_template_span(&self) -> &TemplateSpan<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TemplateSpan,
-            "as_template_span called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_template_span called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_tagged_template_expression(&self) -> &TaggedTemplateExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TaggedTemplateExpression,
-            "as_tagged_template_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_tagged_template_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_parenthesized_expression(&self) -> &ParenthesizedExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ParenthesizedExpression,
-            "as_parenthesized_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_parenthesized_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_array_literal_expression(&self) -> &ArrayLiteralExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ArrayLiteralExpression,
-            "as_array_literal_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_array_literal_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_object_literal_expression(&self) -> &ObjectLiteralExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ObjectLiteralExpression,
-            "as_object_literal_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_object_literal_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_spread_assignment(&self) -> &SpreadAssignment<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::SpreadAssignment,
-            "as_spread_assignment called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_spread_assignment called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_property_assignment(&self) -> &PropertyAssignment<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::PropertyAssignment,
-            "as_property_assignment called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_property_assignment called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_shorthand_property_assignment(&self) -> &ShorthandPropertyAssignment<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ShorthandPropertyAssignment,
-            "as_shorthand_property_assignment called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| {
+            panic!("as_shorthand_property_assignment called on {:?}", self.kind())
+        })
     }
     #[inline]
     pub fn as_delete_expression(&self) -> &DeleteExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::DeleteExpression,
-            "as_delete_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_delete_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_type_of_expression(&self) -> &TypeOfExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TypeOfExpression,
-            "as_type_of_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_type_of_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_void_expression(&self) -> &VoidExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::VoidExpression,
-            "as_void_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_void_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_await_expression(&self) -> &AwaitExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::AwaitExpression,
-            "as_await_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_await_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_type_assertion(&self) -> &TypeAssertion<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TypeAssertion,
-            "as_type_assertion called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_type_assertion called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_keyword_type_node(&self) -> &KeywordTypeNode {
@@ -7058,778 +6673,429 @@ impl<'db> Node<'db> {
     }
     #[inline]
     pub fn as_union_type_node(&self) -> &UnionTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::UnionTypeNode,
-            "as_union_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_union_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_intersection_type_node(&self) -> &IntersectionTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::IntersectionTypeNode,
-            "as_intersection_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_intersection_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_conditional_type_node(&self) -> &ConditionalTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ConditionalTypeNode,
-            "as_conditional_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_conditional_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_type_operator_node(&self) -> &TypeOperatorNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TypeOperatorNode,
-            "as_type_operator_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_type_operator_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_infer_type_node(&self) -> &InferTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::InferTypeNode,
-            "as_infer_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_infer_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_array_type_node(&self) -> &ArrayTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ArrayTypeNode,
-            "as_array_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_array_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_indexed_access_type_node(&self) -> &IndexedAccessTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::IndexedAccessTypeNode,
-            "as_indexed_access_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_indexed_access_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_type_reference_node(&self) -> &TypeReferenceNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TypeReferenceNode,
-            "as_type_reference_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_type_reference_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_expression_with_type_arguments(&self) -> &ExpressionWithTypeArguments<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ExpressionWithTypeArguments,
-            "as_expression_with_type_arguments called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| {
+            panic!("as_expression_with_type_arguments called on {:?}", self.kind())
+        })
     }
     #[inline]
     pub fn as_literal_type_node(&self) -> &LiteralTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::LiteralTypeNode,
-            "as_literal_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_literal_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_type_predicate_node(&self) -> &TypePredicateNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TypePredicateNode,
-            "as_type_predicate_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_type_predicate_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_import_attribute(&self) -> &ImportAttribute<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ImportAttribute,
-            "as_import_attribute called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_import_attribute called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_import_attributes(&self) -> &ImportAttributes<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ImportAttributes,
-            "as_import_attributes called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_import_attributes called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_type_query_node(&self) -> &TypeQueryNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TypeQueryNode,
-            "as_type_query_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_type_query_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_mapped_type_node(&self) -> &MappedTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::MappedTypeNode,
-            "as_mapped_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_mapped_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_type_literal_node(&self) -> &TypeLiteralNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TypeLiteralNode,
-            "as_type_literal_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_type_literal_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_tuple_type_node(&self) -> &TupleTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TupleTypeNode,
-            "as_tuple_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_tuple_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_named_tuple_member(&self) -> &NamedTupleMember<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::NamedTupleMember,
-            "as_named_tuple_member called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_named_tuple_member called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_optional_type_node(&self) -> &OptionalTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::OptionalTypeNode,
-            "as_optional_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_optional_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_rest_type_node(&self) -> &RestTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::RestTypeNode,
-            "as_rest_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_rest_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_parenthesized_type_node(&self) -> &ParenthesizedTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ParenthesizedTypeNode,
-            "as_parenthesized_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_parenthesized_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_function_type_node(&self) -> &FunctionTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::FunctionTypeNode,
-            "as_function_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_function_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_constructor_type_node(&self) -> &ConstructorTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ConstructorTypeNode,
-            "as_constructor_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_constructor_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_template_head(&self) -> &TemplateHead<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TemplateHead,
-            "as_template_head called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_template_head called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_template_middle(&self) -> &TemplateMiddle<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TemplateMiddle,
-            "as_template_middle called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_template_middle called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_template_tail(&self) -> &TemplateTail<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TemplateTail,
-            "as_template_tail called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_template_tail called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_template_literal_type_node(&self) -> &TemplateLiteralTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TemplateLiteralTypeNode,
-            "as_template_literal_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_template_literal_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_template_literal_type_span(&self) -> &TemplateLiteralTypeSpan<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TemplateLiteralTypeSpan,
-            "as_template_literal_type_span called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_template_literal_type_span called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_synthetic_expression(&self) -> &SyntheticExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::SyntheticExpression,
-            "as_synthetic_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_synthetic_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_partially_emitted_expression(&self) -> &PartiallyEmittedExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::PartiallyEmittedExpression,
-            "as_partially_emitted_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| {
+            panic!("as_partially_emitted_expression called on {:?}", self.kind())
+        })
     }
     #[inline]
     pub fn as_jsx_element(&self) -> &JsxElement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JsxElement,
-            "as_jsx_element called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_jsx_element called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsx_attributes(&self) -> &JsxAttributes<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JsxAttributes,
-            "as_jsx_attributes called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsx_attributes called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsx_namespaced_name(&self) -> &JsxNamespacedName<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JsxNamespacedName,
-            "as_jsx_namespaced_name called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsx_namespaced_name called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsx_opening_element(&self) -> &JsxOpeningElement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JsxOpeningElement,
-            "as_jsx_opening_element called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsx_opening_element called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsx_self_closing_element(&self) -> &JsxSelfClosingElement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JsxSelfClosingElement,
-            "as_jsx_self_closing_element called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsx_self_closing_element called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsx_fragment(&self) -> &JsxFragment<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JsxFragment,
-            "as_jsx_fragment called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_jsx_fragment called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsx_attribute(&self) -> &JsxAttribute<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JsxAttribute,
-            "as_jsx_attribute called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_jsx_attribute called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsx_spread_attribute(&self) -> &JsxSpreadAttribute<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JsxSpreadAttribute,
-            "as_jsx_spread_attribute called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsx_spread_attribute called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsx_closing_element(&self) -> &JsxClosingElement<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JsxClosingElement,
-            "as_jsx_closing_element called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsx_closing_element called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsx_expression(&self) -> &JsxExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JsxExpression,
-            "as_jsx_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsx_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsx_text(&self) -> &JsxText<'db> {
-        assert!(self.data_tag() == NodeDataTag::JsxText, "as_jsx_text called on {:?}", self.kind());
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_jsx_text called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_syntax_list(&self) -> &SyntaxList<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::SyntaxList,
-            "as_syntax_list called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_syntax_list called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc(&self) -> &JSDoc<'db> {
-        assert!(self.data_tag() == NodeDataTag::JSDoc, "as_jsdoc called on {:?}", self.kind());
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_jsdoc called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_type_expression(&self) -> &JSDocTypeExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocTypeExpression,
-            "as_jsdoc_type_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_type_expression called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_non_nullable_type(&self) -> &JSDocNonNullableType<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocNonNullableType,
-            "as_jsdoc_non_nullable_type called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_non_nullable_type called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_nullable_type(&self) -> &JSDocNullableType<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocNullableType,
-            "as_jsdoc_nullable_type called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_nullable_type called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_variadic_type(&self) -> &JSDocVariadicType<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocVariadicType,
-            "as_jsdoc_variadic_type called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_variadic_type called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_optional_type(&self) -> &JSDocOptionalType<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocOptionalType,
-            "as_jsdoc_optional_type called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_optional_type called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_type_tag(&self) -> &JSDocTypeTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocTypeTag,
-            "as_jsdoc_type_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_type_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_unknown_tag(&self) -> &JSDocUnknownTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocUnknownTag,
-            "as_jsdoc_unknown_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_unknown_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_template_tag(&self) -> &JSDocTemplateTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocTemplateTag,
-            "as_jsdoc_template_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_template_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_return_tag(&self) -> &JSDocReturnTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocReturnTag,
-            "as_jsdoc_return_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_return_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_public_tag(&self) -> &JSDocPublicTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocPublicTag,
-            "as_jsdoc_public_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_public_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_private_tag(&self) -> &JSDocPrivateTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocPrivateTag,
-            "as_jsdoc_private_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_private_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_protected_tag(&self) -> &JSDocProtectedTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocProtectedTag,
-            "as_jsdoc_protected_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_protected_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_readonly_tag(&self) -> &JSDocReadonlyTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocReadonlyTag,
-            "as_jsdoc_readonly_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_readonly_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_override_tag(&self) -> &JSDocOverrideTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocOverrideTag,
-            "as_jsdoc_override_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_override_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_deprecated_tag(&self) -> &JSDocDeprecatedTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocDeprecatedTag,
-            "as_jsdoc_deprecated_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_deprecated_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_see_tag(&self) -> &JSDocSeeTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocSeeTag,
-            "as_jsdoc_see_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_jsdoc_see_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_implements_tag(&self) -> &JSDocImplementsTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocImplementsTag,
-            "as_jsdoc_implements_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_implements_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_augments_tag(&self) -> &JSDocAugmentsTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocAugmentsTag,
-            "as_jsdoc_augments_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_augments_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_satisfies_tag(&self) -> &JSDocSatisfiesTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocSatisfiesTag,
-            "as_jsdoc_satisfies_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_satisfies_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_throws_tag(&self) -> &JSDocThrowsTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocThrowsTag,
-            "as_jsdoc_throws_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_throws_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_this_tag(&self) -> &JSDocThisTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocThisTag,
-            "as_jsdoc_this_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_this_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_import_tag(&self) -> &JSDocImportTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocImportTag,
-            "as_jsdoc_import_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_import_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_callback_tag(&self) -> &JSDocCallbackTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocCallbackTag,
-            "as_jsdoc_callback_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_callback_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_overload_tag(&self) -> &JSDocOverloadTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocOverloadTag,
-            "as_jsdoc_overload_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_overload_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_typedef_tag(&self) -> &JSDocTypedefTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocTypedefTag,
-            "as_jsdoc_typedef_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_typedef_tag called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_signature(&self) -> &JSDocSignature<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocSignature,
-            "as_jsdoc_signature called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_signature called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_name_reference(&self) -> &JSDocNameReference<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocNameReference,
-            "as_jsdoc_name_reference called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_name_reference called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_source_file(&self) -> &SourceFile<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::SourceFile,
-            "as_source_file called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_source_file called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_module_declaration(&self) -> &ModuleDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ModuleDeclaration,
-            "as_module_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_module_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_import_equals_declaration(&self) -> &ImportEqualsDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ImportEqualsDeclaration,
-            "as_import_equals_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_import_equals_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_export_declaration(&self) -> &ExportDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ExportDeclaration,
-            "as_export_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_export_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_import_type_node(&self) -> &ImportTypeNode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ImportTypeNode,
-            "as_import_type_node called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_import_type_node called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_import_clause(&self) -> &ImportClause<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ImportClause,
-            "as_import_clause called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_import_clause called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_import_specifier(&self) -> &ImportSpecifier<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::ImportSpecifier,
-            "as_import_specifier called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_import_specifier called on {:?}", self.kind()))
     }
     #[inline]
     pub(crate) fn as_jsdoc_text(&self) -> &JSDocText<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocText,
-            "as_jsdoc_text called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_jsdoc_text called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_link(&self) -> &JSDocLink<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocLink,
-            "as_jsdoc_link called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| panic!("as_jsdoc_link called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_link_plain(&self) -> &JSDocLinkPlain<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocLinkPlain,
-            "as_jsdoc_link_plain called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_link_plain called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_link_code(&self) -> &JSDocLinkCode<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocLinkCode,
-            "as_jsdoc_link_code called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_link_code called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_type_parameter_declaration(&self) -> &TypeParameterDeclaration<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::TypeParameterDeclaration,
-            "as_type_parameter_declaration called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_type_parameter_declaration called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_synthetic_reference_expression(&self) -> &SyntheticReferenceExpression<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::SyntheticReferenceExpression,
-            "as_synthetic_reference_expression called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| {
+            panic!("as_synthetic_reference_expression called on {:?}", self.kind())
+        })
     }
     #[inline]
     pub fn as_jsdoc_type_literal(&self) -> &JSDocTypeLiteral<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocTypeLiteral,
-            "as_jsdoc_type_literal called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_jsdoc_type_literal called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_jsdoc_parameter_or_property_tag(&self) -> &JSDocParameterOrPropertyTag<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::JSDocParameterOrPropertyTag,
-            "as_jsdoc_parameter_or_property_tag called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload().unwrap_or_else(|| {
+            panic!("as_jsdoc_parameter_or_property_tag called on {:?}", self.kind())
+        })
     }
     #[inline]
     pub fn as_flow_switch_clause_data(&self) -> &FlowSwitchClauseData<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::FlowSwitchClauseData,
-            "as_flow_switch_clause_data called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_flow_switch_clause_data called on {:?}", self.kind()))
     }
     #[inline]
     pub fn as_flow_reduce_label_data(&self) -> &FlowReduceLabelData<'db> {
-        assert!(
-            self.data_tag() == NodeDataTag::FlowReduceLabelData,
-            "as_flow_reduce_label_data called on {:?}",
-            self.kind()
-        );
-        self.payload()
+        self.try_payload()
+            .unwrap_or_else(|| panic!("as_flow_reduce_label_data called on {:?}", self.kind()))
     }
 
     pub fn for_each_child(&self, v: &mut dyn FnMut(P<'db, Node<'db>>) -> bool) -> bool {

@@ -199,6 +199,19 @@ impl<S: Family, H: Send, L: Label + Send, D: Send + Sync> Block<S, H, L, D> {
         &writer.alloc_ref(self).record
     }
 
+    /// Publish a typed header from a batch without exposing the backing slots.
+    #[inline]
+    pub fn allocate_batch<'a>(
+        self,
+        batch: &crate::arena::RecordBatch<'a, Self>,
+        writer: impl FnOnce() -> RecordWriter<'a, Self>,
+    ) -> &'a Record<S, H, L>
+    where
+        Self: 'a,
+    {
+        &batch.write(self, writer).get().record
+    }
+
     /// Publish a handle to the payload together with the header. Both fields
     /// borrow the freshly written block. The header's alignment also aligns
     /// the start of the following payload for compression.

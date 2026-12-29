@@ -1834,3 +1834,51 @@ fn cloned_slots_register_only_after_all_clones_succeed() {
     }
     assert_eq!(*log.lock().unwrap(), [0, 1, 5, 3, 4]);
 }
+
+#[test]
+fn typed_batches_transfer_only_unwritten_slots_between_workers() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use tsrs_core::arena::{GraphArena, RecordBatch};
+
+    let graph = GraphArena::<AtomicU32>::new(4096);
+    let batch = RecordBatch::default();
+    let first = batch.alloc(AtomicU32::new(0), || graph.writer());
+    let last = std::thread::scope(|scope| {
+        let owner = &graph;
+        let worker = scope.spawn(move || {
+            // The first worker already reserved a tail. Refill only after
+            // publishing more entries, without invalidating earlier ones.
+            let next = batch.alloc(AtomicU32::new(1), || panic!("unexpected refill"));
+            let mut last = next;
+            for n in 2..=128 {
+                last = batch.alloc(AtomicU32::new(n), || owner.writer());
+            }
+            assert_eq!(next.load(Ordering::Relaxed), 1);
+            last
+        });
+        first.store(42, Ordering::Relaxed);
+        worker.join().unwrap()
+    });
+    assert_ne!(first.key(), last.key());
+    assert_eq!(first.load(Ordering::Relaxed), 42);
+    assert_eq!(last.load(Ordering::Relaxed), 128);
+}
+
+#[test]
+fn typed_batches_keep_destructors_with_the_graph() {
+    use std::sync::Arc;
+    use tsrs_core::arena::{GraphArena, RecordBatch};
+
+    let marker = Arc::new(());
+    {
+        let graph = GraphArena::new(4096);
+        let saved = {
+            let batch = RecordBatch::default();
+            let _first = batch.alloc(Arc::clone(&marker), || graph.writer());
+            batch.alloc(Arc::clone(&marker), || graph.writer())
+        };
+        assert!(Arc::ptr_eq(&marker, &saved));
+        assert_eq!(Arc::strong_count(&marker), 3);
+    }
+    assert_eq!(Arc::strong_count(&marker), 1);
+}

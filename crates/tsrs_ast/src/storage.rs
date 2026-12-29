@@ -13,16 +13,15 @@ type Owned<'db> = (
     (Source<'db>, symbol::SymbolTable<'db>),
     (diagnostic::Diagnostic<'db>, (lazylist::LazyNodeList<'db>, ast::PatternAmbientModule<'db>)),
 );
+type Symbols<'db> = (symbol::SymbolWithData<'db>, symbol::SymbolBlock<'db, ()>);
 type Shared<'db> = tsrs_core::shared_graph!(
     storage(
         ((ast::NodeList<'db>, ast::IndirectNodeList<'db>), symbol::SymbolTables<'db>),
-        (
-            (symbol::SymbolWithData<'db>, symbol::SymbolBlock<'db, ()>),
-            (flow::FlowNode<'db>, flow::FlowList<'db>)
-        ),
+        (flow::FlowNode<'db>, flow::FlowList<'db>),
     )
 );
-pub type FileStorage<'db> = GraphArena<(Owned<'db>, (generated::NodeBlocks<'db>, Shared<'db>))>;
+pub type FileStorage<'db> =
+    GraphArena<(Owned<'db>, (generated::NodeBlocks<'db>, (Symbols<'db>, Shared<'db>)))>;
 
 #[inline]
 pub fn source(db: Db<'_>) -> RecordWriter<'_, Source<'_>> {
@@ -34,11 +33,11 @@ tsrs_core::shared_graph!(items
     pub fn nodes(db:Db<'_>)->RecordWriter<'_,generated::NodeBlocks<'_>>{
         db.writer().split().1.split().0
     }
-    #[inline]
-    pub fn symbols(db:Db<'_>)->RecordWriter<'_,(symbol::SymbolWithData<'_>,symbol::SymbolBlock<'_,()>)>{
-        db.writer().split().1.split().1.split().1.split().0
-    }
 );
+#[inline]
+pub fn symbols(db: Db<'_>) -> RecordWriter<'_, Symbols<'_>> {
+    db.writer().split().1.split().1.split().0
+}
 
 /// A file graph and the current worker's allocator.
 ///
@@ -107,7 +106,7 @@ macro_rules! shared {
             fn store(self, db: Db<'db>, local: Option<&'db RecordArena>)->P<'db,Self> {
                 tsrs_core::shared_graph!({
                     let _=local;
-                    db.writer().split().1.split().1$(.split().$step)+.alloc(self)
+                    db.writer().split().1.split().1.split().1$(.split().$step)+.alloc(self)
                 },local.unwrap_or_else(||db.local()).alloc_dropless(self))
             }
         }
@@ -116,5 +115,5 @@ macro_rules! shared {
 shared!(ast::NodeList<'db>,0 0 0);
 shared!(ast::IndirectNodeList<'db>,0 0 1);
 shared!(symbol::SymbolTables<'db>,0 1);
-shared!(flow::FlowNode<'db>,1 1 0);
-shared!(flow::FlowList<'db>,1 1 1);
+shared!(flow::FlowNode<'db>,1 0);
+shared!(flow::FlowList<'db>,1 1);

@@ -2396,8 +2396,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> P<'db, Symbol<'db>> {
         self.symbol_count += 1;
         crate::sitecount::hit("symbol", "");
-        let s = Symbol::new_with_check_flags(
+        let s = Symbol::new_in(
             self.db.config,
+            Some(&self.batches.symbols),
             flags | SymbolFlags::Transient,
             name,
             check_flags,
@@ -2417,8 +2418,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> P<'db, Symbol<'db>> {
         self.symbol_count += 1;
         crate::sitecount::hit("symbol", "");
-        let result = Symbol::new_shared_data_with_flags(
+        let result = Symbol::new_shared_in(
             self.db.config,
+            Some(&self.batches.symbols),
             symbol,
             CheckFlags::Instantiated,
             CheckFlags::Readonly

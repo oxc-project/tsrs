@@ -18,6 +18,7 @@ mod graph;
 mod records;
 pub use audit::FileRecords;
 use records::DropList;
+pub use records::RecordBatch;
 #[cfg(any(debug_assertions, feature = "checked-cells", feature = "shared-graph"))]
 pub(crate) mod ranges;
 #[cfg(any(debug_assertions, feature = "checked-cells"))]

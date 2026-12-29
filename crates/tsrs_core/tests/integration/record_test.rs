@@ -180,3 +180,28 @@ fn records_inside_large_slabs_keep_their_payload_across_threads_and_reuse() {
         assert_eq!(last.payload(path).0, name);
     }
 }
+
+#[test]
+fn batched_payloads_keep_padding_and_borrows_across_refills() {
+    let text = String::from("shared record");
+    let graph = GraphArena::new(4096);
+    let batch = tsrs_core::arena::RecordBatch::default();
+    let path = Path::<Payloads<'_>, _>::root().split().0;
+    let mut records = Vec::new();
+    for n in 0..65_u32 {
+        let record = path
+            .pack(n, Header::new(9, 9, 0, 0), Aligned(&text))
+            .allocate_batch(&batch, || graph.writer());
+        records.push(record.handle(|header| header));
+    }
+    let mark = graph.local().alloc_copy(99_u64);
+    records[0].label().set_parent(Some(mark));
+    for (n, record) in (0_u32..).zip(&records) {
+        assert_eq!(*record.fields(), n);
+        let value = record.payload(path);
+        assert_eq!(std::ptr::from_ref(value).addr() % 64, 0);
+        assert!(std::ptr::eq(value.0, text.as_str()));
+    }
+    assert_eq!(records[0].label().parent(), Some(mark));
+    assert!(records[1].label().parent().is_none());
+}

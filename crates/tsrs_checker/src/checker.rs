@@ -1354,6 +1354,7 @@ impl<'db: 'cx, 'cx> SyntheticTypes<'db, 'cx> {
 }
 
 pub struct Checker<'db, 'cx> {
+    pub(crate) batches: crate::types::payload::Batches<'db, 'cx>,
     pub db: crate::CheckerDb<'db, 'cx>,
     pub(crate) pool: MapperPool<'db, 'cx>,
     pub(crate) synthetic_types: SyntheticTypes<'db, 'cx>,
@@ -2013,6 +2014,7 @@ pub fn new_checker_with_library<'db: 'cx, 'cx>(
     let (shared_results, shared_track) = crate::sharedresults::join(program.as_ref());
     let synthetic_types = SyntheticTypes::default();
     let mut c = Box::new(Checker {
+        batches: crate::types::payload::Batches::default(),
         db,
         pool,
         regions: tsrs_core::arena::allocation_regions(),
@@ -2631,6 +2633,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             }
         }
         let mut c = Box::new(Checker {
+            batches: crate::types::payload::Batches::default(),
             db: base.db,
             pool: MapperPool::new(base.db),
             regions,

@@ -88,6 +88,23 @@ impl<'owner> Storage<'owner> {
         fill: impl FnOnce(&'owner mut [MaybeUninit<T>]) -> R,
         register: impl FnOnce(&Arena, Initialized<T>),
     ) -> R {
+        self.with_slots(count, |arena, first, slots| {
+            let len = slots.len();
+            let value = fill(slots);
+            // Reborrowing slots for destruction can invalidate the pointer
+            // on interior writes. Retain the allocation's original provenance.
+            register(arena, Initialized { first, len });
+            value
+        })
+    }
+
+    // Reserve fresh storage without publishing any element or drop token.
+    #[inline]
+    fn with_slots<T: 'owner, R>(
+        self,
+        count: Option<usize>,
+        use_slots: impl FnOnce(&Arena, *mut T, &'owner mut [MaybeUninit<T>]) -> R,
+    ) -> R {
         self.access(|arena| {
             let (layout, len) = match count {
                 None => (p_layout::<T>(), 1),
@@ -98,11 +115,7 @@ impl<'owner> Storage<'owner> {
             // in a fresh allocation. Only this writer has access until it
             // finishes. The owner keeps the storage live after publication.
             let slots = unsafe { std::slice::from_raw_parts_mut(first.cast(), len) };
-            let value = fill(slots);
-            // Reborrowing slots for destruction can invalidate the pointer
-            // on interior writes. Retain the allocation's original provenance.
-            register(arena, Initialized { first, len });
-            value
+            use_slots(arena, first, slots)
         })
     }
 
@@ -147,5 +160,58 @@ impl<'owner> Storage<'owner> {
             |slots| slots.write_clone_of_slice(items),
             |arena, slots| slots.register(arena, items.len() > 1),
         )
+    }
+}
+
+/// Unwritten slots of one record type in a worker's graph.
+///
+/// Moving the batch to another thread transfers the exclusive tail
+/// without moving any published records or the allocator itself.
+pub struct RecordBatch<'a, T> {
+    // Passing a batch by value must not create a protected mutable
+    // borrow of its slots. Keep the exclusive reference in a stable
+    // cell, including when a batch moves between worker threads.
+    spare: Box<std::cell::Cell<&'a mut [MaybeUninit<Slot<T>>]>>,
+}
+
+impl<T> Default for RecordBatch<'_, T> {
+    fn default() -> Self {
+        Self { spare: Box::default() }
+    }
+}
+
+// A handle can name every slot, even with eight-byte compression.
+#[repr(C, align(8))]
+struct Slot<T>(T);
+
+impl<'a, T: Send> RecordBatch<'a, T> {
+    /// Call the typed writer only when refilling or registering a destructor.
+    /// All writers supplied to a batch must borrow storage for the whole batch.
+    #[inline]
+    pub fn alloc(
+        &self,
+        value: T,
+        writer: impl FnOnce() -> super::RecordWriter<'a, T>,
+    ) -> crate::ArenaPtr<'a, T> {
+        crate::ArenaPtr::from_allocation(self.write(value, writer))
+    }
+
+    #[inline]
+    pub(crate) fn write(
+        &self,
+        value: T,
+        writer: impl FnOnce() -> super::RecordWriter<'a, T>,
+    ) -> Allocation<'a, T> {
+        // Preserve destruction and the distinct addresses of zero-sized records.
+        if std::mem::needs_drop::<T>() || size_of::<T>() == 0 || size_of::<T>() > 128 {
+            return Storage::Private(writer().arena).write_record(value);
+        }
+        let mut slots = self.spare.take();
+        if slots.is_empty() {
+            slots = Storage::Private(writer().arena).with_slots(Some(32), |_, _, slots| slots);
+        }
+        let (slot, tail) = slots.split_first_mut().unwrap();
+        self.spare.set(tail);
+        Allocation(&slot.write(Slot(value)).0)
     }
 }

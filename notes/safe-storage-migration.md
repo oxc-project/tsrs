@@ -1,5 +1,77 @@
 # Safe storage migration
 
+## Reserving typed checker records
+
+The checker can now reserve 32 slots at a time for common payloads,
+signatures and symbols. Each batch owns only its unwritten tail. Writing
+one slot splits it from that tail before the caller can borrow it. Moving
+the checker transfers the tail without moving any of the published records.
+Each fork starts with independent batches. Values with destructors, zero-sized
+records and records larger than 128 bytes still use the individual
+typed writer. A symbol belongs to the file graph even when the shorter
+lived checker creates it.
+
+An early version kept the mutable tail directly inside a movable cell.
+Miri found an invalidated borrow when moving a partly used batch. Keeping
+the cell in its own box preserves the borrow across a move. The integration
+cases exercise moving a writer and reading its old handles, filling another
+batch, typed destruction, and sharing the data of a symbol. The API check
+now compares type and symbol counts as well as reserved bytes on repeated
+requests. One new bigint can occupy an existing slot. More than a batch of
+new bigints must grow the arena.
+
+The comparison used four interleaved builds with full release symbols and
+no stripping on the M3 Max. After warmup I measured instructions twice with
+one checker and peak RSS and time four times with the default checker
+count. Output and status agreed within each mode on all 320 runs. Below
+are the control followed by the same code with batches enabled.
+The change to keyword ownership in the pseudo-checker followed these builds.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.90 → 72.72 (−0.25%) | 2054.1 → 2052.6 (−0.07%) | 903.1 → 919.7 (+1.84%) |
+| xstate-main | 5.51 → 5.48 (−0.39%) | 217.5 → 217.5 (+0.01%) | 122.0 → 120.6 (−1.15%) |
+| webpack | 9.46 → 9.44 (−0.22%) | 404.8 → 403.9 (−0.24%) | 146.4 → 143.8 (−1.80%) |
+| Compiler | 1.51 → 1.51 (−0.17%) | 73.1 → 73.0 (−0.18%) | 62.6 → 62.3 (−0.52%) |
+| Compiler-Unions | 2.53 → 2.53 (−0.03%) | 77.8 → 78.0 (+0.23%) | 93.3 → 93.5 (+0.15%) |
+| supabase-studio | 38.48 → 38.35 (−0.33%) | 1353.0 → 1354.4 (+0.10%) | 809.2 → 798.5 (−1.32%) |
+| mikro-orm | 38.41 → 38.08 (−0.86%) | 1385.0 → 1382.6 (−0.17%) | 613.5 → 616.2 (+0.44%) |
+| drizzle-orm | 5.50 → 5.48 (−0.47%) | 452.6 → 460.5 (+1.74%) | 160.1 → 155.6 (−2.76%) |
+| date-fns | 4.24 → 4.24 (−0.00%) | 168.0 → 167.6 (−0.22%) | 131.7 → 131.8 (+0.07%) |
+| sentry | 75.01 → 74.86 (−0.21%) | 1940.7 → 1936.9 (−0.20%) | 1192.2 → 1268.1 (+6.37%) |
+
+The median changes were −0.23% instructions, −0.12% RSS and −0.23% time.
+An earlier run against the build before the cleanup queue change measured
+−0.19%, −0.12% and −0.76%. Peak RSS on drizzle-orm rose in both comparisons.
+Sentry changed direction between them. Compared with the original
+`9cb24ea7c20d`, the second run measured +2.55% instructions, −1.76% peak
+RSS and +4.09% elapsed time. VS Code used 9.06% more peak memory and
+Sentry used 1.02% more.
+
+Here are the matching editor and API comparisons, with four to seven
+measured rounds per case. The editor used more memory in all three.
+The API needed fewer instructions for all five workloads.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 1.758 → 1.759 (+0.07%) | 45.91 → 47.31 (+3.06%) | 213.9 → 200.6 (−6.20%) |
+| 400, large | 2.746 → 2.745 (−0.02%) | 66.75 → 67.73 (+1.47%) | 217.8 → 219.0 (+0.59%) |
+| 2,000, large | 13.038 → 13.033 (−0.04%) | 71.67 → 72.33 (+0.92%) | 1022.2 → 1014.5 (−0.75%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.604 → 1.602 (−0.10%) | 17.86 → 17.80 (−0.35%) | 149.6 → 148.3 (−0.89%) |
+| 80 × 600 | 1.601 → 1.598 (−0.18%) | 20.10 → 20.05 (−0.23%) | 118.5 → 115.0 (−2.93%) |
+| 60 × 1,200 | 2.291 → 2.284 (−0.28%) | 23.84 → 23.78 (−0.26%) | 151.2 → 147.4 (−2.51%) |
+| 120 × 250 with library | 2.766 → 2.738 (−1.01%) | 79.75 → 80.11 (+0.45%) | 205.9 → 199.5 (−3.14%) |
+| 2,500 × 100 | 11.088 → 11.059 (−0.26%) | 17.75 → 17.69 (−0.35%) | 1102.6 → 1059.3 (−3.93%) |
+
+The Rust integration run for these changes passed 1,079 cases with four
+ignored. Three 15,854-case runs, including forced lazy parsing and fast
+checking, reported only the usual three, three and five known differences.
+All 262 poisoning regressions passed, and FourSlash passed 4,243 with
+408 skipped. The new storage tests passed Miri with both borrow models.
+
 ## Borrowing resolution keys and finishing parsed nodes once
 
 The loader now borrows source paths, module names and type directive

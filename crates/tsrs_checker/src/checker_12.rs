@@ -2713,7 +2713,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         data: T,
     ) -> P<'cx, Type<'db, 'cx>> {
         let id = self.next_type_id(flags, object_flags);
-        Type::alloc(
+        Type::alloc_in(
+            &self.batches,
             self.db,
             flags,
             object_flags
@@ -3155,7 +3156,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> P<'cx, Signature<'db, 'cx>> {
         self.signature_count += 1;
         crate::sitecount::hit("signature", "");
-        let sig = self.db.record(Signature::new_with_arity(self.db, min_argument_count));
+        let sig = self
+            .batches
+            .signatures
+            .alloc(Signature::new_with_arity(self.db, min_argument_count), || {
+                <Signature as crate::storage::CheckerRecord>::writer(self.db)
+            });
         sig.id.set(SignatureId(self.signature_count));
         sig.flags.set(flags);
         sig.declaration.set(declaration);

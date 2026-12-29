@@ -588,3 +588,39 @@ fn layout_snapshots_keep_first_symbols_and_slots_after_reuse() {
         assert_eq!(snapshot.index_of_hashed(HashedName::new("missing")), None);
     }
 }
+
+#[test]
+fn checker_batches_keep_instances_and_long_names_live_across_refills() {
+    let long = "x".repeat(1 << 16);
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let (first, last) = {
+        let batch = tsrs_ast::SymbolBatches::default();
+        let create =
+            |name| Symbol::new_in(db, Some(&batch), SymbolFlags::Property, name, CheckFlags::Late);
+        let instance = |source| {
+            Symbol::new_shared_in(
+                db,
+                Some(&batch),
+                source,
+                CheckFlags::Instantiated,
+                CheckFlags::Late,
+            )
+        };
+        let first = create(&long);
+        let mut last = instance(first);
+        for _ in 0..64 {
+            let short = create("short");
+            let copy = instance(short);
+            assert_ne!(copy, short);
+            assert_eq!(copy.name(), "short");
+            last = instance(last);
+        }
+        (first, last)
+    };
+    let node = NodeFactory::fresh(db).new_identifier("declared");
+    first.set_declarations(db, &[node]);
+    assert_eq!(first.name(), long);
+    assert_eq!(last.name(), long);
+    assert_eq!(last.declarations(), &[node]);
+    assert_eq!(last.check_flags(), CheckFlags::Instantiated | CheckFlags::Late);
+}

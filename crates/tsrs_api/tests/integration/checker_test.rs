@@ -252,13 +252,13 @@ impl<'db> TestHost<'db> {
         self.node_handle(node).unwrap()
     }
 
-    /// Bytes in use where the API checker allocates (its own region when it has one, else this thread's arena),
-    /// read while holding the checker as a request does.
-    fn api_checker_arena_bytes(&self) -> usize {
+    /// Count published types and symbols as well as reserved bytes. A new
+    /// record can consume a slot already reserved by the previous request.
+    fn api_checker_usage(&self) -> (usize, u32, u32) {
         let ctx = with_checker_lifetime(&self.context(), CheckerLifetime::API);
         let program = self.program();
         let checker = program.get_type_checker(&ctx);
-        checker.db.local_records().used_bytes()
+        (checker.db.local_records().used_bytes(), checker.type_count, checker.symbol_count)
     }
 }
 
@@ -2868,19 +2868,24 @@ function f(x: number | string): number | string {
         let first: Vec<Value> =
             requests.iter().map(|(method, params)| h.ok(db, method, params)).collect();
         for ((method, params), first) in requests.iter().zip(&first) {
-            let before = h.api_checker_arena_bytes();
+            let before = h.api_checker_usage();
             for _ in 0..3 {
                 assert_eq!(&h.ok(db, method, params), first, "{method}");
             }
-            assert_eq!(
-                h.api_checker_arena_bytes(),
-                before,
-                "{method} grew the API checker's arena"
+            assert_eq!(h.api_checker_usage(), before, "{method} grew the API checker's arena");
+        }
+        // One new bigint must create a type. Enough new values to cross a
+        // batch boundary must grow the arena as well.
+        let (bytes, types, _) = h.api_checker_usage();
+        h.ok(db, "getBigIntLiteralType", &h.sp(r#""base10Value":"987654321987654321""#));
+        assert!(h.api_checker_usage().1 > types);
+        for n in 0..64 {
+            h.ok(
+                db,
+                "getBigIntLiteralType",
+                &h.sp(&format!(r#""base10Value":"98765432198765{n:04}""#)),
             );
         }
-        // A bigint not seen before is a new type, and the measurement sees it.
-        let before = h.api_checker_arena_bytes();
-        h.ok(db, "getBigIntLiteralType", &h.sp(r#""base10Value":"987654321987654321""#));
-        assert!(h.api_checker_arena_bytes() > before);
+        assert!(h.api_checker_usage().0 > bytes);
     });
 }

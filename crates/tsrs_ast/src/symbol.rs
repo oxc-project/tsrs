@@ -64,6 +64,14 @@ impl<'db> Family for SymbolFamily<'db> {
 type LinkFields<'db> = Link<'db, Symbol<'db>, SymbolTables<'db>, TAG_TABLES>;
 pub type SymbolBlock<'db, D> = Block<SymbolFamily<'db>, SymbolFields, LinkFields<'db>, D>;
 pub type SymbolWithData<'db> = SymbolBlock<'db, SymbolData<'db>>;
+/// Disjoint write cursors for checker-created symbols, including instances
+/// that share the declarations of a previously published symbol.
+#[derive(Default)]
+pub struct SymbolBatches<'db> {
+    owners: tsrs_core::arena::RecordBatch<'db, SymbolWithData<'db>>,
+    instances: tsrs_core::arena::RecordBatch<'db, SymbolBlock<'db, ()>>,
+}
+
 type Target<'db> = tsrs_core::ptr::PointerPair<'db, Symbol<'db>, SymbolTables<'db>>;
 
 #[derive(Default)]
@@ -138,18 +146,34 @@ impl<'db> Symbol<'db> {
         name: &'db str,
         check_flags: CheckFlags,
     ) -> P<'db, Symbol<'db>> {
+        Self::new_in(db, None, flags, name, check_flags)
+    }
+
+    #[inline]
+    pub fn new_in(
+        db: crate::Db<'db>,
+        batches: Option<&SymbolBatches<'db>>,
+        flags: SymbolFlags,
+        name: &'db str,
+        check_flags: CheckFlags,
+    ) -> P<'db, Symbol<'db>> {
         assert_eq!(
             check_flags.bits() & LAYOUT_MASK,
             0,
             "check flags overlap the symbol layout tags"
         );
-        let writer = db.into();
-        let s = Symbol::alloc(
-            writer,
-            flags,
-            SymbolData::new(writer, name),
-            SymbolLink::new(check_flags.bits(), Target::Direct(None)),
-        );
+        let link = SymbolLink::new(check_flags.bits(), Target::Direct(None));
+        let s = if let Some(batches) = batches {
+            let data =
+                SymbolData { name: PackedStr::new(db, name), declarations: OwnedCell::default() };
+            let block = Self::owner_block(flags, data, link);
+            block
+                .allocate_batch(&batches.owners, || crate::storage::symbols(db).split().0)
+                .handle(Self::ref_cast)
+        } else {
+            let writer = db.into();
+            Symbol::alloc(writer, flags, SymbolData::new(writer, name), link)
+        };
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
         }
@@ -201,6 +225,19 @@ impl<'db> Symbol<'db> {
         )
     }
 
+    #[inline]
+    fn owner_block(
+        flags: SymbolFlags,
+        data: SymbolData<'db>,
+        link: SymbolLink<'db>,
+    ) -> SymbolWithData<'db> {
+        Path::<SymbolFamily<'db>, _>::root().split().0.pack(
+            SymbolFields { flags: OwnedCell::new(flags), id: AtomicU32::new(0) },
+            LinkFields::new(link),
+            data,
+        )
+    }
+
     /// An ordinary data owner without an id.
     #[inline]
     fn alloc(
@@ -209,11 +246,7 @@ impl<'db> Symbol<'db> {
         data: SymbolData<'db>,
         link: SymbolLink<'db>,
     ) -> P<'db, Symbol<'db>> {
-        let block = Path::<SymbolFamily<'db>, _>::root().split().0.pack(
-            SymbolFields { flags: OwnedCell::new(flags), id: AtomicU32::new(0) },
-            LinkFields::new(link),
-            data,
-        );
+        let block = Self::owner_block(flags, data, link);
         let record = tsrs_core::shared_graph!(
             block.allocate(&crate::storage::symbols(writer.db).split().0),
             block.allocate_local(writer.local)
@@ -280,6 +313,17 @@ impl<'db> Symbol<'db> {
         initial: CheckFlags,
         inherit: CheckFlags,
     ) -> P<'db, Symbol<'db>> {
+        Self::new_shared_in(db, None, source, initial, inherit)
+    }
+
+    #[inline]
+    pub fn new_shared_in(
+        db: crate::Db<'db>,
+        batches: Option<&SymbolBatches<'db>>,
+        source: P<'db, Symbol<'db>>,
+        initial: CheckFlags,
+        inherit: CheckFlags,
+    ) -> P<'db, Symbol<'db>> {
         let link = source.0.label().snapshot();
         let data = Self::link_owner(link).unwrap_or(source);
         let flags = initial | (CheckFlags::from_bits_retain(link.flags() & !LAYOUT_MASK) & inherit);
@@ -295,10 +339,12 @@ impl<'db> Symbol<'db> {
             )),
             (),
         );
-        let record = tsrs_core::shared_graph!(
-            block.allocate(&crate::storage::symbols(db).split().1),
-            block.allocate_local(db.local())
-        );
+        let writer = || crate::storage::symbols(db).split().1;
+        let record = if let Some(batches) = batches {
+            block.allocate_batch(&batches.instances, writer)
+        } else {
+            block.allocate(&writer())
+        };
         let s = record.handle(Self::ref_cast);
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);

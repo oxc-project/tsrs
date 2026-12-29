@@ -1410,6 +1410,20 @@ pub(crate) mod payload {
     pub type Header<'db, 'cx> = record::Record<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label>;
     pub type Block<'db, 'cx, D> = record::Block<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label, D>;
 
+    type Slots<'db, 'cx, D> = tsrs_core::arena::RecordBatch<'cx, Block<'db, 'cx, D>>;
+
+    /// Each checker and fork starts with independent, empty write cursors.
+    #[derive(Default)]
+    pub struct Batches<'db, 'cx> {
+        pub(crate) symbols: tsrs_ast::SymbolBatches<'db>,
+        pub(super) objects: Slots<'db, 'cx, ObjectType<'db, 'cx>>,
+        pub(super) references: Slots<'db, 'cx, TypeReference<'db, 'cx>>,
+        pub(super) literals: Slots<'db, 'cx, LiteralType<'db, 'cx>>,
+        pub(super) unions: Slots<'db, 'cx, UnionType<'db, 'cx>>,
+        pub(super) intersections: Slots<'db, 'cx, IntersectionType<'db, 'cx>>,
+        pub(crate) signatures: tsrs_core::arena::RecordBatch<'cx, Signature<'db, 'cx>>,
+    }
+
     pub struct Distribution(pub(super) bool);
     pub trait Sealed<'db, 'cx> {
         fn into_type(
@@ -1419,6 +1433,7 @@ pub(crate) mod payload {
             object_flags: ObjectFlags,
             id: TypeId,
             distributed: Distribution,
+            batches: Option<&Batches<'db, 'cx>>,
         ) -> P<'cx, Type<'db, 'cx>>;
     }
 }
@@ -1429,7 +1444,7 @@ pub trait TypePayload<'db, 'cx>: payload::Sealed<'db, 'cx> + Send + Sync + Sized
 }
 
 macro_rules! type_payloads {
-    ($($tag:ident => $record:ident [$($branch:tt)+],)+) => {
+    ($($tag:ident => $record:ident [$($branch:tt)+] $($slot:ident)?,)+) => {
         #[repr(u8)]
         #[derive(Clone, Copy, PartialEq, Eq, Debug, zerocopy::IntoBytes, zerocopy::Immutable)]
         pub enum TypeDataTag {
@@ -1444,7 +1459,7 @@ macro_rules! type_payloads {
             }
             impl<'db:'cx,'cx> payload::Sealed<'db,'cx> for $record<'db,'cx> {
                 #[inline]
-                fn into_type(self,db:crate::CheckerDb<'db,'cx>,flags: TypeFlags,object_flags: ObjectFlags,id:TypeId,distributed:payload::Distribution)->P<'cx,Type<'db,'cx>> {
+                fn into_type(self,db:crate::CheckerDb<'db,'cx>,flags: TypeFlags,object_flags: ObjectFlags,id:TypeId,distributed:payload::Distribution,_batches: Option<&payload::Batches<'db,'cx>>)->P<'cx,Type<'db,'cx>> {
                     use crate::storage::CheckerRecord;
                     use ref_cast::RefCast;
                     let fields = TypeFields {
@@ -1455,6 +1470,10 @@ macro_rules! type_payloads {
                     };
                     let label = tsrs_core::ptr::record::Choice { kind:Self::TAG, flag:distributed.0 };
                     let block=Self::PATH.pack(fields,label,self);
+                    $(if let Some(batches) = _batches {
+                        let header=block.allocate_batch(&batches.$slot,||payload::Block::<Self>::writer(db));
+                        return header.handle(Type::ref_cast);
+                    })?
                     let header=block.allocate(&payload::Block::<Self>::writer(db));
                     header.handle(Type::ref_cast)
                 }
@@ -1480,18 +1499,18 @@ macro_rules! type_payloads {
 
 type_payloads! {
     Intrinsic => IntrinsicType [0 0 0 0 0],
-    Literal => LiteralType [0 0 0 0 1],
+    Literal => LiteralType [0 0 0 0 1] literals,
     UniqueESSymbol => UniqueESSymbolType [0 0 0 1 0],
-    Object => ObjectType [0 0 0 1 1],
-    TypeReference => TypeReference [0 0 1 0 0],
+    Object => ObjectType [0 0 0 1 1] objects,
+    TypeReference => TypeReference [0 0 1 0 0] references,
     Interface => InterfaceType [0 0 1 0 1],
     Tuple => TupleType [0 0 1 1 0],
     InstantiationExpression => InstantiationExpressionType [0 0 1 1 1],
     Mapped => MappedType [0 1 0 0 0],
     ReverseMapped => ReverseMappedType [0 1 0 0 1],
     EvolvingArray => EvolvingArrayType [0 1 0 1 0],
-    Union => UnionType [0 1 0 1 1],
-    Intersection => IntersectionType [0 1 1 0 0],
+    Union => UnionType [0 1 0 1 1] unions,
+    Intersection => IntersectionType [0 1 1 0 0] intersections,
     TypeParameter => TypeParameter [0 1 1 0 1],
     Index => IndexType [0 1 1 1 0],
     IndexedAccess => IndexedAccessType [0 1 1 1 1],
@@ -1511,7 +1530,19 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
         id: TypeId,
         data: T,
     ) -> P<'cx, Type<'db, 'cx>> {
-        data.into_type(db, flags, object_flags, id, payload::Distribution(false))
+        data.into_type(db, flags, object_flags, id, payload::Distribution(false), None)
+    }
+
+    #[inline]
+    pub(crate) fn alloc_in<T: TypePayload<'db, 'cx>>(
+        batches: &payload::Batches<'db, 'cx>,
+        db: crate::CheckerDb<'db, 'cx>,
+        flags: TypeFlags,
+        object_flags: ObjectFlags,
+        id: TypeId,
+        data: T,
+    ) -> P<'cx, Type<'db, 'cx>> {
+        data.into_type(db, flags, object_flags, id, payload::Distribution(false), Some(batches))
     }
 
     pub(crate) fn alloc_distributed_parameter(
@@ -1528,6 +1559,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
             ObjectFlags::None,
             id,
             payload::Distribution(true),
+            None,
         );
         t.set_symbol(source.symbol());
         t

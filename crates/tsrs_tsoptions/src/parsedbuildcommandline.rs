@@ -19,6 +19,21 @@ pub struct ParsedBuildCommandLine<'db> {
 }
 
 impl ParsedBuildCommandLine<'_> {
+    /// Copy the inputs to a new project graph without carrying parse diagnostics
+    /// from the caller's graph. Build execution only consumes the options and roots.
+    /// Keep the original response-file contents and path resolution settings.
+    pub fn for_execution<'graph>(&self) -> ParsedBuildCommandLine<'graph> {
+        ParsedBuildCommandLine {
+            build_options: self.build_options.clone(),
+            compiler_options: self.compiler_options.clone(),
+            projects: self.projects.clone(),
+            errors: Vec::new(),
+            raw: self.raw.clone(),
+            compare_paths_options: self.compare_paths_options.clone(),
+            resolved_project_paths: self.resolved_project_paths.clone(),
+        }
+    }
+
     pub fn resolved_project_paths(&self) -> &[String] {
         self.resolved_project_paths.get_or_init(|| {
             self.projects

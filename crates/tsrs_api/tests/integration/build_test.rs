@@ -162,35 +162,45 @@ fn cancelled_request_builds_and_cleans_nothing() {
     });
 }
 
-// A build frees the base configs it parsed: the thread's own arena, which is never freed, must not hold them.
 #[test]
-fn repeated_builds_free_extended_configs() {
-    if !crate::isolated::in_child_with_env("build_test::repeated_builds_free_extended_configs", &[])
-    {
+fn replacement_builds_keep_their_records_out_of_the_session_graph() {
+    if !crate::isolated::in_child(
+        "build_test::replacement_builds_keep_their_records_out_of_the_session_graph",
+    ) {
         return;
     }
-    let dir = TempDir::new("build-extends");
-    let paths: Vec<String> = (0..200).map(|i| format!(r#""p{i}/*":["./src/p{i}/*"]"#)).collect();
-    dir.write(
-        "base.json",
-        &format!(r#"{{"compilerOptions":{{"paths":{{{}}}}}}}"#, paths.join(",")),
-    );
-    let cfg = dir.write("tsconfig.json", r#"{"extends":"./base.json","files":["a.ts"]}"#);
-    dir.write("a.ts", "export const value = 1;\n");
-    let session = session(&dir.dir(), false);
-    let created =
-        call(&session, "createBuildOrchestrator", &format!(r#"{{"rootNames":[{}]}}"#, quote(&cfg)));
-    let params = format!(
-        r#"{{"buildOrchestratorID":{}}}"#,
-        json::marshal(get(&created, "buildOrchestratorID")).unwrap()
-    );
-    let build = |times: usize| {
-        for _ in 0..times {
-            assert_eq!(get(&call(&session, "build", &params), "status"), &Value::Number(0.0));
+    tsrs_compiler::with_session(|db| {
+        let dir = TempDir::new("build-graph");
+        let cfg =
+            dir.write("tsconfig.json", r#"{"compilerOptions":{"outDir":"out"},"files":["a.ts"]}"#);
+        let session = session(db, &dir.dir(), false);
+        let session_bytes =
+            || (db.config.files.local().used_bytes(), db.checker.local_records().used_bytes());
+        let before = session_bytes();
+        // The API parses response files once. Invalid options produce temporary
+        // command diagnostics that are excluded from the build result.
+        let args = dir.write("args.txt", &format!("--unknownBuildOption \"{cfg}\""));
+        let created = call(
+            &session,
+            "createBuildOrchestrator",
+            &format!(r#"{{"rootNames":[{}]}}"#, quote(&format!("@{args}"))),
+        );
+        dir.write("args.txt", "missing/tsconfig.json");
+        let params = format!(
+            r#"{{"buildOrchestratorID":{}}}"#,
+            num_of(get(&created, "buildOrchestratorID"))
+        );
+
+        for n in 0..4 {
+            dir.write("a.ts", &format!("export const a = {n};\n"));
+            let built = call(&session, "build", &params);
+            assert_eq!(get(&built, "status"), &Value::Number(0.0));
+            assert!(dir.0.join("out/a.js").is_file());
+            let cleaned = call(&session, "cleanBuild", &params);
+            assert_eq!(get(&cleaned, "status"), &Value::Number(0.0));
+            assert!(!dir.0.join("out/a.js").exists());
         }
-        tsrs_core::ptr::arena_used_bytes()
-    };
-    let before = build(5);
-    let grown = build(20).saturating_sub(before);
-    assert!(grown < 20 << 10, "20 builds left {} KiB in the thread's arena", grown >> 10);
+        call(&session, "disposeBuildOrchestrator", &params);
+        assert_eq!(session_bytes(), before);
+    });
 }

@@ -1,5 +1,4 @@
-// Tests that measure the process's RSS or its compressed-pointer range run alone in a fresh process of this test
-// binary.
+// Isolate process-wide settings and memory measurements in a fresh process.
 
 use std::process::Command;
 
@@ -7,7 +6,6 @@ const CHILD: &str = "TSRS_ISOLATED_TEST";
 
 /// Returns whether the caller should run its body. In the child process it returns true; otherwise it runs `test`
 /// (its full name, as `--exact` takes it) alone in a child process, asserts that it passed and returns false.
-#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 pub fn in_child(test: &str) -> bool {
     in_child_with_env(test, &[])
 }

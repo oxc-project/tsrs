@@ -4,6 +4,9 @@
 // Every API session installs the in-process tsrs_execute build backend, including sessions attached to the
 // language server. `Session::set_build_backend` can replace it for an embedding host.
 
+mod graph;
+
+use graph::BuildGraph;
 use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -251,28 +254,18 @@ impl ParseConfigHost for ApiBuildSystem {
 
 pub(crate) struct ExecuteBuildBackend;
 
-/// One API build orchestrator handle. Go keeps one `build.Orchestrator`: `Build` rechecks every project in the
-/// build order (statuses, configs, mtimes, caches) and regenerates the graph; `Clean` uses the graph of the last
-/// build ("cleans the last built configuration"). Here each build gets a fresh CLI orchestrator (the state Go's
-/// recheck leaves) whose allocations live in collectable regions; it is kept for later cleans and freed when the
-/// next build replaces it or the handle is disposed, so memory stays bounded by one build.
+/// Parse the command once when creating the handle, as in Go. A clean uses
+/// the last build's graph, including its cached configuration and paths.
 struct ExecuteOrchestrator<'db> {
-    db: tsrs_compiler::ProgramDb<'db>,
     sys: Arc<ApiBuildSystem>,
-    command: Arc<tsrs_tsoptions::ParsedBuildCommandLine<'db>>,
-    orchestrator: Option<ApiOrchestrator<'db>>,
-}
-
-impl<'db> ExecuteOrchestrator<'db> {
-    fn fresh(&self, db: tsrs_compiler::ProgramDb<'db>) -> ApiOrchestrator<'db> {
-        ApiOrchestrator::new(db, Arc::<ApiBuildSystem>::clone(&self.sys), Arc::clone(&self.command))
-    }
+    command: tsrs_tsoptions::ParsedBuildCommandLine<'db>,
+    current: Option<BuildGraph>,
 }
 
 impl BuildBackend for ExecuteBuildBackend {
     fn create<'db>(
         &self,
-        db: tsrs_compiler::ProgramDb<'db>,
+        _db: tsrs_compiler::ProgramDb<'db>,
         request: BuildRequest,
     ) -> Box<dyn BuildOrchestrator + 'db> {
         let sys = Arc::new(ApiBuildSystem {
@@ -281,17 +274,23 @@ impl BuildBackend for ExecuteBuildBackend {
             current_directory: request.current_directory,
             start: Instant::now(),
         });
-        let mut command = tsrs_tsoptions::parse_build_command_line(db, &request.root_names, &*sys);
+        // Like handleCreateBuildOrchestrator in Go, keep the parsed inputs.
+        // Parse errors are never reported by this API and can be freed immediately.
+        let mut command = tsrs_tsoptions::parse_build_command_line(
+            &tsrs_tsoptions::ConfigStorage::new(),
+            &request.root_names,
+            &*sys,
+        )
+        .for_execution();
         if let Some(options) = request.compiler_options {
             command.compiler_options = options;
         }
         if let Some(options) = request.build_options {
             command.build_options = options;
         }
-        // API builds allocate in per-task regions (ExecuteOrchestrator); program construction and checking must stay on
-        // the task's thread so their allocations land there, not in the compiler worker pool's thread arenas.
+        // Run API build tasks in order on the requesting thread.
         command.compiler_options.single_threaded = tsrs_core::Tristate::True;
-        Box::new(ExecuteOrchestrator { db, sys, command: Arc::new(command), orchestrator: None })
+        Box::new(ExecuteOrchestrator { sys, command, current: None })
     }
 }
 
@@ -308,17 +307,15 @@ fn outcome(result: ApiBuildResult<Value>) -> BuildOutcome {
 
 impl BuildOrchestrator for ExecuteOrchestrator<'_> {
     fn build(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome {
-        let mut o = self.fresh(self.db);
-        let result =
-            outcome(o.build(self.db, ctx, project, only_references, diagnostic_view_response));
-        self.orchestrator = Some(o);
+        let mut graph = BuildGraph::create(Arc::clone(&self.sys), &self.command);
+        // If a host callback unwinds, the previous build must still be available for clean.
+        let result = graph.build(ctx, project, only_references);
+        self.current = Some(graph);
         result
     }
     fn clean(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome {
-        if self.orchestrator.is_none() {
-            self.orchestrator = Some(self.fresh(self.db));
-        }
-        let o = self.orchestrator.as_mut().unwrap();
-        outcome(o.clean(self.db, ctx, project, only_references, diagnostic_view_response))
+        self.current
+            .get_or_insert_with(|| BuildGraph::create(Arc::clone(&self.sys), &self.command))
+            .clean(ctx, project, only_references)
     }
 }

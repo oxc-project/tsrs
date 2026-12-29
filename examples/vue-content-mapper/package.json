@@ -14,7 +14,9 @@
     "preview": "vite preview",
     "inspect": "node inspect.mjs",
     "format": "oxfmt --write src",
-    "format:script": "node lsp.mjs"
+    "format:script": "node lsp.mjs",
+    "bench": "node bench/run.mjs",
+    "bench:report": "node bench/report.mjs"
   },
   "dependencies": {
     "vue": "3.5.48"

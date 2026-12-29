@@ -4,3 +4,6 @@ prepared/
 baseline/
 samples/
 .case-*/
+
+/bench-results.json
+/bench-driver.json

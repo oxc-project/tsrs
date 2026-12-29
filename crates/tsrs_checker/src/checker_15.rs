@@ -3229,7 +3229,26 @@ impl Checker {
 
     // checker.go:32652
     pub fn get_type_at_location(&mut self, node: P<Node>) -> P<Type> {
-        self.get_type_of_node(ast::get_reparsed_node_for_node(node).unwrap())
+        let node = ast::get_reparsed_node_for_node(node).unwrap();
+        // The checker checks an expression again for each question (its other answers are cached already).
+        if self.types_at_locations.is_none() || !ast::is_expression_node(node) {
+            return self.get_type_of_node(node);
+        }
+        if let Some(&t) = self.types_at_locations.as_ref().and_then(|types| types.get(&node)) {
+            return t;
+        }
+        let t = self.get_type_of_node(node);
+        if let Some(types) = &mut self.types_at_locations {
+            types.insert(node, t);
+        }
+        t
+    }
+
+    /// tsrs-only: while `remember` is on, `get_type_at_location` keeps its answers for expressions. For a caller that
+    /// asks from outside the checker, about nodes that live as long as it remembers: the linter's rules ask about the
+    /// same expressions of a file one after the other. Either value starts afresh.
+    pub fn remember_types_at_locations(&mut self, remember: bool) {
+        self.types_at_locations = remember.then(FxHashMap::default);
     }
 
     // checker.go:32656

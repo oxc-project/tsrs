@@ -1474,6 +1474,9 @@ pub struct Checker {
     pub(crate) resolving_signature: P<Signature>,
     pub(crate) silent_never_signature: P<Signature>,
     pub(crate) cached_arguments_referenced: FxHashMap<P<Node>, bool>,
+    // tsrs-only: `get_type_at_location`'s answers for expressions while a caller remembers them
+    // (`remember_types_at_locations`).
+    pub(crate) types_at_locations: Option<FxHashMap<P<Node>, P<Type>>>,
     pub(crate) enum_number_index_info: P<IndexInfo>,
     pub(crate) any_base_type_index_info: P<IndexInfo>,
     pub(crate) pattern_ambient_modules: Vec<P<ast::PatternAmbientModule>>,
@@ -1980,6 +1983,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         resolving_signature: dummy_signature,
         silent_never_signature: dummy_signature,
         cached_arguments_referenced: FxHashMap::default(),
+        types_at_locations: None,
         enum_number_index_info: dummy_index_info,
         any_base_type_index_info: dummy_index_info,
         pattern_ambient_modules: Vec::new(),
@@ -2553,6 +2557,7 @@ impl Checker {
             resolving_signature: base.resolving_signature,
             silent_never_signature: base.silent_never_signature,
             cached_arguments_referenced: base.cached_arguments_referenced.clone(),
+            types_at_locations: None,
             enum_number_index_info: base.enum_number_index_info,
             any_base_type_index_info: base.any_base_type_index_info,
             pattern_ambient_modules: base.pattern_ambient_modules.clone(),

@@ -406,8 +406,13 @@ fn new_project<'db>(
     );
     Project {
         kind,
+        handle: builder
+            .reopening
+            .as_ref()
+            .and_then(|handles| handles.get(&id))
+            .copied()
+            .unwrap_or_else(next_project_handle),
         id,
-        handle: next_project_handle(),
         current_directory: current_directory.to_string(),
         config_file_name: String::new(),
         config_file_path: Path::default(),
@@ -743,7 +748,7 @@ impl<'db> Project<'db> {
             opts.create_checker_pool = Some(create_checker_pool);
             opts.create_module_resolver = Some(create_module_resolver);
             opts.regions = Some(Arc::default());
-            opts.size_load_pool = true;
+            opts.use_project_pool();
             new_program_result =
                 new_program(db, &program_ctx, opts).unwrap_or_else(|err| panic!("{err}"));
         }

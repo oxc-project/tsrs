@@ -53,7 +53,11 @@ fn create(parent: Option<&Session<'_>>, options: SessionOptions) -> Arc<Graph> {
         let weak = std::sync::Weak::clone(weak);
         GraphBuilder {
             options,
-            config_builder: |_| ConfigStorage::new(),
+            config_builder: |_| {
+                let mut config = ConfigStorage::new();
+                config.files = tsrs_ast::FileStorage::independent(65_536, "file");
+                config
+            },
             program_builder: |config| ProgramStorage::new(config),
             local_builder: |program| {
                 let local = Callbacks::new(move |event| {
@@ -234,5 +238,30 @@ impl Graphs {
         }
         // Let the regular handler report invalid or expired identifiers.
         Ok(None)
+    }
+}
+
+impl Session<'_> {
+    pub(crate) fn should_reopen(&self) -> bool {
+        self.history.as_ref().is_some_and(|versions| versions.should_rebuild())
+    }
+
+    /// An update normally inherits its base graph. After enough evictions,
+    /// try giving this branch a fresh owner. The registry still keeps existing
+    /// branches, leases and in-flight requests on their original graph.
+    pub(crate) fn install_graph<R>(
+        &self,
+        build: impl for<'db> FnOnce(&Session<'db>) -> Option<(super::SnapshotData<'db>, R)>,
+    ) -> Option<R> {
+        let graphs = self.siblings.upgrade()?;
+        let graph = create(Some(self), graphs.options.clone());
+        let result = graph.with_session(|s| {
+            let (data, response) = build(s)?;
+            s.register_snapshot(data).ok()?;
+            Some(response)
+        })?;
+        let mut state = graphs.entries.lock().unwrap();
+        state.as_mut()?.push(Entry { graph, requests: 0 });
+        Some(result)
     }
 }

@@ -20,6 +20,7 @@ pub struct GraphArena<T = ()> {
     buffer: Option<GraphBuffer>,
     first_chunk: usize,
     label: &'static str,
+    mode: super::SlabMode,
     process: OnceLock<()>,
     records: PhantomData<Mutex<T>>,
 }
@@ -33,6 +34,7 @@ impl<T> GraphArena<T> {
     pub const fn named(first_chunk: usize, label: &'static str) -> Self {
         Self {
             label,
+            mode: super::SlabMode::Small,
             private: OnceLock::new(),
             buffer: None,
             first_chunk,
@@ -46,6 +48,19 @@ impl<T> GraphArena<T> {
     pub fn process_lifetime(&'static self) {
         assert!(self.buffer.is_none(), "a graph buffer can outlive its private records");
         let _ = self.process.set(());
+    }
+
+    /// Keep a replaceable syntax graph off the worker's shared slabs.
+    /// Otherwise a few long-lived chunks can pin most of a retired graph.
+    pub fn independent(first_chunk: usize, label: &'static str) -> Self {
+        Self {
+            mode: if cfg!(compressed_ptrs) {
+                super::SlabMode::Independent
+            } else {
+                super::SlabMode::Small
+            },
+            ..Self::named(first_chunk, label)
+        }
     }
 
     /// A worker can cache this borrow across allocations. The allocator
@@ -62,9 +77,9 @@ impl<T> GraphArena<T> {
     // worker table. An ordinary graph uses one table for both kinds of record.
     #[inline]
     fn private(&self) -> &RecordArena {
-        self.private
-            .get_or_init(Default::default)
-            .get_or(|| new_worker(self.first_chunk, self.label, self.process.get().is_none()))
+        self.private.get_or_init(Default::default).get_or(|| {
+            new_worker(self.first_chunk, self.label, self.process.get().is_none(), self.mode)
+        })
     }
 
     #[inline]
@@ -77,8 +92,13 @@ impl<T> GraphArena<T> {
 // common path that looks up an existing worker.
 #[cold]
 #[inline(never)]
-fn new_worker(first_chunk: usize, label: &'static str, track_drops: bool) -> RecordArena {
-    let mut records = RecordArena::new(first_chunk);
+fn new_worker(
+    first_chunk: usize,
+    label: &'static str,
+    track_drops: bool,
+    mode: super::SlabMode,
+) -> RecordArena {
+    let mut records = RecordArena::with_mode(first_chunk, mode);
     let arena = &mut records.storage.arena;
     if !label.is_empty() && crate::memsplit::enabled() {
         arena.graph = Some(crate::memsplit::GraphWorker::new(

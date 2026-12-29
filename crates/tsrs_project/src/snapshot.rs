@@ -257,8 +257,13 @@ pub struct ResourceRequest {
     pub(crate) auto_imports: lsproto::DocumentUri,
 }
 
+mod reopen;
+pub use reopen::PreparedEdit;
+
 #[derive(Default)]
 pub struct SnapshotChange<'db> {
+    pub(crate) reopening: Option<reopen::Identity>,
+    pub(crate) prepared_edit: Option<Box<PreparedEdit>>,
     // Go embeds ResourceRequest.
     pub(crate) resource_request: ResourceRequest,
     pub reason: UpdateReason,
@@ -660,21 +665,32 @@ impl<'db> Snapshot<'db> {
             Arc::clone(&store.to_path),
         );
         let overlays = layered_fs.overlays();
+        let input = change.prepared_edit.as_ref().map_or(&self.fs, |edit| &edit.fs);
         let fs = Arc::new(new_snapshot_fs_builder_from_source(
             layered_fs,
-            Arc::clone(&self.fs.cache_files),
-            Arc::clone(&self.fs.cache_directories),
-            Arc::clone(&self.fs.node_modules_realpath_aliases),
+            Arc::clone(&input.cache_files),
+            // Reopening already supplies the complete cached directory listing.
+            // Merging it again in hash order would reorder globbed root files.
+            if change.reopening.is_some() {
+                Arc::default()
+            } else {
+                Arc::clone(&input.cache_directories)
+            },
+            Arc::clone(&input.node_modules_realpath_aliases),
             Arc::clone(&store.to_path),
         ));
-        change.file_changes = self.process_file_changes(
-            &fs,
-            std::mem::take(&mut change.file_changes),
-            &logger,
-            change.content_mapper_contributions.as_ref(),
-            &self.overlays(),
-            &overlays,
-        );
+        change.file_changes = if let Some(edit) = &mut change.prepared_edit {
+            std::mem::take(&mut edit.changes)
+        } else {
+            self.process_file_changes(
+                &fs,
+                std::mem::take(&mut change.file_changes),
+                &logger,
+                change.content_mapper_contributions.as_ref(),
+                &self.overlays(),
+                &overlays,
+            )
+        };
 
         let mut compiler_options_for_inferred_projects =
             self.compiler_options_for_inferred_projects;
@@ -688,8 +704,13 @@ impl<'db> Snapshot<'db> {
             custom_config_file_name.clone_from(&new_config.custom_config_file_name);
         }
 
-        let new_snapshot_id = store.next_snapshot_id();
-        let project_collection_builder = new_project_collection_builder(
+        let new_snapshot_id = change
+            .reopening
+            .as_ref()
+            .map(|s| s.id)
+            .or_else(|| change.prepared_edit.as_ref().map(|e| e.id))
+            .unwrap_or_else(|| store.next_snapshot_id());
+        let mut project_collection_builder = new_project_collection_builder(
             ctx,
             new_snapshot_id,
             Arc::clone(&fs),
@@ -709,6 +730,8 @@ impl<'db> Snapshot<'db> {
             client,
         );
 
+        project_collection_builder.reopening =
+            change.reopening.as_ref().map(|info| Arc::clone(&info.handles));
         // Building programs can unwind (a panic while building, e.g. the module resolver's `Unexpected
         // moduleResolution`, which the API turns into an error). The parse-cache references the clone's programs took
         // would then never reach a snapshot to release them: roll them back before unwinding further. The clone's
@@ -907,29 +930,38 @@ impl<'db> Snapshot<'db> {
                 autoimport::new_registry(Arc::clone(&store.to_path), self.user_preferences.clone())
             }
         };
-        let auto_imports = old_auto_imports.clone_registry(
-            db,
-            ctx,
-            &autoimport::RegistryChange {
-                requested_file: prepare_auto_imports,
-                requested_file_name: prepare_auto_imports_file_name,
-                open_files,
-                changed: change.file_changes.changed.clone(),
-                created: change.file_changes.created.clone(),
-                deleted: change.file_changes.deleted.clone(),
-                rebuilt_programs: projects_with_new_program_structure,
-                user_preferences: change.new_config.clone(),
-            },
-            Arc::clone(&auto_import_host),
-            logger.fork("UpdateAutoImports"),
-        );
+        // A reopened program has already updated the import registry for this edit.
+        // Its export data is owned independently of the syntax graph.
+        let auto_imports = if change.reopening.is_some() {
+            old_auto_imports
+        } else {
+            old_auto_imports.clone_registry(
+                db,
+                ctx,
+                &autoimport::RegistryChange {
+                    requested_file: prepare_auto_imports,
+                    requested_file_name: prepare_auto_imports_file_name,
+                    open_files,
+                    changed: change.file_changes.changed.clone(),
+                    created: change.file_changes.created.clone(),
+                    deleted: change.file_changes.deleted.clone(),
+                    rebuilt_programs: projects_with_new_program_structure,
+                    user_preferences: change.new_config.clone(),
+                },
+                Arc::clone(&auto_import_host),
+                logger.fork("UpdateAutoImports"),
+            )
+        };
         let auto_imports_watch = self
             .auto_imports_watch
             .as_ref()
             .map(|w| w.clone_with(auto_imports.node_modules_directories()));
 
         let (snapshot_fs, _) = fs.finalize();
-        let snapshot_fs = Arc::new(snapshot_fs);
+        // The temporary FS served only the frozen inputs. Keep the original
+        // snapshot's file cache and notification source for future edits.
+        let snapshot_fs =
+            if change.reopening.is_some() { Arc::clone(&self.fs) } else { Arc::new(snapshot_fs) };
         let mut new_snapshot = store.new_snapshot(
             new_snapshot_id,
             Arc::clone(&snapshot_fs),

@@ -659,3 +659,267 @@ fn inferred_project_rebuild_frees_safely() {
         }
     });
 }
+
+#[test]
+fn edits_can_retire_old_syntax_without_changing_file_identity() {
+    tsrs_compiler::with_session(|db| {
+        let dir = TempDir::new("editlease");
+        let cfg = dir.write(
+            "tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"module":"nodenext","types":["addon"]},"include":["*.ts"]}"#,
+        );
+        let b = dir.write("b.ts", "export interface Item { key: number }\n");
+        let pkg = dir.write(
+            "node_modules/lib-item/index.d.ts",
+            "export interface Info { value: ItemTag; }\n",
+        );
+        dir.write(
+            "node_modules/lib-item/package.json",
+            r#"{"name":"lib-item","version":"2.3.5","types":"index.d.ts"}"#,
+        );
+        let addon = dir
+            .write("node_modules/@types/addon/index.d.ts", "interface ItemTag { name: string; }\n");
+        dir.write(
+            "node_modules/@types/addon/package.json",
+            r#"{"name":"@types/addon","version":"1.0.0","types":"index.d.ts"}"#,
+        );
+        let body =
+            "import type { Info } from 'lib-item';\nexport const f = (i: Info) => i.value.name;\nexport const entries: Item[] = [\n".to_owned() + &"{key:1},\n".repeat(400) + "];\n";
+        let a = dir.write("a.ts", &format!("import {{Item}} from './b';\n{body}"));
+        let s = server(db, &dir.dir(), false);
+        let first = call(&s, "createSnapshot", &format!(r#"{{"openProjects":[{}]}}"#, quote(&cfg)));
+        let original = num_of(get(&first, "snapshot"));
+        let project = num_of(get(&first, "projects.0.handle"));
+        let file = |snapshot| {
+            s.with_snapshot_data(snapshot, |data| {
+                let program = data.get_program(tsrs_project::Handle(project)).unwrap();
+                assert!(program.get_source_file(&pkg).is_some());
+                assert!(program.get_source_file(&addon).is_some());
+                let source = program.get_source_file(&b).unwrap();
+                (source.key(), std::sync::Arc::clone(source.api_version()))
+            })
+            .unwrap()
+        };
+        let info = |snapshot: u64| {
+            call(
+                &s,
+                "getSymbolAtPosition",
+                &format!(
+                    r#"{{"snapshot":{snapshot},"project":{project},"file":{},"position":18}}"#,
+                    quote(&b)
+                ),
+            )
+        };
+        let symbol = info(original);
+        let descriptor = json::marshal(get(&symbol, "reference.file")).unwrap();
+        let request = format!(r#"{{"file":{descriptor}}}"#);
+        let lease = call(&s, "retainSourceFile", &request);
+        let data = call(&s, "getCachedSourceFile", &request);
+        let (old, identity) = file(original);
+        // Without a notification the second file must stay at its original version.
+        std::fs::write(&b, "export const different = 42;\n").unwrap();
+        let release = |snapshot: u64| {
+            call(&s, "release", &format!(r#"{{"snapshot":{snapshot}}}"#));
+        };
+        let mut current = original;
+        for i in 1..=60 {
+            std::fs::write(&a, format!("import {{Item}} from './b';\n{body}// edit {i}\n"))
+                .unwrap();
+            let response = call(
+                &s,
+                "updateSnapshot",
+                &format!(
+                    r#"{{"snapshot":{current},"changes":{{"ensurePrograms":true,"prepareAutoImports":{},"fileNotifications":{{"changed":[{}]}}}}}}"#,
+                    quote(&a),
+                    quote(&a)
+                ),
+            );
+            if current != original {
+                release(current);
+            }
+            current = num_of(get(&response, "snapshot"));
+            if file(current).0 != old {
+                break;
+            }
+        }
+        // Both snapshots are still live. They share a wire identity, but
+        // the second program no longer borrows syntax from the first.
+        let (new, version) = file(current);
+        assert_ne!(new, old);
+        assert!(std::sync::Arc::ptr_eq(&version, &identity));
+        s.with_snapshot_data(current, |data| {
+            let project = data.get_project(tsrs_project::Handle(project)).unwrap();
+            let registry = data.snapshot.auto_import_registry().unwrap();
+            assert!(registry.is_prepared_for_importing_file(
+                &a,
+                &tsrs_ls::autoimport::ProjectID(project.id().0),
+                data.snapshot.user_preferences(),
+            ));
+        })
+        .unwrap();
+        assert_eq!(info(current), symbol);
+        assert_eq!(info(original), symbol);
+
+        // A later notification must read from the real filesystem again.
+        let response = call(
+            &s,
+            "updateSnapshot",
+            &format!(
+                r#"{{"snapshot":{current},"changes":{{"ensurePrograms":true,"fileNotifications":{{"changed":[{}]}}}}}}"#,
+                quote(&b)
+            ),
+        );
+        let next = num_of(get(&response, "snapshot"));
+        assert!(!std::sync::Arc::ptr_eq(&file(next).1, &identity));
+        assert_eq!(info(current), symbol);
+        release(next);
+        release(original);
+        release(current);
+        assert_eq!(call(&s, "getCachedSourceFile", &request), data);
+        assert_eq!(
+            call(&s, "releaseSourceFile", &json::marshal(&lease).unwrap()),
+            Value::Bool(true)
+        );
+    });
+}
+
+#[test]
+fn edits_of_a_configured_project_can_move_an_open_file() {
+    check_open_file_edits(false, true);
+    check_open_file_edits(false, false);
+}
+
+#[test]
+fn project_references_keep_the_live_graph_for_an_open_file() {
+    check_open_file_edits(true, true);
+}
+
+fn check_open_file_edits(references: bool, explicit_project: bool) {
+    tsrs_compiler::with_session(|db| {
+        let dir = TempDir::new("openfileedits");
+        let cfg =
+            dir.write("tsconfig.json", if references {
+                dir.write("dep/tsconfig.json", r#"{"compilerOptions":{"noLib":true,"composite":true},"files":["dep.ts"]}"#);
+                dir.write("dep/dep.ts", "export const n = 1;");
+                r#"{"compilerOptions":{"noLib":true},"include":["*.ts"],"references":[{"path":"./dep"}]}"#
+            } else {
+                r#"{"compilerOptions":{"noLib":true},"include":["*.ts"]}"#
+            });
+        let b = dir.write("b.ts", "export const key = 1;\n");
+        let body = "export const entries = [\n".to_owned() + &"{key:1},\n".repeat(600) + "];\n";
+        let a = dir.write("a.ts", &body);
+        let s = server(db, &dir.dir(), false);
+        let first = call(
+            &s,
+            "createSnapshot",
+            &if explicit_project {
+                format!(r#"{{"openProjects":[{}],"openFiles":[{}]}}"#, quote(&cfg), quote(&b))
+            } else {
+                format!(r#"{{"openFiles":[{}]}}"#, quote(&b))
+            },
+        );
+        let project = num_of(get(&first, "projects.0.handle"));
+        let file_key = |snapshot| {
+            s.with_snapshot_data(snapshot, |data| {
+                let program = data.get_program(tsrs_project::Handle(project)).unwrap();
+                program.get_source_file(&b).unwrap().key()
+            })
+            .unwrap()
+        };
+        let mut current = num_of(get(&first, "snapshot"));
+        let key = file_key(current);
+        let release = |snapshot: u64| {
+            call(&s, "release", &format!(r#"{{"snapshot":{snapshot}}}"#));
+        };
+        let mut moved = false;
+        // Cross the same eviction threshold as the configured-project case.
+        for i in 1..=24 {
+            std::fs::write(&a, format!("{body}// edit {i}\n")).unwrap();
+            let response = call(
+                &s,
+                "updateSnapshot",
+                &format!(
+                    r#"{{"snapshot":{current},"changes":{{"ensurePrograms":true,"fileNotifications":{{"changed":[{}]}}}}}}"#,
+                    quote(&a)
+                ),
+            );
+            release(current);
+            current = num_of(get(&response, "snapshot"));
+            if file_key(current) != key {
+                moved = true;
+                break;
+            }
+        }
+        assert_eq!(moved, !references);
+        release(current);
+    });
+}
+
+#[test]
+fn an_edit_can_discover_a_file_outside_the_cached_program() {
+    tsrs_compiler::with_session(|db| {
+        let dir = TempDir::new("editimport");
+        let cfg = dir.write(
+            "tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":[]},"files":["a.ts","b.ts"]}"#,
+        );
+        dir.write("b.ts", "export const key = 1;\n");
+        let c = dir.write("c.ts", "export const key = 'other';\n");
+        let body = "export const entries = [\n".to_owned() + &"{key:1},\n".repeat(420) + "];\n";
+        let contents = |name: &str, i| {
+            format!(
+                "import {{key}} from './{name}';\nexport const result: number = key;\n{body}// edit {i}\n"
+            )
+        };
+        let a = dir.write("a.ts", &contents("b", 0));
+        let s = server(db, &dir.dir(), false);
+        let first = call(&s, "createSnapshot", &format!(r#"{{"openProjects":[{}]}}"#, quote(&cfg)));
+        let project = num_of(get(&first, "projects.0.handle"));
+        let original = num_of(get(&first, "snapshot"));
+        let check = |snapshot, imported: bool| {
+            s.with_snapshot_data(snapshot, |data| {
+                let p = data.get_program(tsrs_project::Handle(project)).unwrap();
+                assert_eq!(p.get_source_file(&c).is_some(), imported);
+            })
+            .unwrap();
+            let diagnostics = call(
+                &s,
+                "getSemanticDiagnostics",
+                &format!(r#"{{"snapshot":{snapshot},"project":{project}}}"#),
+            );
+            assert_eq!(arr(&diagnostics).len(), usize::from(imported));
+            if imported {
+                assert_eq!(num_of(get(&diagnostics, "0.code")), 2322);
+            }
+        };
+        let release = |snapshot: u64| {
+            call(&s, "release", &format!(r#"{{"snapshot":{snapshot}}}"#));
+        };
+        check(original, false);
+        let mut current = original;
+        // Repeatedly cross the eviction threshold. Adding c requires a disk
+        // lookup, and removing it changes the set of resolved modules.
+        for i in 1..=32 {
+            let imported = i % 2 == 1;
+            std::fs::write(&a, contents(if imported { "c" } else { "b" }, i)).unwrap();
+            let response = call(
+                &s,
+                "updateSnapshot",
+                &format!(
+                    r#"{{"snapshot":{current},"changes":{{"ensurePrograms":true,"fileNotifications":{{"changed":[{}]}}}}}}"#,
+                    quote(&a)
+                ),
+            );
+            let next = num_of(get(&response, "snapshot"));
+            assert_eq!(next, current + 1);
+            check(next, imported);
+            if current != original {
+                release(current);
+            }
+            current = next;
+        }
+        check(original, false);
+        release(original);
+        release(current);
+    });
+}

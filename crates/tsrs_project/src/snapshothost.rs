@@ -174,7 +174,20 @@ impl<'db> SnapshotHost<'db> {
         file_changes: FileChangeSummary,
         api_request: Option<Arc<APISnapshotRequest<'db>>>,
     ) -> Result<Arc<Snapshot<'db>>, (Arc<Snapshot<'db>>, lsproto::Error)> {
-        let mut change = SnapshotChange { file_changes, ..Default::default() };
+        self.clone_after_preparation(db, ctx, base_snapshot, file_changes, api_request, None)
+    }
+
+    pub fn clone_after_preparation(
+        &self,
+        db: tsrs_compiler::ProgramDb<'db>,
+        ctx: &Context,
+        base_snapshot: &Snapshot<'db>,
+        file_changes: FileChangeSummary,
+        api_request: Option<Arc<APISnapshotRequest<'db>>>,
+        prepared_edit: Option<Box<crate::snapshot::PreparedEdit>>,
+    ) -> Result<Arc<Snapshot<'db>>, (Arc<Snapshot<'db>>, lsproto::Error)> {
+        let prepared_edit = prepared_edit.filter(|edit| edit.belongs_to(base_snapshot));
+        let mut change = SnapshotChange { prepared_edit, file_changes, ..Default::default() };
         if let Some(api_request) = &api_request {
             change.fs = match &api_request.layered_file_system {
                 Some(layered) => Some(FsRef::Layered(Arc::clone(layered))),

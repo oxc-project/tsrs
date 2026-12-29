@@ -134,6 +134,7 @@ pub(crate) use graphs::Server;
 pub struct Session<'db> {
     graphs: Option<Arc<graphs::Graphs>>,
     siblings: Weak<graphs::Graphs>,
+    history: Option<Arc<tsrs_project::ParseVersions>>,
     lease_id: Arc<AtomicU64>,
     id: String,
     pub(crate) snapshot_host: Arc<SnapshotHost<'db>>,
@@ -177,6 +178,8 @@ impl<'db> Session<'db> {
         graphs: Option<Arc<graphs::Graphs>>,
         parent: Option<&Session<'_>>,
     ) -> Arc<Self> {
+        let family = parent.and_then(|p| p.graphs.clone().or_else(|| p.siblings.upgrade()));
+        let history = family.as_ref().map(|g| g.versions.for_graph());
         let init = tsrs_project::SessionInit {
             background_ctx: Context::background(),
             options: Arc::new(tsrs_project::SessionOptions {
@@ -200,11 +203,11 @@ impl<'db> Session<'db> {
             npm_executor: None,
             spawner: options.content_mapper_spawner,
             content_mapper_logger: None,
-            parse_cache: parent.and_then(|s| s.graphs.as_ref()).map(|g| {
+            parse_cache: history.as_ref().map(|h| {
                 Arc::new(tsrs_project::new_versioned_parse_cache(
                     db,
                     tsrs_project::RefCountCacheOptions::default(),
-                    Some(Arc::clone(&g.versions)),
+                    Some(Arc::clone(h)),
                 ))
             }),
             content_mapped_parse_cache: None,
@@ -214,11 +217,10 @@ impl<'db> Session<'db> {
             tsrs_project::new_snapshot_host_with_ids(
                 db,
                 &init,
-                parent
-                    .and_then(|p| p.graphs.as_ref())
-                    .map_or_else(Arc::default, |g| Arc::clone(&g.ids)),
+                family.as_ref().map_or_else(Arc::default, |g| Arc::clone(&g.ids)),
             ),
             graphs,
+            history,
             parent,
             None,
             base_fs,
@@ -240,6 +242,7 @@ impl<'db> Session<'db> {
             snapshot_host,
             None,
             None,
+            None,
             Some(project_session),
             base_fs,
             binary_responses,
@@ -250,6 +253,7 @@ impl<'db> Session<'db> {
     fn new_session(
         snapshot_host: Arc<SnapshotHost<'db>>,
         graphs: Option<Arc<graphs::Graphs>>,
+        history: Option<Arc<tsrs_project::ParseVersions>>,
         parent: Option<&Session<'_>>,
         project_session: Option<Arc<tsrs_project::Session<'db>>>,
         base_fs: Arc<dyn FS>,
@@ -264,7 +268,12 @@ impl<'db> Session<'db> {
         Arc::new_cyclic(|weak_self| Session {
             id: parent.map_or_else(|| format!("api-session-{id}"), |s| s.id.clone()),
             graphs,
-            siblings: parent.and_then(|s| s.graphs.as_ref()).map_or_default(Arc::downgrade),
+            siblings: parent.map_or_default(|p| {
+                p.graphs
+                    .as_ref()
+                    .map_or_else(|| std::sync::Weak::clone(&p.siblings), Arc::downgrade)
+            }),
+            history,
             lease_id: parent.map_or_else(Arc::default, |s| Arc::clone(&s.lease_id)),
             snapshot_host,
             project_session,

@@ -117,6 +117,15 @@ pub struct ProgramOptions<'db> {
 }
 
 impl<'db> ProgramOptions<'db> {
+    // Running a handful of files inline avoids setting up worker tasks
+    // on the common path of rebuilding one edited project.
+    const PROJECT_PARALLEL_FILES: usize = 4;
+
+    pub fn use_project_pool(&mut self) {
+        self.size_load_pool = true;
+        self.min_parallel_round_files = Self::PROJECT_PARALLEL_FILES;
+    }
+
     pub fn new(
         config: P<'db, ParsedCommandLine<'db>>,
         host: Arc<dyn CompilerHost<'db> + 'db>,
@@ -186,7 +195,11 @@ impl<'db> ProgramOptions<'db> {
             canonical_diagnostics: true,
             checker_regions: false,
             regions: config.regions.map(|_| Arc::default()),
-            min_parallel_round_files: 2,
+            min_parallel_round_files: if config.size_load_pool {
+                Self::PROJECT_PARALLEL_FILES
+            } else {
+                2
+            },
             build_checkers: false,
             work_stealing: true,
             size_load_pool: config.size_load_pool,
@@ -1322,6 +1335,12 @@ impl<'db> Program<'db> {
                 .is_true()
     }
 
+    #[inline]
+    fn run_files_inline(&self, count: usize) -> bool {
+        self.single_threaded()
+            || (self.opts.size_load_pool && count < ProgramOptions::PROJECT_PARALLEL_FILES)
+    }
+
     // program.go:658
     pub fn bind_source_files(&self) {
         self.bind_source_files_ctx(&Context::background());
@@ -1341,7 +1360,7 @@ impl<'db> Program<'db> {
         if ctx.is_canceled() {
             return;
         }
-        if self.single_threaded() {
+        if self.run_files_inline(unbound.len()) {
             // Go's single-threaded work group runs queued functions last-queued first, so files bind in reverse
             // program order. The order is observable: the binder assigns symbol ids (private names).
             for file in unbound.into_iter().rev() {
@@ -1583,7 +1602,7 @@ impl<'db> Program<'db> {
         let collect = |f: P<'db, SourceFile<'db>>| {
             if ctx.is_canceled() { Vec::new() } else { collect(ctx, f) }
         };
-        if !concurrent || self.single_threaded() {
+        if !concurrent || self.run_files_inline(source_files.len()) {
             // Go's single-threaded work group runs the queued files last first.
             let mut diagnostics: Vec<Vec<P<'db, Diagnostic<'db>>>> =
                 source_files.iter().rev().map(|&f| collect(f)).collect();
@@ -1685,7 +1704,7 @@ impl<'db> Program<'db> {
                     }
                 });
             };
-            if self.single_threaded() {
+            if self.run_files_inline(source_files.len()) {
                 // Go's single-threaded work group runs queued functions last-queued first.
                 source_files.iter().enumerate().rev().for_each(|(i, &file)| run(i, file));
             } else {

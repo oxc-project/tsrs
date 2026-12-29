@@ -216,7 +216,7 @@ impl FileSource for SnapshotFS {
 }
 
 // snapshotfs.go:144
-fn merge_cached_directory_entries(
+pub(crate) fn merge_cached_directory_entries(
     directory_entries: &Entries,
     cached_entries: &CloneableMap<Path, String>,
     is_cached_file: impl Fn(&Path) -> bool,

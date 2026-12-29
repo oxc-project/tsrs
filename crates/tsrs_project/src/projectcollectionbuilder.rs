@@ -92,6 +92,7 @@ pub struct ProjectCollectionBuilder<'db> {
     inferred_project: dirty::Box<Project<'db>>,
     created_programs: RefCell<Vec<Option<Shared<Project<'db>>>>>,
 
+    pub(crate) reopening: Option<Arc<FxHashMap<ID, crate::project::Handle>>>,
     api_state: RefCell<APIState>,
 }
 
@@ -157,6 +158,7 @@ pub fn new_project_collection_builder<'db>(
         )),
         inferred_project: dirty::new_box(old_project_collection.inferred_project.clone()),
         created_programs: RefCell::new(Vec::new()),
+        reopening: None,
         api_state: RefCell::new(old_api_state.clone_state()),
         base: old_project_collection,
         client,

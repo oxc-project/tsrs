@@ -166,8 +166,7 @@ pub struct Arena {
     slabs: RefCell<Vec<Arc<Slab>>>,
     /// Regions only: the chunks are in the registry (`Region::containing`); scratch regions are not.
     registered: bool,
-    /// Regions only: chunks are carved from the thread's large slabs (`Region::new_scratch_in_large_slabs`).
-    large_slabs: bool,
+    slab_mode: SlabMode,
 }
 
 // One allocation per token type. The next slot and the typed storage share
@@ -328,14 +327,14 @@ unsafe fn drop_slice<T>(ptr: *mut u8, len: usize) {
 
 impl Arena {
     pub(crate) fn new() -> Arena {
-        Arena::with_first_chunk(FIRST_CHUNK, None, false, false)
+        Arena::with_first_chunk(FIRST_CHUNK, None, false, SlabMode::Small)
     }
 
     fn with_first_chunk(
         first_chunk: usize,
         region: Option<Weak<RegionInner>>,
         is_region: bool,
-        large_slabs: bool,
+        slab_mode: SlabMode,
     ) -> Arena {
         let a = Arena {
             #[cfg(any(debug_assertions, feature = "checked-cells"))]
@@ -356,7 +355,7 @@ impl Arena {
             drops: RefCell::new(DropList::default()),
             slabs: RefCell::new(Vec::new()),
             graph: None,
-            large_slabs,
+            slab_mode,
         };
         if first_chunk != 0 {
             a.new_chunk(first_chunk.max(PAGE));
@@ -423,7 +422,11 @@ impl Arena {
         // and the unused tail of a doubled chunk would dominate their footprint.
         // Compressed pointers: thread-arena chunks stop doubling at `MAX_CHUNK`, since every chunk takes its size out
         // of the fixed reservation, touched or not.
-        let next = if self.is_region() {
+        let next = if self.slab_mode == SlabMode::Independent {
+            // A dedicated chunk needs an OS allocation. Amortize those
+            // requests while keeping a small first chunk for each worker.
+            (self.capacity.get() / 2).clamp(64 * 1024, 2 * SLAB_SIZE)
+        } else if self.is_region() {
             (self.capacity.get() / 4).max(PAGE)
         } else {
             #[cfg(any(compressed_ptrs, target_pointer_width = "32"))]
@@ -443,7 +446,13 @@ impl Arena {
         if self.is_region {
             let size =
                 size.checked_next_multiple_of(CHUNK_ALIGN).expect("arena chunk size overflow");
-            let (base, slab) = slab_carve(size, self.large_slabs);
+            let (base, slab) = match self.slab_mode {
+                SlabMode::Independent => {
+                    let slab = new_slab(size);
+                    (slab.base(), slab)
+                }
+                mode => slab_carve(size, mode == SlabMode::Large),
+            };
             self.slabs.borrow_mut().push(slab);
             self.new_chunk_at(base, size);
         } else {
@@ -490,7 +499,10 @@ impl Arena {
         let Some(slab) = slabs.last() else {
             return;
         };
-        if new_end >= end.addr() || !slab_trim(slab, end.addr(), new_end, self.large_slabs) {
+        if new_end >= end.addr()
+            || self.slab_mode == SlabMode::Independent
+            || !slab_trim(slab, end.addr(), new_end, self.slab_mode == SlabMode::Large)
+        {
             return;
         }
         self.end.set(end.with_addr(new_end));
@@ -752,6 +764,13 @@ impl Slab {
     fn base(&self) -> *mut u8 {
         self.chunk.as_ref().unwrap().as_ptr()
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SlabMode {
+    Small,
+    Large,
+    Independent,
 }
 
 const SLAB_SIZE: usize = 1 << 20;
@@ -1111,7 +1130,8 @@ pub(crate) struct RegionInner {
 
 impl RegionInner {
     fn new(first_chunk: usize, region: Option<Weak<Self>>, large_slabs: bool) -> Self {
-        Self::from_arena(Arena::with_first_chunk(first_chunk, region, true, large_slabs))
+        let mode = if large_slabs { SlabMode::Large } else { SlabMode::Small };
+        Self::from_arena(Arena::with_first_chunk(first_chunk, region, true, mode))
     }
 
     fn from_arena(arena: Arena) -> Self {
@@ -1153,9 +1173,12 @@ impl Drop for PrivateStorage {
 
 impl<T> RecordArena<T> {
     pub fn new(first_chunk: usize) -> Self {
+        Self::with_mode(first_chunk, SlabMode::Small)
+    }
+    fn with_mode(first_chunk: usize, mode: SlabMode) -> Self {
         Self {
             storage: PrivateStorage {
-                arena: Box::new(Arena::with_first_chunk(first_chunk.max(PAGE), None, true, false)),
+                arena: Box::new(Arena::with_first_chunk(first_chunk.max(PAGE), None, true, mode)),
             },
             records: PhantomData,
         }

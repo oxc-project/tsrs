@@ -1,5 +1,109 @@
 # Safe storage migration
 
+## Retiring syntax during configured project edits
+
+Every new version can allocate nodes and binder records in the same file
+graph. Dropping a parse-cache entry releases its file identity but cannot
+reclaim the storage of a live borrow. The graph can keep growing even when
+clients release every previous snapshot. With 2,500 edits of a 100-function module
+and no libraries this reached roughly 284 MiB.
+
+A standalone API connection now counts the nodes in live and evicted
+entries by graph. The registry for file identities still covers the
+whole connection. Before applying an update the session compares released
+nodes to twice the live count, with a floor of 12,288 nodes. On reaching
+that threshold the update can publish the snapshot in a new graph.
+Only one concurrent update spends that budget. A failed attempt also
+resets the counter to avoid trying on every edit.
+
+Declaration files count twice to account for the cost of rebinding and
+checking libraries. New file graphs use dedicated slabs so the last
+request can return them independently of an active thread's slab.
+
+For a notification about one cached root of a configured project, the
+session first applies the change to the filesystem cache. It can build
+the new program directly in its next owner. If the new import graph
+requires more inputs the ordinary update continues from the same file
+contents and snapshot ID. For other changes the ordinary update runs
+first and the new owner can reopen its result.
+
+The replacement program reads only cached inputs. An unreported change
+on disk must stay invisible. The new graph must match the configuration,
+projects, file versions, source metadata and module and type directive
+resolutions.
+It keeps the snapshot and project handles and the already updated
+auto-import registry. The host then freezes against the original file
+system, so later notifications can read the disk again. Other branches,
+leased files and active requests retain their own graphs. The old owner
+can drop when its last user finishes.
+
+A request filesystem, project references, content mappers,
+symlinked resolutions, custom resolvers and other unsupported states
+keep their original graphs. The eviction counter is a heuristic for
+eligible updates. There is no hard limit on memory with many active
+branches or long-lived leases. A loader round, binding pass or per-file
+diagnostic pass with fewer than four files in a workload-sized project
+pool avoids scheduling a parallel job.
+
+Four integration cases cross the replacement threshold. One checks a
+module and a type dependency from packages, an active source lease,
+unchanged versions despite an unreported edit, auto-import readiness,
+and the later notified edit. The second covers open files with both
+explicit and implicit projects. The third checks that project references
+keep their original graph. The fourth adds and removes an import outside
+the cached files while an older snapshot remains live. A comparison
+with the pinned Go server checked 220 input and option combinations,
+two 100-edit sequences and a 58-edit dependency sequence.
+
+### API edit measurements
+
+I used the asynchronous server on the same Apple M3 Max and built all
+binaries in release mode with debug symbols and no stripping. Edits
+replace every function in one of two modules, alternating between a
+clean check and TS2322. Each edit releases the previous snapshot.
+The client also checks the penultimate version after the last change.
+The table shows medians for whole sessions, including startup and
+shutdown, with one warmup and rotating run order. All changed-file
+lists and diagnostic results agreed.
+
+Original is `9cb24ea7c20d`. Before is the standalone API at
+`ec92a7ec6` with independent snapshot histories and library reuse.
+The intervening plain pointer change is absent from this compressed
+build. First builds the changed file in both graphs. Direct can apply
+the notification and build the file just once.
+
+| Workload | Build | Peak RSS, MiB | Instructions, billions | Time, ms |
+| --- | --- | ---: | ---: | ---: |
+
+| 300 × 125 functions, no libraries, 7 runs | Original | 20.77 | 1.866 | 161.8 |
+|  | Before | 63.61 | 1.893 | 168.2 |
+|  | First | 18.20 | 1.661 | 155.6 |
+|  | Direct | 17.91 | 1.605 | 156.4 |
+| 80 × 600 functions, no libraries, 6 runs | Original | 22.21 | 1.660 | 118.1 |
+|  | Before | 73.12 | 1.679 | 124.3 |
+|  | First | 22.41 | 1.680 | 121.1 |
+|  | Direct | 20.42 | 1.602 | 117.3 |
+| 120 × 250 functions, with libraries, 5 runs | Original | 134.77 | 47.859 | 3512.1 |
+|  | Before | 90.34 | 2.752 | 202.0 |
+|  | First | 85.44 | 2.771 | 205.7 |
+|  | Direct | 85.11 | 2.761 | 204.0 |
+| 2,500 × 100 functions, no libraries, 4 runs | Original | 22.50 | 13.398 | 1275.7 |
+|  | Before | 284.64 | 13.799 | 1293.6 |
+|  | First | 20.33 | 11.735 | 1207.0 |
+|  | Direct | 20.16 | 11.424 | 1183.1 |
+| 60 × 1,200 functions, no libraries, 6 runs | Original | 24.93 | 2.318 | 149.6 |
+|  | Before | 98.46 | 2.348 | 159.3 |
+|  | First | 28.00 | 2.412 | 156.1 |
+|  | Direct | 24.20 | 2.284 | 150.8 |
+
+Compared with Before, Direct reduced peak memory on all five workloads.
+The largest reduction was from 284.64 to 20.16 MiB over 2,500 updates.
+The library case used 0.34% more instructions and 0.96% more time than
+Before. Library reuse accounts for most of its improvement over Original.
+Direct used fewer instructions and less peak memory than Original in
+every case. On the largest individual file it took 1.3 ms longer
+(+0.85%). The two timing ranges overlapped.
+
 ## Plain record lookup without locking every read
 
 A record header borrows the front of a larger allocation. Pointer

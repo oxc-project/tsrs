@@ -1,3 +1,4 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rustc_hash::FxHashMap;
@@ -212,21 +213,30 @@ pub fn new_parse_cache(db: tsrs_ast::Db<'_>, options: RefCountCacheOptions) -> P
     new_versioned_parse_cache(db, options, None)
 }
 
+type LiveVersions = FxHashMap<ParseCacheKey, (Arc<tsrs_ast::ApiFileVersion>, usize)>;
+
 /// Identity is shared only while at least one cache entry for this key is
 /// live. A new parse after eviction gets a different client-visible ID even
 /// if its source and parse options match byte for byte.
 #[derive(Default)]
 pub struct ParseVersions {
-    live: Mutex<FxHashMap<ParseCacheKey, (Arc<tsrs_ast::ApiFileVersion>, usize)>>,
+    live: Arc<Mutex<LiveVersions>>,
+    active_nodes: AtomicUsize,
+    released_nodes: AtomicUsize,
 }
 
 /// Drop the shared identity when the final reference to a parse-cache entry goes away.
 pub struct ParseRegistration {
     versions: Arc<ParseVersions>,
     key: ParseCacheKey,
+    nodes: usize,
 }
 impl Drop for ParseRegistration {
     fn drop(&mut self) {
+        // These relaxed counters only guide reclamation. The cache lock and
+        // the graph owner control the lifetimes of versions and records.
+        self.versions.active_nodes.fetch_sub(self.nodes, Ordering::Relaxed);
+        self.versions.released_nodes.fetch_add(self.nodes, Ordering::Relaxed);
         let mut live = self.versions.live.lock().unwrap();
         let (_, count) = live.get_mut(&self.key).unwrap();
         *count -= 1;
@@ -239,6 +249,29 @@ impl Drop for ParseRegistration {
 }
 
 impl ParseVersions {
+    /// Preserve identities for the whole connection, but count syntax
+    /// against the graph that allocated it.
+    pub fn for_graph(&self) -> Arc<Self> {
+        Arc::new(Self {
+            live: Arc::clone(&self.live),
+            active_nodes: AtomicUsize::new(0),
+            released_nodes: AtomicUsize::new(0),
+        })
+    }
+
+    /// A graph outlives its parse-cache entries. Wait for enough discarded
+    /// nodes to amortize another parse of all live files. Unsuccessful
+    /// attempts spend the same budget, so a fallback cannot retry every edit.
+    pub fn should_rebuild(&self) -> bool {
+        // A stale value only changes when we try to reopen a snapshot.
+        let live = self.active_nodes.load(Ordering::Relaxed);
+        let threshold = live.saturating_mul(2).max(12_288);
+        // Only one concurrent update can spend a given budget.
+        self.released_nodes
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n >= threshold).then_some(0))
+            .is_ok()
+    }
+
     fn register(
         self: &Arc<Self>,
         key: &ParseCacheKey,
@@ -251,7 +284,13 @@ impl ParseVersions {
             Arc::clone(version)
         };
         file.set_api_version(version);
-        Arc::new(ParseRegistration { versions: Arc::clone(self), key: key.clone() })
+        // Count declaration files twice. Reopening also loses reuse of
+        // the bound library graph and its cached diagnostic checks.
+        let weight = if file.is_declaration_file() { 2 } else { 1 };
+        let nodes = file.node_count.get().max(1).saturating_mul(weight);
+        // A concurrent update may see this pressure estimate a bit late.
+        self.active_nodes.fetch_add(nodes, Ordering::Relaxed);
+        Arc::new(ParseRegistration { versions: Arc::clone(self), key: key.clone(), nodes })
     }
 }
 

@@ -56,20 +56,20 @@ fn project_response(p: &Project<'_>) -> Value {
         .build()
 }
 
-fn same_project<'db>(a: &Shared<Project<'db>>, b: &Shared<Project<'db>>) -> bool {
-    std::ptr::eq::<Project<'db>>(&raw const **a, &raw const **b)
+fn same_project(a: &Shared<Project<'_>>, b: &Shared<Project<'_>>) -> bool {
+    std::ptr::addr_eq(&raw const **a, &raw const **b)
 }
 
-fn same_program<'db>(a: &Project<'db>, b: &Project<'db>) -> bool {
+fn same_program(a: &Project<'_>, b: &Project<'_>) -> bool {
     match (a.get_program(), b.get_program()) {
-        (Some(x), Some(y)) => std::sync::Arc::ptr_eq(&x, &y),
+        (Some(x), Some(y)) => std::ptr::addr_eq(Arc::as_ptr(&x), Arc::as_ptr(&y)),
         (None, None) => true,
         _ => false,
     }
 }
 
 /// Go `computeSnapshotChanges`.
-fn compute_snapshot_changes<'db>(prev: &Snapshot<'db>, next: &Snapshot<'db>) -> Value {
+fn compute_snapshot_changes(prev: &Snapshot<'_>, next: &Snapshot<'_>) -> Value {
     let prev_projects = prev.project_collection.projects_by_id();
     let next_projects = next.project_collection.projects_by_id();
     let mut removed = Vec::new();
@@ -84,6 +84,7 @@ fn compute_snapshot_changes<'db>(prev: &Snapshot<'db>, next: &Snapshot<'db>) -> 
                 let empty = FxHashMap::default();
                 let old_files =
                     old.program.as_deref().map_or(&empty, tsrs_compiler::Program::files_by_path);
+                let empty = FxHashMap::default();
                 let new_files =
                     new.program.as_deref().map_or(&empty, tsrs_compiler::Program::files_by_path);
                 let mut changed_files: Vec<&Path> = Vec::new();
@@ -96,10 +97,8 @@ fn compute_snapshot_changes<'db>(prev: &Snapshot<'db>, next: &Snapshot<'db>) -> 
                     match new_files.get(path) {
                         None => deleted_files.push(path),
                         Some(new_file)
-                            if !std::ptr::eq::<tsrs_ast::SourceFile<'db>>(
-                                &raw const **old_file,
-                                &raw const **new_file,
-                            ) =>
+                            if !std::ptr::addr_eq(&raw const **old_file, &raw const **new_file)
+                                && !Arc::ptr_eq(old_file.api_version(), new_file.api_version()) =>
                         {
                             changed_files.push(path);
                         }
@@ -464,7 +463,7 @@ impl<'db> Session<'db> {
     fn snapshot_response(
         &self,
         snapshot: &Snapshot<'db>,
-        base: Option<&Snapshot<'db>>,
+        base: Option<&Snapshot<'_>>,
         echo: &RequestEcho,
     ) -> ApiResult<Value> {
         let cwd = self.current_directory();
@@ -775,13 +774,27 @@ impl<'db> Session<'db> {
             // Attribution only: same host filesystem, never a replacement.
             req.file_system = Some(ScopedFs::wrap(self.snapshot_host_fs()));
         }
+        let rotate = snapshot_fs.is_none() && self.should_reopen();
+        let prepared = rotate.then(|| base.snapshot.prepare_edit(&req, &file_changes)).flatten();
+        if let Some(edit) = &prepared
+            && let Some(response) = self.install_graph(|s| {
+                let fresh = s.snapshot_host.reopen_with_edit(&base.snapshot, Some(edit))?;
+                let data = SnapshotData::new(fresh, open_state.clone(), None);
+                let response =
+                    s.snapshot_response(&data.snapshot, Some(&base.snapshot), &echo).ok()?;
+                Some((data, response))
+            })
+        {
+            return Ok(response);
+        }
         let ctx = tsrs_core::context::Context::background();
-        let snapshot = match self.snapshot_host.clone_snapshot(
+        let snapshot = match self.snapshot_host.clone_after_preparation(
             self.snapshot_host.db,
             &ctx,
             &base.snapshot,
             file_changes,
             Some(Arc::new(req)),
+            prepared,
         ) {
             Ok(s) => s,
             Err((s, err)) => {
@@ -796,6 +809,19 @@ impl<'db> Session<'db> {
         self.validate_prepared_auto_imports(&data.snapshot, prepare_auto_imports.as_ref())?;
         Self::module_resolution_error(&data.snapshot)?;
         let response = self.snapshot_response(&data.snapshot, Some(&base.snapshot), &echo)?;
+        // The response compares identities in the original program. A
+        // replacement must keep the snapshot, project and file handles.
+        if data.snapshot.id() != base_handle
+            && rotate
+            && self
+                .install_graph(|s| {
+                    let new = s.snapshot_host.reopen_snapshot(&data.snapshot)?;
+                    Some((SnapshotData::new(new, data.open_state.clone(), None), ()))
+                })
+                .is_some()
+        {
+            return Ok(response);
+        }
         self.register_snapshot(data)?;
         Ok(response)
     }

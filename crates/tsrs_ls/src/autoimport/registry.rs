@@ -483,6 +483,15 @@ impl Registry {
         true
     }
 
+    /// True when there is no prepared state for an edit to invalidate.
+    pub fn is_empty(&self) -> bool {
+        self.directories.is_empty()
+            && self.node_modules.is_empty()
+            && self.projects.is_empty()
+            && self.entrypoints.is_empty()
+            && self.specifier_cache.is_empty()
+    }
+
     // registry.go:397
     pub fn node_modules_directories(&self) -> FxHashMap<Path, String> {
         let mut dirs = FxHashMap::default();

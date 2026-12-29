@@ -1263,6 +1263,7 @@ dependencies = [
  "rustc-hash",
  "rustix",
  "simdutf8",
+ "static_assertions",
  "thread_local",
  "unicode-id-start",
  "unicode-normalization",

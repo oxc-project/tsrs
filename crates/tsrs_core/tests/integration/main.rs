@@ -36,6 +36,7 @@ mod json {
     mod plain_test;
 }
 mod linkstore_test;
+mod ownership_test;
 mod pattern_test;
 mod ptr_test;
 mod record_test;

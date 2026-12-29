@@ -45,6 +45,7 @@ libc.workspace = true
 rustix = { workspace = true, features = ["param"] }
 
 [dev-dependencies]
+static_assertions.workspace = true
 unicode-normalization.workspace = true
 
 [lib]

@@ -54,7 +54,7 @@ fn emits_all_or_nothing() {
         assert_eq!(emitted(), 8, "{name}: fixed");
         assert!(dir.join("out/f3.d.ts").exists());
 
-        // A declaration error counts too.
+        // A declaration error counts too. (The incremental program finds it before the batch is decided.)
         write(
             "f5.ts",
             "const s: unique symbol = Symbol();\nexport const v5 = class { private [s] = 1; };\n",
@@ -135,7 +135,8 @@ fn missing_global_types() {
         );
         let (_, output) = tsrs(&dir, &no_emit);
         assert!(output.contains("error TS2318: Cannot find global type 'ImportMeta'"), "{output}");
-        // The build info holds the error against a.ts alone.
+        // With one checker the build info holds the error against a.ts alone, so the build gets as far as the decision.
+        // With four it holds it against c.ts too, and the build stops before.
         std::fs::write(dir.join("a.ts"), "export const a = 1;\n").unwrap();
         let (status, output) = tsrs(&dir, &args);
         assert!(output.contains("error TS2318: Cannot find global type 'ImportMeta'"), "{output}");

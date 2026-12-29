@@ -257,7 +257,7 @@ impl Program {
     /// tsrs-only: whether `noEmitOnError` lets every one of `files` be emitted, decided in passes over the checkers
     /// instead of one `handle_no_emit_options` per file. The passes keep the order of `GetDiagnosticsOfAnyProgram`:
     /// configuration, program, syntactic and global diagnostics, the semantic diagnostics, the global ones again, and
-    /// the declaration diagnostics. False also when the answer is not known (no built-in checker pool, a
+    /// the declaration diagnostics (which the incremental program has normally asked for already). False also when the answer is not known (no built-in checker pool, a
     /// single-threaded program, a cancelled `ctx`); the caller then asks file by file.
     ///
     /// A file can be the first to need a missing global type, and Go's per-file tasks then emit whichever files asked

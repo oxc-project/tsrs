@@ -50,7 +50,7 @@ use std::alloc::Layout;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 
 const FIRST_CHUNK: usize = 1 << 20;
@@ -713,7 +713,7 @@ impl Arena {
 /// `huge` asks for transparent huge pages on Linux.
 fn os_chunk(layout: Layout, huge: bool) -> *mut u8 {
     #[cfg(compressed_ptrs)]
-    return crate::reserve::alloc_chunk(layout.size(), huge);
+    return crate::reserve::alloc_chunk(layout.size(), huge).into_permanent();
     #[cfg(not(compressed_ptrs))]
     let _ = huge;
     #[cfg(not(compressed_ptrs))]
@@ -734,13 +734,28 @@ fn os_chunk(layout: Layout, huge: bool) -> *mut u8 {
 /// (`Region::trim`). A slab is released when every chunk carved from it is freed and it is no longer the thread's
 /// current slab; large chunks get a slab of their own.
 struct Slab {
+    // The last reference either returns the chunk to the cache, retires
+    // its address or drops it. All three operations consume the owner.
+    #[cfg(compressed_ptrs)]
+    chunk: Option<crate::reserve::Chunk>,
     // Preserve the allocator's pointer provenance across threads. Only the
     // allocating thread carves chunks, and the base never changes.
-    base: AtomicPtr<u8>,
+    #[cfg(not(compressed_ptrs))]
+    base: std::sync::atomic::AtomicPtr<u8>,
     size: usize,
     /// A chunk of a retired region (`Region::retire_on_free`) was carved from it: once every chunk is released, its
     /// pages go back to the system but its range is never handed out again.
     retired: AtomicBool,
+}
+
+impl Slab {
+    fn base(&self) -> *mut u8 {
+        #[cfg(compressed_ptrs)]
+        return self.chunk.as_ref().unwrap().as_ptr();
+        #[cfg(not(compressed_ptrs))]
+        // Relaxed is sufficient because Arc publishes the immutable base.
+        return self.base.load(Ordering::Relaxed);
+    }
 }
 
 const SLAB_SIZE: usize = 1 << 20;
@@ -772,30 +787,39 @@ fn slab_slot(large: bool) -> &'static std::thread::LocalKey<Cell<Option<CurrentS
 
 /// Released standard-size slabs kept for reuse instead of going back to the system (compressed pointers: a
 /// decommit and, at the next slab, a commit and fresh page faults). Short-lived regions (one per file during emit)
-/// release and take slabs at a high rate. Pointers, at most `SLAB_CACHE_MAX`.
+/// release and take slabs at a high rate. Keep at most `SLAB_CACHE_MAX` chunks.
 #[cfg(compressed_ptrs)]
-static SLAB_CACHE: Mutex<Vec<AtomicPtr<u8>>> = Mutex::new(Vec::new());
+static SLAB_CACHE: Mutex<Vec<crate::reserve::Chunk>> = Mutex::new(Vec::new());
 #[cfg(compressed_ptrs)]
 const SLAB_CACHE_MAX: usize = 64;
 
-fn slab_base(size: usize) -> *mut u8 {
-    #[cfg(compressed_ptrs)]
-    if size == SLAB_SIZE {
-        let cached = SLAB_CACHE.lock().unwrap().pop();
-        if let Some(ptr) = cached {
-            return ptr.into_inner();
-        }
+#[cfg(compressed_ptrs)]
+fn slab_chunk(size: usize) -> crate::reserve::Chunk {
+    if size == SLAB_SIZE
+        && let Some(chunk) = SLAB_CACHE.lock().unwrap().pop()
+    {
+        return chunk;
     }
-    os_chunk(Layout::from_size_align(size, CHUNK_ALIGN).expect("arena slab layout"), false)
+    crate::reserve::alloc_chunk(size, false)
 }
 
 fn new_slab(size: usize) -> Arc<Slab> {
     let size = size.checked_next_multiple_of(PAGE).expect("arena slab size overflow");
-    let raw = slab_base(size);
     #[cfg(not(compressed_ptrs))]
-    origins::register(raw, size);
-    let base = AtomicPtr::new(raw);
-    Arc::new(Slab { base, size, retired: AtomicBool::new(false) })
+    let base = {
+        let raw =
+            os_chunk(Layout::from_size_align(size, CHUNK_ALIGN).expect("arena slab layout"), false);
+        origins::register(raw, size);
+        std::sync::atomic::AtomicPtr::new(raw)
+    };
+    Arc::new(Slab {
+        #[cfg(compressed_ptrs)]
+        chunk: Some(slab_chunk(size)),
+        #[cfg(not(compressed_ptrs))]
+        base,
+        size,
+        retired: AtomicBool::new(false),
+    })
 }
 
 fn slab_carve(size: usize, large: bool) -> (*mut u8, Arc<Slab>) {
@@ -809,7 +833,7 @@ fn slab_carve(size: usize, large: bool) -> (*mut u8, Arc<Slab>) {
                 .filter(|cur| size <= cur.slab.size - cur.offset)
                 .unwrap_or_else(|| CurrentSlab { slab: new_slab(slab_size), offset: 0 });
             // Relaxed: the slab base is immutable after publication.
-            let base = cur.slab.base.load(Ordering::Relaxed).wrapping_add(cur.offset);
+            let base = cur.slab.base().wrapping_add(cur.offset);
             let slab = Arc::clone(&cur.slab);
             cur.offset += size;
             slot.set(Some(cur));
@@ -821,7 +845,7 @@ fn slab_carve(size: usize, large: bool) -> (*mut u8, Arc<Slab>) {
     // Large requests and allocations from a late TLS destructor own a whole slab.
     let slab = new_slab(size);
     // Relaxed: this thread just initialized the base.
-    (slab.base.load(Ordering::Relaxed), slab)
+    (slab.base(), slab)
 }
 
 /// Moves the thread's slab position back from `end` to `new_end` if the chunk ending at `end` was its last carve.
@@ -832,8 +856,7 @@ fn slab_trim(slab: &Arc<Slab>, end: usize, new_end: usize, large: bool) -> bool 
                 return false;
             };
             // Relaxed: the slab base is immutable after publication.
-            let last = Arc::ptr_eq(&cur.slab, slab)
-                && slab.base.load(Ordering::Relaxed).addr() + cur.offset == end;
+            let last = Arc::ptr_eq(&cur.slab, slab) && slab.base().addr() + cur.offset == end;
             if last {
                 cur.offset -= end - new_end;
             }
@@ -845,18 +868,23 @@ fn slab_trim(slab: &Arc<Slab>, end: usize, new_end: usize, large: bool) -> bool 
 
 impl Drop for Slab {
     fn drop(&mut self) {
+        #[cfg(not(compressed_ptrs))]
         let base = *self.base.get_mut();
         #[cfg(not(compressed_ptrs))]
         origins::remove(base);
         if *self.retired.get_mut() {
             // Retired addresses must never be reused. Plain pointers keep the
             // allocation because returning it to the allocator permits reuse.
-            #[cfg(all(compressed_ptrs, unix))]
-            retired::retire(base.addr(), self.size);
+            #[cfg(compressed_ptrs)]
+            {
+                let chunk = self.chunk.take().unwrap();
+                let size = chunk.size();
+                retired::retire(chunk.into_permanent().addr(), size);
+            }
             return;
         }
         #[cfg(not(compressed_ptrs))]
-        // SAFETY: from `slab_base` with this layout. All chunks and the TLS owner are gone.
+        // SAFETY: from `os_chunk` with this layout. All chunks and the TLS owner are gone.
         unsafe {
             std::alloc::dealloc(
                 base,
@@ -864,16 +892,11 @@ impl Drop for Slab {
             );
         }
         #[cfg(compressed_ptrs)]
-        {
-            if self.size == SLAB_SIZE {
-                let mut cache = SLAB_CACHE.lock().unwrap();
-                if cache.len() < SLAB_CACHE_MAX {
-                    cache.push(AtomicPtr::new(base));
-                    return;
-                }
+        if self.size == SLAB_SIZE {
+            let mut cache = SLAB_CACHE.lock().unwrap();
+            if cache.len() < SLAB_CACHE_MAX {
+                cache.push(self.chunk.take().unwrap());
             }
-            // SAFETY: from `os_chunk` with this size. All chunks and the TLS owner are gone.
-            unsafe { crate::reserve::release_chunk(base, self.size) };
         }
     }
 }

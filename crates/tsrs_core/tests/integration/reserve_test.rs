@@ -55,20 +55,39 @@ fn aligned_takes_leave_the_skipped_range_free() {
 #[test]
 fn chunks_are_committed_and_zeroed() {
     let p = alloc_chunk(1, false);
+    assert_eq!(p.size(), GRANULE);
+    assert!(p.as_ptr().addr() - base().addr() >= GRANULE);
     // SAFETY: fresh, committed.
     unsafe {
-        assert_eq!(*p.add(GRANULE - 1), 0);
-        p.write(7);
-        release_chunk(p, 1);
+        assert_eq!(*p.as_ptr().add(GRANULE - 1), 0);
+        p.as_ptr().write(7);
     }
-    assert!(p.addr() - base().addr() >= GRANULE);
-    let h = alloc_chunk(HUGE_CHUNK, true);
-    assert_eq!((h.addr() - base().addr()) % HUGE_CHUNK, 0);
+    drop(p);
+    let h = alloc_chunk(1, true);
+    assert_eq!(h.size(), HUGE_CHUNK);
+    assert_eq!((h.as_ptr().addr() - base().addr()) % HUGE_CHUNK, 0);
     // SAFETY: fresh, committed.
     unsafe {
-        assert_eq!(*h.add(HUGE_CHUNK - 1), 0);
-        h.write(7);
+        assert_eq!(*h.as_ptr().add(HUGE_CHUNK - 1), 0);
+        h.as_ptr().write(7);
     }
+}
+
+#[test]
+fn a_worker_returns_the_whole_rounded_chunk() {
+    if !crate::isolated::in_child("reserve_test::a_worker_returns_the_whole_rounded_chunk") {
+        return;
+    }
+    let first = alloc_chunk(HUGE_CHUNK + 1, true);
+    let start = first.as_ptr().addr();
+    assert_eq!(first.size(), 2 * HUGE_CHUNK);
+    // Keep the following range live. The replacement fits only if the
+    // worker returned all the bytes, including the rounding at the end.
+    let next = alloc_chunk(HUGE_CHUNK, true);
+    std::thread::spawn(move || drop(first)).join().unwrap();
+    let reused = alloc_chunk(2 * HUGE_CHUNK, true);
+    assert_eq!(reused.as_ptr().addr(), start);
+    assert_eq!(next.as_ptr().addr(), start + reused.size());
 }
 
 /// After `advise_huge_slabs` (lint runs), slab-sized chunks are advised for transparent huge pages like large
@@ -87,11 +106,11 @@ fn advised_slabs_get_huge_pages() {
         return;
     }
     let before = alloc_chunk(GRANULE, false);
-    assert!(!advised_for_huge_pages(before), "slabs keep 4 KiB pages by default");
+    assert!(!advised_for_huge_pages(before.as_ptr()), "slabs keep 4 KiB pages by default");
     advise_huge_slabs();
     let after = alloc_chunk(GRANULE, false);
     assert!(
-        advised_for_huge_pages(after),
+        advised_for_huge_pages(after.as_ptr()),
         "slabs are advised for huge pages after advise_huge_slabs"
     );
 }
@@ -133,15 +152,14 @@ fn a_recycled_prefix_and_fresh_tail_are_both_zero_filled() {
         return;
     }
     let old = alloc_chunk(2 * GRANULE, false);
-    let start = old.addr();
+    let start = old.as_ptr().addr();
     // SAFETY: the test exclusively owns each committed chunk until its release.
     unsafe {
-        old.write_bytes(0x5a, 2 * GRANULE);
-        release_chunk(old, 2 * GRANULE);
+        old.as_ptr().write_bytes(0x5a, 2 * GRANULE);
+        drop(old);
         let next = alloc_chunk(3 * GRANULE, false);
-        assert_eq!(next.addr(), start);
-        assert!(std::slice::from_raw_parts(next, 3 * GRANULE).iter().all(|&b| b == 0));
-        release_chunk(next, 3 * GRANULE);
+        assert_eq!(next.as_ptr().addr(), start);
+        assert!(std::slice::from_raw_parts(next.as_ptr(), next.size()).iter().all(|&b| b == 0));
     }
 }
 

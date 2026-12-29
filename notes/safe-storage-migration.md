@@ -1,5 +1,68 @@
 # Safe storage migration
 
+## Owning compressed allocations
+
+`reserve::alloc_chunk` now returns a `Chunk` that owns the committed
+range. This changes the low-level Rust allocator API. Code that used a
+raw pointer and `release_chunk` should keep the owner, use `as_ptr()`
+only while it lives and let [Drop](https://doc.rust-lang.org/std/ops/trait.Drop.html)
+release the pages. The owner stores both offset and length in granules.
+It takes eight bytes and retains the full size rounded for huge pages.
+
+The last reference to a slab moves its chunk into the bounded cache or
+drops it. A cache hit transfers ownership back to a new slab. Only
+permanent thread allocations and retired address ranges suppress
+destruction through [ManuallyDrop](https://doc.rust-lang.org/std/mem/struct.ManuallyDrop.html).
+Plain allocations keep their allocator pointer and original layout.
+The source inventory now counts 30 allocator and handle sites and 86
+platform boundary sites. The only manual thread traits are the two
+implementations for packed slice borrows.
+
+The new integration case moves an allocation to a different thread,
+drops it there and reuses the full rounded range while its neighbour
+stays live. Core passed 237 default, 241 shared-graph and 226 plain
+pointer cases. The Linux cross-check included the tests. Miri passed
+77 checks with seven ignored, using plain pointers. It does not exercise
+the native reservation. Three compiler runs of 15,854 variants reported
+the existing three, three and five known differences. All 260 regression
+runs passed under poisoning.
+
+The optimized dev run across all 36 Rust binaries had 2,154 passes,
+eight ignored and two failures. All 168 CLI cases passed in isolation,
+including the watch case. I compared the remaining macOS 10,000-file
+stress case against `9cb24ea7c20d` using the same dev optimization level,
+assertions and test source. Both builds reported native FSEvents
+overflows on all six alternating pairs. The original reported two to
+five overflows per run and the candidate two to six. The test still
+fails on any overflow. A repeat of the standard dev watcher suite passed
+56 cases and failed this one. The same suite passed in an earlier
+workspace run on this revision.
+
+I compared the release builds of `dc7327982` and the new owner on the
+M3 Max with full debug information and stripping disabled. I rotated
+these with two checker experiments. Each build had one warmup in each
+mode, two single-checker instruction counts and four default-checker
+RSS and time measurements. All 320 runs matched on exit status and output
+within each project and mode. Median instructions rose 0.14%, peak
+RSS fell 0.02% and elapsed time fell 0.58%. The largest instruction
+increase was 1.11% on drizzle-orm and the largest RSS increase was
+0.73% on webpack. The owner eliminates the caller's responsibility
+for matching a release size to the original request. I don't infer
+a consistent speed change from this comparison.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.03 → 70.58 (−0.63%) | 2082.5 → 2086.0 (+0.17%) | 915.3 → 903.0 (−1.34%) |
+| xstate-main | 5.38 → 5.39 (+0.28%) | 219.0 → 218.8 (−0.11%) | 120.9 → 120.6 (−0.25%) |
+| webpack | 9.21 → 9.21 (−0.05%) | 406.2 → 409.1 (+0.73%) | 147.6 → 143.4 (−2.84%) |
+| Compiler | 1.46 → 1.47 (+0.16%) | 74.2 → 74.0 (−0.21%) | 62.3 → 60.9 (−2.35%) |
+| Compiler-Unions | 2.43 → 2.43 (−0.05%) | 78.9 → 78.9 (+0.07%) | 91.9 → 88.4 (−3.89%) |
+| supabase-studio | 40.08 → 40.16 (+0.21%) | 1370.2 → 1368.4 (−0.13%) | 824.6 → 820.4 (−0.50%) |
+| mikro-orm | 37.05 → 37.05 (+0.01%) | 1403.6 → 1404.9 (+0.09%) | 593.8 → 603.1 (+1.57%) |
+| drizzle-orm | 1.51 → 1.53 (+1.11%) | 92.4 → 92.3 (−0.15%) | 47.0 → 47.4 (+0.81%) |
+| date-fns | 2.85 → 2.85 (+0.13%) | 134.5 → 134.2 (−0.24%) | 117.6 → 118.3 (+0.65%) |
+| sentry | 73.76 → 73.90 (+0.19%) | 1962.4 → 1966.1 (+0.18%) | 1150.1 → 1142.5 (−0.66%) |
+
 ## Reusing standard library bindings in project checkers
 
 Scoped project checkers now borrow the session's last set of merged

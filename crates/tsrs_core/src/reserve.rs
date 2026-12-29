@@ -14,6 +14,7 @@
 //! `advise_huge_slabs` (one-shot lint runs).
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -273,12 +274,53 @@ impl Chunks {
     }
 }
 
-/// A committed, zero-filled chunk of at least `size` bytes, `GRANULE`-aligned.
+/// The owner of one committed range in the process reservation.
 ///
-/// With `huge` (large thread-arena chunks,
-/// which are never released): `HUGE_CHUNK`-aligned, a multiple of it, and on Linux advised for transparent huge pages;
-/// callers round `size` to `HUGE_CHUNK` themselves so that they use the whole chunk.
-pub fn alloc_chunk(size: usize, huge: bool) -> *mut u8 {
+/// Both fields count granules. The first granule stays inaccessible.
+/// Keeping the owner in a slab or its cache costs one word.
+#[must_use = "dropping the chunk releases its address range"]
+pub struct Chunk {
+    first: NonZeroU32,
+    count: u32,
+}
+
+const _: () = assert!(RESERVE / GRANULE <= u32::MAX as usize);
+
+impl Chunk {
+    fn offset(&self) -> usize {
+        self.first.get() as usize * GRANULE
+    }
+
+    /// Committed size, including any rounding for huge pages.
+    pub fn size(&self) -> usize {
+        self.count as usize * GRANULE
+    }
+
+    /// The pointer is usable only while the owner is alive.
+    pub fn as_ptr(&self) -> *mut u8 {
+        base().wrapping_add(self.offset())
+    }
+
+    /// Thread arenas live until exit. Retired slab ranges must also
+    /// remain reserved even after their physical pages are discarded.
+    pub(crate) fn into_permanent(self) -> *mut u8 {
+        std::mem::ManuallyDrop::new(self).as_ptr()
+    }
+}
+
+impl Drop for Chunk {
+    fn drop(&mut self) {
+        decommit(self.as_ptr(), self.size());
+        CHUNKS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .put(self.offset(), self.size());
+    }
+}
+
+/// Allocate at least `size` zero-filled bytes. The start and size are
+/// multiples of `GRANULE`, or `HUGE_CHUNK` for huge pages.
+pub fn alloc_chunk(size: usize, huge: bool) -> Chunk {
     let align = if huge { HUGE_CHUNK } else { GRANULE };
     let size = size.checked_next_multiple_of(align).expect("arena chunk size overflow");
     let mut c = CHUNKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -286,7 +328,6 @@ pub fn alloc_chunk(size: usize, huge: bool) -> *mut u8 {
         reserve();
         RESERVED.store(true, Ordering::Relaxed);
     }
-    let base = base();
     let peak = c.peak;
     let Some(off) = c.take(size, align) else {
         let live = c.live;
@@ -294,23 +335,12 @@ pub fn alloc_chunk(size: usize, huge: bool) -> *mut u8 {
         exhausted(live);
     };
     drop(c);
-    // The range allocator has already bounded this offset inside the reservation.
-    let p = base.wrapping_add(off);
-    commit(p, size, huge, peak.saturating_sub(off).min(size));
-    p
-}
-
-/// Release a whole chunk so the reservation can reuse its range.
-///
-/// # Safety
-/// The pointer must start a live chunk returned by `alloc_chunk`. Pass the
-/// original size for an ordinary chunk or its full `HUGE_CHUNK`-rounded size
-/// for a huge chunk. No reference or other access to the chunk may remain.
-pub unsafe fn release_chunk(p: *mut u8, size: usize) {
-    let size = size.checked_next_multiple_of(GRANULE).expect("arena chunk size overflow");
-    decommit(p, size);
-    let off = p.addr() - base().addr();
-    CHUNKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).put(off, size);
+    let chunk = Chunk {
+        first: NonZeroU32::new((off / GRANULE) as u32).expect("the first granule is reserved"),
+        count: (size / GRANULE) as u32,
+    };
+    commit(chunk.as_ptr(), size, huge, peak.saturating_sub(off).min(size));
+    chunk
 }
 
 #[cfg(unix)]

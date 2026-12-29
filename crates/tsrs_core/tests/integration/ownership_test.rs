@@ -11,6 +11,12 @@ use tsrs_core::arena::{
 use tsrs_core::ptr::{PointerPair, TaggedLink};
 use tsrs_core::{P, PackedSlice, PackedStr};
 
+// Slabs can move across workers, but a reservation has one release owner.
+#[cfg(compressed_ptrs)]
+assert_impl_all!(tsrs_core::reserve::Chunk: Send, Sync);
+#[cfg(compressed_ptrs)]
+assert_not_impl_any!(tsrs_core::reserve::Chunk: Clone, Copy);
+
 // A handle behaves like a shared borrow. Even a Send element needs Sync
 // before two workers can hold copies of the same handle.
 type Local = Cell<u32>;

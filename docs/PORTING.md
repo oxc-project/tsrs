@@ -92,6 +92,10 @@ Choose the lifetime by what needs to read the result.
   region or dropping a loader region cannot shorten a graph borrow.
   [The migration notes](../notes/safe-storage-migration.md) track memory
   costs and which graphs can be released independently.
+- In the compressed allocator, `reserve::alloc_chunk` returns a `Chunk`.
+  Move the owner with its storage. Its destructor releases the entire
+  committed range, including alignment padding at the end. A pointer
+  from `as_ptr()` does not extend the allocation's lifetime.
 
 Use the graph's typed allocation interface.
 
@@ -137,7 +141,7 @@ busiest one (notes/perf-checker-stealing.md). Canonical history removes selected
 exceptions remain (notes/open-history-dependence.md). Explicit `--checkerAssignment go` keeps Go's assignment and
 history; every named assignment disables stealing. Each graph provides worker-local allocation. Sharing
 `P<'db, T>` requires `T: Sync`. Compressed handles use `PhantomData<&'db T>` and plain
-handles have explicit implementations with the same bound. The record constructor checks
+handles contain `&'db T`. Both inherit Rust's thread-safety bounds. The record constructor checks
 that inline node and type payloads are `Send + Sync`. Values with registered destructors
 require `Send` because another worker can drop the graph. The pool moves each checker under exclusive access.
 The builder and emit resolver cache belongs to the thread and is replaced when the checker

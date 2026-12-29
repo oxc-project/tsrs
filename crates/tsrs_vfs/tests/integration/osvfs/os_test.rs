@@ -157,6 +157,24 @@ fn test_os_bom_and_directories() {
 }
 
 #[test]
+fn test_os_write_file_replaces_old_contents() {
+    let tmp = tspath::normalize_slashes(&temp_dir());
+    let file = tspath::combine_paths(&tmp, &["a.js"]);
+    for content in ["short", "a longer version", "short again", "", "x"] {
+        fs().write_file(&file, content).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), content);
+    }
+
+    // Writing nothing over an empty file still updates its modified time.
+    let old = SystemTime::UNIX_EPOCH;
+    fs().write_file(&file, "").unwrap();
+    fs().chtimes(&file, old, old).unwrap();
+    fs().write_file(&file, "").unwrap();
+    assert!(std::fs::metadata(&file).unwrap().modified().unwrap() > old);
+    std::fs::remove_dir_all(&tmp).unwrap();
+}
+
+#[test]
 fn test_clean() {
     for (input, want) in [
         ("", "."),

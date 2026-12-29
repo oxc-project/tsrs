@@ -13,7 +13,9 @@ resolved to a symbol that marking leaves alone, which `resolves_to_settled_symbo
 | supabase-studio | 1.640 -> 1.635 s | 61.9 -> 61.6 G | 1246 -> 1242 M |
 
 35,773 emitted files of six projects are identical, and so are those of 5,804 runs over TypeScript's own test cases with
-declaration emit, `--noCheck`, `isolatedModules`, decorator metadata and `--fast`.
+declaration emit, `--noCheck`, `isolatedModules`, decorator metadata and `--fast`. With declaration emit the dropped
+property lookups can lower the counts of `--extendedDiagnostics` slightly (one type and 12 symbols of 790,200 and 841,063 on
+a corpus of TypeScript's test cases).
 
 Not built: overlapping the transform with the check. A `--fast` checker is idle for 2-23 ms at the end of the check on
 three of four projects (mui-docs 193 ms), and in default mode the checker that finishes last still has its own files.

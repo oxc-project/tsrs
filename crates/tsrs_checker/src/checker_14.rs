@@ -876,8 +876,8 @@ impl Checker {
                     // is no identifier alone, and `mark_alias_referenced` a settled one. Go still looks up the property
                     // on the type of a settled left side first, to decide whether to mark; that lookup is dropped on
                     // purpose. JavaScript-only emit already drops it (`js_emit_const_enum_names`). With declaration
-                    // emit and `--noCheck` it could still have been observed through the types it creates; the
-                    // emitted files and type counts compared for this were the same.
+                    // emit the types and symbols it would create are missing, so `--extendedDiagnostics` can count a
+                    // few less, also after a full check; no emitted file was found to differ.
                     let left = if is_property_access_expression(location) {
                         location.expression().unwrap()
                     } else {

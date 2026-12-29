@@ -1572,9 +1572,8 @@ pub struct Checker<'db, 'cx> {
     pub(crate) member_layout_cache:
         crate::basedmap::Based<PackedMap<CacheHashKey, P<'cx, MemberLayout<'db, 'cx>>>>,
     pub(crate) layout_members: ast::LayoutMembers<'db>,
-    pub(crate) layout_base_indices: Vec<i32>,
-    /// `create_member_layout`'s buffer for `MemberLayout::base_slots`.
-    pub(crate) layout_base_slots: Vec<u16>,
+    /// Reused while building the inherited suffix of a member layout.
+    pub(crate) inherited_members: Vec<InheritedMember>,
     /// tsrs: bases of member layouts whose properties another base with the same shape repeats, by shape
     /// (`get_layout_base_exemplar`).
     pub(crate) layout_base_exemplars: FxHashMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>,
@@ -2180,8 +2179,7 @@ pub fn new_checker_with_library<'db: 'cx, 'cx>(
         member_layout_count: 0,
         member_layout_cache: crate::basedmap::Based::default(),
         layout_members: ast::LayoutMembers::default(),
-        layout_base_indices: Vec::new(),
-        layout_base_slots: Vec::new(),
+        inherited_members: Vec::new(),
         layout_base_exemplars: FxHashMap::default(),
         layout_base_exemplar_layouts: FxHashMap::default(),
         mapped_types_without_index_infos: rustc_hash::FxHashSet::default(),
@@ -2788,8 +2786,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             member_layout_count: base.member_layout_count,
             member_layout_cache: base.member_layout_cache.fork(),
             layout_members: ast::LayoutMembers::default(),
-            layout_base_indices: Vec::new(),
-            layout_base_slots: Vec::new(),
+            inherited_members: Vec::new(),
             // A fork starts without exemplars: the seed's layouts are reached through `member_layout_cache`.
             layout_base_exemplars: FxHashMap::default(),
             layout_base_exemplar_layouts: FxHashMap::default(),

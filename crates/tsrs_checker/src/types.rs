@@ -2479,14 +2479,15 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         symbol: P<'db, Symbol<'db>>,
         slot: &MemberSlot<'db>,
     ) -> Option<P<'db, Symbol<'db>>> {
-        let base_index = lazy.layout.base_indices.get()[index];
-        let member = if base_index < 0 {
+        let layout = lazy.layout;
+        let declared = layout.declared as usize;
+        let member = if index < declared {
             let symbol_count = self.symbol_count;
             let member = self.instantiate_symbol(symbol, lazy.mapper);
             self.layout_member_symbols_created += u64::from(self.symbol_count - symbol_count);
             Some(member)
         } else {
-            self.get_inherited_layout_member(lazy, index, base_index as usize, symbol)
+            self.get_inherited_layout_member(lazy, layout.inherited[index - declared], symbol)
         };
         slot.set(member);
         member
@@ -2723,15 +2724,48 @@ impl<'db: 'cx, 'cx> LazyState<'db, 'cx> {
     }
 }
 
+/// Location of an inherited member. A layout keeps declared members
+/// first, so only inherited members need an origin. The low 15 bits
+/// identify a base and the next 16 bits cache its member slot. With no
+/// usable slot the whole low 31 bits hold the original base index.
+#[derive(Clone, Copy)]
+pub(crate) struct InheritedMember(u32);
+
+impl InheritedMember {
+    const BY_NAME: u32 = 1 << 31;
+    const SLOT_SHIFT: u32 = 15;
+    const BASE_MASK: u32 = (1 << Self::SLOT_SHIFT) - 1;
+
+    #[inline]
+    pub(crate) fn by_name(index: usize) -> Self {
+        assert!(index < Self::BY_NAME as usize);
+        Self(Self::BY_NAME | index as u32)
+    }
+
+    #[inline]
+    pub(crate) fn at_slot(index: usize, slot: usize) -> Self {
+        if index > Self::BASE_MASK as usize || slot >= usize::from(u16::MAX) {
+            return Self::by_name(index);
+        }
+        Self(((slot as u32) << Self::SLOT_SHIFT) | index as u32)
+    }
+
+    #[inline]
+    pub(crate) fn location(self) -> (usize, Option<usize>) {
+        if self.0 & Self::BY_NAME == 0 {
+            ((self.0 & Self::BASE_MASK) as usize, Some((self.0 >> Self::SLOT_SHIFT) as usize))
+        } else {
+            ((self.0 & !Self::BY_NAME) as usize, None)
+        }
+    }
+}
+
 /// Go `MemberLayout`.
 pub struct MemberLayout<'db, 'cx> {
     pub(crate) id: u32, // Unique identifier for the member layout
     pub(crate) members: ast::LayoutMembers<'db>, // Uninstantiated symbols keyed by property name; an entry's position is its slot
-    pub(crate) base_indices: ThinSlice<'cx, i32>, // Indices of base types for each member (-1 if locally declared)
-    /// tsrs: for each member, its slot in the layout of the base type it is inherited from (`u16::MAX` for a declared
-    /// member, one from a base without a layout, or a slot past `u16::MAX`); empty when no base has a layout. Two bytes
-    /// a member: four cost large projects about 0.5% of their peak memory. See `Checker::get_inherited_layout_member`.
-    pub(crate) base_slots: ThinSlice<'cx, u16>,
+    pub(crate) declared: u32,
+    pub(crate) inherited: &'cx [InheritedMember],
     pub(crate) layout_properties: OvOptionThinSliceCell<'cx, P<'db, Symbol<'db>>>, // Lazily created list of layout properties (the symbols in members)
 }
 

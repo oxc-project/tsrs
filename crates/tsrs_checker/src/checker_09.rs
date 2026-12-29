@@ -3122,8 +3122,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         None
     }
 
-    /// tsrs: Go's `getPropertyOfType(baseType, symbol.Name)` in `getPropertyAt` for member `index` of `lazy`'s layout,
-    /// `symbol`, inherited from base type `base_index`. The layout records the slot the member had in that base's
+    /// tsrs: Go's `getPropertyOfType(baseType, symbol.Name)` in `getPropertyAt` for a member of `lazy`'s layout,
+    /// `symbol`, inherited from the base in `origin`. The layout records the slot the member had in that base's
     /// layout when it was made. While that slot of the base's layout still holds `symbol` (layout keys are unique, so
     /// the slot is where a search for the name ends), and the base is resolved and has no member table, the lookup is
     /// `get_lazy_property_at(lazy, base_slot, symbol)` and the value test after it: read the slot directly instead of hashing the name
@@ -3136,12 +3136,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     pub(crate) fn get_inherited_layout_member(
         &mut self,
         lazy: P<'cx, LazyState<'db, 'cx>>,
-        index: usize,
-        base_index: usize,
+        origin: InheritedMember,
         symbol: P<'db, Symbol<'db>>,
     ) -> Option<P<'db, Symbol<'db>>> {
+        let (base_index, base_slot) = origin.location();
         let base = lazy.base_types.get()[base_index];
-        let base_slot = lazy.layout.base_slots.get().get(index).map(|&slot| usize::from(slot));
         let name = symbol.name();
         // A type with a lazy state is an object type that is not mapped, so it is its own reduced apparent type.
         if let Some(base_slot) = base_slot
@@ -4362,45 +4361,40 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         t: P<'cx, Type<'db, 'cx>>,
         base_types: &[P<'cx, Type<'db, 'cx>>],
     ) -> P<'cx, MemberLayout<'db, 'cx>> {
-        // Reuse self.layout_members, self.layout_base_indices and self.layout_base_slots to avoid repeated allocations
         let mut layout_members = std::mem::take(&mut self.layout_members);
-        let mut layout_base_indices = std::mem::take(&mut self.layout_base_indices);
-        let mut base_slots = std::mem::take(&mut self.layout_base_slots);
-        let mut has_layout_base = false;
-        let mut add_member = |symbol: P<'db, Symbol<'db>>, base_index: i32, base_slot: u16| {
-            if layout_members.insert(symbol) {
-                layout_base_indices.push(base_index);
-                base_slots.push(base_slot);
-            }
-        };
+        let mut inherited = std::mem::take(&mut self.inherited_members);
         // Add declared members
         if let Some(declared_members) = t.as_interface_type().declared_members.get() {
             for (id, symbol) in declared_members.entries() {
                 if self.is_named_member(symbol, id) {
-                    add_member(symbol, -1, u16::MAX);
+                    layout_members.insert(symbol);
                 }
             }
         }
-        // Add inherited members
+        let declared = layout_members.len();
+        // Only the first occurrence of a property contributes a slot.
         for (base_index, &base_type) in base_types.iter().enumerate() {
             if base_type
                 .object_flags()
                 .intersects(ObjectFlags::Reference | ObjectFlags::ClassOrInterface)
             {
                 self.resolve_structured_type_members(&base_type);
-                has_layout_base = true;
                 let base_members =
                     &base_type.as_type_reference().lazy.get().unwrap().layout.members;
                 for i in 0..base_members.len() {
                     let symbol = base_members.symbol_at(i);
-                    if !is_static_private_identifier_property(symbol) {
-                        add_member(symbol, base_index as i32, u16::try_from(i).unwrap_or(u16::MAX));
+                    if !is_static_private_identifier_property(symbol)
+                        && layout_members.insert(symbol)
+                    {
+                        inherited.push(InheritedMember::at_slot(base_index, i));
                     }
                 }
             } else {
                 for &symbol in self.get_properties_of_type(base_type) {
-                    if !is_static_private_identifier_property(symbol) {
-                        add_member(symbol, base_index as i32, u16::MAX);
+                    if !is_static_private_identifier_property(symbol)
+                        && layout_members.insert(symbol)
+                    {
+                        inherited.push(InheritedMember::by_name(base_index));
                     }
                 }
             }
@@ -4408,24 +4402,15 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let layout = self.db.record(MemberLayout {
             id: self.member_layout_count,
             members: layout_members.clone(),
-            base_indices: ThinSlice::new(
-                &self.db.data,
-                alloc_slice(&self.db.data, &layout_base_indices),
-            ),
-            base_slots: if has_layout_base {
-                ThinSlice::new(&self.db.data, alloc_slice(&self.db.data, &base_slots))
-            } else {
-                ThinSlice::default()
-            },
+            declared: u32::try_from(declared).expect("member count fits the table's slot index"),
+            inherited: alloc_slice(&self.db.data, &inherited),
             layout_properties: tsrs_core::sharedgraph::OvOptionThinSliceCell::default(),
         });
         self.member_layout_count += 1;
         layout_members.clear();
-        layout_base_indices.clear();
-        base_slots.clear();
+        inherited.clear();
         self.layout_members = layout_members;
-        self.layout_base_indices = layout_base_indices;
-        self.layout_base_slots = base_slots;
+        self.inherited_members = inherited;
         layout
     }
 }

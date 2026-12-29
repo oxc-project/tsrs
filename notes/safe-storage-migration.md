@@ -1,5 +1,48 @@
 # Safe storage migration
 
+## Remembering only inherited member positions
+
+A layout lists declared members before inherited ones. A single
+count now identifies that prefix. Each inherited property uses one
+four-byte word for the base index and cached slot. Indices that
+do not fit the short form retain the full base index and use a name
+lookup. The fast path still verifies symbol identity in the current
+base layout before using the cached slot.
+
+In a single-checker VS Code trace, 853,617 of 3,294,592 members
+were declared locally. The old layout allocated 12.6 MiB for the
+indices and 5.7 MiB for slot hints. The inherited suffix needs
+9.3 MiB. The checker can reuse one temporary buffer while constructing
+layouts. Published slices borrow that checker's graph.
+
+The release comparison used two single-checker rounds for instructions
+and four default-checker rounds for peak RSS and time after warmup.
+Both builds included the inferred-project change. The new build
+also checks for idle editor workers before requesting another graph.
+The command-line workload uses neither editor path. All 320 outputs
+and statuses matched across four builds. Median changes for these
+two builds were −0.12% instructions, −0.29% RSS and +0.09% time.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 73.18 → 72.57 (−0.84%) | 2068.2 → 2059.3 (−0.43%) | 892.8 → 891.5 (−0.15%) |
+| xstate-main | 5.51 → 5.50 (−0.14%) | 219.0 → 218.3 (−0.29%) | 122.8 → 122.9 (+0.11%) |
+| webpack | 9.49 → 9.47 (−0.17%) | 406.1 → 405.6 (−0.12%) | 151.2 → 147.5 (−2.47%) |
+| Compiler | 1.52 → 1.52 (+0.04%) | 73.1 → 73.1 (−0.01%) | 60.4 → 61.8 (+2.30%) |
+| Compiler-Unions | 2.54 → 2.54 (−0.03%) | 78.2 → 78.0 (−0.29%) | 92.6 → 92.5 (−0.10%) |
+| supabase-studio | 38.52 → 38.48 (−0.10%) | 1363.2 → 1361.3 (−0.14%) | 773.1 → 791.3 (+2.36%) |
+| mikro-orm | 38.32 → 38.29 (−0.08%) | 1408.9 → 1399.1 (−0.69%) | 609.0 → 616.0 (+1.15%) |
+| drizzle-orm | 5.52 → 5.52 (−0.01%) | 465.9 → 460.7 (−1.12%) | 156.6 → 153.7 (−1.84%) |
+| date-fns | 4.24 → 4.24 (−0.15%) | 168.5 → 167.8 (−0.41%) | 129.5 → 130.3 (+0.61%) |
+| sentry | 75.74 → 75.09 (−0.85%) | 1951.3 → 1947.2 (−0.21%) | 1154.5 → 1155.3 (+0.07%) |
+
+Against the original `9cb24ea7c20d`, median instructions still rose
+2.38% and time rose 4.39%. Median peak RSS fell 1.93%, with VS Code
+still 9.86% higher. The pinned compiler comparison retained the three,
+three and five known differences. The 262 poisoned regression cases,
+4,243 FourSlash cases and 741 integration cases passed, with 408
+FourSlash skips and four ignored integration cases.
+
 ## Borrowing names and literal values
 
 A symbol table keeps a hash of its key next to the symbol. Changing

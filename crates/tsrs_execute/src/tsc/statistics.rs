@@ -76,28 +76,8 @@ pub struct Statistics {
 #[cfg(target_os = "linux")]
 use tsrs_core::memsplit::resident_bytes as memory_used_bytes;
 
-/// Current resident memory in bytes, or zero if `proc_pidinfo` fails.
 #[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "queries process memory through proc_pidinfo")]
-pub fn memory_used_bytes() -> u64 {
-    // SAFETY: proc_taskinfo is plain integers, for which all zeroes is a valid value.
-    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
-    let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
-    // SAFETY: `info` is a writable proc_taskinfo of `size` bytes, as PROC_PIDTASKINFO requires.
-    let n = unsafe {
-        libc::proc_pidinfo(
-            std::process::id() as libc::c_int,
-            libc::PROC_PIDTASKINFO,
-            0,
-            std::ptr::addr_of_mut!(info).cast(),
-            size,
-        )
-    };
-    if n != size {
-        return 0;
-    }
-    info.pti_resident_size / 1024 * 1024
-}
+pub use tsrs_core::memsplit::resident_bytes as memory_used_bytes;
 
 /// WebAssembly: the size of linear memory, which never shrinks, so it is the peak.
 #[cfg(target_family = "wasm")]

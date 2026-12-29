@@ -37,9 +37,9 @@ crates/tsrs_core/src/arena.rs	give_back	block	core-allocator	whole pages inside 
 crates/tsrs_core/src/arena.rs	os_chunk	block	core-allocator	non-zero size.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/arena.rs	trim_own_arena_tail	block	core-allocator	the unused suffix from `ptr` to `hi` is entirely within this chunk.	keep	The thread owns the chunk. Only whole pages above the used prefix go back to the OS.
 crates/tsrs_core/src/memsplit.rs	own_stack_resident	block	boundary	pthread_getattr_np fills the attribute object for the calling thread; it is destroyed after use.	keep	libc call with plain-data arguments
-crates/tsrs_core/src/memsplit.rs	read_process_memory	block	boundary	`info` has room for `count` naturals; the kernel writes at most that many and updates `count`.	keep	libc call with plain-data arguments
-crates/tsrs_core/src/memsplit.rs	read_process_memory	extern	boundary		keep	libc call with plain-data arguments
 crates/tsrs_core/src/memsplit.rs	resident	block	boundary	mincore only reads the page tables of the range and writes one byte per page into `vec`.	keep	libc call with plain-data arguments
+crates/tsrs_core/src/memsplit.rs	task_vm_info	block	boundary	the task port is our own and info holds COUNT writable integer words.	keep	Mach writes the integer fields of task_vm_info revision 1
+crates/tsrs_core/src/memsplit.rs	task_vm_info	extern	boundary		keep	Darwin task port for the current process
 crates/tsrs_core/src/ptr.rs	ArenaPtr::into_ref	block	core-allocator	a handle is the offset of a live arena object from the base of the reservation it lives in.	keep	P now aliases ArenaPtr with the owner's lifetime. Every copy borrows the allocation or its source reference. The original shared reference is bounded by the owner.
 crates/tsrs_core/src/ptr.rs	PackedSlice::get	block	core-allocator	built by `pack` from a `&'a [T]` of this length.	keep	The untagged branch restores the source address and the exact inlined length.
 crates/tsrs_core/src/ptr.rs	PackedSlice::get_long	block	core-allocator	built by `new_long`: a tagged pointer to the `&'a [T]` itself.	keep	The reserved length for byte-aligned data or the low bit for other elements marks a descriptor bounded by the input and storage.
@@ -62,8 +62,6 @@ crates/tsrs_core/src/sigmask.rs	restore_in_child	block	boundary	between fork and
 crates/tsrs_execute/src/sys.rs	exit_on_broken_pipe	block	boundary	signal and raise take integer arguments only; the default action of SIGPIPE ends the process.	keep	libc call with plain-data arguments
 crates/tsrs_execute/src/tsc/compile.rs	format_local_time_03_04_05_pm	block	boundary	`libc::tm` is C integers (and, on some platforms, a nullable `char *`), for which all zeros is valid.	keep	libc call with plain-data arguments
 crates/tsrs_execute/src/tsc/compile.rs	format_local_time_03_04_05_pm	block	boundary	both pointers are to live locals; localtime_r reads `secs` and writes only into `tm`.	keep	libc call with plain-data arguments
-crates/tsrs_execute/src/tsc/statistics.rs	memory_used_bytes	block	boundary	`info` is a writable proc_taskinfo of `size` bytes, as PROC_PIDTASKINFO requires.	keep	libc call with plain-data arguments
-crates/tsrs_execute/src/tsc/statistics.rs	memory_used_bytes	block	boundary	proc_taskinfo is plain integers, for which all zeroes is a valid value.	keep	libc call with plain-data arguments
 crates/tsrs_fswatch/src/canonicalize.rs	path_comparer_for_path	block	boundary	`cpath` is a valid NUL-terminated string for the duration of the call.	keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	(file)	extern	boundary	#2	keep	OS, FFI or allocator call

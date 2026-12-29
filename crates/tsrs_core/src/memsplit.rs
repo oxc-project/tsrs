@@ -525,28 +525,47 @@ pub fn process_memory() -> usize {
 }
 
 #[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Default)]
+struct TaskVmInfo {
+    // mach/task_info.h, task_vm_info through revision 1.
+    virtual_size: u64,
+    region_count: i32,
+    page_size: i32,
+    resident_size: u64,
+    // resident_size_peak through compressed_lifetime.
+    counters: [u64; 15],
+    phys_footprint: u64,
+}
+
+#[cfg(target_os = "macos")]
 #[expect(unsafe_code, reason = "queries Mach task statistics")]
-fn read_process_memory() -> usize {
+fn task_vm_info() -> TaskVmInfo {
     unsafe extern "C" {
         #[link_name = "mach_task_self_"]
-        static MACH_TASK_SELF_: u32;
-        fn task_info(
-            target_task: u32,
-            flavor: i32,
-            task_info_out: *mut u32,
-            count: *mut u32,
-        ) -> i32;
+        static MACH_TASK_SELF_: libc::mach_port_t;
     }
-    const TASK_VM_INFO: i32 = 22;
-    // `task_vm_info_data_t`: `phys_footprint` is the u64 at byte 144 (revision 1 and later).
-    let mut info = [0u32; 128];
-    let mut count = info.len() as u32;
-    // SAFETY: `info` has room for `count` naturals; the kernel writes at most that many and updates `count`.
-    let kr = unsafe { task_info(MACH_TASK_SELF_, TASK_VM_INFO, info.as_mut_ptr(), &raw mut count) };
-    if kr != 0 || count < 38 {
-        return 0;
-    }
-    (u64::from(info[36]) | (u64::from(info[37]) << 32)) as usize
+    const TASK_VM_INFO: libc::task_flavor_t = 22;
+    const COUNT: u32 = (size_of::<TaskVmInfo>() / size_of::<libc::integer_t>()) as u32;
+    const { assert!(COUNT == 38) };
+    let mut info = TaskVmInfo::default();
+    let mut count = COUNT;
+    // SAFETY: the task port is our own and info holds COUNT writable integer words.
+    let result = unsafe {
+        libc::task_info(MACH_TASK_SELF_, TASK_VM_INFO, (&raw mut info).cast(), &raw mut count)
+    };
+    if result == libc::KERN_SUCCESS && count == COUNT { info } else { TaskVmInfo::default() }
+}
+
+#[cfg(target_os = "macos")]
+fn read_process_memory() -> usize {
+    task_vm_info().phys_footprint as usize
+}
+
+/// Current resident memory as reported by `ps`, in whole KiB expressed in bytes.
+#[cfg(target_os = "macos")]
+pub fn resident_bytes() -> u64 {
+    task_vm_info().resident_size / 1024 * 1024
 }
 
 #[cfg(target_os = "linux")]

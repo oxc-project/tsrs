@@ -1,5 +1,22 @@
 # Safe storage migration
 
+## Darwin memory readings
+
+The driver and the checker's memory limit now share one typed Darwin
+query. The driver reads resident size and preserves its KiB rounding.
+The checker still uses physical footprint with a five-millisecond cache.
+The output is the fixed [revision 1 prefix of task_vm_info](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/task_info.h).
+The [Mach task query](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/task.c)
+and [proc_taskinfo](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/kern/bsd_kern.c)
+read resident size from the same task ledger.
+
+I sampled the old RSS query before and after each new reading in one
+process, growing a live buffer by 4 MiB between batches. All 1,600
+triples matched. Resident size grew from 7.0 to 35.1 MiB, and physical
+footprint from 5.7 to 33.8 MiB. Six API memory tests and the graph
+ownership reporting test passed. Two unsafe blocks left the source
+inventory, which now lists 91 sites.
+
 ## Pointer width and reservation support
 
 A 32 GiB reservation overflowed `usize` on i686. On 32-bit Unix,

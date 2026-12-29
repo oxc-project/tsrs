@@ -3359,7 +3359,8 @@ impl Checker {
         // computes the base constraint of an instantiable contextual type: that counts instantiations, resolves
         // members and can be where a circular constraint is found (TS2313's related location), so skip only when
         // it would just read flags.
-        if !may_widen_in_mutable_location(t) && !contextual_type.is_some_and(reads_base_constraint) {
+        if !may_widen_in_mutable_location(t) && !contextual_type.is_some_and(reads_base_constraint)
+        {
             return t;
         }
         let mut t = t;

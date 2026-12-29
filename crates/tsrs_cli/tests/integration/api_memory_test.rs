@@ -1,8 +1,7 @@
 use tsrs_api::{Handler, Response};
 use tsrs_cli::api::*;
-// `malloc_trim` is glibc-only and `rss_kib` reads `/proc`; the RSS tests below run only on Linux glibc, each alone in
-// its own process because RSS includes the whole process.
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+// Each RSS test runs alone in a child process. Linux trims the glibc heap before measuring.
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 use tsrs_core::json::{self, Value};
 
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -10,18 +9,16 @@ unsafe extern "C" {
     fn malloc_trim(pad: usize) -> i32;
 }
 
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 fn rss_kib() -> u64 {
+    #[cfg(target_os = "linux")]
     // SAFETY: glibc `malloc_trim` has no preconditions.
-    unsafe { malloc_trim(0) };
-    tsrs_core::utf8::read_to_string("/proc/self/status")
-        .ok()
-        .and_then(|s| {
-            s.lines()
-                .find(|l| l.starts_with("VmRSS:"))
-                .and_then(|l| l.split_whitespace().nth(1)?.parse().ok())
-        })
-        .unwrap_or(0)
+    unsafe {
+        malloc_trim(0);
+    }
+    let bytes = tsrs_core::memsplit::resident_bytes();
+    assert_ne!(bytes, 0, "failed to read the process resident size");
+    bytes / 1024
 }
 
 /// API builds write the same files, byte for byte, as the Go-history CLI on the same project graph.
@@ -110,7 +107,7 @@ fn api_build_outputs_match_cli_build() {
 
 /// Repeated rebuilds on one API build handle (an edit between builds forces a real program build).
 #[test]
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 fn repeated_builds_memory() {
     if !crate::isolated::in_child("api_memory_test::repeated_builds_memory") {
         return;
@@ -133,7 +130,9 @@ fn repeated_builds_memory() {
         timing: false,
         run_external_code: false,
     };
-    let (s, _) = new_api_session(&flags).unwrap();
+    let config = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
+    let (s, _) = new_api_session(db, &flags).unwrap();
     let id = match s.handle_request("createBuildOrchestrator", br#"{"rootNames":["."]}"#).unwrap() {
         Response::Json(t) => {
             let v = json::unmarshal(&t).unwrap();
@@ -157,8 +156,7 @@ fn repeated_builds_memory() {
     }
     let grown = rss_kib().saturating_sub(before);
     eprintln!("BUILDMEM x{n}: rss grew {grown} KiB");
-    // Before per-build regions each rebuild retained ~19 MiB (lib files reparsed into never-freed arenas and
-    // leaked texts); now one build's worth stays (kept for cleans) and older builds are freed.
+    // A clean can still use the last build. Replaced builds release their graphs.
     assert!(grown < (n as u64) * 512, "rss grew {grown} KiB over {n} builds");
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -167,7 +165,7 @@ fn repeated_builds_memory() {
 /// moduleResolution` panic, answered as a client error) must free its fresh orchestrator (codec d9be067 review:
 /// ~9 MiB leaked per failed build), and the retained orchestrator keeps working.
 #[test]
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 fn failed_builds_free_their_orchestrator() {
     if !crate::isolated::in_child("api_memory_test::failed_builds_free_their_orchestrator") {
         return;
@@ -188,7 +186,9 @@ fn failed_builds_free_their_orchestrator() {
         timing: false,
         run_external_code: false,
     };
-    let (s, _) = new_api_session(&flags).unwrap();
+    let config = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
+    let (s, _) = new_api_session(db, &flags).unwrap();
     let create = || match s
         .handle_request(
             "createBuildOrchestrator",

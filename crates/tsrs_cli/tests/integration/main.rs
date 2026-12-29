@@ -48,7 +48,7 @@ mod indexed_access_during_member_resolution;
 mod inferred_types_file_name_suffix;
 mod instantiation_count;
 mod invalid_utf8_argument;
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 mod isolated;
 mod jsdoc_callback_strip_internal;
 mod jsx_numeric_entities;

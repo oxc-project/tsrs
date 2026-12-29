@@ -48,6 +48,34 @@ for clean. Instructions increased 3.4% and 44.8%, and elapsed time
 increased 2.0% and 26.6%. The extra work in request dispatch is
 particularly visible on small requests.
 
+### Serving standalone requests
+
+The standalone transport now dispatches directly to a session on the
+serving thread. The session owns the graph until the connection closes.
+The LSP still runs its requests on scoped workers.
+
+I repeated the two API comparisons with the same settings, fixtures
+and eight-run rotation. The build responses and emitted files matched
+the reference. Peak RSS for 512 clean calls fell 43% and instructions
+fell 12.8% relative to the original. For build and clean cycles peak
+RSS fell 12.2% while instructions and elapsed time increased 0.6% and
+0.7%. The last column includes startup and client work.
+
+| Workload | Revision | Instructions, millions | Peak RSS, MiB | Elapsed, ms |
+| --- | --- | ---: | ---: | ---: |
+| Build | Original | 6,537.0 | 65.0 | 455.2 |
+| Build | Owned builds | 6,754.7 | 57.4 | 467.6 |
+| Build | Direct dispatch | 6,750.7 | 57.0 | 473.2 |
+| Build | Direct dispatch and base offset | 6,575.8 | 57.1 | 458.4 |
+| Clean | Original | 191.0 | 19.1 | 41.7 |
+| Clean | Owned builds | 276.6 | 11.7 | 51.2 |
+| Clean | Direct dispatch | 167.5 | 10.9 | 37.1 |
+| Clean | Direct dispatch and base offset | 166.5 | 10.9 | 38.2 |
+
+The direct-dispatch prototype predates the missing-configuration
+diagnostic cache. The last build includes that cache and the reservation
+change below.
+
 ## Publishing the compressed reservation
 
 Before the first allocation, an aligned address could pass
@@ -58,9 +86,12 @@ from an unmapped base would still require an allocation.
 
 The allocator now publishes the mapping after exposing its provenance.
 Only conversion from an external reference needs to acquire that state.
-Normal allocation already holds a live block. Dereferencing a handle
-reconstructs the pointer at the [referent's address](https://doc.rust-lang.org/std/ptr/fn.with_exposed_provenance.html).
-This retains the fixed address reservation and the four-byte handle.
+Normal allocation already holds a live block. Dereferencing a handle now
+[adds its offset](https://doc.rust-lang.org/std/primitive.pointer.html#method.wrapping_add)
+to the base, preserving the provenance of the original mapping. The
+handle still occupies four bytes. The offset calculation is safe Rust.
+The final read still requires the allocator's guarantee that the typed
+object is live.
 
 The isolated regression failed before the fix and passed on macOS and
 Linux afterwards. It also verifies conversion of a field inside an array.
@@ -68,6 +99,20 @@ The core suite passed 240 native cases, 244 with a shared graph, 228
 with plain pointers and 241 on Linux x86-64. Three compiler passes of
 15,854 variants had only the expected differences (3, 3 and 5).
 All 262 regression runs passed with poisoning and shared-object checks.
+
+The first version of the publication check reconstructed each reference
+from the referent's integer address. Instructions increased on all ten
+projects, with a median increase of 2.66% relative to `dae3e604d`.
+Using the base offset with the same publication check brought that
+median to −0.10%. Median peak RSS and elapsed time rose 0.14% and 0.48%.
+These are two separate comparisons against the same baseline, including
+the intervening API and empty-region changes. Each comparison used
+four release builds in rotated order with symbols enabled, one warmup,
+two single-checker measurements and four default-checker measurements.
+All 320 invocations per comparison agreed on output and exit status.
+The base-offset build passed 241 core cases, 245 with a shared graph
+and 229 with plain pointers. Three runs of 15,854 variants kept the
+same known differences. All 262 poisoning checks passed.
 
 ## Windows pipe descriptor ownership
 

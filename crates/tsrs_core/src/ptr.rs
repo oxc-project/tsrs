@@ -294,9 +294,9 @@ impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
         T: Sized,
     {
         // SAFETY: a handle is the offset of a live arena object from the base of the reservation it lives in.
-        // The mapping exposed its provenance before either constructor could
-        // issue a handle. Reconstruct the referent directly at its address.
-        unsafe { &*std::ptr::with_exposed_provenance::<T>(self.addr()) }
+        // Both constructors require a live mapping with exposed provenance.
+        // The nonzero offset is strictly inside that mapping.
+        unsafe { &*crate::reserve::base().wrapping_add(self.to_bits()).cast::<T>() }
     }
 
     /// The object's address.

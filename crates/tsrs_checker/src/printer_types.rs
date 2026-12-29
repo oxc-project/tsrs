@@ -104,10 +104,7 @@ bitflags! {
         const DoNotIncludeSymbolChain = 1 << 2;
         const AllowUnresolvedNames = 1 << 3;
         const RewriteModuleSpecifiers = 1 << 4;
-        // tsrs-only: comments that tell more than the types do (`EmitOptions::shape_text`). The type of an expression
-        // in error prints as `/*error*/ any`, a type that could not be printed has an `/*elided*/`, a name from
-        // another module has a `/*module:<file>*/`, and a member or signature declared in another file has the hash of
-        // that declaration.
+        // tsrs-only: comments that tell more than the types do (shapetext.rs, `EmitOptions::shape_text`).
         const ShapeText = 1 << 5;
     }
 }

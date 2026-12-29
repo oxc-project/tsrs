@@ -15,11 +15,8 @@ pub fn main(args: Vec<String>) -> i32 {
     // Leaf files are freed once linted, as the CLI's `--noEmit` check frees them once checked (`TSRS_FREE_LEAVES`).
     // Process-wide, so it is turned on here and not in `run`, which tests call next to programs of other kinds. The
     // thread budget stands in for the checker count: the programs of a request share it.
-    // An incremental run reads the files after they are linted, for the signatures it stores.
     let leaves = tsrs_compiler::leaf_settings_from_env(engine::thread_budget());
-    if !args.iter().any(|arg| arg.trim_start_matches('-') == "incremental")
-        && incremental::Settings::new(false, None, "").is_none()
-        && leaves.mode != tsrs_compiler::LeafMode::Off
+    if leaves.mode != tsrs_compiler::LeafMode::Off
         && let Ok(cwd) = std::env::current_dir()
     {
         tsrs_compiler::enable_file_regions(leaves, &cwd.to_string_lossy());

@@ -6,33 +6,40 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use tsrs_core::json::{self, Value};
+use tsrs_lint::engine::{self, Options};
+use tsrs_lint::incremental::Settings;
+use tsrs_lint::payload::{Config, ConfiguredRule, Payload};
 use tsrs_lint::protocol::{self, object};
 
-const CONFIG: &str = r#"{"compilerOptions":{"strict":true,"noEmit":true,"module":"esnext","moduleResolution":"bundler","target":"es2022","lib":["es2022","dom"],"types":[]},"include":["src"]}"#;
+pub const CONFIG: &str = r#"{"compilerOptions":{"strict":true,"noEmit":true,"module":"esnext","moduleResolution":"bundler","target":"es2022","lib":["es2022","dom"],"types":[]},"include":["src"]}"#;
 
 /// For [`Output::on`].
 const NONE: Vec<String> = Vec::new();
 
-struct Project {
+pub struct Project {
     directory: PathBuf,
-    rules: Vec<(&'static str, Value)>,
+    pub(crate) rules: Vec<(&'static str, Value)>,
     /// `--build-info-dir`, relative to the project.
     build_info_directory: &'static str,
+    /// One checker checks every file.
+    pub(crate) has_one_checker: bool,
 }
 
-struct Output {
+pub struct Output {
     frames: Vec<u8>,
     /// How many files of the tsconfig program were linted, or `None` without `--incremental`.
-    linted: Option<usize>,
+    pub(crate) linted: Option<usize>,
+    /// What the run wrote to stderr.
+    stats: String,
 }
 
 impl Output {
-    fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         String::from_utf8_lossy(&self.frames).into_owned()
     }
 
     /// The diagnostics on `file`.
-    fn on(&self, file: &str) -> Vec<String> {
+    pub(crate) fn on(&self, file: &str) -> Vec<String> {
         let (mut frames, mut found) = (&self.frames[..], Vec::new());
         while let Some((header, rest)) = frames.split_first_chunk::<5>() {
             let length = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
@@ -47,7 +54,7 @@ impl Output {
 }
 
 impl Project {
-    fn new(name: &str, rules: &[&'static str], files: &[(&str, &str)]) -> Project {
+    pub(crate) fn new(name: &str, rules: &[&'static str], files: &[(&str, &str)]) -> Project {
         let directory = std::fs::canonicalize(std::env::temp_dir())
             .unwrap()
             .join(format!("tsrs-lint-incremental-{}", std::process::id()))
@@ -57,6 +64,7 @@ impl Project {
             directory,
             rules: rules.iter().map(|&rule| (rule, Value::Null)).collect(),
             build_info_directory: ".cache/check",
+            has_one_checker: false,
         };
         project.write("tsconfig.json", CONFIG);
         for (file, text) in files {
@@ -65,7 +73,7 @@ impl Project {
         project
     }
 
-    fn write(&self, file: &str, text: &str) {
+    pub(crate) fn write(&self, file: &str, text: &str) {
         let path = self.directory.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
@@ -100,6 +108,15 @@ impl Project {
             .unwrap()
     }
 
+    fn copy_cache_to(&self, other: &Project) {
+        for extension in ["tsbuildinfo", "lintcache"] {
+            let from = self.cache_file(extension);
+            let directory = other.directory.join(other.build_info_directory);
+            std::fs::create_dir_all(&directory).unwrap();
+            std::fs::copy(&from, directory.join(from.file_name().unwrap())).unwrap();
+        }
+    }
+
     fn run_with(&self, flags: &[&str], sources: &[PathBuf], overrides: &[(&str, &str)]) -> Output {
         let text = |path: &Path| Value::String(path.to_str().unwrap().replace('\\', "/"));
         let rules = self
@@ -130,6 +147,7 @@ impl Project {
             .current_dir(&self.directory)
             .env_remove("TSRS_LINT_INCREMENTAL")
             .env("TSRS_LINT_INCREMENTAL_STATS", "1")
+            .envs(self.has_one_checker.then_some(("RAYON_NUM_THREADS", "1")))
             .arg("headless")
             .args(flags)
             .stdin(Stdio::piped())
@@ -145,7 +163,7 @@ impl Project {
         let linted = stats.lines().find_map(|line| {
             line.strip_prefix("tsrs-lint: linted ")?.split(' ').next()?.parse().ok()
         });
-        Output { frames: output.stdout, linted }
+        Output { frames: output.stdout, linted, stats }
     }
 
     /// An incremental run of all files with `flags`, checked against a full run.
@@ -163,7 +181,7 @@ impl Project {
         output
     }
 
-    fn lint(&self) -> Output {
+    pub(crate) fn lint(&self) -> Output {
         self.lint_with(&[])
     }
 
@@ -269,11 +287,43 @@ fn a_change_of_the_rules_lints_the_files_they_apply_to() {
     assert!(output.text().contains("/src/e.ts"));
     project.rules.push(("await-thenable", Value::Null));
     assert_eq!(project.linted(), 5);
-    // The same rules in another order.
-    project.rules.reverse();
-    assert_eq!(project.linted(), 0);
     project.rules.truncate(1);
     assert_eq!(project.linted(), 5);
+}
+
+#[test]
+fn reports_come_in_the_order_of_the_rules() {
+    let mut project = Project::new(
+        "rule-order",
+        &["no-confusing-void-expression", "no-meaningless-void-operator"],
+        &[(
+            "src/a.ts",
+            "declare function f(): void;\nexport const a = void f();\nconsole.log(f());\n",
+        )],
+    );
+    project.rules.push(("strict-void-return", Value::Null));
+    project.rules.push(("no-floating-promises", Value::Null));
+    let first = project.lint();
+    project.rules.reverse();
+    // `lint` compares the bytes with those of a full run.
+    assert_eq!(project.lint().linted, Some(1));
+    project.rules.reverse();
+    assert_eq!(project.lint().text(), first.text());
+}
+
+#[test]
+fn a_file_listed_under_two_names_is_reported_twice() {
+    let project = floating_promise_project("two-names");
+    let mut sources = project.sources();
+    sources.push(project.directory.join("src/./c.ts"));
+    sources.push(project.directory.join("src/./d.ts"));
+    let flags = ["--incremental", "--build-info-dir", ".cache/check"];
+    let full = project.run_with(&[], &sources, &[]);
+    assert_eq!(full.on("src/c.ts").len(), 2);
+    for run in 0..3 {
+        let output = project.run_with(&flags, &sources, &[]);
+        assert_eq!(output.text(), full.text(), "run {run}");
+    }
 }
 
 #[test]
@@ -740,6 +790,98 @@ fn a_change_of_a_package_without_types_is_noticed() {
     assert!(project.lint().text().contains("TS2307"));
 }
 
+/// As for `a_change_of_a_package_without_types_is_noticed`: these errors come from what is not in the program.
+#[test]
+fn a_file_with_an_import_error_is_always_linted() {
+    let project = Project::new(
+        "import-errors",
+        &["no-floating-promises"],
+        &[("src/a.ts", "import 'library';\n"), ("src/b.ts", "export {};\n")],
+    );
+    project.write(
+        "tsconfig.json",
+        &CONFIG.replace("\"strict\"", "\"noUncheckedSideEffectImports\":true,\"strict\""),
+    );
+    assert!(project.lint().text().contains("TS2882"));
+    assert_eq!(project.linted(), 1);
+
+    project.write("src/a.ts", "import { lib } from '../lib/index';\nlib();\n");
+    project.write("lib/index.ts", "export function lib(): void {}\n");
+    project.write(
+        "lib/tsconfig.json",
+        r#"{"compilerOptions":{"composite":true,"outDir":"out","types":[]},"include":["*.ts"]}"#,
+    );
+    project.write(
+        "tsconfig.json",
+        &CONFIG
+            .replace("\"strict\"", "\"disableSourceOfProjectReferenceRedirect\":true,\"strict\"")
+            .replace("\"include\"", "\"references\":[{\"path\":\"./lib\"}],\"include\""),
+    );
+    let output = project.lint();
+    assert!(output.text().contains("TS6305"), "{}", output.text());
+    assert_eq!(project.linted(), 1);
+}
+
+/// A content mapper's reports depend on more than the files of the program.
+#[test]
+fn a_project_that_references_one_with_content_mappers_is_linted_in_full() {
+    let has_node = Command::new("node").arg("--version").output();
+    if !has_node.is_ok_and(|output| output.status.success()) {
+        return;
+    }
+    let project = floating_promise_project("mapped-reference");
+    let testdata =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/contentmapper/lint-mapper");
+    for file in ["package.json", "mapper.mjs"] {
+        let text = std::fs::read_to_string(testdata.join(file)).unwrap();
+        project.write(&format!("lib/node_modules/lint-mapper/{file}"), &text);
+    }
+    project.write("lib/index.ts", "export function lib(): void {}\n");
+    project.write("lib/mapped.cmp", "export function mapped(): void {}\n");
+    project.write(
+        "lib/tsconfig.json",
+        r#"{"compilerOptions":{"composite":true,"module":"esnext","outDir":"out","types":[]},"contentMappers":[{"package":"lint-mapper","extensions":[".cmp"]}],"include":["."]}"#,
+    );
+    project.write("src/e.ts", "import { lib } from '../lib';\nlib();\n");
+    project.write(
+        "tsconfig.json",
+        &CONFIG.replace("\"include\"", "\"references\":[{\"path\":\"./lib\"}],\"include\""),
+    );
+    assert_eq!(project.lint().linted, Some(5));
+    assert_eq!(project.lint().linted, Some(0));
+    for _ in 0..2 {
+        assert_eq!(project.lint_with(&["--runExternalCode"]).linted, None);
+    }
+}
+
+/// A run that meets such an error while it reuses results starts over.
+#[test]
+fn a_run_that_starts_over_counts_each_rule_once() {
+    let project = floating_promise_project("timings");
+    project.write("tsconfig.json", &CONFIG.replace("[\"es2022\",\"dom\"]", "[\"es5\"]"));
+    assert_eq!(project.linted(), 4);
+    project.write("src/b.ts", "export function* foo() {\n  yield 1;\n}\n");
+    let calls = |flags: &[&str]| {
+        let output = project.run_with(flags, &project.sources(), &[]).text();
+        assert!(output.contains("TS2318"), "{output}");
+        let mut calls: Vec<String> = output
+            .split("\"rule_name\":")
+            .skip(1)
+            .map(|rule| {
+                let (name, rest) = rule.split_once(',').unwrap();
+                let (_, calls) = rest.split_once("\"calls\":").unwrap();
+                format!("{name} {}", calls.split('}').next().unwrap())
+            })
+            .collect();
+        calls.sort();
+        calls
+    };
+    let full = calls(&["--debug", "timings"]);
+    assert_eq!(full.len(), 2);
+    let flags = ["--incremental", "--build-info-dir", ".cache/check", "--debug", "timings"];
+    assert_eq!(calls(&flags), full);
+}
+
 #[test]
 fn a_configuration_change_lints_every_file() {
     let project = floating_promise_project("config");
@@ -765,23 +907,219 @@ fn a_restored_cache_works_in_another_directory() {
     // The type error of `a.ts` has the absolute path of `b.ts` in its message.
     assert!(first.lint().on("src/a.ts").iter().any(|error| error.contains("import(")));
     let second = Project::new("restored/to/another/depth", &["no-floating-promises"], &files);
-    let restore = |from: &Project, to: &Project| {
-        for extension in ["tsbuildinfo", "lintcache"] {
-            let from = from.cache_file(extension);
-            let directory = to.directory.join(to.build_info_directory);
-            std::fs::create_dir_all(&directory).unwrap();
-            std::fs::copy(&from, directory.join(from.file_name().unwrap())).unwrap();
-        }
-    };
-    restore(&first, &second);
+    first.copy_cache_to(&second);
     // Only the file with the path in a message: `lint` compares it with a full run here.
     assert_eq!(second.linted(), 1);
     assert_eq!(second.linted(), 0);
     // The files that changed since the cache was made are linted.
     let third = Project::new("restored-and-edited", &["no-floating-promises"], &files);
     third.write("src/c.ts", "void Promise.resolve(1);\nexport {};\n");
-    restore(&first, &third);
+    first.copy_cache_to(&third);
     assert_eq!(third.linted(), 2);
+}
+
+/// Such an error is reported in the first file that declares the interface.
+#[test]
+fn an_error_of_an_interface_of_an_ambient_module_moves_to_another_file() {
+    let part = |base: &str| {
+        format!(
+            "declare module 'library' {{\n  interface One {{ id: string }}\n  interface Two {{ id: number }}\n  interface Both {base}{{}}\n}}\n"
+        )
+    };
+    let project = Project::new(
+        "ambient-interfaces",
+        &["no-floating-promises"],
+        &[
+            ("src/0.ts", "export {};\n"),
+            ("src/a.d.ts", "declare module 'library' {\n  interface Both extends One, Two {}\n}\n"),
+            ("src/b.d.ts", &part("")),
+        ],
+    );
+    let first = project.lint();
+    assert_ne!(first.on("src/a.d.ts"), NONE);
+    project.write("src/0.ts", "/// <reference path=\"b.d.ts\" />\nexport {};\n");
+    assert_ne!(project.lint().on("src/b.d.ts"), first.on("src/b.d.ts"));
+    project.write("src/0.ts", "export {};\n");
+    assert_eq!(project.lint().text(), first.text());
+    // The file that changed is not the one that has the error.
+    project.write("src/b.d.ts", &format!("{}// A comment.\n", part("")));
+    assert_eq!(project.lint().text(), first.text());
+}
+
+/// The signatures are computed after linting, from trees that a run frees as soon as it has linted them.
+#[test]
+fn a_library_that_frees_leaf_files_keeps_those_of_an_incremental_run() {
+    // Poisoned arenas: a read of a freed tree crashes or changes the frames.
+    if !crate::isolated::in_child(
+        "incremental::a_library_that_frees_leaf_files_keeps_those_of_an_incremental_run",
+        &[("TSRS_ARENA_POISON", "1")],
+    ) {
+        return;
+    }
+    let project = floating_promise_project("leaf-files");
+    let leaf =
+        "import { foo } from './b';\nexport async function run() { foo(); }\nPromise.resolve(1);\n";
+    project.write("src/e.test.ts", leaf);
+    project.write("src/f.test.ts", leaf);
+    let cwd = project.directory.to_str().unwrap().replace('\\', "/");
+    std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(move || {
+            tsrs_compiler::enable_file_regions(
+                tsrs_compiler::LeafSettings {
+                    mode: tsrs_compiler::LeafMode::Free,
+                    stats: false,
+                    every_file: false,
+                },
+                &cwd,
+            );
+            let payload = Payload {
+                configs: vec![Config {
+                    file_paths: project
+                        .sources()
+                        .iter()
+                        .map(|path| path.to_str().unwrap().replace('\\', "/"))
+                        .collect(),
+                    rules: vec![ConfiguredRule {
+                        name: "no-floating-promises".into(),
+                        ..Default::default()
+                    }],
+                }],
+                report_semantic: true,
+                ..Default::default()
+            };
+            let run = |settings| {
+                let mut output = Vec::new();
+                engine::run_incremental(&payload, Options::default(), &cwd, settings, &mut output)
+                    .unwrap();
+                output
+            };
+            let settings = || Settings::new(true, Some(".cache/check".into()), &cwd);
+            let full = run(None);
+            assert_eq!([run(settings()), run(settings())], [full.clone(), full]);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// A rule option can name a file by its absolute path, which means another file of the project after a move.
+#[test]
+fn a_rule_option_with_an_absolute_path_does_not_move_with_the_cache() {
+    let files = [
+        ("src/a.ts", "import { fire } from './safe';\nfire();\n"),
+        ("src/safe.ts", "export async function fire() {}\n"),
+    ];
+    let project = |name: &str| Project::new(name, &["no-floating-promises"], &files);
+    let options = |path: &Path| {
+        let path = path.join("src/safe.ts").to_str().unwrap().replace('\\', "/");
+        json::unmarshal(&format!(
+            r#"{{"allowForKnownSafeCalls":[{{"from":"file","path":{},"name":"fire"}}]}}"#,
+            json::marshal(&Value::String(path)).unwrap()
+        ))
+        .unwrap()
+    };
+    let mut first = project("option-path");
+    first.rules[0].1 = options(&first.directory);
+    assert_eq!(first.lint().on("src/a.ts"), NONE);
+    // With the option as it was, the file it names is not in the new directory.
+    let mut second = project("option-path-moved");
+    second.rules[0].1 = first.rules[0].1.clone();
+    first.copy_cache_to(&second);
+    assert_ne!(second.lint().on("src/a.ts"), NONE);
+    // With the option that names the file in its new place, the results still hold.
+    let mut third = project("option-path-moved-with-it");
+    third.rules[0].1 = options(&third.directory);
+    first.copy_cache_to(&third);
+    assert_eq!(third.linted(), 0);
+}
+
+/// A file with a valid checksum can still say anything, and must not end the run.
+#[test]
+fn a_cache_with_impossible_numbers_is_not_used() {
+    let project = floating_promise_project("impossible");
+    project.lint();
+    let (cache_file, build_info_file) =
+        (project.cache_file("lintcache"), project.cache_file("tsbuildinfo"));
+    let cache = std::fs::read(&cache_file).unwrap();
+    let build_info = std::fs::read_to_string(&build_info_file).unwrap();
+    let hash = |bytes: &[u8]| xxhash_rust::xxh3::xxh3_64(bytes).to_le_bytes();
+    let write = |mut cache: Vec<u8>, build_info: &str| {
+        cache[16..32]
+            .copy_from_slice(&xxhash_rust::xxh3::xxh3_128(build_info.as_bytes()).to_le_bytes());
+        let checksum = hash(&cache[16..]);
+        cache[8..16].copy_from_slice(&checksum);
+        std::fs::write(&cache_file, cache).unwrap();
+        std::fs::write(&build_info_file, build_info).unwrap();
+    };
+    write(cache.clone(), &build_info);
+    assert_eq!(project.linted(), 0, "the checksums are right");
+
+    // The numbers start after the hashes and the length and text of the directory, which is shorter than 128 bytes or
+    // has a length of two bytes.
+    let length = usize::from(cache[48] & 0x7f)
+        + if cache[48] < 0x80 { 0 } else { usize::from(cache[49]) << 7 };
+    let start = 48 + if cache[48] < 0x80 { 1 } else { 2 } + length;
+    let largest = [0xff, 0xff, 0xff, 0xff, 0x0f];
+    let numbers: [&[u8]; 6] = [
+        // Two files after the last one there can be.
+        &[&[2][..], &largest, &[0; 8], &largest, &[0; 8]].concat(),
+        // Two numbers that take more than 64 bits, and one that takes more than 32.
+        &[0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f],
+        &[&[0x80; 10][..], &[0], &cache[start + 1..]].concat(),
+        &[1, 0xff, 0xff, 0xff, 0xff, 0x7f, 0, 0, 0, 0, 0, 0, 0, 0],
+        // A module that is not there, and results of a file that is not there.
+        &[&[0, 1, 0, 1][..], &largest, &[0, 0, 0]].concat(),
+        &[&[0, 0, 0, 1][..], &[0; 16], &[1], &largest, &[0, 0]].concat(),
+    ];
+    for (case, numbers) in numbers.iter().enumerate() {
+        write([&cache[..start], numbers].concat(), &build_info);
+        let output = project.lint();
+        assert_eq!(output.linted, Some(4), "case {case}");
+        assert!(!output.stats.contains("panicked"), "case {case}: {}", output.stats);
+    }
+
+    let replacements = [
+        (
+            "\"fileInfos\":[",
+            "\"fileInfos\":[\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",\"0\",".repeat(20),
+        ),
+        ("\"fileIdsList\":[[", "\"fileIdsList\":[[999999,".to_owned()),
+        ("\"fileIdsList\":[[", "\"fileIdsList\":[[0,".to_owned()),
+        ("\"referencedMap\":[[", "\"referencedMap\":[[999999,1],[".to_owned()),
+        ("\"referencedMap\":[[", "\"referencedMap\":[[1,999999],[".to_owned()),
+        ("\"referencedMap\":[[", "\"referencedMap\":[[0,0],[".to_owned()),
+        ("\"fileInfos\":", "\"changeFileSet\":[999999],\"fileInfos\":".to_owned()),
+        ("\"fileInfos\":", "\"semanticDiagnosticsPerFile\":[999999],\"fileInfos\":".to_owned()),
+        ("\"fileInfos\":", "\"affectedFilesPendingEmit\":[999999],\"fileInfos\":".to_owned()),
+    ];
+    for (from, to) in replacements {
+        assert!(build_info.contains(from), "{from} in {build_info}");
+        write(cache.clone(), &build_info.replacen(from, &to, 1));
+        let output = project.lint();
+        assert_eq!(output.linted, Some(4), "{to:.60}");
+        assert!(!output.stats.contains("panicked"), "{to:.60}: {}", output.stats);
+    }
+}
+
+/// Another file can be in the way of the cache, or the directory can be read-only.
+#[test]
+fn a_cache_that_cannot_be_written_leaves_nothing_behind() {
+    let project = floating_promise_project("unwritable");
+    project.lint();
+    let build_info = project.cache_file("tsbuildinfo");
+    let directory = project.directory.join(".cache/check");
+    std::fs::remove_file(&build_info).unwrap();
+    std::fs::create_dir_all(build_info.join("in-the-way")).unwrap();
+    let output = project.lint();
+    assert_eq!(output.linted, Some(4));
+    assert!(output.stats.contains(".tsbuildinfo: "), "{}", output.stats);
+    let left: Vec<_> = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.contains("tmp"))
+        .collect();
+    assert_eq!(left, NONE);
 }
 
 #[test]

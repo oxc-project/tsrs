@@ -1523,6 +1523,24 @@ impl CheckerPoolImpl {
         }
         drop(old.region);
     }
+
+    /// tsrs-only: replaces the checkers of `files` by fresh ones, without what the old ones reported.
+    pub(crate) fn renew_checkers(&self, files: &[P<SourceFile>]) {
+        let Some(state) = self.state.get() else { return };
+        let mut slots: Vec<usize> =
+            files.iter().map(|file| state.owner_at(state.file_indices[file])).collect();
+        slots.sort_unstable();
+        slots.dedup();
+        run_work_group(self.single_threaded, slots.len(), |i| {
+            let mut slot = state.checkers[slots[i]].0.lock().unwrap();
+            let in_region = slot.region.is_some();
+            let old = std::mem::replace(&mut *slot, SlotChecker::new(self.program, in_region));
+            let scope = old.enter();
+            drop(old.checker);
+            drop(scope);
+            drop(old.region);
+        });
+    }
 }
 
 impl PoolState {

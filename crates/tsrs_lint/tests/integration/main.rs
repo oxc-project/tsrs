@@ -3,6 +3,7 @@ mod contentmapper;
 mod engine_test;
 mod headless;
 mod incremental;
+mod incremental_declarations;
 mod isolated;
 mod lifecycle;
 mod protocol;

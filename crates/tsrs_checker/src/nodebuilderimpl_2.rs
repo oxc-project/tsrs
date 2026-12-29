@@ -254,7 +254,7 @@ impl NodeBuilderImpl {
             // The printer shows these in place of the type parameters.
             self.e.set_display_type_arguments(node, self.f.new_node_list(type_arguments));
         }
-        self.mark_if_foreign(node, signature.declaration());
+        self.mark_signature(c, node, signature);
 
         cleanup(c);
         node
@@ -686,6 +686,7 @@ impl NodeBuilderImpl {
         let mut declaration = declaration;
         let mut t = t;
         let mut symbol = symbol;
+        let mut is_widened = false;
         if declaration.is_none()
             && let Some(symbol) = symbol
         {
@@ -730,7 +731,11 @@ impl NodeBuilderImpl {
                         {
                             let type_of_symbol = c.get_type_of_symbol(symbol);
                             let widened = c.get_widened_literal_type(type_of_symbol);
-                            t = Some(c.instantiate_type(widened, self.ctx().mapper.get()));
+                            is_widened = widened != type_of_symbol;
+                            // tsrs-only: other files see the literals.
+                            let shown =
+                                if self.prints_shape_text() { type_of_symbol } else { widened };
+                            t = Some(c.instantiate_type(shown, self.ctx().mapper.get()));
                         } else {
                             t = Some(c.error_type);
                         }
@@ -876,10 +881,11 @@ impl NodeBuilderImpl {
             }
         }
         restore_flags(c);
-        match result {
-            None => self.f.new_keyword_type_node(Kind::AnyKeyword),
-            Some(result) => result,
+        let result = result.unwrap_or_else(|| self.f.new_keyword_type_node(Kind::AnyKeyword));
+        if is_widened {
+            self.mark_widening(result);
         }
+        result
     }
 
     // nodebuilderimpl.go:2374
@@ -1556,46 +1562,7 @@ impl NodeBuilderImpl {
             }
             type_elements = self.add_property_to_element_list(c, property_symbol, &type_elements);
         }
-        if type_elements.is_empty() {
-            return None;
-        }
-        let declarations = properties.iter().flat_map(|property| property.declarations());
-        self.mark_if_foreign(type_elements[0], declarations.copied());
-        Some(self.f.new_node_list(type_elements))
-    }
-
-    // tsrs-only: `InternalFlags::ShapeText`. `node` is, or is among, what the type has from `declarations`.
-    fn mark_if_foreign(&self, node: P<Node>, declarations: impl IntoIterator<Item = P<Node>>) {
-        if !self.ctx().internal_flags.get().intersects(InternalFlags::ShapeText) {
-            return;
-        }
-        let mut text = String::new();
-        for declaration in declarations {
-            if let Some(file) = ast::get_source_file_of_node(declaration)
-                && self.ctx().enclosing_file.get() != Some(file)
-            {
-                // With the comments, which can be on the property or the statement that has a function expression.
-                let member = ast::find_ancestor(declaration, |node| {
-                    ast::is_class_element(node)
-                        || ast::is_type_element(node)
-                        || ast::is_object_literal_element(node)
-                        || ast::is_statement(node)
-                });
-                text.push_str(&tsrs_scanner::get_source_text_of_node_from_source_file(
-                    file,
-                    member.unwrap_or(declaration),
-                    true, /*includeTrivia*/
-                ));
-            }
-        }
-        if !text.is_empty() {
-            self.e.add_synthetic_leading_comment(
-                node,
-                Kind::MultiLineCommentTrivia,
-                &format!("{:x}", xxhash_rust::xxh3::xxh3_64(text.as_bytes())),
-                false, /*hasTrailingNewLine*/
-            );
-        }
+        if type_elements.is_empty() { None } else { Some(self.f.new_node_list(type_elements)) }
     }
 
     // nodebuilderimpl.go:2782
@@ -1615,6 +1582,7 @@ impl NodeBuilderImpl {
                 add_approximate_length(self, 2);
                 let result = self.f.new_type_literal_node(self.f.new_node_list(vec![]));
                 self.e.set_emit_flags(result, EmitFlags::SingleLine);
+                self.mark_object_type(c, result, t);
                 return Some(result);
             }
 
@@ -1694,6 +1662,7 @@ impl NodeBuilderImpl {
                 EmitFlags::SingleLine
             },
         );
+        self.mark_object_type(c, type_literal_node, t);
         Some(type_literal_node)
     }
 }
@@ -2424,7 +2393,9 @@ impl NodeBuilderImpl {
                     self.ctx().truncating.set(true);
                 }
                 add_approximate_length(self, cached_result.added_length);
-                return self.f.deep_clone_node(cached_result.node);
+                let node = self.f.deep_clone_node(cached_result.node);
+                self.mark_repeated_type(node, cached_result.node);
+                return node;
             }
         }
 
@@ -2479,6 +2450,7 @@ impl NodeBuilderImpl {
             // Go also caches under a nil enclosing declaration; such entries are never read back (the lookup above
             // requires a non-nil enclosing declaration), so the Rust port skips them.
             if let Some(enclosing_declaration) = self.ctx().enclosing_declaration.get() {
+                self.mark_first_type(result);
                 let links = self.links.get(enclosing_declaration);
                 let tracked_symbols = self.ctx().tracked_symbols.borrow().clone();
                 links.serialized_types.set(
@@ -2567,9 +2539,7 @@ impl NodeBuilderImpl {
                     false, /*hasTrailingNewLine*/
                 ));
             }
-            if t == c.error_type
-                && self.ctx().internal_flags.get().intersects(InternalFlags::ShapeText)
-            {
+            if t == c.error_type && self.prints_shape_text() {
                 return Some(self.e.add_synthetic_leading_comment(
                     self.f.new_keyword_type_node(Kind::AnyKeyword),
                     Kind::MultiLineCommentTrivia,

@@ -951,11 +951,19 @@ fn lint_program(
         &host.cwd,
         true,
         concurrency,
+        // The signatures that an incremental run stores are computed from the trees, after the files are linted.
+        if session.is_some() {
+            tsrs_compiler::LeafMode::Off
+        } else {
+            tsrs_compiler::fileregions::enabled_mode()
+        },
         regions.as_ref().map(|r| Arc::clone(&r.loaders)),
         shared,
         false,
     );
     let program_ref = program.program;
+    // A mapper's reports depend on more than the program's files. The mappers can be those of a referenced project.
+    let session = session.filter(|_| program_ref.host().content_mapper_project().is_none());
     let mut program_files = Vec::with_capacity(files.len());
     let unmatched_before = unmatched.len();
     for (name, candidate) in files {
@@ -989,11 +997,14 @@ fn lint_program(
             timings,
         );
     };
+    let mut run_timings = BTreeMap::new();
     let outcome =
         session.lint(program_ref, &program_files, file_configs, writer, &mut |files, writer| {
+            let timings = &mut run_timings;
             run_program(program_ref, files, payload, options, writer, file_configs, timings)
         })?;
     if outcome == incremental::Outcome::Done {
+        merge_timings(timings, run_timings);
         return Ok(());
     }
     drop(program);
@@ -1069,6 +1080,7 @@ fn lint_unmatched(
         cwd,
         false,
         unmatched_concurrency,
+        tsrs_compiler::fileregions::enabled_mode(),
         regions.as_ref().map(|r| Arc::clone(&r.loaders)),
         shared,
         keep_non_root_ts_local,
@@ -1083,6 +1095,7 @@ fn create_program(
     request_cwd: &str,
     references: bool,
     concurrency: ProgramConcurrency,
+    leaf_files: tsrs_compiler::LeafMode,
     loader_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     shared: &Arc<Shared>,
     keep_non_root_ts_local: bool,
@@ -1134,7 +1147,7 @@ fn create_program(
     options.use_source_of_project_reference = references;
     options.regions = loader_regions;
     options.borrow_import_names = !free_on_drop;
-    options.leaf_files = tsrs_compiler::fileregions::enabled_mode();
+    options.leaf_files = leaf_files;
     // The checkers' memory goes back with the program (`free_unshared_program`), before the next program's is built.
     options.checker_regions = free_on_drop;
     options.parallel_pool_drop = true;

@@ -8,10 +8,12 @@ use std::fmt::Write as _;
 use std::sync::Mutex;
 
 use rustc_hash::{FxHashMap, FxHashSet};
-use tsrs_ast::{self as ast, Kind, Node, SourceFile};
+use tsrs_ast::{self as ast, Kind, ModifierFlags, Node, SourceFile, Symbol, SymbolFlags};
+use tsrs_checker::shapetext::write_declaration_facts;
 use tsrs_compiler::{Context, EmitOnly, EmitOptions, Program, WriteFileData};
 use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_core::{LanguageVariant, P};
+use tsrs_scanner::{get_source_text_of_node_from_source_file, is_identifier_text};
 
 pub(super) struct Shape {
     /// Changes when the file starts to look different to others. The names in the file's declarations stand for
@@ -85,8 +87,20 @@ fn shape(
     data: &WriteFileData,
 ) -> Shape {
     let source = file.text();
-    // Where the declaration emit fails or stops, `any` stands for a type, and nothing shows a change of that type.
-    let is_complete = !declarations.contains("/*elided*/")
+    let mut facts = Facts {
+        declarations,
+        names: declarations
+            .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+            .collect(),
+        text: String::new(),
+        is_complete: true,
+    };
+    facts.visit(file.as_node());
+    // Where the declaration emit fails or stops, `any` stands for a type, and nothing shows a change of that type. It
+    // leaves out what has a syntax error.
+    let is_complete = facts.is_complete
+        && file.diagnostics().is_empty()
+        && !declarations.contains("/*elided*/")
         && !declarations.contains("more elided ...*/")
         && data.diagnostics.iter().all(|error| is_naming_error(error.code()));
     let mut text = String::with_capacity(declarations.len() + 256);
@@ -112,7 +126,8 @@ fn shape(
 
     for &specifier in file.imports() {
         let name = specifier.text();
-        if !declarations.contains(name) {
+        if !['"', '\''].iter().any(|quote| declarations.contains(&format!("{quote}{name}{quote}")))
+        {
             continue;
         }
         let module = program.get_resolved_module_from_module_specifier(file, specifier);
@@ -122,28 +137,14 @@ fn shape(
         shown.extend(module_file(program, resolved));
     }
 
-    // `no-deprecated` reads the tag from the declaration, and not every declaration keeps its comments when emitted.
-    for (at, _) in source.match_indices("@deprecated") {
-        let start = source[..at].rfind("/**").unwrap_or(at);
-        let end = source[at..].find("*/").map_or(source.len(), |end| at + end + 2);
-        let declaration = source[end..].trim_start().lines().next().unwrap_or_default();
-        text.extend(["\0", &source[start..end], declaration]);
-    }
-    let mut facts = Facts {
-        source,
-        declarations: &declarations,
-        reads_bodies: source.contains("function") || source.contains("class"),
-        text,
-    };
-    facts.visit(file.as_node(), false);
-    let signature = tsrs_incremental::compute_hash(&facts.text, false);
+    text.push_str(&facts.text);
+    let signature = tsrs_incremental::compute_hash(&text, false);
     Shape { signature, shown: (!has_unknown_module).then_some(shown) }
 }
 
 /// Whether an error of the declaration emit is only that another file could not write a name, which the text still has.
 fn is_naming_error(code: i32) -> bool {
-    // 4094: a private member of an anonymous class, which the text has as a public one.
-    matches!(code, 2742 | 2883 | 4000..=4093 | 4095..=4111)
+    matches!(code, 2742 | 2883 | 4000..=4103 | 4106..=4108)
 }
 
 /// The start of the comment that has the file of a name from another module.
@@ -159,89 +160,134 @@ fn names_an_unmarked_module(file: P<SourceFile>, declarations: &str) -> bool {
     })
 }
 
-/// Collects the syntax of declarations that the checker or a rule reads across files.
+/// Collects what the declarations that are written out in the declaration text do not show there. What is in a function's
+/// body or an initializer is seen through its type, and the printer looks at the declarations that a type is made from.
 struct Facts<'a> {
-    source: &'a str,
     declarations: &'a str,
-    /// Whether a function body can declare something of interest.
-    reads_bodies: bool,
+    /// The words of the declaration text.
+    names: FxHashSet<&'a str>,
     text: String,
+    /// Whether the declaration text has every member that other files can see.
+    is_complete: bool,
 }
 
 impl Facts<'_> {
-    /// `in_body`: inside a function's body, where only the members of what the function returns can be seen from
-    /// outside.
-    fn visit(&mut self, node: P<Node>, in_body: bool) {
+    fn visit(&mut self, node: P<Node>) {
         match node.kind() {
-            // Control flow analysis follows a call of an assertion function, or of one that never returns, only
-            // through names with a type annotation.
-            Kind::VariableDeclaration if !in_body => {
-                self.add_if(node.type_node().is_some(), "typed", node);
+            Kind::Decorator => return,
+            Kind::ExportAssignment => {
+                self.is_complete &= self.shows_export(node.expression().unwrap());
+                return;
             }
-            Kind::Parameter
-                if node
-                    .parent()
-                    .is_some_and(|parent| ast::is_parameter_property_declaration(node, parent)) =>
-            {
-                self.add_if(node.type_node().is_some(), "typed", node);
+            Kind::ExpressionStatement => {
+                self.is_complete &= self.shows_assignment(node.expression().unwrap());
+                return;
             }
-            Kind::PropertyDeclaration => {
-                self.add_if(node.type_node().is_some(), "typed", node);
-                self.add_if(node.initializer().is_some(), "initialized", node);
-                self.add_function_member(node);
-            }
-            Kind::PropertyAssignment => self.add_function_member(node),
-            Kind::ExpressionStatement if !in_body => {
-                let expression = node.expression().unwrap();
-                if ast::is_binary_expression(expression) {
-                    let right = expression.as_binary_expression().right();
-                    if ast::is_function_like(right) && right.type_node().is_some() {
-                        self.add("typed", expression.as_binary_expression().left);
-                    }
-                }
+            // The text leaves out a member whose computed name is in error.
+            Kind::ComputedPropertyName => {
+                self.is_complete &= self.shows_text(node);
+                return;
             }
             _ => {}
         }
-        let body = if ast::is_function_like(node) {
-            // As above: a call ends the control flow only if the return type is written as `never`.
-            if !in_body && node.type_node().is_some_and(|node| node.kind() == Kind::NeverKeyword) {
-                self.add("never", node.name().or_else(|| node.parent()?.name()).unwrap_or(node));
+        // It leaves out an `export` inside another statement, which is an error.
+        if ast::has_syntactic_modifier(node, ModifierFlags::Export) {
+            self.is_complete &= node.parent().is_some_and(|parent| {
+                matches!(parent.kind(), Kind::SourceFile | Kind::ModuleBlock)
+            });
+        }
+        if ast::is_declaration(node) && !ast::is_source_file(node) {
+            let is_hidden = node.name().is_some_and(|name| match name.kind() {
+                Kind::PrivateIdentifier => true,
+                Kind::Identifier => is_statement_like(node) && !self.names.contains(name.text()),
+                _ => false,
+            });
+            if is_hidden {
+                return;
             }
-            node.body()
-        } else {
-            None
+            write_declaration_facts(node, &mut self.text);
+        }
+        let body = if ast::is_function_like(node) { node.body() } else { None };
+        let initializer = match node.kind() {
+            Kind::VariableDeclaration
+            | Kind::Parameter
+            | Kind::BindingElement
+            | Kind::PropertyDeclaration
+            | Kind::EnumMember => node.initializer(),
+            _ => None,
         };
         node.for_each_child(&mut |child| {
-            let is_body = Some(child) == body;
-            if !is_body || self.reads_bodies {
-                self.visit(child, in_body || is_body);
+            if Some(child) != body && Some(child) != initializer {
+                self.visit(child);
             }
             false
         });
     }
 
-    // `unbound-method` tells a member that is a `function` from one that is an arrow function of the same type.
-    fn add_function_member(&mut self, node: P<Node>) {
-        self.add_if(node.initializer().is_some_and(ast::is_function_expression), "function", node);
+    fn shows_text(&self, node: P<Node>) -> bool {
+        ast::get_source_file_of_node(node).is_some_and(|file| {
+            let text = get_source_text_of_node_from_source_file(file, node, false /*trivia*/);
+            self.declarations.contains(&*text)
+        })
     }
 
-    fn add_if(&mut self, condition: bool, fact: &str, declaration: P<Node>) {
-        if condition && let Some(name) = declaration.name() {
-            self.add(fact, name);
+    /// Whether the text shows all that `expression` stands for in an `export default` or `export =`: `C.B` can be a type,
+    /// too, and the text has only that of the value.
+    fn shows_export(&self, expression: P<Node>) -> bool {
+        ast::is_identifier(expression)
+            || !ast::is_entity_name_expression(expression)
+            || self.shows_text(expression)
+            || local_symbol(ast::get_first_identifier(expression)).is_none_or(|symbol| {
+                !symbol.flags().intersects(SymbolFlags::Namespace | SymbolFlags::Alias)
+            })
+    }
+
+    /// Whether the text shows the member that `expression` adds to a function, if it is a `f.member = ...`.
+    fn shows_assignment(&self, expression: P<Node>) -> bool {
+        if expression.symbol().is_none() || !ast::is_binary_expression(expression) {
+            return true;
         }
-    }
-
-    /// Adds `fact` about the declaration named `name`, unless no other file can see it.
-    fn add(&mut self, fact: &str, name: P<Node>) {
-        let (Some(start), Some(end)) = (name.pos().source_offset(), name.end().source_offset())
-        else {
-            return;
-        };
-        let name = self.source[start as usize..end as usize].trim();
-        if !tsrs_scanner::is_identifier_text(name, LanguageVariant::Standard)
-            || self.declarations.contains(name)
+        let member = expression.as_binary_expression().left;
+        let function = ast::get_leftmost_access_expression(member);
+        if !ast::is_identifier(function)
+            || !self.names.contains(function.text())
+            || local_symbol(function)
+                .is_some_and(|symbol| !symbol.flags().intersects(SymbolFlags::Function))
         {
-            self.text.extend(["\0", fact, " ", name]);
+            // The type of a variable shows it.
+            return true;
         }
+        let is_named = !ast::is_element_access_expression(member) || {
+            let name = member.as_element_access_expression().argument_expression;
+            ast::is_string_literal_like(name)
+                && is_identifier_text(name.text(), LanguageVariant::Standard)
+        };
+        is_named && self.declarations.contains(&format!("namespace {} ", function.text()))
     }
+}
+
+/// What the file of `name` declares or imports under this name.
+fn local_symbol(name: P<Node>) -> Option<P<Symbol>> {
+    let file = ast::get_source_file_of_node(name)?;
+    let symbol = file.locals()?.get().get(name.text())?;
+    Some(symbol.export_symbol().unwrap_or(symbol))
+}
+
+/// Whether `declaration` declares a name of the file or a namespace, which the declaration text has if others can see it.
+fn is_statement_like(declaration: P<Node>) -> bool {
+    matches!(
+        declaration.kind(),
+        Kind::VariableDeclaration
+            | Kind::BindingElement
+            | Kind::FunctionDeclaration
+            | Kind::ClassDeclaration
+            | Kind::InterfaceDeclaration
+            | Kind::TypeAliasDeclaration
+            | Kind::EnumDeclaration
+            | Kind::ModuleDeclaration
+            | Kind::ImportClause
+            | Kind::ImportSpecifier
+            | Kind::NamespaceImport
+            | Kind::ImportEqualsDeclaration
+    )
 }

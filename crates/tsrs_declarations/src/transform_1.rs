@@ -140,7 +140,8 @@ impl DeclarationTransformer {
 
     /// tsrs-only: transforms for `EmitOptions::shape_text`, the text of everything another file can see of this one.
     /// A `.d.ts` leaves out the types of private members, though `x["member"]` and an access under `@ts-expect-error`
-    /// read them, and `any` stands for the type of an expression in error, which some lint rules tell apart.
+    /// read them, and the literals in the type of a constant (`string` for `on ? "a" : "b"`). `any` stands there for the
+    /// type of an expression in error, which some lint rules tell apart.
     pub fn emit_shape_text(&self) {
         self.shape_text.set(true);
     }

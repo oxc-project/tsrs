@@ -533,6 +533,10 @@ impl DeclarationTransformer {
         let Some(declaration) = self.resolver.get_referenced_value_declaration(ns) else {
             return;
         };
+        // tsrs-only: an `export as namespace f` of another file. Go dereferences a nil parent for it.
+        if ast::is_source_file(declaration) {
+            return;
+        }
 
         if self.should_strip_internal(Some(declaration)) {
             return;

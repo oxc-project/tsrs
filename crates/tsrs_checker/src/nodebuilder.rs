@@ -74,7 +74,7 @@ impl NodeBuilder {
         // tsrs-only: the caller prints `any` without a word for a missing result.
         if encountered_error
             && let Some(node) = result
-            && self.impl_.ctx().internal_flags.get().intersects(InternalFlags::ShapeText)
+            && self.impl_.prints_shape_text()
         {
             self.pop_context();
             return Some(self.impl_.e.add_synthetic_leading_comment(
@@ -184,6 +184,7 @@ impl NodeBuilder {
         self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result =
             self.impl_.serialize_type_for_declaration(c, Some(declaration), None, symbol, true);
+        self.impl_.mark_constant(c, result, declaration);
         self.exit_context(Some(result))
     }
 

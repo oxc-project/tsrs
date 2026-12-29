@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path as FilePath, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::thread::JoinHandle;
 
 use rayon::prelude::*;
@@ -30,7 +31,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{self as ast, Kind, Node, SourceFile};
 use tsrs_compiler::Program;
 use tsrs_core::tspath::{self, Path};
-use tsrs_core::{CompilerOptions, P, Tristate, json};
+use tsrs_core::{CompilerOptions, P, Tristate, json, json::Value};
+use tsrs_incremental::referencemap::ReferenceMap;
 use tsrs_incremental::snapshot::Snapshot;
 use tsrs_incremental::{BuildInfo, BuildInfoReader};
 use tsrs_tsoptions::ParsedCommandLine;
@@ -38,6 +40,7 @@ use xxhash_rust::xxh3::{Xxh3, xxh3_64, xxh3_128};
 
 use crate::engine::Options;
 use crate::payload::{ConfiguredRule, Payload};
+use crate::type_matches_specifier::unexpected_package_name;
 use affected::{Affected, affected_files, far_reaching_files};
 use cache::{Cache, Entry, Frame};
 use shape::{Shape, module_file, relative_name};
@@ -84,13 +87,15 @@ pub(crate) struct Session {
     root: String,
     build_info_file: PathBuf,
     cache_file: PathBuf,
-    stored: JoinHandle<Option<Stored>>,
+    stored: Option<JoinHandle<Option<Stored>>>,
     /// What the client asked for besides rules, for `ProgramFacts::fingerprint`.
     request: String,
     /// `--fix` or `--fix-suggestions`: a report must come with its edits, which are not stored.
     fixes: bool,
     /// Off when the client sent unsaved text: an editor would replace the state of the files on disk at each key.
     saves: bool,
+    /// Whether a rule option names a package, which is one by the name in its `package.json`.
+    names_packages: bool,
 }
 
 impl Session {
@@ -125,14 +130,14 @@ impl Session {
         // Read while the program loads.
         let stored = {
             let (build_info_file, cache_file) = (build_info_file.clone(), cache_file.clone());
-            std::thread::spawn(move || {
+            Some(std::thread::spawn(move || {
                 let cache = std::fs::read(cache_file).ok()?;
                 let build_info = std::fs::read_to_string(build_info_file).ok()?;
                 let cache = Cache::decode(&cache, &build_info)?;
                 let build_info =
                     BuildInfo::unmarshal_with_canonical_diagnostics(&build_info, true).ok()?;
                 Some(Stored { build_info, cache })
-            })
+            }))
         };
         Some(Session {
             config_name,
@@ -150,6 +155,11 @@ impl Session {
             ),
             fixes: options.fix || options.fix_suggestions,
             saves: payload.source_overrides.is_empty(),
+            names_packages: payload
+                .configs
+                .iter()
+                .flat_map(|config| &config.rules)
+                .any(|rule| names_package(&rule.options)),
         })
     }
 
@@ -162,12 +172,14 @@ impl Session {
         writer: &mut dyn Write,
         run: &mut dyn FnMut(&[String], &mut dyn Write) -> Result<(), String>,
     ) -> Result<Outcome, String> {
-        let requested = requested_files(program, files, file_configs);
-        let facts = ProgramFacts::new(program, &self.root, &self.request);
-        let stored = std::mem::replace(&mut self.stored, std::thread::spawn(|| None)).join();
+        let Some(requested) = requested_files(program, &self.root, files, file_configs) else {
+            run(files, writer)?;
+            self.report_stats(files.len(), files.len());
+            return Ok(Outcome::Done);
+        };
+        let facts = ProgramFacts::new(program, &self.root, &self.request, self.names_packages);
+        let stored = self.stored.take().and_then(|stored| stored.join().ok()).flatten();
         let old = stored
-            .ok()
-            .flatten()
             .filter(|stored| stored.cache.fingerprint == facts.fingerprint)
             .and_then(|stored| OldState::new(stored, program));
         let Some(mut old) = old else {
@@ -189,35 +201,65 @@ impl Session {
         };
 
         let state = new_state(program, Some(old.program));
+        let mut frames = FxHashMap::default();
+        let mut lint_files = |is_linted: &[bool]| -> Result<Option<usize>, String> {
+            let names: Vec<String> = files
+                .iter()
+                .zip(is_linted)
+                .filter(|&(_, &is_linted)| is_linted)
+                .map(|(name, _)| name.clone())
+                .collect();
+            let mut output = Vec::new();
+            run(&names, &mut output)?;
+            Ok(frames_by_file(&output, program, &names).map(|found| {
+                frames.extend(found);
+                names.len()
+            }))
+        };
+
+        // What a checker reports for a file can depend on what it did before. So the changed files, which are mostly all
+        // there is to lint, come before the shapes, and the others get new checkers.
+        let has_changed: Vec<bool> = requested
+            .iter()
+            .map(|file| {
+                file.as_ref()
+                    .is_some_and(|file| state.snapshot.changed_files_set.has(file.file.path()))
+            })
+            .collect();
+        let Some(changed_count) = lint_files(&has_changed)? else { return Ok(Outcome::Rerun) };
+
         let affected = affected_files(program, &self.root, &old, &state.snapshot, &facts);
-        // A message can have the absolute path of a file, which is another one in another checkout.
-        let moved_from = (old.root != self.root).then(|| top_directory(&old.root));
+        let has_moved = old.root != self.root;
         let is_reusable = |file: &Requested| {
-            file.is_listed_once
-                && !affected.contains(file.file.path())
+            !affected.contains(file.file.path())
                 && old.entries.get(file.file.path()).is_some_and(|entry| {
                     entry.rules == file.rules
                         && !entry.frames.iter().any(|frame| {
                             self.fixes && frame.is_rule_report()
-                                || moved_from.is_some_and(|directory| frame.contains(directory))
+                                || has_moved && frame.has_absolute_path()
                         })
                 })
         };
         let is_reused: Vec<bool> =
             requested.iter().map(|file| file.as_ref().is_some_and(is_reusable)).collect();
-        let stale: Vec<String> = files
+        let is_left: Vec<bool> = is_reused
             .iter()
-            .zip(&is_reused)
-            .filter(|&(_, &is_reused)| !is_reused)
-            .map(|(name, _)| name.clone())
+            .zip(&has_changed)
+            .map(|(&is_reused, &has_changed)| !is_reused && !has_changed)
             .collect();
-        let mut output = Vec::new();
-        run(&stale, &mut output)?;
-        let Some(mut frames) = frames_by_file(&output, program, &stale) else {
-            return Ok(Outcome::Rerun);
-        };
+        if is_left.contains(&true) {
+            let changed =
+                requested.iter().zip(&has_changed).filter(|&(_, &has_changed)| has_changed);
+            let used: Vec<P<SourceFile>> = changed
+                .filter_map(|(file, _)| Some(file.as_ref()?.file))
+                .chain(affected.shapes.keys().copied())
+                .collect();
+            program.renew_checkers(&used);
+        }
+        let Some(left_count) = lint_files(&is_left)? else { return Ok(Outcome::Rerun) };
+        let linted_count = changed_count + left_count;
 
-        output.clear();
+        let mut output = Vec::new();
         for (file, &is_reused) in requested.iter().zip(&is_reused) {
             let Some(Requested { file, .. }) = file else { continue };
             let frames = if is_reused {
@@ -235,11 +277,11 @@ impl Session {
             }
         }
         writer.write_all(&output).map_err(|error| error.to_string())?;
-        self.report_stats(files.len(), stale.len());
+        self.report_stats(files.len(), linted_count);
 
         let has_changes = affected.files.as_ref().is_none_or(|files| !files.is_empty())
             || state.snapshot.build_info_emit_pending.get();
-        if self.saves && (has_changes || !stale.is_empty()) {
+        if self.saves && (has_changes || linted_count > 0) {
             old.entries.retain(|path, _| !affected.contains(path));
             let linted = requested.iter().zip(&is_reused).filter(|&(_, &is_reused)| !is_reused);
             self.update_entries(
@@ -259,12 +301,11 @@ impl Session {
         linted: impl Iterator<Item = &'a Requested>,
         mut frames: FxHashMap<Path, Vec<Frame>>,
     ) {
-        for &Requested { file, rules, is_listed_once } in linted {
+        for &Requested { file, rules } in linted {
             let frames = frames.remove(file.path()).unwrap_or_default();
-            let is_stored = is_listed_once
-                && !frames.iter().any(|frame| {
-                    frame.is_resolution_error() || self.fixes && frame.is_rule_report()
-                });
+            let is_stored = !frames
+                .iter()
+                .any(|frame| frame.is_resolution_error() || self.fixes && frame.is_rule_report());
             if is_stored {
                 entries.insert(file.path().clone(), Entry { rules, frames });
             } else {
@@ -326,10 +367,15 @@ impl Session {
             }
         }
         // The cache last: with an older one, or another run's, the hash in it does not match the build info.
-        let written = write_file(&self.build_info_file, build_info.as_bytes())
-            .and_then(|()| write_file(&self.cache_file, &cache.encode(&build_info)));
-        if let Err(error) = written {
-            eprintln!("tsrs-lint: could not write {}: {error}", self.cache_file.display());
+        let write = |name: &FilePath, content: &[u8]| {
+            let written = write_file(name, content);
+            if let Err(error) = &written {
+                eprintln!("tsrs-lint: could not write {}: {error}", name.display());
+            }
+            written.is_ok()
+        };
+        if write(&self.build_info_file, build_info.as_bytes()) {
+            write(&self.cache_file, &cache.encode(&build_info));
         }
     }
 
@@ -346,43 +392,81 @@ struct Requested {
     file: P<SourceFile>,
     /// `Entry::rules`.
     rules: u128,
-    /// A file listed under two names is linted twice, which one entry cannot tell.
-    is_listed_once: bool,
 }
 
-/// `None` for a name that is not in the program, which is left to the run.
+/// Has `None` for a name that is not in the program, which is left to the run. Is `None` if a file is listed under two
+/// names: it is linted twice, and only the run can tell which report belongs to which name.
 fn requested_files(
     program: &Program,
+    root: &str,
     files: &[String],
     file_configs: &BTreeMap<String, &[ConfiguredRule]>,
-) -> Vec<Option<Requested>> {
-    let mut listed: FxHashMap<P<SourceFile>, u32> = FxHashMap::default();
+) -> Option<Vec<Option<Requested>>> {
+    let mut listed: FxHashSet<P<SourceFile>> = FxHashSet::default();
+    let mut is_listed_twice = false;
     let mut rule_hashes: FxHashMap<*const ConfiguredRule, u128> = FxHashMap::default();
-    let mut requested: Vec<Option<Requested>> = files
+    let requested = files
         .iter()
         .map(|name| {
             let file = program.get_source_file(name)?;
-            *listed.entry(file).or_default() += 1;
             // The files of one config of the payload share their rules.
             let rules = file_configs.get(name).copied().unwrap_or_default();
-            let rules = *rule_hashes.entry(rules.as_ptr()).or_insert_with(|| hash_rules(rules));
-            Some(Requested { file, rules, is_listed_once: true })
+            let rules = *rule_hashes
+                .entry(rules.as_ptr())
+                .or_insert_with(|| hash_rules(program, root, rules));
+            is_listed_twice |= !listed.insert(file);
+            Some(Requested { file, rules })
         })
         .collect();
-    for file in requested.iter_mut().flatten() {
-        file.is_listed_once = listed[&file.file] == 1;
-    }
-    requested
+    (!is_listed_twice).then_some(requested)
 }
 
-/// The order of the rules does not change what they report.
-fn hash_rules(rules: &[ConfiguredRule]) -> u128 {
-    let mut rules: Vec<String> = rules
-        .iter()
-        .map(|rule| format!("{}\0{}", rule.name, json::marshal(&rule.options).unwrap_or_default()))
-        .collect();
-    rules.sort_unstable();
-    xxh3_128(rules.join("\0").as_bytes())
+/// In the order the client named them, which is that of two reports on one node.
+fn hash_rules(program: &Program, root: &str, rules: &[ConfiguredRule]) -> u128 {
+    let mut text = String::new();
+    for rule in rules {
+        let options = with_relative_paths(program, root, &rule.options);
+        text.extend(["\0", &rule.name, "\0", &json::marshal(&options).unwrap_or_default()]);
+    }
+    xxh3_128(text.as_bytes())
+}
+
+/// `options` with the files that they name, as `{ from: "file", path }`, relative to the tsconfig's directory. An absolute
+/// path means another file of the project in another checkout.
+fn with_relative_paths(program: &Program, root: &str, options: &Value) -> Value {
+    match options {
+        Value::Array(values) => Value::Array(
+            values.iter().map(|value| with_relative_paths(program, root, value)).collect(),
+        ),
+        Value::Object(object) => {
+            let names_file =
+                matches!(object.get("from"), Some(Value::String(from)) if from == "file");
+            let mut object = object.clone();
+            for (key, value) in &mut object {
+                *value = match value {
+                    Value::String(path) if names_file && key == "path" && !path.is_empty() => {
+                        let path = tspath::get_normalized_absolute_path(path, root);
+                        Value::String(relative_name(program, root, &path))
+                    }
+                    _ => with_relative_paths(program, root, value),
+                };
+            }
+            Value::Object(object)
+        }
+        _ => options.clone(),
+    }
+}
+
+/// Whether `options` has a `{ from: "package" }`.
+fn names_package(options: &Value) -> bool {
+    match options {
+        Value::Array(values) => values.iter().any(names_package),
+        Value::Object(object) => {
+            matches!(object.get("from"), Some(Value::String(from)) if from == "package")
+                || object.values().any(names_package)
+        }
+        _ => false,
+    }
 }
 
 /// The frames of `output` by the file they are on. `None` if one is on none of `files`: the type-checker reports an
@@ -415,17 +499,26 @@ struct ProgramFacts {
     /// the syntax of a file, such as the JSX runtime: with another one, no stored result is used.
     fingerprint: u128,
     /// The files with an import that leads to no file of the program, and the hash of where those imports lead. The
-    /// references of a file do not show when such an import starts to resolve to a JavaScript file, or stops to.
+    /// references of a file do not show when such an import starts to resolve to a JavaScript file, or stops to. Also the
+    /// files of a package that goes by another name than that of its directory, if a rule option names a package.
     outside: FxHashMap<P<SourceFile>, u64>,
     /// The files that others import.
     imported: FxHashSet<P<SourceFile>>,
+    /// The JavaScript files that import each file. Their references leave out a `require` of a file that has ES exports,
+    /// too.
+    importing_scripts: FxHashMap<Path, Vec<Path>>,
     /// The files that change how files look that do not refer to them, and those files: the modules that a file augments.
     /// An empty list stands for every file.
     reach: FxHashMap<Path, Vec<Path>>,
 }
 
 impl ProgramFacts {
-    fn new(program: &'static Program, root: &str, request: &str) -> ProgramFacts {
+    fn new(
+        program: &'static Program,
+        root: &str,
+        request: &str,
+        names_packages: bool,
+    ) -> ProgramFacts {
         #[derive(Default)]
         struct OfFile {
             outside: u64,
@@ -435,6 +528,10 @@ impl ProgramFacts {
         }
         let of_file = |&file: &P<SourceFile>| {
             let mut of_file = OfFile::default();
+            if names_packages && let Some(name) = unexpected_package_name(program, file.file_name())
+            {
+                of_file.outside = xxh3_64(name.as_bytes());
+            }
             let augmented: Vec<_> = file
                 .module_augmentations()
                 .iter()
@@ -484,6 +581,7 @@ impl ProgramFacts {
             fingerprint: 0,
             outside: FxHashMap::default(),
             imported: FxHashSet::default(),
+            importing_scripts: FxHashMap::default(),
             reach: FxHashMap::default(),
         };
         let mut implicit: FxHashSet<Path> = FxHashSet::default();
@@ -493,6 +591,12 @@ impl ProgramFacts {
             }
             if let Some(reach) = of_file.reach {
                 facts.reach.insert(file.path().clone(), reach);
+            }
+            if file.is_js() {
+                for module in &of_file.imported {
+                    let scripts = facts.importing_scripts.entry(module.path().clone());
+                    scripts.or_default().push(file.path().clone());
+                }
             }
             facts.imported.extend(of_file.imported);
             implicit.extend(of_file.implicit.iter().map(|file| file.path().clone()));
@@ -524,6 +628,13 @@ impl ProgramFacts {
         }
         facts.fingerprint = hash.digest128();
         facts
+    }
+
+    /// The files that refer to `path`.
+    fn referring_files(&self, references: &ReferenceMap, path: &Path) -> Vec<Path> {
+        let mut files = references.get_referenced_by(path);
+        files.extend(self.importing_scripts.get(path).into_iter().flatten().cloned());
+        files
     }
 
     /// Whether another file can see anything of `file`.
@@ -560,6 +671,9 @@ impl OldState {
             }
         }
         let Stored { build_info, cache } = stored;
+        if !has_valid_ids(&build_info) {
+            return None;
+        }
         let old = tsrs_incremental::read_build_info_program(
             program.command_line(),
             &Reader(std::cell::RefCell::new(Some(build_info))),
@@ -589,6 +703,23 @@ impl OldState {
                 .collect::<Option<_>>()?,
         })
     }
+}
+
+/// Whether `build_info` can be one that `Session::save` wrote: what reads it takes the ids in it as they are.
+fn has_valid_ids(build_info: &BuildInfo) -> bool {
+    let is_file = |id: u32| (1..=build_info.file_names.len()).contains(&(id as usize));
+    let is_list = |id: u32| (1..=build_info.file_ids_list.len()).contains(&(id as usize));
+    build_info.file_infos.len() <= build_info.file_names.len()
+        && build_info.file_ids_list.iter().flatten().all(|&id| is_file(id))
+        && build_info
+            .referenced_map
+            .iter()
+            .all(|entry| is_file(entry.file_id) && is_list(entry.file_id_list_id))
+        && build_info.emit_signatures.iter().all(|signature| is_file(signature.file_id))
+        && build_info.change_file_set.is_empty()
+        && build_info.semantic_diagnostics_per_file.is_empty()
+        && build_info.emit_diagnostics_per_file.is_empty()
+        && build_info.affected_files_pending_emit.is_empty()
 }
 
 /// The state of `program`, with the changes since `old`.
@@ -656,19 +787,20 @@ fn file_stem(config_name: &str, cwd: &str) -> String {
     format!("{}-{:08x}", &readable[start..], xxh3_64(relative.as_bytes()) as u32)
 }
 
-/// The first directory of an absolute path, with a slash on each side.
-fn top_directory(path: &str) -> &str {
-    let start = path.find('/').map_or(0, |start| start + 1);
-    path[start..].find('/').map_or(path, |end| &path[..=start + end])
-}
-
 /// Replaces the file in one step, for the runs that read it meanwhile.
 fn write_file(name: &FilePath, content: &[u8]) -> std::io::Result<()> {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
     if let Some(directory) = name.parent() {
         std::fs::create_dir_all(directory)?;
     }
     let mut temporary = name.as_os_str().to_owned();
-    temporary.push(format!(".{}.tmp", std::process::id()));
-    std::fs::write(&temporary, content)?;
-    std::fs::rename(&temporary, name)
+    // Two programs of one request can have the same name for a moment, in a library that runs two requests.
+    let count = COUNT.fetch_add(1, Ordering::Relaxed);
+    temporary.push(format!(".{}-{count}.tmp", std::process::id()));
+    let written =
+        std::fs::write(&temporary, content).and_then(|()| std::fs::rename(&temporary, name));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    written
 }

@@ -164,6 +164,16 @@ fn source_file_package_name(program: &Program, file_name: &str) -> Option<String
         }
         directory = parent;
     }
+    package_name_in_path(&file_name)
+}
+
+/// The name of the package that has the file `file_name`, if its path does not tell it.
+pub fn unexpected_package_name(program: &Program, file_name: &str) -> Option<String> {
+    source_file_package_name(program, file_name)
+        .filter(|name| package_name_in_path(file_name).as_ref() != Some(name))
+}
+
+fn package_name_in_path(file_name: &str) -> Option<String> {
     let segments: Vec<_> = file_name.split('/').collect();
     for (index, &segment) in segments.iter().enumerate().rev() {
         if segment != "node_modules" {

@@ -41,16 +41,17 @@ impl Frame {
         self.before_path.starts_with("{\"kind\":0")
     }
 
-    pub(super) fn contains(&self, text: &str) -> bool {
-        self.before_path.contains(text) || self.after_path.contains(text)
+    /// Whether a message has the absolute path of a file, which is another one in another checkout.
+    pub(super) fn has_absolute_path(&self) -> bool {
+        has_absolute_path(&self.before_path) || has_absolute_path(&self.after_path)
     }
 
     /// Whether this is a type error about how an import resolves. Its message can name what a package has or lacks, or
     /// the nearest `package.json`, which no file of the program shows a change of.
     pub(super) fn is_resolution_error(&self) -> bool {
-        const CODES: [&str; 12] = [
-            "1479", "1541", "1542", "1543", "2307", "2732", "2792", "2834", "2835", "6137", "7016",
-            "7058",
+        const CODES: [&str; 14] = [
+            "1479", "1541", "1542", "1543", "2307", "2732", "2792", "2834", "2835", "2882", "6137",
+            "6305", "7016", "7058",
         ];
         !self.is_rule_report()
             && self
@@ -59,6 +60,21 @@ impl Frame {
                 .and_then(|(_, rest)| rest.split_once('"'))
                 .is_some_and(|(code, _)| CODES.contains(&code))
     }
+}
+
+/// Whether `text` has a `/name` or a `C:/name` that does not continue another name. It can also be a regular expression.
+fn has_absolute_path(text: &str) -> bool {
+    let is_start = |before: &str| {
+        !before.ends_with(|c: char| c.is_alphanumeric() || "_-.@/:)]}*<".contains(c))
+    };
+    text.match_indices('/').any(|(at, _)| {
+        let (before, after) = (&text[..at], &text[at + 1..]);
+        let drive = before
+            .strip_suffix(':')
+            .and_then(|before| before.strip_suffix(|c: char| c.is_ascii_alphabetic()));
+        after.starts_with(|c: char| c.is_alphanumeric() || "_-.@~".contains(c))
+            && (is_start(before) || drive.is_some_and(is_start))
+    })
 }
 
 /// The frames of `output`, the bytes a program's run wrote. `None` when one is not a diagnostic.
@@ -173,22 +189,22 @@ impl Cache {
         let mut last = 0;
         let mut outside = Vec::new();
         for _ in 0..input.number()? {
-            last += input.number()? as u32;
+            last = input.next_file(last)?;
             outside.push((last, u64::from_le_bytes(input.bytes()?)));
         }
         let mut reach = Vec::new();
         for _ in 0..input.number()? {
-            let file = input.number()? as u32;
+            let file = input.next_file(0)?;
             let mut targets = Vec::new();
             for _ in 0..input.number()? {
-                targets.push(input.number()? as u32);
+                targets.push(input.next_file(0)?);
             }
             reach.push((file, targets));
         }
         let mut last = 0;
         let mut far_reaching = Vec::new();
         for _ in 0..input.number()? {
-            last += input.number()? as u32;
+            last = input.next_file(last)?;
             far_reaching.push(last);
         }
         let mut rule_sets = Vec::new();
@@ -198,7 +214,7 @@ impl Cache {
         let mut last = 0;
         let mut entries = Vec::new();
         for _ in 0..input.number()? {
-            last += input.number()? as u32;
+            last = input.next_file(last)?;
             let rules = *rule_sets.get(input.number()?)?;
             let mut frames = Vec::new();
             for _ in 0..input.number()? {
@@ -258,12 +274,17 @@ impl Reader<'_> {
         let mut number = 0;
         for shift in (0..64).step_by(7) {
             let [byte] = self.bytes()?;
-            number |= usize::from(byte & 0x7f) << shift;
+            number |= u64::from(byte & 0x7f) << shift;
             if byte & 0x80 == 0 {
-                return Some(number);
+                return usize::try_from(number).ok();
             }
         }
         None
+    }
+
+    /// The position of a file, stored as the distance from `last`.
+    fn next_file(&mut self, last: u32) -> Option<u32> {
+        last.checked_add(u32::try_from(self.number()?).ok()?)
     }
 
     fn text(&mut self) -> Option<String> {

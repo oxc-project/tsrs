@@ -35,6 +35,7 @@ pub(crate) fn new_node_builder_impl(
             links: tsrs_core::LinkStore::new_scratch(scratch),
             symbol_links: tsrs_core::LinkStore::new_scratch(scratch),
             ctx: Cell::new(None),
+            shape_types: Cell::new(0),
             clone_binding_name_visitor: std::cell::OnceCell::new(),
             id_to_symbol,
             checker_slot: P::new_in(scratch, CheckerSlot::default()),
@@ -873,7 +874,7 @@ impl NodeBuilderImpl {
                 if import_mode_override == RESOLUTION_MODE_NONE {
                     // If ultimately we can only name the symbol with a reference that dives into a `node_modules` folder, we should error
                     // since declaration files with these kinds of references are liable to fail when published :(
-                    if !self.ctx().internal_flags.get().intersects(InternalFlags::ShapeText) {
+                    if !self.prints_shape_text() {
                         self.ctx().encountered_error.set(true);
                     }
                     self.tracker().report_likely_unsafe_import_required_error(
@@ -938,6 +939,7 @@ impl NodeBuilderImpl {
         let entity_name =
             self.create_access_from_symbol_chain(c, &chain, chain.len() - 1, 0, type_arguments);
         if is_indexed_access_type_node(entity_name) {
+            self.mark_module(entity_name, chain[0]);
             return Some(entity_name); // Indexed accesses can never be `typeof`
         }
         assert!(is_entity_name(entity_name));
@@ -949,29 +951,6 @@ impl NodeBuilderImpl {
         // Declared here, or imported, unless the name is one that this file cannot write.
         self.mark_module(node, chain[0]);
         Some(node)
-    }
-
-    // tsrs-only: `InternalFlags::ShapeText`. `node` starts with the name of `symbol`.
-    fn mark_module(&self, node: P<Node>, symbol: P<Symbol>) {
-        if !self.ctx().internal_flags.get().intersects(InternalFlags::ShapeText) {
-            return;
-        }
-        let mut last = self.ctx().enclosing_file.get();
-        for &declaration in symbol.declarations() {
-            let file = get_source_file_of_node(declaration);
-            if file != last
-                && let Some(file) = file
-                && (is_external_module(file) || is_module_declaration(declaration))
-            {
-                self.e.add_synthetic_leading_comment(
-                    node,
-                    Kind::MultiLineCommentTrivia,
-                    &format!("module:{}", file.file_name()),
-                    false, /*hasTrailingNewLine*/
-                );
-            }
-            last = file;
-        }
     }
 }
 

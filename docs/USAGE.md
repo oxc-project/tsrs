@@ -172,11 +172,11 @@ time, and paths are relative to the tsconfig, so CI can save the directory and r
 
 - A change is followed to the files that import what it changes. An edit inside a function lints one file. An edit of an
   exported type also lints the files that use the module, and those that see the type through other modules.
-- A change of the rules or their options lints the files that they apply to. A change of a tsconfig, or another build of
+- A change of the rules, their order or their options lints the files that they apply to. A change of a tsconfig, or another build of
   tsrs, lints every file.
 - With `--fix`, a file with a report is linted again, because the edits are not stored.
 - The first run takes longer than a run without the flag, because it computes the declarations of each module.
-- A project with `contentMappers` is always linted in full.
+- A project with `contentMappers`, or that references one, is always linted in full.
 
 `TSRS_LINT_INCREMENTAL_STATS=1` prints how many files of each tsconfig were linted.
 

@@ -48,9 +48,23 @@ pub(super) fn affected_files(
     snapshot: &Snapshot,
     facts: &ProgramFacts,
 ) -> Affected {
+    let mut shapes = FxHashMap::default();
+    let files = reached_files(program, root, old, snapshot, facts, &mut shapes);
+    Affected { files, shapes }
+}
+
+/// [`Affected::files`]. Adds the shapes that it computes to `shapes`.
+fn reached_files(
+    program: &'static Program,
+    root: &str,
+    old: &OldState,
+    snapshot: &Snapshot,
+    facts: &ProgramFacts,
+    shapes: &mut FxHashMap<P<SourceFile>, Shape>,
+) -> Option<FxHashSet<Path>> {
     let old_snapshot: &Snapshot = &old.program.snapshot;
     if tsrs_incremental::global_file_order_changed(old_snapshot, snapshot) {
-        return Affected::default();
+        return None;
     }
     let source_file = |path: &Path| program.get_source_file_by_path(path);
     let shapes_of = |files: Vec<P<SourceFile>>| shape::shapes(program, root, files);
@@ -62,12 +76,12 @@ pub(super) fn affected_files(
     // New files, and files with other references, too. So a file that does not refer to a deleted file any more has a new
     // signature if that shows.
     let mut changed: FxHashSet<Path> = snapshot.changed_files_set.keys().into_iter().collect();
-    let mut shapes = shapes_of(
+    shapes.extend(shapes_of(
         sorted(changed.iter().filter_map(source_file).collect())
             .into_iter()
             .filter(|&file| has_shape(file) && facts.is_visible(file))
             .collect(),
-    );
+    ));
     // The files that look different, of which the references are still to follow.
     let mut next: Vec<Path> = changed
         .iter()
@@ -112,7 +126,7 @@ pub(super) fn affected_files(
                 || affects_global_scope && !is_same_module
                 || reach.contains(&Some(&Vec::new()))
             {
-                return Affected::default();
+                return None;
             }
             if !is_same_module {
                 next.extend(reach.into_iter().flatten().flatten().cloned());
@@ -122,12 +136,12 @@ pub(super) fn affected_files(
                 file.is_none_or(|file| !file.ambient_module_names().is_empty());
             for effect in augmentations.that_name(file, has_ambient_modules) {
                 match effect {
-                    Effect::EveryFile => return Affected::default(),
+                    Effect::EveryFile => return None,
                     Effect::Modules(modules) => next.extend(modules.iter().cloned()),
                 }
             }
 
-            for path in snapshot.referenced_map.get_referenced_by(&path) {
+            for path in facts.referring_files(&snapshot.referenced_map, &path) {
                 match source_file(&path) {
                     Some(file) if !facts.is_visible(file) => {}
                     // It names only global declarations.
@@ -163,12 +177,15 @@ pub(super) fn affected_files(
         let shares_interface = |path: &Path| {
             snapshot.file_infos.load(path).is_some_and(|info| {
                 info.declares_interface != Some(false)
-                    && (info.affects_global_scope || augmented.contains(path))
+                    && (info.affects_global_scope
+                        || augmented.contains(path)
+                        || source_file(path)
+                            .is_some_and(|file| !file.ambient_module_names().is_empty()))
             })
         };
         affected.extend(snapshot.file_order.iter().filter(|path| shares_interface(path)).cloned());
     }
-    Affected { files: Some(affected), shapes }
+    Some(affected)
 }
 
 fn sorted(mut files: Vec<P<SourceFile>>) -> Vec<P<SourceFile>> {
@@ -200,10 +217,12 @@ impl<'a> Augmentations<'a> {
                 .iter()
                 .filter_map(|name| name.parent())
                 .partition(|&block| ast::is_global_scope_augmentation(block));
-            let modules = facts.reach.get(file.path()).map_or(&[][..], Vec::as_slice);
-            for (blocks, effect) in
-                [(global, Effect::EveryFile), (others, Effect::Modules(modules))]
-            {
+            // An empty list stands for every file.
+            let of_others = match facts.reach.get(file.path()) {
+                Some(modules) if !modules.is_empty() => Effect::Modules(modules),
+                _ => Effect::EveryFile,
+            };
+            for (blocks, effect) in [(global, Effect::EveryFile), (others, of_others)] {
                 if blocks.is_empty() {
                     continue;
                 }
@@ -345,8 +364,8 @@ pub(super) fn far_reaching_files(
                     !other.imports().is_empty()
                 }
         };
-        references
-            .get_referenced_by(file.path())
+        facts
+            .referring_files(references, file.path())
             .iter()
             .filter_map(|path| index.get(path))
             .map(|&other| (other, shows(files[other as usize])))
@@ -370,6 +389,7 @@ pub(super) fn far_reaching_files(
     let mut last_start = vec![u32::MAX; files.len()];
     for start in 0..files.len() {
         let (mut queue, mut count) = (vec![start as u32], 0);
+        last_start[start] = start as u32;
         while let Some(file) = queue.pop() {
             for &(other, looks_different) in &referring[file as usize] {
                 if last_start[other as usize] != start as u32 {

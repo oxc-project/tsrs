@@ -243,6 +243,7 @@ impl NodeBuilderImpl {
                 let params = self.pseudo_parameters_to_node_list(c, d.parameters);
                 let return_type = self.pseudo_type_to_node(c, Some(d.return_type));
                 let result = self.f.new_function_type_node(type_params, Some(params), return_type);
+                self.mark_signature(c, result, signature);
                 cleanup(c);
                 Some(result)
             }
@@ -389,6 +390,11 @@ impl NodeBuilderImpl {
                 }
                 restore_object_literal_flags(c);
                 let result = self.f.new_type_literal_node(self.f.new_node_list(new_elements));
+                self.mark_declarations(
+                    c,
+                    result,
+                    elements.iter().map(|e| e.name.parent().unwrap()),
+                );
                 if !self.ctx().flags.get().intersects(Flags::MultilineObjectLiterals) {
                     self.e.add_emit_flags(result, EmitFlags::SingleLine);
                 }

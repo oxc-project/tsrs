@@ -44,12 +44,15 @@ fn circularity_is_found_while_widening_for_the_contextual_type() {
         std::fs::write(dir.join("a.ts"), SOURCE).unwrap();
         std::fs::write(dir.join("tsconfig.json"), TSCONFIG).unwrap();
 
-        let out = Command::new(env!("CARGO_BIN_EXE_tsrs"))
-            .current_dir(&dir)
-            .args(["-p", ".", "--pretty", "true", "--singleThreaded"])
-            .env("TSRS_FAST", fast)
-            .output()
-            .unwrap();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_tsrs"));
+        cmd.current_dir(&dir).args(["-p", ".", "--pretty", "true", "--singleThreaded"]);
+        // The preset, the history and the tsrs-only caches can change which path finds the cycle first.
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("TSRS_") {
+                cmd.env_remove(name);
+            }
+        }
+        let out = cmd.env("TSRS_FAST", fast).output().unwrap();
         assert_eq!(out.status.code(), Some(2), "{}", String::from_utf8_lossy(&out.stderr));
         assert_eq!(String::from_utf8_lossy(&out.stdout), EXPECTED, "TSRS_FAST={fast}");
         let _ = std::fs::remove_dir_all(&dir);

@@ -856,11 +856,13 @@ impl Checker {
         // A variable is considered uninitialized when it is possible to analyze the entire control flow graph
         // from declaration to use, and when the variable's declared type doesn't include undefined but the
         // control flow based type does include undefined.
-        // tsrs: Go evaluates `isEvolvingArrayOperationTarget` first. Only an automatic type needs its answer, but
-        // for an element access it types the index and relates it (instantiations, member resolution), so that
-        // shape still runs it.
+        // tsrs: Go evaluates `isEvolvingArrayOperationTarget` first, though only an automatic type needs its answer.
+        // For an element access it types the index and relates it to number, which counts instantiations, so Go's
+        // history asks every time. Elsewhere only an automatic type asks: skipping the question changes the
+        // instantiation count (the TS2589 budget), not diagnostics, as a type parameter's own declaration is checked
+        // before a body that uses it.
         let is_evolving_array_target = (type_is_automatic
-            || Self::is_element_access_reference(node))
+            || tsrs_core::compat::go_compatible_history())
             && self.is_evolving_array_operation_target(node);
         if type_is_automatic && !is_evolving_array_target {
             if flow_type == self.auto_type || flow_type == self.auto_array_type {

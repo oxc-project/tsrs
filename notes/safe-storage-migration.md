@@ -1,5 +1,81 @@
 # Safe storage migration
 
+## Reusing slice padding in the compressed arena
+
+Each compressed record already needs an eight-byte boundary. The
+allocator now maintains that alignment at the cursor. When a slice ends
+four bytes short of a boundary the arena remembers the padding. A
+subsequent four-byte slice can occupy it without moving the cursor.
+An over-aligned record still takes the normal alignment path. Plain
+pointers retain the previous layout.
+
+The spare is part of a live chunk below its high-water mark. A trim
+can only release storage above that mark. The allocator consumes the
+spare before publishing the slice. The publication audit still records
+the actual lengths of the two slices separately. A control build that
+aligned the cursor without reusing padding increased peak RSS on nine
+of ten projects.
+
+I compared the allocator with the packed borrow build on the M3 Max,
+with full release symbols, no stripping and matching checker counts.
+After a warmup in each mode four builds rotated through two single-checker
+runs for instructions and four default runs for RSS and time. Output
+and status matched over 320 invocations. Median changes were +0.01%
+instructions, −0.51% peak RSS and −0.97% elapsed time. Against the
+original `9cb24ea7c20d` they were +2.39%, −1.75% and +4.35%.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.20 → 72.23 (+0.05%) | 2053.7 → 2042.7 (−0.53%) | 964.5 → 905.7 (−6.09%) |
+| xstate-main | 5.48 → 5.48 (−0.02%) | 218.3 → 217.0 (−0.58%) | 122.6 → 122.5 (−0.12%) |
+| webpack | 9.43 → 9.44 (+0.14%) | 402.8 → 400.5 (−0.56%) | 153.2 → 150.9 (−1.51%) |
+| Compiler | 1.51 → 1.51 (−0.09%) | 73.1 → 72.8 (−0.48%) | 62.8 → 62.5 (−0.52%) |
+| Compiler-Unions | 2.52 → 2.52 (+0.02%) | 78.1 → 77.9 (−0.21%) | 92.6 → 92.3 (−0.41%) |
+| supabase-studio | 38.42 → 38.96 (+1.40%) | 1349.6 → 1353.1 (+0.26%) | 796.2 → 791.8 (−0.55%) |
+| mikro-orm | 38.17 → 38.16 (−0.03%) | 1386.8 → 1376.4 (−0.75%) | 613.2 → 621.9 (+1.42%) |
+| drizzle-orm | 5.47 → 5.47 (+0.03%) | 457.3 → 455.3 (−0.45%) | 162.5 → 158.9 (−2.19%) |
+| date-fns | 4.24 → 4.24 (−0.13%) | 167.7 → 168.6 (+0.55%) | 137.3 → 131.2 (−4.48%) |
+| sentry | 75.14 → 75.14 (−0.01%) | 1941.4 → 1926.8 (−0.75%) | 1170.1 → 1153.8 (−1.39%) |
+
+The repeat used three rotating builds and six single-checker and twelve
+default runs per build after warmup. Output and status matched over 360
+invocations. Peak RSS was lower on all six projects, with a median
+change of −0.41%. Instructions moved +0.03% and time +0.18%.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.21 → 72.24 (+0.05%) | 2052.9 → 2043.6 (−0.45%) | 936.7 → 934.9 (−0.19%) |
+| webpack | 9.43 → 9.43 (+0.00%) | 403.7 → 402.5 (−0.28%) | 151.4 → 146.4 (−3.33%) |
+| Compiler-Unions | 2.52 → 2.52 (+0.02%) | 77.9 → 77.8 (−0.07%) | 92.1 → 92.9 (+0.83%) |
+| supabase-studio | 38.40 → 38.39 (−0.02%) | 1354.9 → 1349.8 (−0.37%) | 813.0 → 823.8 (+1.32%) |
+| mikro-orm | 38.08 → 38.09 (+0.04%) | 1393.7 → 1379.1 (−1.05%) | 631.5 → 629.2 (−0.36%) |
+| drizzle-orm | 5.47 → 5.47 (+0.06%) | 457.3 → 451.9 (−1.17%) | 160.7 → 161.6 (+0.56%) |
+
+The editor and API cases used four to seven rounds after warmup.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 1.767 → 1.765 (−0.11%) | 47.13 → 47.42 (+0.63%) | 198.0 → 204.2 (+3.10%) |
+| 400, large | 2.745 → 2.743 (−0.07%) | 67.53 → 67.58 (+0.07%) | 218.0 → 218.6 (+0.27%) |
+| 2,000, large | 13.020 → 13.010 (−0.08%) | 71.58 → 71.29 (−0.40%) | 1008.0 → 1001.0 (−0.69%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.604 → 1.601 (−0.15%) | 17.80 → 17.73 (−0.35%) | 148.2 → 150.2 (+1.38%) |
+| 80 × 600 | 1.596 → 1.596 (−0.02%) | 20.05 → 19.97 (−0.43%) | 114.7 → 115.8 (+0.95%) |
+| 60 × 1,200 | 2.284 → 2.282 (−0.10%) | 23.78 → 23.64 (−0.59%) | 152.3 → 150.1 (−1.44%) |
+| 120 × 250 with library | 2.736 → 2.739 (+0.09%) | 80.13 → 79.61 (−0.64%) | 198.7 → 199.2 (+0.23%) |
+| 2,500 × 100 | 11.058 → 11.052 (−0.06%) | 17.70 → 17.61 (−0.53%) | 1108.5 → 1021.7 (−7.84%) |
+
+The isolated compiler run passed 1,084 Rust cases with four ignored and
+262 regression cases under poisoning. Each compiler run covered 15,854
+variants, with three known differences in checked mode, three with forced
+lazy declarations and four in fast mode. FourSlash passed 4,243 cases
+with 408 skipped. Strict-provenance Miri passed 37 cases under Stacked
+and Tree Borrows with and without poisoning. The two focused cases also
+exercise chunk growth, trimming and reusing a spare in an earlier chunk
+under both borrow models in compressed, poisoned and plain builds.
+
 ## Keeping the first symbol lookup result
 
 The linear symbol tables now pass their occupied slice to one search

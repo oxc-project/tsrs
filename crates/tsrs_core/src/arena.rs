@@ -145,8 +145,11 @@ pub struct Arena {
     audit: OnceCell<Arc<ranges::Owner>>,
     #[cfg(feature = "shared-graph")]
     seed: OnceCell<Arc<crate::sharedgraph::ranges::Owner>>,
-    /// First unused byte in the current chunk. Every arena grows towards `end`.
+    /// First unused byte in the current chunk. A compressed cursor always stays eight-aligned.
     ptr: Cursor,
+    // A four-byte slice can use the second half of an earlier granule.
+    #[cfg(compressed_ptrs)]
+    spare: Cursor,
     /// Region chunks come from slabs.
     is_region: bool,
     /// Only storage guaranteed to survive until process exit can skip this list.
@@ -291,6 +294,8 @@ impl Arena {
             #[cfg(feature = "shared-graph")]
             seed: OnceCell::new(),
             ptr: Cursor::empty(),
+            #[cfg(compressed_ptrs)]
+            spare: Cursor::empty(),
             is_region,
             track_drops: is_region,
             start: Cursor::empty(),
@@ -319,6 +324,11 @@ impl Arena {
 
     #[inline]
     fn alloc_layout(&self, layout: Layout) -> *mut u8 {
+        // Round up smaller slice allocations here so every eight-aligned
+        // record can use the existing cursor directly.
+        #[cfg(compressed_ptrs)]
+        let ptr = if layout.align() < 8 { self.bump_slice(layout) } else { self.bump(layout) };
+        #[cfg(not(compressed_ptrs))]
         let ptr = self.bump(layout);
         #[cfg(any(debug_assertions, feature = "checked-cells"))]
         if self.is_region && crate::ptr::shared_check::enabled() {
@@ -335,11 +345,39 @@ impl Arena {
         ptr
     }
 
+    #[cfg(compressed_ptrs)]
+    #[inline]
+    fn bump_slice(&self, layout: Layout) -> *mut u8 {
+        let size = layout.size();
+        if size == 4 {
+            let spare = self.spare.get();
+            if !spare.is_null() {
+                self.spare.set(std::ptr::null_mut());
+                return spare;
+            }
+        }
+        let ptr = self.bump(layout.align_to(8).expect("arena slice layout").pad_to_align());
+        if size % 8 == 4 {
+            // The spare belongs to this ordinary chunk. Trimming the
+            // unused tail cannot release a byte behind its cursor.
+            self.spare.set(ptr.wrapping_add(size));
+        }
+        ptr
+    }
+
     #[inline]
     fn bump(&self, layout: Layout) -> *mut u8 {
         let ptr = self.ptr.get();
         let mask = layout.align() - 1;
-        let aligned = ptr.addr().wrapping_add(mask) & !mask;
+        let aligned = if cfg!(compressed_ptrs) && layout.align() == 8 {
+            debug_assert!(ptr.addr().is_multiple_of(8));
+            ptr.addr()
+        } else {
+            ptr.addr().wrapping_add(mask) & !mask
+        };
+        debug_assert!(
+            !cfg!(compressed_ptrs) || (layout.align() >= 8 && layout.size().is_multiple_of(8))
+        );
         let next = aligned.wrapping_add(layout.size());
         // Layout rounds size up to alignment within isize::MAX. Hence
         // size + mask fits in isize::MAX. Compressed chunks reside entirely

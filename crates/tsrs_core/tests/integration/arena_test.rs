@@ -1882,3 +1882,69 @@ fn typed_batches_keep_destructors_with_the_graph() {
     }
     assert_eq!(Arc::strong_count(&marker), 1);
 }
+
+#[test]
+fn packed_slices_do_not_overlap_records_across_chunk_boundaries() {
+    use tsrs_core::arena::RecordArena;
+
+    #[repr(align(64))]
+    struct Aligned(u32);
+
+    let records = RecordArena::<()>::new(4096);
+    let initial = records.allocated_bytes();
+    let mut stored = Vec::new();
+    let mut total = 0;
+    for n in 0..64_u8 {
+        let len = usize::from(n % 7) * 23 + 1;
+        let bytes = records.alloc_slice(&[n; 139][..len]);
+        let halves = records.alloc_slice(&[u16::from(n); 3]);
+        let words = records.alloc_slice(&[u32::from(n); 5]);
+        let single = records.alloc_slice(&[u32::from(n)]);
+        let aligned = records.alloc_dropless(Aligned(u32::from(n)));
+        assert!(aligned.addr().is_multiple_of(align_of::<Aligned>()));
+        total += len
+            + size_of_val(halves)
+            + size_of_val(words)
+            + size_of::<Aligned>()
+            + size_of_val(single);
+        stored.push((n, bytes, halves, words, single, aligned));
+    }
+    let text = records.alloc_str(&"z".repeat(8193));
+    assert!(records.allocated_bytes() > initial);
+    assert!(records.used_bytes() >= total + text.len());
+    assert!(records.used_bytes() <= records.allocated_bytes());
+    for (n, bytes, halves, words, single, aligned) in stored {
+        assert!(records.contains(bytes.as_ptr().addr()));
+        assert!(records.contains(words.as_ptr().addr() + size_of_val(words) - 1));
+        assert!(records.contains(aligned.addr()));
+        assert!(bytes.iter().all(|&byte| byte == n));
+        assert_eq!(halves, &[u16::from(n); 3]);
+        assert_eq!(words, &[u32::from(n); 5]);
+        assert!(records.contains(single.as_ptr().addr()));
+        assert_eq!(single, &[u32::from(n)]);
+        assert_eq!(aligned.0, u32::from(n));
+    }
+    assert!(text.bytes().all(|b| b == b'z'));
+}
+
+#[test]
+fn packed_slices_reuse_padding_after_trim_and_growth() {
+    let region = tsrs_core::arena::Region::new(4096);
+    let first = region.allocator().alloc_slice(&[1_u32, 2, 3]);
+    region.trim();
+    let record = region.allocator().alloc(7_u64);
+    let growth = region.allocator().alloc_slice(&[8_u8; 8192]);
+    assert!(region.chunks().len() > 1);
+    let used = region.used_bytes();
+    let single = region.allocator().alloc_slice(&[4_u32]);
+    if tsrs_core::COMPRESSED_PTRS {
+        assert_eq!(single.as_ptr().addr(), first.as_ptr().addr() + size_of_val(first));
+        assert_eq!(region.used_bytes(), used);
+    }
+    let next = region.allocator().alloc_slice(&[5_u32]);
+    assert_eq!(first, &[1, 2, 3]);
+    assert_eq!(single, &[4]);
+    assert_eq!(next, &[5]);
+    assert_eq!(*record, 7);
+    assert!(growth.iter().all(|&b| b == 8));
+}

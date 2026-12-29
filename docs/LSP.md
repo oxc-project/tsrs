@@ -163,6 +163,9 @@ structure with OS threads:
 - session-level background work (Go's `background.Queue`, scheduled diagnostics refreshes, snapshot updates on
   timers) runs on a separate fixed pool of 6 background threads with 512 MB stacks (`tsrs_project::background`);
   Go's `time.AfterFunc` -> one timer thread with one ordered deadline per armed timer that dispatches the callbacks onto those workers.
+  Auto-import cache warming waits for a 20 ms pause in edits. The pending work keeps a weak snapshot reference,
+  and explicit completion requests prepare imports immediately. Waiting for background tasks also drains the
+  pending warmup.
 
 Shared data obeys the existing threading contract (PORTING.md "Threading"): source files are parsed and bound by one
 thread and then read-only; programs are immutable after construction (Go's `Program` is too); a checker is used by

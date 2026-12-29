@@ -2435,3 +2435,44 @@ fn a_new_editor_graph_preserves_multiple_unsaved_documents() {
         });
     });
 }
+
+#[test]
+fn draining_background_tasks_warms_the_latest_edit() {
+    tsrs_compiler::with_session(|db| {
+        let (session, _) = setup(db, DEFAULT_FILES);
+        let path = "/home/projects/TS/p1/src/index.ts";
+        let importer = uri("file:///home/projects/TS/p1/src/index.ts");
+        session.did_open_file(
+            db,
+            &ctx(),
+            importer.clone(),
+            1,
+            "x;".to_owned(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        session.get_language_service(db, &ctx(), &importer).unwrap();
+        for version in 2..=16 {
+            session.did_change_file(
+                db,
+                &ctx(),
+                importer.clone(),
+                version,
+                vec![partial(0, 0, 0, ";")],
+            );
+            session.get_language_service(db, &ctx(), &importer).unwrap();
+        }
+        session.wait_for_background_tasks();
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.read_file(path).unwrap(), ";".repeat(15) + "x;");
+        let registry = snapshot.auto_import_registry().expect("last edit warmed");
+        assert!(registry.get_cache_stats().project_buckets.iter().any(|b| b.export_count != 0));
+        assert_eq!(snapshot.ref_count(), 1);
+        // Closing with another edit outstanding must also drain or cancel
+        // the timer without retaining a reference to the final snapshot.
+        session.did_change_file(db, &ctx(), importer.clone(), 17, vec![partial(0, 0, 0, ";")]);
+        session.get_language_service(db, &ctx(), &importer).unwrap();
+        let last = session.snapshot();
+        session.close();
+        assert_eq!(last.ref_count(), 0);
+    });
+}

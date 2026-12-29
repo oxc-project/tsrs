@@ -214,11 +214,7 @@ pub struct Session<'db> {
     // after file watch changes and ATA updates.
     diagnostics_refresh: Mutex<CancelState>,
 
-    // warmAutoImportCancel is the cancelation function for a running
-    // auto-import cache warming task. It is cancelled on file opens,
-    // closes, changes, watched-file changes, new auto-import warming
-    // requests, and when the session closes.
-    warm_auto_import_cancel: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+    warm_auto_import: Mutex<AutoImportWarmup<'db>>,
 
     // idleCacheCleanTimer is a resettable timer for unloading unused projects
     // and cleaning the file cache. The timer resets on any file event (open,
@@ -344,7 +340,7 @@ fn make_session<'db>(
         configure_mu: Mutex::new(()),
         pending_file_changes: Mutex::new(Vec::new()),
         diagnostics_refresh: Mutex::new(CancelState::default()),
-        warm_auto_import_cancel: Mutex::new(None),
+        warm_auto_import: Mutex::new(AutoImportWarmup::default()),
         idle_cache_clean: Mutex::new(IdleCacheCleanState::default()),
         idle_cache_clean_done: Condvar::new(),
         performance_telemetry_cancel: Mutex::new(None),
@@ -884,14 +880,8 @@ impl<'db> Session<'db> {
     }
 
     // session.go:652
-    #[expect(
-        clippy::significant_drop_in_scrutinee,
-        reason = "Go holds warmAutoImportMu while it cancels"
-    )]
     fn cancel_warm_auto_import_cache(&self) {
-        if let Some(cancel) = self.warm_auto_import_cancel.lock().unwrap().take() {
-            cancel();
-        }
+        self.warm_auto_import.lock().unwrap().cancel();
     }
 
     // session.go:663
@@ -1671,7 +1661,9 @@ impl<'db> Session<'db> {
         let mut guard = self.snapshot.write().unwrap();
         let old_snapshot = Arc::clone(guard.as_ref().expect("session is closed"));
         let ctx = if has_locale(ctx) { ctx.clone() } else { self.with_current_locale(ctx) };
-        let warm_change = WarmChange::of(&change);
+        // The background task needs only a single changed document.
+        let changed = change.file_changes.changed.keys();
+        let changed_file = if changed.len() == 1 { changed.iter().next().cloned() } else { None };
         let new_snapshot = old_snapshot.clone_snapshot(
             db,
             &ctx,
@@ -1736,7 +1728,9 @@ impl<'db> Session<'db> {
             let _ = s.update_content_mapper_registrations(ctx, &new_snapshot);
             s.publish_program_diagnostics(&old_snapshot, &new_snapshot);
             s.send_project_info_telemetry_for_new_projects(&old_snapshot, &new_snapshot);
-            s.warm_auto_import_cache(db, ctx, &warm_change, &old_snapshot, &new_snapshot);
+            if let Some(file) = changed_file {
+                s.schedule_auto_import_warmup(db, ctx, file, &new_snapshot);
+            }
         });
 
         Some(new_snapshot)
@@ -1805,6 +1799,10 @@ impl<'db> Session<'db> {
     // This is intended to be used only for testing purposes.
     pub fn wait_for_background_tasks(&self) {
         self.cancel_idle_cache_clean();
+        self.background_queue.wait();
+        // A completed update may have scheduled a warmup. Take it under the
+        // same lock as the timer, then drain whichever one enqueued it.
+        self.start_auto_import_warmup(true);
         self.background_queue.wait();
     }
 
@@ -2137,8 +2135,13 @@ impl<'db> Session<'db> {
         self.cancel_scheduled_snapshot_update();
         // Cancel any pending diagnostics refresh
         self.cancel_diagnostics_refresh();
-        // Cancel any pending auto-import cache warming
-        self.cancel_warm_auto_import_cache();
+        // An update can finish in the background while the session closes.
+        // Prevent it from arming another timer after cancellation.
+        {
+            let mut warm = self.warm_auto_import.lock().unwrap();
+            warm.closed = true;
+            warm.cancel();
+        }
         // Stop and drain any pending idle cache clean
         self.close_idle_cache_clean();
         // Cancel periodic performance telemetry
@@ -2609,116 +2612,152 @@ impl<'db> Session<'db> {
         }
     }
 
-    // session.go:2046
-    fn warm_auto_import_cache(
+    // session.go:2082. Coalesce speculative clones while the user is typing.
+    // An explicit completion request still prepares its own snapshot immediately.
+    fn schedule_auto_import_warmup(
         &self,
         db: tsrs_compiler::ProgramDb<'db>,
         ctx: &Context,
-        change: &WarmChange,
-        _old_snapshot: &Snapshot<'db>,
-        new_snapshot: &Arc<Snapshot<'db>>,
+        file: lsproto::DocumentUri,
+        snapshot: &Arc<Snapshot<'db>>,
     ) {
-        if change.changed.len() == 1 {
-            let changed_file = change.changed[0].clone();
-            if !new_snapshot.is_open_file(&changed_file.file_name()) {
-                return;
-            }
-            let prefs = new_snapshot.user_preferences();
-            if prefs.include_completions_for_module_exports.is_false() {
-                return;
-            }
-            let Some(project) = new_snapshot.get_default_project(&changed_file) else {
-                return;
-            };
-            if new_snapshot.auto_imports.is_prepared_for_importing_file(
-                &changed_file.file_name(),
-                &ProjectID(project.id().0),
-                prefs,
-            ) {
-                return;
-            }
+        const DELAY: Duration = Duration::from_millis(20);
+        if !snapshot.is_open_file(&file.file_name()) {
+            return;
+        }
+        let prefs = snapshot.user_preferences();
+        if prefs.include_completions_for_module_exports.is_false() {
+            return;
+        }
+        let Some(project) = snapshot.get_default_project(&file) else { return };
+        if snapshot.auto_imports.is_prepared_for_importing_file(
+            &file.file_name(),
+            &ProjectID(project.id().0),
+            prefs,
+        ) {
+            return;
+        }
 
-            // Cancel any previous auto-import warming and create a new cancellable context.
-            // Only publish the new cancel func if the derived context is still active,
-            // and make the stored cancel func a no-op once that warming task is done.
-            let (warm_ctx, cancel) = {
-                let mut warm = self.warm_auto_import_cancel.lock().unwrap();
-                if let Some(previous) = warm.take() {
-                    previous();
+        // Background updates can finish out of order. An earlier update
+        // must not replace the current document's pending request.
+        let current = self.snapshot.read().unwrap();
+        if current.as_ref().is_none_or(|s| !Arc::ptr_eq(s, snapshot)) {
+            return;
+        }
+        let mut warm = self.warm_auto_import.lock().unwrap();
+        drop(current);
+        if warm.closed || ctx.err().is_some() {
+            return;
+        }
+        warm.cancel();
+        warm.pending = Some(WarmRequest {
+            deadline: Instant::now() + DELAY,
+            ctx: ctx.clone(),
+            db,
+            file,
+            snapshot: Arc::downgrade(snapshot),
+        });
+        if let Some(timer) = &warm.timer {
+            timer.reset(DELAY);
+        } else {
+            let session = Weak::clone(&self.self_ref);
+            warm.timer = Some(after_scoped(&self.workers, DELAY, move || {
+                if let Some(session) = session.upgrade() {
+                    session.start_auto_import_warmup(false);
                 }
-                let (warm_ctx, cancel) = ctx.with_cancel();
-                if warm_ctx.err().is_none() {
-                    let (c, l, f, cancel) = (
-                        warm_ctx.clone(),
-                        Arc::clone(&self.logger),
-                        changed_file.file_name(),
-                        cancel.clone(),
-                    );
-                    *warm = Some(Box::new(move || {
-                        if c.err().is_some() {
-                            return;
-                        }
-                        l.logf(format_args!("Cancelling auto-import warming for file {f}"));
-                        cancel.call();
-                    }));
-                }
-                (warm_ctx, cancel)
-            };
+            }));
+        }
+    }
 
-            if warm_ctx.err().is_some() {
-                cancel.call();
+    fn start_auto_import_warmup(&self, flush: bool) {
+        let mut warm = self.warm_auto_import.lock().unwrap();
+        let Some(request) = &warm.pending else { return };
+        // A previous callback can already be in flight when the timer is reset.
+        if !flush && Instant::now() < request.deadline {
+            return;
+        }
+        let request = warm.pending.take().unwrap();
+        if flush && let Some(timer) = &warm.timer {
+            timer.stop();
+        }
+        let Some(snapshot) = request.snapshot.upgrade() else { return };
+        let (ctx, cancel) = request.ctx.with_cancel();
+        if ctx.err().is_some() {
+            cancel.call();
+            return;
+        }
+        let session = self.arc();
+        let logger = Arc::clone(&self.logger);
+        let name = request.file.file_name();
+        let active = ctx.clone();
+        let stop = cancel.clone();
+        warm.cancel_running = Some(Box::new(move || {
+            if active.err().is_none() {
+                logger.logf(format_args!("Cancelling auto-import warming for file {name}"));
+                stop.call();
+            }
+        }));
+        let cancel = CancelOnDrop(cancel);
+        self.background_queue.enqueue(&ctx, move |ctx| {
+            let _cancel = cancel;
+            if !snapshot.try_ref() {
                 return;
             }
-            let _cancel = CancelOnDrop(cancel);
-
-            // Clone the snapshot with auto-imports using warmCtx so the expensive
-            // extraction work is cancelled if a file change arrives.
-            if !new_snapshot.try_ref() {
-                return;
-            }
-            let _deref = DerefOnDrop(new_snapshot);
-
-            let warm_change = SnapshotChange {
+            let _deref = DerefOnDrop(&snapshot);
+            let change = SnapshotChange {
                 reason: UpdateReason::RequestedLanguageServiceWithAutoImports,
                 resource_request: ResourceRequest {
-                    documents: vec![changed_file.clone()],
-                    auto_imports: changed_file,
+                    documents: vec![request.file.clone()],
+                    auto_imports: request.file,
                     ..Default::default()
                 },
                 ..Default::default()
             };
-            let cloned_snapshot = new_snapshot.clone_snapshot(
-                db,
-                &warm_ctx,
-                warm_change,
-                new_snapshot.overlays(),
-                Some(&*self.logger),
-                self.client.clone(),
+            let cloned = snapshot.clone_snapshot(
+                request.db,
+                ctx,
+                change,
+                snapshot.overlays(),
+                Some(&*session.logger),
+                session.client.clone(),
             );
-
-            // If cancelled during clone, discard the incomplete result.
-            if warm_ctx.err().is_some() {
-                cloned_snapshot.deref();
+            if ctx.err().is_some() {
+                cloned.deref();
                 return;
             }
+            session.adopt_snapshot_change(&snapshot, &cloned);
+        });
+    }
+}
 
-            // Conditionally adopt: if the session hasn't moved past newSnapshot,
-            // promote the clone so future requests benefit from the warmed cache.
-            self.adopt_snapshot_change(new_snapshot, &cloned_snapshot);
+#[derive(Default)]
+struct AutoImportWarmup<'db> {
+    closed: bool,
+    timer: Option<Timer>,
+    pending: Option<WarmRequest<'db>>,
+    cancel_running: Option<Box<dyn Fn() + Send + Sync>>,
+}
+
+impl AutoImportWarmup<'_> {
+    fn cancel(&mut self) {
+        if self.pending.take().is_some()
+            && let Some(timer) = &self.timer
+        {
+            timer.stop();
+        }
+        if let Some(cancel) = self.cancel_running.take() {
+            cancel();
         }
     }
 }
 
-// The part of a `SnapshotChange` the background tasks of `updateSnapshot` read after the change has been
-// consumed by `Clone` (Go keeps using the `change` value).
-struct WarmChange {
-    changed: Vec<lsproto::DocumentUri>,
-}
-
-impl WarmChange {
-    fn of(change: &SnapshotChange<'_>) -> WarmChange {
-        WarmChange { changed: change.file_changes.changed.keys().iter().cloned().collect() }
-    }
+// The timer itself never retains an old snapshot or a client request.
+struct WarmRequest<'db> {
+    db: tsrs_compiler::ProgramDb<'db>,
+    file: lsproto::DocumentUri,
+    snapshot: Weak<Snapshot<'db>>,
+    deadline: Instant,
+    ctx: Context,
 }
 
 // session.go:1488

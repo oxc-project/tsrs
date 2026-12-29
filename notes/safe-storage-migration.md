@@ -1,5 +1,85 @@
 # Safe storage migration
 
+## Coalescing editor auto-import requests
+
+A burst of edits to one document could enqueue a succession of
+background snapshot clones. The earlier control with suggestions
+disabled reduced both allocation traffic and variance. The editor
+now leaves one pending warmup on the session timer, with a weak
+reference to the current snapshot. Each new request replaces it
+and a callback already dispatched for an earlier deadline checks
+the new deadline under the same lock.
+
+The 20 ms delay applies to speculative work. Explicit completion
+requests still prepare imports on demand. The test drain starts the
+last queued request immediately. Closing the session cancels the
+timer and any active job and prevents a late update from rearming it.
+
+Against the pinned Go reference, diagnostic and hover responses
+matched for 900 small edits, 900 large edits and 900 large edits
+with concurrent requests. The disk-change comparison matched for
+400 updates. Explicit completion and import edits also matched
+while typing an exported identifier. The new integration case
+drains a burst and checks that only the current snapshot remains
+and that closing with pending work releases the final reference.
+
+### Measurements
+
+The previous release is `3689cbfc6`. These runs used the same
+unstripped release settings, machine, interleaving and fixtures
+as above. The editor trials had a warmup followed by five rounds
+for the two shorter runs and four for the 2,000-edit run.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 2.889 → 1.768 (−38.79%) | 83.25 → 49.66 (−40.35%) | 210.4 → 195.4 (−7.14%) |
+| 400, large | 2.795 → 2.762 (−1.20%) | 77.41 → 74.06 (−4.32%) | 219.9 → 219.1 (−0.40%) |
+| 2,000, large | 13.167 → 13.121 (−0.35%) | 82.15 → 77.14 (−6.10%) | 1001.8 → 996.7 (−0.51%) |
+| 8,000, large | 52.144 → 52.051 (−0.18%) | 86.95 → 80.67 (−7.22%) | 3942.9 → 3937.1 (−0.15%) |
+
+The last row used five more interleaved pairs. With 19 pairs of
+800 edits in the same binary, peak RSS ranged from 49.20 to
+49.86 MiB with auto-import suggestions enabled and 49.22 to
+49.77 MiB with them disabled. The previous range with suggestions
+enabled on `753c567c0` was 51.33–117.19 MiB. This removes most of
+that variance. In the 2,000-edit run, memory still exceeded the
+49.67 MiB of `9cb24ea7c20d`. That compiler took 1,159.4 ms and
+retired 16.98 billion instructions.
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.609 → 1.611 (+0.13%) | 17.64 → 17.63 (−0.09%) | 158.4 → 156.7 (−1.11%) |
+| 80 × 600 | 1.607 → 1.607 (+0.00%) | 19.96 → 19.91 (−0.23%) | 119.5 → 117.7 (−1.57%) |
+| 60 × 1,200 | 2.300 → 2.300 (−0.01%) | 23.70 → 23.66 (−0.20%) | 151.6 → 155.7 (+2.72%) |
+| 120 × 250 with library | 2.718 → 2.750 (+1.19%) | 84.08 → 83.63 (−0.54%) | 202.5 → 196.7 (−2.91%) |
+| 2,500 × 100 | 11.106 → 11.089 (−0.15%) | 17.54 → 17.52 (−0.13%) | 1100.3 → 1095.0 (−0.48%) |
+
+Each of the 320 CLI runs matched its control on output and exit
+status. The ten-project comparison used two single-checker runs
+and four default-checker runs after warmup. Changes for this
+editor-only patch on compiler workloads were +0.01% instructions,
+−0.08% peak RSS and +0.40% time at the median. Against
+`9cb24ea7c20d` the respective medians were +2.69%, −0.68% and
++7.08%.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.92 → 72.95 (+0.04%) | 2088.2 → 2086.3 (−0.09%) | 958.1 → 971.8 (+1.43%) |
+| xstate-main | 5.52 → 5.52 (+0.10%) | 218.7 → 219.5 (+0.38%) | 119.8 → 121.4 (+1.33%) |
+| webpack | 9.51 → 9.51 (−0.02%) | 409.5 → 407.2 (−0.55%) | 145.6 → 154.4 (+6.02%) |
+| Compiler | 1.52 → 1.52 (−0.02%) | 73.8 → 73.9 (+0.18%) | 62.7 → 63.0 (+0.48%) |
+| Compiler-Unions | 2.54 → 2.54 (+0.11%) | 78.9 → 78.7 (−0.31%) | 91.8 → 89.9 (−2.04%) |
+| supabase-studio | 38.63 → 39.16 (+1.38%) | 1366.1 → 1365.2 (−0.07%) | 794.9 → 797.4 (+0.32%) |
+| mikro-orm | 38.40 → 38.39 (−0.03%) | 1403.9 → 1389.5 (−1.02%) | 611.0 → 626.6 (+2.55%) |
+| drizzle-orm | 5.56 → 5.57 (+0.11%) | 455.0 → 462.5 (+1.64%) | 155.7 → 156.0 (+0.21%) |
+| date-fns | 4.25 → 4.24 (−0.17%) | 168.7 → 168.3 (−0.21%) | 127.1 → 125.5 (−1.32%) |
+| sentry | 76.63 → 75.49 (−1.48%) | 1961.1 → 1960.8 (−0.02%) | 1170.4 → 1153.5 (−1.44%) |
+
+Six integration suites passed 739 cases with four ignored.
+FourSlash passed 4,243 and skipped 408. All 262 poisoned
+regressions passed. The three 15,854-case compiler runs retained
+the existing three, three and five known differences.
+
 ## Reusing checker storage while combining and ordering members
 
 Intersection member resolution now appends signatures and index
@@ -34,7 +114,7 @@ lifetime. The reductions in peak memory were much smaller.
 On the same M3 Max, with unstripped release builds and full symbols,
 all 480 compiler invocations matched their controls on output and
 exit status. Medians after warmup use two single-checker runs for
-instructions and four default-checker runs for peak RSS and time.
+instructions and eight default-checker runs for peak RSS and time.
 The median changes across these ten projects were −0.13%, −0.05%
 and −0.21%, respectively. The left side is `753c567c0`.
 

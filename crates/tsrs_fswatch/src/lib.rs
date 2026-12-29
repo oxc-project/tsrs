@@ -1,7 +1,7 @@
 // Port of Go `internal/fswatch` (itself a Go port of @parcel/watcher): in-process filesystem watching with
-// FSEvents and kqueue (macOS / BSD) and inotify (Linux). Not ported: `fanotify_linux.go` (Linux uses inotify, the
-// same fallback Go takes on kernels without fanotify), `windows.go` (Windows builds get an unavailable watcher),
-// `walkDirGeneric` (only used where the unix walker does not exist).
+// FSEvents and kqueue (macOS / BSD), inotify (Linux) and ReadDirectoryChangesW (Windows). Not ported:
+// `fanotify_linux.go` (Linux uses inotify, the same fallback Go takes on kernels without fanotify),
+// `walkdir_windows.go` and `walkDirGeneric` (the Windows backend does not walk directories).
 
 pub mod canonicalize;
 pub mod debounce;
@@ -25,6 +25,8 @@ pub mod pathkey;
 #[cfg(unix)]
 mod walkdir_unix;
 pub mod watcher;
+#[cfg(windows)]
+pub mod windows;
 
 pub use event::{Event, EventKind};
 pub use pathkey::PathComparer;

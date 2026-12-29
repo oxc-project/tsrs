@@ -762,7 +762,7 @@ fn tsc_build_compilation(
         sys.write("Usage: tsrs -b [projects...] [options]\n  See `tsc -b --help` for options.\n  --fast  Enable tsrs performance modes that may differ from pinned TypeScript behavior.\n");
         return CommandLineResult { watcher: None, status: ExitStatus::Success };
     }
-    // tsrs-only: no file watching backend on this platform (Windows; Go has ReadDirectoryChangesW).
+    // tsrs-only: no file watching backend on this platform.
     if build_command.compiler_options.watch.is_true()
         && testing.is_none()
         && !tsrs_fswatch::default().available()

@@ -6,8 +6,9 @@
 //! Keep one entry per session. A checker owns its mutable links and types.
 
 use crate::{Checker, Program, SymbolLinkStore};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tsrs_ast::{self as ast, SourceFile, Symbol, SymbolTable};
 use tsrs_core::P;
@@ -19,7 +20,83 @@ pub struct LibraryBindings<'db> {
     last: Mutex<Option<(Sources<'db>, Box<Bindings<'db>>)>>,
 }
 
-pub type PublishedSymbols<'db> = Arc<FxHashSet<P<'db, Symbol<'db>>>>;
+pub type PublishedSymbols<'db> = Arc<Published<'db>>;
+
+// Store one bit per library file alongside the shared symbols. The flags
+// describe semantic checks under one set of options. No checker links,
+// diagnostics, or checker-owned types cross the publication boundary.
+pub struct Published<'db> {
+    symbols: FxHashSet<P<'db, Symbol<'db>>>,
+    options: P<'db, crate::CompilerOptions>,
+    clean: FxHashMap<P<'db, SourceFile<'db>>, AtomicBool>,
+}
+
+impl<'db> Published<'db> {
+    pub(crate) fn contains(&self, symbol: P<'db, Symbol<'db>>) -> bool {
+        self.symbols.contains(&symbol)
+    }
+
+    fn status(
+        &self,
+        file: P<'db, SourceFile<'db>>,
+        options: P<'db, crate::CompilerOptions>,
+    ) -> Option<&AtomicBool> {
+        let entry = self.clean.get(&file)?;
+        (self.options == options || *self.options == *options).then_some(entry)
+    }
+}
+
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
+    // Binding and inclusion diagnostics still come from the current program.
+    // Only the checker walk of an unchanged, clean bundled file can be reused.
+    pub(crate) fn library_diagnostics(
+        &mut self,
+        ctx: &tsrs_core::context::Context,
+        file: P<'db, SourceFile<'db>>,
+    ) -> Vec<P<'db, ast::Diagnostic<'db>>> {
+        use tsrs_core::context::{CheckerLifetime, get_checker_lifetime};
+        let Some(published) = self
+            .published_library_symbols
+            .as_ref()
+            .filter(|_| {
+                get_checker_lifetime(ctx) == CheckerLifetime::Diagnostics && !ctx.is_canceled()
+            })
+            .cloned()
+        else {
+            return self.get_diagnostics(ctx, file, false);
+        };
+        let Some(status) = published.status(file, self.compiler_options) else {
+            return self.get_diagnostics(ctx, file, false);
+        };
+        // An edit can reach library declarations before their turn in the
+        // checking order. Finish pending work and keep any diagnostics
+        // this checker has already produced for the file.
+        if status.load(Ordering::Relaxed)
+            && self.deferred_diagnostic_callbacks.is_empty()
+            && !self.deferred_type_argument_checks.contains_key(&file)
+            && self.statements_checked_in_pieces.is_none()
+            && self.too_complex_nodes.is_empty()
+            && self
+                .source_file_links
+                .try_get(file)
+                .is_none_or(|links| links.deferred_nodes.is_empty())
+        {
+            self.check_not_canceled();
+            return self.diagnostics.get_diagnostics_for_file(file);
+        }
+        let result = self.get_diagnostics(ctx, file, false);
+        if !self.was_canceled
+            && !ctx.is_canceled()
+            && self.diagnostics.count() == 0
+            && self.deferred_diagnostic_callbacks.is_empty()
+        {
+            // The bit itself is the complete result. A stale false just
+            // causes another walk.
+            status.store(true, Ordering::Relaxed);
+        }
+        result
+    }
+}
 
 pub struct Bindings<'db> {
     pub published: PublishedSymbols<'db>,
@@ -101,14 +178,16 @@ impl<'db> Pending<'_, 'db> {
         // Transient merge targets normally belong to just one checker.
         // Once published, even the checker that built them must copy before
         // a later merge (for example, a computed member with the same name).
-        let published: PublishedSymbols = Arc::new(
-            checker
+        let published: PublishedSymbols = Arc::new(Published {
+            symbols: checker
                 .merged_symbols
                 .slots()
                 .filter_map(Cell::get)
                 .chain([checker.global_this_symbol, checker.undefined_symbol])
                 .collect(),
-        );
+            options: checker.compiler_options,
+            clean: self.sources.iter().map(|&file| (file, AtomicBool::new(false))).collect(),
+        });
         checker.published_library_symbols = Some(Arc::clone(&published));
         let bindings = Box::new(Bindings {
             published,

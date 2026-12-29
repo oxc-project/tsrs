@@ -326,6 +326,61 @@ fn configured_project_update_and_retained_old_snapshot() {
 }
 
 #[test]
+fn bundled_library_diagnostics_follow_global_augmentations() {
+    tsrs_compiler::with_session(|db| {
+        let dir = TempDir::new("libcheck");
+        let cfg = dir.write(
+            "tsconfig.json",
+            r#"{"compilerOptions":{"target":"es5","strict":true,"lib":["es5"],"types":[]},"files":["a.ts"]}"#,
+        );
+        let a = dir.write("a.ts", "export const list: number[] = [1];\n");
+        let s = server(db, &dir.dir(), true);
+        let first = call(&s, "createSnapshot", &format!("{{\"openProjects\":[{}]}}", quote(&cfg)));
+        let original = num_of(get(&first, "snapshot"));
+        let project = num_of(get(&first, "projects.0.handle"));
+        let check = |snapshot: u64| {
+            call(
+                &s,
+                "getSemanticDiagnostics",
+                &format!(r#"{{"snapshot":{snapshot},"project":{project}}}"#),
+            )
+        };
+        let edit = |snapshot: u64, text: &str| {
+            std::fs::write(&a, text).unwrap();
+            let updated = call(
+                &s,
+                "updateSnapshot",
+                &format!(
+                    r#"{{"snapshot":{snapshot},"changes":{{"ensurePrograms":true,"fileNotifications":{{"changed":[{}]}}}}}}"#,
+                    quote(&a)
+                ),
+            );
+            num_of(get(&updated, "snapshot"))
+        };
+        assert_eq!(check(original), Value::Array(vec![]));
+        let clean = edit(original, "export const b = 123;\n");
+        assert_eq!(check(clean), Value::Array(vec![]));
+        let conflict = edit(
+            clean,
+            "export {}; declare global { interface Array<T> { readonly length: number } }\n",
+        );
+        let diagnostics = check(conflict);
+        let files: Vec<_> = arr(&diagnostics)
+            .iter()
+            .map(|d| {
+                assert_eq!(num_of(get(d, "code")), 2687);
+                str_of(get(d, "fileName")).rsplit('/').next().unwrap()
+            })
+            .collect();
+        assert_eq!(files, ["a.ts", "lib.es5.d.ts"]);
+        let restored = edit(conflict, "export const result = [1].length;\n");
+        assert_eq!(check(restored), Value::Array(vec![]));
+        assert_eq!(check(conflict), diagnostics);
+        assert_eq!(check(original), Value::Array(vec![]));
+    });
+}
+
+#[test]
 fn malformed_snapshot_params_are_bounded_errors() {
     tsrs_compiler::with_session(|db| {
         let dir = TempDir::new("bad");

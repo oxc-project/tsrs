@@ -1,5 +1,50 @@
 # Safe storage migration
 
+## Checking unchanged bundled libraries after an edit
+
+A short-lived project checker was walking every library declaration on
+every diagnostic request. A clean walk now sets a bit on that file in
+the session's existing library bindings. Each checker still owns its
+links, types and diagnostics. The bit has no associated data to publish.
+A checker that misses a concurrent update simply walks the file again.
+
+Reuse requires the same ordered set of bound global declarations, all
+from the embedded libraries, and equal compiler options. Global scripts,
+user augmentations and UMD exports prevent reuse. Only diagnostics
+requests use the bits. Cancellation and outstanding work prevent the
+shortcut. The program still collects bind and inclusion diagnostics,
+and the checker returns any diagnostics already recorded for that file.
+
+The integration case introduces a conflicting declaration of
+`Array.length` after two clean checks. Both locations report TS2687,
+the next clean version has no errors, and the conflicting snapshot
+still returns both errors. A separate sequence of 220 input and option
+combinations, including incomplete libraries, agreed with the pinned
+Go compiler on semantic and global diagnostics.
+
+I ran the asynchronous API server on the same M3 Max with release
+debug information and stripping disabled. A configured module imports
+one interface. Each edit changes every function and alternates between
+a clean file and TS2322. After checking each version the client releases
+the previous one. It also checks the penultimate version after checking
+the final version. Runs rotated after one warmup per build. The results
+are medians for the entire session including startup and shutdown.
+
+| Workload | Build | Peak RSS, MiB | Instructions, billions | Time, ms |
+| --- | --- | ---: | ---: | ---: |
+| 120 edits × 250 functions, 7 runs | Original `9cb24ea7c20d` | 136.3 | 47.81 | 3,396 |
+| | Before `d80f2435a` | 268.1 | 53.18 | 3,636 |
+| | With reuse | 90.0 | 2.76 | 202 |
+| 300 edits × 125 functions, `noLib`, 10 runs | Original | 20.7 | 1.87 | 161 |
+| | Before | 63.8 | 1.90 | 173 |
+| | With reuse | 63.3 | 1.89 | 170 |
+
+All builds agreed on changed files and diagnostics. The first workload
+used 34.00% less memory and retired 94.22% fewer instructions than the
+original. With libraries disabled there is no such saving. Old syntax
+still occupies the update history's graph after the client releases
+individual versions.
+
 ## Poisoning with the slab's pointer
 
 The plain-pointer allocator used an integer-to-pointer conversion to

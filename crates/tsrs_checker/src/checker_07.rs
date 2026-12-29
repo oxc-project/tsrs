@@ -2100,6 +2100,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         ctx: &Context,
         source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<P<'db, Diagnostic<'db>>> {
+        if self.published_library_symbols.is_some() {
+            return self.library_diagnostics(ctx, source_file);
+        }
         self.get_diagnostics(ctx, source_file, false)
     }
 
@@ -2115,7 +2118,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:14194
     // Go passes `&c.diagnostics` / `&c.suggestionDiagnostics`; the collections are plain Checker fields, so the
     // Rust port selects the collection with `suggestions` (true = `c.suggestionDiagnostics`).
-    fn get_diagnostics(
+    pub(crate) fn get_diagnostics(
         &mut self,
         ctx: &Context,
         source_file: P<'db, SourceFile<'db>>,
@@ -2512,8 +2515,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     }
 
     fn writable_merge_target(&mut self, target: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
-        if self.published_library_symbols.as_ref().is_some_and(|symbols| symbols.contains(&target))
-        {
+        if self.published_library_symbols.as_ref().is_some_and(|symbols| symbols.contains(target)) {
             return self.copy_library_symbol(target);
         }
         target
@@ -2522,7 +2524,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     #[cold]
     fn copy_library_symbol(&mut self, target: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
         if let Some(copy) = self.merged_symbols.try_get_if_id_assigned(target).and_then(Cell::get)
-            && !self.published_library_symbols.as_ref().unwrap().contains(&copy)
+            && !self.published_library_symbols.as_ref().unwrap().contains(copy)
         {
             return copy;
         }

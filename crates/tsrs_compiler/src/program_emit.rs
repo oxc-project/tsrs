@@ -259,6 +259,11 @@ impl Program {
     /// configuration, program or global diagnostics, and no syntactic, semantic or declaration diagnostics in any of the
     /// files. False also when that is not known (no built-in checker pool, a single-threaded program, a cancelled
     /// `ctx`); the caller then asks file by file.
+    ///
+    /// One case is not what asking file by file from the start gives: a file whose check reports the program's first
+    /// global diagnostic. Every file has been checked by then, so the calls that follow hold back all files, also those
+    /// that would have been emitted before that check. In Go the emitted set depends on scheduling there, and nothing
+    /// is one of its outcomes.
     pub fn no_emit_on_error_allows_all(
         &'static self,
         ctx: &Context,

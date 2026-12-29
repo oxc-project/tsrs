@@ -4030,15 +4030,17 @@ pub fn new_type_predicate<'db: 'cx, 'cx>(
     parameter_index: Option<usize>,
     t: Option<P<'cx, Type<'db, 'cx>>>,
 ) -> P<'cx, TypePredicate<'db, 'cx>> {
-    P::new(
-        &db.data,
-        TypePredicate {
-            kind,
-            parameter_index,
-            parameter_name: alloc_str(db.config, parameter_name),
-            t,
-        },
-    )
+    new_borrowed_type_predicate(db, kind, alloc_str(db.config, parameter_name), parameter_index, t)
+}
+
+pub(crate) fn new_borrowed_type_predicate<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
+    kind: TypePredicateKind,
+    parameter_name: &'db str,
+    parameter_index: Option<usize>,
+    t: Option<P<'cx, Type<'db, 'cx>>>,
+) -> P<'cx, TypePredicate<'db, 'cx>> {
+    P::new(&db.data, TypePredicate { kind, parameter_index, parameter_name, t })
 }
 
 impl<'db: 'cx, 'cx> TypePredicate<'db, 'cx> {

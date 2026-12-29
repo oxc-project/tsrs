@@ -1478,7 +1478,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let text = get_property_name_from_type(expr_type);
             let flags = SymbolFlags::Property
                 | if e.initializer().is_some() { SymbolFlags::Optional } else { SymbolFlags::None };
-            let symbol = self.new_symbol(flags, alloc_str(self.db.config, &text));
+            let symbol = self.new_symbol(flags, store_property_name(self.db.config, &text));
             let t = self.get_type_from_binding_element(e, include_pattern_in_type, report_errors);
             self.value_symbol_links.get(symbol).resolved_type.set(Some(t));
             members.set(self.db.config, symbol.name(), symbol);
@@ -2254,20 +2254,17 @@ impl<'db: 'cx, 'cx> WideningContext<'db, 'cx> {
     fn get_child_context(
         db: crate::CheckerDb<'db, 'cx>,
         w: P<'cx, WideningContext<'db, 'cx>>,
-        property_name: &str,
+        property_name: &'db str,
     ) -> P<'cx, WideningContext<'db, 'cx>> {
         if let Some(cached) = w.child_contexts.get(property_name) {
             return cached;
         }
-        let result = db.record(WideningContext {
-            parent: Some(w),
-            property_name: alloc_str(db.config, property_name),
-            ..Default::default()
-        });
+        let result =
+            db.record(WideningContext { parent: Some(w), property_name, ..Default::default() });
         if w.child_contexts.is_nil() {
             w.child_contexts.make(db);
         }
-        w.child_contexts.set(db, property_name.to_string(), result);
+        w.child_contexts.set(db, property_name, result);
         result
     }
 }
@@ -2665,7 +2662,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             }
             let expr_type = self.get_type_of_expression(node.expression().unwrap());
             let (name, exists) = Self::try_get_name_from_type(expr_type);
-            let interned = alloc_str(self.db.config, &name);
+            let interned = store_property_name(self.db.config, &name);
             self.computed_name_links[links].name.set(interned);
             self.computed_name_links[links].has_name.set(bool_to_tristate(exists));
             return (std::borrow::Cow::Borrowed(interned), exists);
@@ -2674,17 +2671,17 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     }
 
     // checker.go:19066
-    fn try_get_name_from_type(t: P<'cx, Type<'db, 'cx>>) -> (String, bool) {
+    fn try_get_name_from_type(t: P<'cx, Type<'db, 'cx>>) -> (std::borrow::Cow<'db, str>, bool) {
         if t.flags().intersects(TypeFlags::UniqueESSymbol) {
-            (t.as_unique_es_symbol_type().name().to_string(), true)
+            (t.as_unique_es_symbol_type().name().into(), true)
         } else if t.flags().intersects(TypeFlags::StringLiteral) {
-            let s = get_string_literal_value(t).to_string();
+            let s = get_string_literal_value(t).into();
             (s, true)
         } else if t.flags().intersects(TypeFlags::NumberLiteral) {
-            let s = get_number_literal_value(t).to_string();
+            let s = get_number_literal_value(t).to_string().into();
             (s, true)
         } else {
-            (String::new(), false)
+            ("".into(), false)
         }
     }
 

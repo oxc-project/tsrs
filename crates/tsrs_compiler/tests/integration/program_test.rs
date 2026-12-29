@@ -1843,3 +1843,52 @@ fn relation_caches_belong_to_each_checker() {
     assert!(fork.is_type_assignable_to_exported(a, b));
     assert!(!fork.is_type_assignable_to_exported(b, a));
 }
+
+#[test]
+fn resolution_keys_borrow_the_parsed_names_across_file_replacement() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+    let ctx = Context::default();
+    let source = r#"/// <reference types="dep" />
+import { value } from "./d\u0065p.js";
+export const result = value;"#;
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"module":"nodenext"},"files":["index.ts"]}"#,
+        ),
+        ("/src/index.ts", source),
+        ("/src/dep.ts", "export const value = 1;"),
+        ("/src/node_modules/@types/dep/index.d.ts", "export {};"),
+    ];
+    for mode in [tsrs_core::Tristate::True, tsrs_core::Tristate::False] {
+        let mut opts = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
+        opts.regions = Some(Arc::new(tsrs_compiler::ProgramRegions::default()));
+        opts.single_threaded = mode;
+        let program = new_program(db, &ctx, opts).unwrap();
+        let file = program.get_source_file("/src/index.ts").unwrap();
+        let key = *program.get_resolved_modules()[file.path()].keys().next().unwrap();
+        let directive =
+            *program.get_resolved_type_reference_directives()[file.path()].keys().next().unwrap();
+        assert_eq!(key.name(), "./dep.js");
+        assert!(std::ptr::eq(key.name(), file.imports()[0].text()));
+        assert!(std::ptr::eq(
+            directive.name(),
+            file.type_reference_directives()[0].file_name.as_str()
+        ));
+
+        let edited = format!("\n{source}");
+        let updated = [files[0], (files[1].0, edited.as_str()), files[2], files[3]];
+        let (next, changed, reused) =
+            program.reuse_program(file.path(), host_for(db, &updated), None, None);
+        assert!(reused);
+        let next = next.unwrap();
+        let changed = changed.unwrap();
+        drop(program);
+        assert_ne!(changed, file);
+        assert!(next.get_resolved_modules()[changed.path()][&key].is_resolved());
+        assert!(
+            next.get_resolved_type_reference_directives()[changed.path()][&directive].is_resolved()
+        );
+    }
+}

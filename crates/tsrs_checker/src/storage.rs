@@ -89,7 +89,7 @@ checker_records! {
         FrozenCell<rustc_hash::FxHashSet<types::ReferenceKey<'db,'cx>>>,
         FrozenCell<packedmap::CacheTable<'db,'cx>>,
         FrozenCell<FxHashMap<&'db str, P<'db, tsrs_ast::Node<'db>>>>,
-        FrozenCell<FxHashMap<String, P<'cx, WideningContext<'db,'cx>>>>,
+        FrozenCell<FxHashMap<&'db str, P<'cx, WideningContext<'db,'cx>>>>,
         FrozenCell<FxHashMap<P<'cx, Type<'db,'cx>>, P<'cx, Type<'db,'cx>>>>,
         FrozenCell<Vec<P<'cx, Type<'db,'cx>>>>,
     ],

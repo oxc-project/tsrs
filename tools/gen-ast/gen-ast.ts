@@ -971,17 +971,21 @@ function genNewTokenFactory(token: NodeType) {
     const tokenKinds = new Set(token.allKinds().map(kind => kind.name));
 
     w("    pub fn new_token(&self, kind: Kind) -> P<'db, Node<'db>> {");
+    w("        self.new_token_at(kind, tsrs_core::undefined_text_range(), NodeFlags::None)");
+    w("    }");
+    w();
+    w("    fn new_token_at(&self, kind: Kind, loc: tsrs_core::TextRange, flags: NodeFlags) -> P<'db, Node<'db>> {");
     w('        assert!(is_token_kind(kind), "Invalid token kind");');
     w("        match kind {");
     for (const [node, canonicalKinds] of canonicalKindsByNode()) {
         const kinds = canonicalKinds.filter(kind => tokenKinds.has(kind));
         if (kinds.length === 0 || node === token) continue;
         const payload = node.name === "Identifier"
-            ? "self.new_identifier_token()"
-            : `self.new_node(kind, ${structLiteral(layouts.get(node.name)!, new Map(), "                ")})`;
+            ? "self.new_identifier_token(loc, flags)"
+            : `self.new_node_at(kind, ${structLiteral(layouts.get(node.name)!, new Map(), "                ")}, 0, loc, flags).0`;
         w(`            ${kinds.map(kind => `Kind::${kind}`).join(" | ")} => ${payload},`);
     }
-    w("            _ => self.new_node(kind, Token),");
+    w("            _ => self.new_node_at(kind, Token, 0, loc, flags).0,");
     w("        }");
     w("    }");
     w();
@@ -1021,8 +1025,9 @@ function genNewFactory(node: NodeType, parsed = false) {
         if (parsed) {
             const flags = flagsMembers.map(f => f.m.bitmask ? `(${f.name} & ${flagConst(f.m.bitmask)})` : f.name);
             const all = ["self.flags", ...flags].join(" | ");
-            w(`        let (node, payload) = self.factory.new_node_at(${kindArg}, ${data}, 0, self.loc, ${all});`);
-            w(`        payload.for_each_child(&mut |child| { child.set_parent(Some(node)); false });`);
+            const children = childMembers(node).length > 0;
+            w(`        let (node, ${children ? "payload" : "_"}) = self.factory.new_node_at(${kindArg}, ${data}, 0, self.loc, ${all});`);
+            if (children) w(`        payload.for_each_child(&mut |child| { child.set_parent(Some(node)); false });`);
             w("        node");
         }
         else if (flagsMembers.length > 0) {
@@ -1524,24 +1529,43 @@ function genFactory() {
     const parsed = new Set([
         "array_literal_expression",
         "array_type_node",
+        "big_int_literal",
         "binary_expression",
         "block",
         "call_expression",
         "expression_statement",
         "expression_with_type_arguments",
+        "if_statement",
+        "import_clause",
+        "import_declaration",
+        "import_specifier",
+        "keyword_expression",
+        "keyword_type_node",
         "literal_type_node",
+        "named_imports",
+        "no_substitution_template_literal",
+        "numeric_literal",
         "object_literal_expression",
         "parameter_declaration",
         "parenthesized_expression",
         "property_access_expression",
+        "property_assignment",
         "qualified_name",
+        "regular_expression_literal",
         "return_statement",
+        "shorthand_property_assignment",
+        "string_literal",
         "type_parameter_declaration",
         "type_reference_node",
         "variable_declaration",
         "variable_declaration_list",
+        "variable_statement",
     ]);
     w("impl<'db> ParsedNodeFactory<'_, 'db> {");
+    w("    pub fn new_token(&self, kind: Kind) -> P<'db, Node<'db>> {");
+    w("        self.factory.new_token_at(kind, self.loc, self.flags)");
+    w("    }");
+    w();
     for (const n of nodes) {
         if (parsed.has(snake(n.name))) genNewFactory(n, true);
     }

@@ -1783,8 +1783,7 @@ impl<'db> Parser<'db> {
         let pos = self.node_pos();
         let kind = self.token;
         self.next_token();
-        let token = self.factory.new_token(kind);
-        self.finish_token_node(token, pos)
+        self.parsed_node(pos).new_token(kind)
     }
 
     pub(crate) fn parse_expected_token(&mut self, kind: Kind) -> P<'db, Node<'db>> {
@@ -1795,9 +1794,8 @@ impl<'db> Parser<'db> {
                 &diagnostics::X_0_EXPECTED,
                 &[&scanner::token_to_string(kind)],
             );
-            let token = self.factory.new_token(kind);
             let pos = self.node_pos();
-            self.finish_token_node(token, pos)
+            self.parsed_node(pos).new_token(kind)
         }
     }
 
@@ -1817,9 +1815,8 @@ impl<'db> Parser<'db> {
                 &diagnostics::X_0_EXPECTED,
                 &[&scanner::token_to_string(kind)],
             );
-            let token = self.factory.new_token(kind);
             let pos = self.node_pos();
-            self.finish_token_node(token, pos)
+            self.parsed_node(pos).new_token(kind)
         }
     }
 
@@ -2086,8 +2083,8 @@ impl<'db> Parser<'db> {
         if self.parse_optional(Kind::ElseKeyword) {
             else_statement = Some(self.parse_statement());
         }
-        let result = self.factory.new_if_statement(expression, then_statement, else_statement);
-        let result = self.finish_node(result, pos);
+        let result =
+            self.parsed_node(pos).new_if_statement(expression, then_statement, else_statement);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2454,8 +2451,7 @@ impl<'db> Parser<'db> {
         let declaration_list =
             self.parse_variable_declaration_list(false /*inForStatementInitializer*/);
         self.parse_semicolon();
-        let result = self.factory.new_variable_statement(modifiers, declaration_list);
-        let result = self.finish_node(result, pos);
+        let result = self.parsed_node(pos).new_variable_statement(modifiers, declaration_list);
         self.with_jsdoc(result, jsdoc);
         self.check_js_syntax(result);
         result
@@ -3643,13 +3639,12 @@ impl<'db> Parser<'db> {
         let module_specifier = self.parse_module_specifier();
         let attributes = self.try_parse_import_attributes();
         self.parse_semicolon();
-        let result = self.factory.new_import_declaration(
+        let result = self.parsed_node(pos).new_import_declaration(
             modifiers,
             import_clause,
             module_specifier,
             attributes,
         );
-        let result = self.finish_node(result, pos);
         self.with_jsdoc(result, jsdoc);
         self.check_js_syntax(result);
         result
@@ -3800,8 +3795,8 @@ impl<'db> Parser<'db> {
                 self.scanner.set_skip_jsdoc_leading_asterisks(false);
             }
         }
-        let result = self.factory.new_import_clause(phase_modifier, identifier, named_bindings);
-        let result = self.finish_node(result, pos);
+        let result =
+            self.parsed_node(pos).new_import_clause(phase_modifier, identifier, named_bindings);
         self.statement_has_await_identifier = save_has_await_identifier;
         result
     }

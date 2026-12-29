@@ -2568,7 +2568,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if key_property_name.is_empty() {
             return None;
         }
-        let prop_type = self.get_type_of_property_of_type(t, &key_property_name)?;
+        let prop_type = self.get_type_of_property_of_type(t, key_property_name)?;
         self.get_constituent_type_for_key_type(union_type, prop_type)
     }
 
@@ -2576,11 +2576,13 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // Return the name of a discriminant property for which it was possible and feasible to construct a map of
     // constituent types keyed by the literal types of the property by that name in each constituent type. Return
     // an empty string if no such discriminant property exists.
-    pub(crate) fn get_key_property_name(&mut self, t: P<'cx, Type<'db, 'cx>>) -> String {
+    pub(crate) fn get_key_property_name(&mut self, t: P<'cx, Type<'db, 'cx>>) -> &'db str {
         let u = t.as_union_type();
-        if u.key_property_name().is_empty() {
+        let mut name = u.key_property_name();
+        if name.is_empty() {
             let (key_property_name, constituent_map) = self.compute_key_property_name_and_map(t);
-            u.set_key_property_name(self.db, alloc_str(self.db.config, &key_property_name));
+            name = key_property_name;
+            u.set_key_property_name(self.db, name);
             // An empty map stands for Go's nil map (mapTypesByKeyProperty never returns an empty non-nil map).
             if constituent_map.is_empty() {
                 u.clear_constituents();
@@ -2588,10 +2590,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 u.set_constituents(self.db, constituent_map);
             }
         }
-        if u.key_property_name() == INTERNAL_SYMBOL_NAME_MISSING {
-            return String::new();
-        }
-        u.key_property_name().to_string()
+        if name == INTERNAL_SYMBOL_NAME_MISSING { "" } else { name }
     }
 
     // relater.go:1124
@@ -2614,22 +2613,22 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     fn compute_key_property_name_and_map(
         &mut self,
         t: P<'cx, Type<'db, 'cx>>,
-    ) -> (String, FxHashMap<P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>>) {
+    ) -> (&'db str, FxHashMap<P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>>) {
         let types = t.types();
         if types.len() < 10
             || t.object_flags().intersects(ObjectFlags::PrimitiveUnion)
             || count_where(types, |&t| is_object_or_instantiable_non_primitive(t)) < 10
         {
-            return (INTERNAL_SYMBOL_NAME_MISSING.to_string(), FxHashMap::default());
+            return (INTERNAL_SYMBOL_NAME_MISSING, FxHashMap::default());
         }
         let key_property_name = self.get_key_property_candidate_name(types);
         if key_property_name.is_empty() {
-            return (INTERNAL_SYMBOL_NAME_MISSING.to_string(), FxHashMap::default());
+            return (INTERNAL_SYMBOL_NAME_MISSING, FxHashMap::default());
         }
-        let map_by_key_property = self.map_types_by_key_property(types, &key_property_name);
+        let map_by_key_property = self.map_types_by_key_property(types, key_property_name);
         // An empty map stands for Go's nil map.
         if map_by_key_property.is_empty() {
-            return (INTERNAL_SYMBOL_NAME_MISSING.to_string(), FxHashMap::default());
+            return (INTERNAL_SYMBOL_NAME_MISSING, FxHashMap::default());
         }
         (key_property_name, map_by_key_property)
     }
@@ -2642,17 +2641,17 @@ fn is_object_or_instantiable_non_primitive<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'c
 
 impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // relater.go:1152
-    fn get_key_property_candidate_name(&mut self, types: &[P<'cx, Type<'db, 'cx>>]) -> String {
+    fn get_key_property_candidate_name(&mut self, types: &[P<'cx, Type<'db, 'cx>>]) -> &'db str {
         for &t in types {
             if t.flags().intersects(TypeFlags::Object | TypeFlags::InstantiableNonPrimitive) {
                 for p in self.get_properties_of_type(t).iter().copied() {
                     if self.is_property_of_unit_type(p) {
-                        return p.name().to_string();
+                        return p.name();
                     }
                 }
             }
         }
-        String::new()
+        ""
     }
 
     // Reports whether a property has a unit type. Go-compatible history resolves the property's type as Go does
@@ -4339,11 +4338,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     pub(crate) fn new_type_predicate(
         db: crate::CheckerDb<'db, 'cx>,
         kind: TypePredicateKind,
-        parameter_name: &str,
+        parameter_name: &'db str,
         parameter_index: Option<usize>,
         t: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> P<'cx, TypePredicate<'db, 'cx>> {
-        crate::types::new_type_predicate(db, kind, parameter_name, parameter_index, t)
+        crate::types::new_borrowed_type_predicate(db, kind, parameter_name, parameter_index, t)
     }
 
     // relater.go:2145

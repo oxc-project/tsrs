@@ -543,7 +543,6 @@ fn perform_compilation<'db>(
     let mut program_options = ProgramOptions::new(config, host);
     program_options.suggestions = false;
     program_options.leaf_files = leaf_settings.mode;
-    program_options.borrow_import_names = testing.is_none();
     // Retiring a checker under `--maxMemory` hands the rest of its queue to a fresh one, which changes what each
     // checker has seen before a file: Go's check history keeps one checker per queue.
     program_options.checker_recycling =

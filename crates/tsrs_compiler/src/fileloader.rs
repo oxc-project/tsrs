@@ -1384,24 +1384,6 @@ fn tripleslash_reference_lookup(
     (normalized_file_name, looked_up)
 }
 
-// Even after a CLI leaf's tree is retired, parse_source_file_keep_text retains its source.
-// Escaped and synthetic names can point into the tree's region instead.
-fn import_cache_key<'db>(
-    opts: &ProgramConfig<'db>,
-    file: P<'db, SourceFile<'db>>,
-    name: &'db str,
-    mode: ResolutionMode,
-) -> ModeAwareCacheKey<'db> {
-    if opts.borrow_import_names {
-        let source = file.text().as_bytes().as_ptr_range();
-        let bytes = name.as_bytes().as_ptr_range();
-        if source.start <= bytes.start && bytes.end <= source.end {
-            return ModeAwareCacheKey::new(file.db, name, mode);
-        }
-    }
-    ModeAwareCacheKey::new(file.db, alloc_str(file.db, name), mode)
-}
-
 // The program caches cooked module specifiers, while the resolver receives
 // actual file names. Go's fs.ValidPath rejects unpaired WTF-8 surrogates.
 fn resolve_import<'db>(
@@ -1471,6 +1453,8 @@ pub(crate) fn prefetch_resolutions<'db>(
     let mut imports = Vec::new();
     let mut resolutions_in_file: ModeAwareCache<'db, P<'db, ResolvedModule<'db>>> =
         ModeAwareCache::default();
+    // Both the parsed path and cooked module names borrow the file graph.
+    // Resolution maps can retain them across replacement of a source file.
     let mut reason_path: Option<&'db str> = None;
     if !opts.skip_module_resolution {
         let imports_of_file = file.imports();
@@ -1501,7 +1485,7 @@ pub(crate) fn prefetch_resolutions<'db>(
             if file.ambient_module_names().contains(&module_name) {
                 let resolved_module = P::new(file.db, ResolvedModule::default());
                 resolutions_in_file
-                    .insert(import_cache_key(opts, file, module_name, mode), resolved_module);
+                    .insert(ModeAwareCacheKey::new(file.db, module_name, mode), resolved_module);
                 let trace = if options_for_file.trace_resolution.is_true() {
                     vec![DiagAndArgs {
                         message: &diagnostics::MODULE_0_WAS_RESOLVED_AS_LOCALLY_DECLARED_AMBIENT_MODULE_IN_FILE_1,
@@ -1525,7 +1509,7 @@ pub(crate) fn prefetch_resolutions<'db>(
                 Err(_) => P::new(file.db, ResolvedModule::default()),
             };
             resolutions_in_file
-                .insert(import_cache_key(opts, file, module_name, mode), resolved_module);
+                .insert(ModeAwareCacheKey::new(file.db, module_name, mode), resolved_module);
             let mut prepared = None;
             if let Ok((resolved, _)) = &resolution
                 && resolved.is_resolved()
@@ -1540,8 +1524,8 @@ pub(crate) fn prefetch_resolutions<'db>(
                     resolved,
                 );
                 if should_add_file {
-                    let reason_path = *reason_path
-                        .get_or_insert_with(|| tsrs_core::alloc_str(file.db, file.path().as_str()));
+                    let reason_path =
+                        *reason_path.get_or_insert_with(|| file.into_ref().path().as_str());
                     let include_reason = FileIncludeReason::new_referenced(
                         file.db,
                         ReferenceKind::Import,
@@ -1773,11 +1757,7 @@ impl<'db> FileLoader<'db> {
                 ),
             };
             type_resolutions_in_file.insert(
-                ModeAwareCacheKey::new(
-                    self.db,
-                    alloc_str(self.db, &ref_.file_name),
-                    resolution_mode,
-                ),
+                ModeAwareCacheKey::new(self.db, &ref_.into_ref().file_name, resolution_mode),
                 resolved,
             );
             let include_reason = FileIncludeReason::new_referenced(
@@ -1942,7 +1922,7 @@ impl<'db> FileLoader<'db> {
                         };
                         let resolved_module = P::new(self.db, ResolvedModule::default());
                         resolutions_in_file.insert(
-                            import_cache_key(&self.opts, file, module_name, mode),
+                            ModeAwareCacheKey::new(file.db, module_name, mode),
                             resolved_module,
                         );
                         resolutions_trace.extend(trace);
@@ -1971,7 +1951,7 @@ impl<'db> FileLoader<'db> {
                     }
                 };
                 resolutions_in_file
-                    .insert(import_cache_key(&self.opts, file, module_name, mode), resolved_module);
+                    .insert(ModeAwareCacheKey::new(file.db, module_name, mode), resolved_module);
                 resolutions_trace.extend(trace);
 
                 if !resolved_module.is_resolved() {

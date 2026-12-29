@@ -681,7 +681,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 let prop = if let Some(name_type) = name_type {
                     self.new_symbol_ex(
                         SymbolFlags::Property | member_symbol.flags(),
-                        alloc_str(self.db.config, &get_property_name_from_type(name_type)),
+                        store_property_name(
+                            self.db.config,
+                            &get_property_name_from_type(name_type),
+                        ),
                         check_flags | CheckFlags::Late,
                     )
                 } else {

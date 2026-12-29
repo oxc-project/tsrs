@@ -2002,7 +2002,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 } else {
                     let s = self.new_symbol_ex(
                         SymbolFlags::None,
-                        alloc_str(self.db.config, &member_name),
+                        store_property_name(self.db.config, &member_name),
                         CheckFlags::Late,
                     );
                     late_symbols.set(self.db.config, s.name(), s);
@@ -2041,7 +2041,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     }
                     late_symbol = self.new_symbol_ex(
                         SymbolFlags::None,
-                        alloc_str(self.db.config, &member_name),
+                        store_property_name(self.db.config, &member_name),
                         CheckFlags::Late,
                     );
                 }

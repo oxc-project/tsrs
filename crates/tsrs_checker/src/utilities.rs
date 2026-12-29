@@ -1441,6 +1441,18 @@ pub(crate) fn is_type_usable_as_property_name<'db: 'cx, 'cx>(t: P<'cx, Type<'db,
     t.flags().intersects(TypeFlags::StringOrNumberLiteralOrUnique)
 }
 
+/// Keep literal and symbol names in their existing graph. Only formatted
+/// numeric names need new storage when a symbol adopts them.
+pub(crate) fn store_property_name<'db>(
+    db: tsrs_ast::Db<'db>,
+    name: &std::borrow::Cow<'db, str>,
+) -> &'db str {
+    match name {
+        std::borrow::Cow::Borrowed(s) => s,
+        std::borrow::Cow::Owned(s) => tsrs_core::alloc_str(db, s),
+    }
+}
+
 // Gets the symbolic name for a member from its type.
 // utilities.go:929
 pub(crate) fn get_property_name_from_type<'db: 'cx, 'cx>(

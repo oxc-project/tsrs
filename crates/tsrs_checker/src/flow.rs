@@ -1702,7 +1702,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                             return candidate;
                         }
                         if let Some(prop_type) =
-                            self.get_type_of_property_of_type(candidate, &key_property_name)
+                            self.get_type_of_property_of_type(candidate, key_property_name)
                             && is_unit_type(prop_type)
                         {
                             return self.remove_type(t, candidate);
@@ -1979,7 +1979,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         // We first attempt to filter the current type, narrowing constituents as appropriate and removing
         // constituents that are unrelated to the candidate.
-        let mut key_property_name = String::new();
+        let mut key_property_name = "";
         if t.flags().intersects(TypeFlags::Union) {
             key_property_name = self.get_key_property_name(t);
         }
@@ -1988,8 +1988,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 // If a discriminant property is available, use that to reduce the type.
                 let mut matching = t;
                 if !key_property_name.is_empty()
-                    && let Some(discriminant) =
-                        c.get_type_of_property_of_type(n, &key_property_name)
+                    && let Some(discriminant) = c.get_type_of_property_of_type(n, key_property_name)
                     && let Some(constituent) = c.get_constituent_type_for_key_type(t, discriminant)
                 {
                     matching = constituent;

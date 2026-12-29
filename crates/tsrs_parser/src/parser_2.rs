@@ -37,8 +37,7 @@ impl<'db> Parser<'db> {
                 Kind::CloseBraceToken,
             )
             .unwrap();
-        let node = self.factory.new_named_imports(imports);
-        self.finish_node(node, pos)
+        self.parsed_node(pos).new_named_imports(imports)
     }
 
     fn parse_import_specifier(&mut self) -> P<'db, Node<'db>> {
@@ -57,8 +56,11 @@ impl<'db> Parser<'db> {
                 name.pos().expect_source("parsed nodes have source positions"),
             );
         }
-        let node = self.factory.new_import_specifier(is_type_only, property_name, identifier_name);
-        let node = self.finish_node(node, pos);
+        let node = self.parsed_node(pos).new_import_specifier(
+            is_type_only,
+            property_name,
+            identifier_name,
+        );
         self.check_js_syntax(node)
     }
 
@@ -622,9 +624,9 @@ impl<'db> Parser<'db> {
 
     pub(crate) fn parse_keyword_type_node(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
-        let result = self.factory.new_keyword_type_node(self.token);
+        let kind = self.token;
         self.next_token();
-        self.finish_leaf_node(result, pos)
+        self.parsed_node(pos).new_keyword_type_node(kind)
     }
 
     fn parse_this_type_node(&mut self) -> P<'db, Node<'db>> {

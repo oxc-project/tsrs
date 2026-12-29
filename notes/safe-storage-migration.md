@@ -1,5 +1,94 @@
 # Safe storage migration
 
+## Borrowing resolution keys and finishing parsed nodes once
+
+The loader now borrows source paths, module names and type directive
+names directly from the file graph. This includes a module name that
+the scanner cooked from an escape sequence. An AST handle and its text
+have the same owner, even if the host replaces that file. The old
+`ProgramOptions::borrow_import_names` opt-in and the pointer range test
+are gone. A new integration case replaces a file in both loader modes,
+drops the first program and looks up both resolutions by their old keys.
+
+The checker keeps borrowed keys for discriminants, widening contexts
+and predicates. A computed name can still need a new string. An alias
+that resolves to a differently named property also needs its own copy.
+
+An allocation trace found that 1,547,697 of 1,557,996 property accesses
+on VS Code were still created with a provisional range. The parser now
+installs the final range and flags on allocation for these accesses,
+tokens and fifteen more generated constructors. Constructors for
+leaves skip child traversal. Those for parent nodes install links
+through the concrete payload. The ordinary factories still support
+synthetic nodes and transforms.
+
+### Compiler and editor measurements
+
+I rotated four unstripped release builds with full debug information on
+the same M3 Max. Each project had a warmup in each mode, two single-checker
+instruction counts and four default-checker memory and time samples.
+All 320 runs agreed on output and status within their project and mode.
+The two columns below isolate the parser and checker changes with the
+resolution change present in both builds. Both precede the new cleanup
+queue. Median changes were −0.18% instructions, −0.11% peak RSS and
+−0.44% elapsed time. Webpack took 3.72% longer.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.61 → 72.92 (+0.41%) | 2056.0 → 2053.5 (−0.12%) | 911.5 → 905.9 (−0.62%) |
+| xstate-main | 5.51 → 5.50 (−0.14%) | 217.3 → 218.0 (+0.32%) | 122.9 → 121.9 (−0.85%) |
+| webpack | 9.48 → 9.46 (−0.23%) | 404.3 → 404.4 (+0.03%) | 146.0 → 151.5 (+3.72%) |
+| Compiler | 1.52 → 1.51 (−0.34%) | 73.0 → 73.1 (+0.13%) | 61.2 → 59.9 (−2.17%) |
+| Compiler-Unions | 2.54 → 2.53 (−0.42%) | 77.9 → 78.0 (+0.06%) | 92.8 → 92.6 (−0.17%) |
+| supabase-studio | 38.49 → 38.42 (−0.16%) | 1358.0 → 1348.7 (−0.68%) | 823.5 → 806.9 (−2.02%) |
+| mikro-orm | 38.32 → 38.25 (−0.19%) | 1388.4 → 1386.9 (−0.11%) | 620.0 → 618.6 (−0.23%) |
+| drizzle-orm | 5.53 → 5.51 (−0.30%) | 464.0 → 453.5 (−2.27%) | 158.7 → 154.1 (−2.84%) |
+| date-fns | 4.25 → 4.25 (−0.07%) | 168.9 → 168.2 (−0.41%) | 131.6 → 131.3 (−0.27%) |
+| sentry | 75.07 → 75.02 (−0.06%) | 1939.8 → 1935.4 (−0.23%) | 1194.6 → 1203.2 (+0.73%) |
+
+Compared with the build before bundled text sharing, the combined
+changes reduced median instructions by 0.18% and peak RSS by 0.26%.
+Elapsed time rose 0.28%. Against the original `9cb24ea7c20d` the
+corresponding figures were +2.85%, −1.68% and +3.96%. VS Code still
+used 9.20% more memory than the original.
+
+I also measured two smaller syntax headers after counting the most
+frequent flag combinations and range widths. Both used 16 bytes in
+the common case. One used four context bits and the other three with
+an extra position bit. Against the same build with the ordinary header,
+the two alternatives saved 1.36% and 1.94% median peak memory but added
+2.41% and 1.98% instructions. Each slowed nine of ten projects.
+Neither landed. The short slice buffer shared by those experiments
+also stayed out. Across 22 projects it changed median instructions
+by +0.07%, memory by +0.15% and time by +0.68%.
+
+The editor comparisons below use the original compiler and the build
+with all three changes, four to seven measured rounds after warmup.
+The server uses less time but still has two higher peaks on large
+files. All five API cases use less peak memory and fewer instructions.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 4.222 → 1.764 (−58.21%) | 46.14 → 45.89 (−0.54%) | 346.5 → 199.5 (−42.42%) |
+| 400, large | 3.568 → 2.745 (−23.06%) | 48.52 → 66.67 (+37.42%) | 259.3 → 223.8 (−13.70%) |
+| 2,000, large | 16.977 → 13.043 (−23.17%) | 49.38 → 70.98 (+43.75%) | 1180.6 → 1007.6 (−14.66%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.863 → 1.607 (−13.71%) | 21.31 → 17.86 (−16.20%) | 156.2 → 151.1 (−3.29%) |
+| 80 × 600 | 1.654 → 1.601 (−3.18%) | 22.10 → 20.10 (−9.05%) | 117.8 → 115.7 (−1.83%) |
+| 60 × 1,200 | 2.313 → 2.291 (−0.94%) | 24.42 → 23.84 (−2.37%) | 149.7 → 151.9 (+1.48%) |
+| 120 × 250 with library | 47.819 → 2.748 (−94.25%) | 137.69 → 79.63 (−42.17%) | 3473.0 → 199.4 (−94.26%) |
+| 2,500 × 100 | 13.367 → 11.092 (−17.02%) | 22.48 → 17.75 (−21.06%) | 1188.9 → 1086.4 (−8.62%) |
+
+The AST generator was run against the pinned Go checkout. Normal, forced
+lazy and fast compiler comparisons each covered 15,854 variants and
+retained the same three, three and five known differences respectively.
+All 262 poisoned regression checks passed. FourSlash passed 4,243 with
+408 skips. Nine Rust suites passed 1,074 cases with four ignored.
+The inferred project tests agreed with Go on the replayed diagnostics,
+hovers, completions and API updates.
+
 ## Owning the cleanup queue
 
 The allocator now keeps record initialization and destructor registration

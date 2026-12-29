@@ -9656,122 +9656,198 @@ mod projection {
 
 impl<'db> NodeFactory<'db> {
     pub fn new_token(&self, kind: Kind) -> P<'db, Node<'db>> {
+        self.new_token_at(kind, tsrs_core::undefined_text_range(), NodeFlags::None)
+    }
+
+    fn new_token_at(
+        &self,
+        kind: Kind,
+        loc: tsrs_core::TextRange,
+        flags: NodeFlags,
+    ) -> P<'db, Node<'db>> {
         assert!(is_token_kind(kind), "Invalid token kind");
         match kind {
-            Kind::NumericLiteral => self.new_node(
-                kind,
-                NumericLiteral {
-                    literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(self.db, ""),
-                        token_flags: OwnedCell::new(TokenFlags::None),
-                    },
-                },
-            ),
-            Kind::BigIntLiteral => self.new_node(
-                kind,
-                BigIntLiteral {
-                    literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(self.db, ""),
-                        token_flags: OwnedCell::new(TokenFlags::None),
-                    },
-                },
-            ),
-            Kind::StringLiteral => self.new_node(
-                kind,
-                StringLiteral {
-                    literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(self.db, ""),
-                        token_flags: OwnedCell::new(TokenFlags::None),
-                    },
-                },
-            ),
-            Kind::JsxText => self.new_node(
-                kind,
-                JsxText {
-                    literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(self.db, ""),
-                        token_flags: OwnedCell::new(TokenFlags::None),
-                    },
-                    contains_only_trivia_white_spaces: false,
-                },
-            ),
-            Kind::RegularExpressionLiteral => self.new_node(
-                kind,
-                RegularExpressionLiteral {
-                    literal_like_node_base: LiteralLikeNodeBase {
-                        text: PackedStr::new(self.db, ""),
-                        token_flags: OwnedCell::new(TokenFlags::None),
-                    },
-                },
-            ),
-            Kind::NoSubstitutionTemplateLiteral => self.new_node(
-                kind,
-                NoSubstitutionTemplateLiteral {
-                    template_literal_like_node_base: TemplateLiteralLikeNodeBase {
+            Kind::NumericLiteral => {
+                self.new_node_at(
+                    kind,
+                    NumericLiteral {
                         literal_like_node_base: LiteralLikeNodeBase {
                             text: PackedStr::new(self.db, ""),
                             token_flags: OwnedCell::new(TokenFlags::None),
                         },
-                        raw_text: "",
-                        template_flags: TokenFlags::None,
                     },
-                    declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
-                },
-            ),
-            Kind::TemplateHead => self.new_node(
-                kind,
-                TemplateHead {
-                    template_literal_like_node_base: TemplateLiteralLikeNodeBase {
+                    0,
+                    loc,
+                    flags,
+                )
+                .0
+            }
+            Kind::BigIntLiteral => {
+                self.new_node_at(
+                    kind,
+                    BigIntLiteral {
                         literal_like_node_base: LiteralLikeNodeBase {
                             text: PackedStr::new(self.db, ""),
                             token_flags: OwnedCell::new(TokenFlags::None),
                         },
-                        raw_text: "",
-                        template_flags: TokenFlags::None,
                     },
-                },
-            ),
-            Kind::TemplateMiddle => self.new_node(
-                kind,
-                TemplateMiddle {
-                    template_literal_like_node_base: TemplateLiteralLikeNodeBase {
+                    0,
+                    loc,
+                    flags,
+                )
+                .0
+            }
+            Kind::StringLiteral => {
+                self.new_node_at(
+                    kind,
+                    StringLiteral {
                         literal_like_node_base: LiteralLikeNodeBase {
                             text: PackedStr::new(self.db, ""),
                             token_flags: OwnedCell::new(TokenFlags::None),
                         },
-                        raw_text: "",
-                        template_flags: TokenFlags::None,
                     },
-                },
-            ),
-            Kind::TemplateTail => self.new_node(
-                kind,
-                TemplateTail {
-                    template_literal_like_node_base: TemplateLiteralLikeNodeBase {
+                    0,
+                    loc,
+                    flags,
+                )
+                .0
+            }
+            Kind::JsxText => {
+                self.new_node_at(
+                    kind,
+                    JsxText {
                         literal_like_node_base: LiteralLikeNodeBase {
                             text: PackedStr::new(self.db, ""),
                             token_flags: OwnedCell::new(TokenFlags::None),
                         },
-                        raw_text: "",
-                        template_flags: TokenFlags::None,
+                        contains_only_trivia_white_spaces: false,
                     },
-                },
-            ),
-            Kind::Identifier => self.new_identifier_token(),
+                    0,
+                    loc,
+                    flags,
+                )
+                .0
+            }
+            Kind::RegularExpressionLiteral => {
+                self.new_node_at(
+                    kind,
+                    RegularExpressionLiteral {
+                        literal_like_node_base: LiteralLikeNodeBase {
+                            text: PackedStr::new(self.db, ""),
+                            token_flags: OwnedCell::new(TokenFlags::None),
+                        },
+                    },
+                    0,
+                    loc,
+                    flags,
+                )
+                .0
+            }
+            Kind::NoSubstitutionTemplateLiteral => {
+                self.new_node_at(
+                    kind,
+                    NoSubstitutionTemplateLiteral {
+                        template_literal_like_node_base: TemplateLiteralLikeNodeBase {
+                            literal_like_node_base: LiteralLikeNodeBase {
+                                text: PackedStr::new(self.db, ""),
+                                token_flags: OwnedCell::new(TokenFlags::None),
+                            },
+                            raw_text: "",
+                            template_flags: TokenFlags::None,
+                        },
+                        declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                    },
+                    0,
+                    loc,
+                    flags,
+                )
+                .0
+            }
+            Kind::TemplateHead => {
+                self.new_node_at(
+                    kind,
+                    TemplateHead {
+                        template_literal_like_node_base: TemplateLiteralLikeNodeBase {
+                            literal_like_node_base: LiteralLikeNodeBase {
+                                text: PackedStr::new(self.db, ""),
+                                token_flags: OwnedCell::new(TokenFlags::None),
+                            },
+                            raw_text: "",
+                            template_flags: TokenFlags::None,
+                        },
+                    },
+                    0,
+                    loc,
+                    flags,
+                )
+                .0
+            }
+            Kind::TemplateMiddle => {
+                self.new_node_at(
+                    kind,
+                    TemplateMiddle {
+                        template_literal_like_node_base: TemplateLiteralLikeNodeBase {
+                            literal_like_node_base: LiteralLikeNodeBase {
+                                text: PackedStr::new(self.db, ""),
+                                token_flags: OwnedCell::new(TokenFlags::None),
+                            },
+                            raw_text: "",
+                            template_flags: TokenFlags::None,
+                        },
+                    },
+                    0,
+                    loc,
+                    flags,
+                )
+                .0
+            }
+            Kind::TemplateTail => {
+                self.new_node_at(
+                    kind,
+                    TemplateTail {
+                        template_literal_like_node_base: TemplateLiteralLikeNodeBase {
+                            literal_like_node_base: LiteralLikeNodeBase {
+                                text: PackedStr::new(self.db, ""),
+                                token_flags: OwnedCell::new(TokenFlags::None),
+                            },
+                            raw_text: "",
+                            template_flags: TokenFlags::None,
+                        },
+                    },
+                    0,
+                    loc,
+                    flags,
+                )
+                .0
+            }
+            Kind::Identifier => self.new_identifier_token(loc, flags),
             Kind::PrivateIdentifier => {
-                self.new_node(kind, PrivateIdentifier { text: PackedStr::new(self.db, "") })
+                self.new_node_at(
+                    kind,
+                    PrivateIdentifier { text: PackedStr::new(self.db, "") },
+                    0,
+                    loc,
+                    flags,
+                )
+                .0
             }
             Kind::FalseKeyword
             | Kind::ImportKeyword
             | Kind::NullKeyword
             | Kind::SuperKeyword
             | Kind::ThisKeyword
-            | Kind::TrueKeyword => self.new_node(
-                kind,
-                KeywordExpression {
-                    flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
-                },
-            ),
+            | Kind::TrueKeyword => {
+                self.new_node_at(
+                    kind,
+                    KeywordExpression {
+                        flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                    },
+                    0,
+                    loc,
+                    flags,
+                )
+                .0
+            }
             Kind::VoidKeyword
             | Kind::AnyKeyword
             | Kind::BooleanKeyword
@@ -9783,8 +9859,8 @@ impl<'db> NodeFactory<'db> {
             | Kind::SymbolKeyword
             | Kind::UndefinedKeyword
             | Kind::UnknownKeyword
-            | Kind::BigIntKeyword => self.new_node(kind, KeywordTypeNode),
-            _ => self.new_node(kind, Token),
+            | Kind::BigIntKeyword => self.new_node_at(kind, KeywordTypeNode, 0, loc, flags).0,
+            _ => self.new_node_at(kind, Token, 0, loc, flags).0,
         }
     }
 
@@ -15726,6 +15802,10 @@ impl<'db> NodeFactory<'db> {
 }
 
 impl<'db> ParsedNodeFactory<'_, 'db> {
+    pub fn new_token(&self, kind: Kind) -> P<'db, Node<'db>> {
+        self.factory.new_token_at(kind, self.loc, self.flags)
+    }
+
     #[inline]
     pub fn new_qualified_name(
         &self,
@@ -15738,6 +15818,32 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
                 flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
                 left,
                 right,
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_if_statement(
+        &self,
+        expression: P<'db, Node<'db>>,
+        then_statement: P<'db, Node<'db>>,
+        else_statement: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::IfStatement,
+            IfStatement {
+                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                expression,
+                then_statement,
+                else_statement,
             },
             0,
             self.loc,
@@ -15804,6 +15910,30 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
                 },
                 statements,
                 multi_line,
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_variable_statement(
+        &self,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        declaration_list: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::VariableStatement,
+            VariableStatement {
+                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
+                declaration_list,
             },
             0,
             self.loc,
@@ -15900,6 +16030,217 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
             child.set_parent(Some(node));
             false
         });
+        node
+    }
+
+    #[inline]
+    pub fn new_import_declaration(
+        &self,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        import_clause: Option<P<'db, Node<'db>>>,
+        module_specifier: P<'db, Node<'db>>,
+        attributes: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::ImportDeclaration,
+            ImportDeclaration {
+                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                import_clause,
+                module_specifier,
+                attributes,
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_js_import_declaration(
+        &self,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        import_clause: Option<P<'db, Node<'db>>>,
+        module_specifier: P<'db, Node<'db>>,
+        attributes: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::JSImportDeclaration,
+            ImportDeclaration {
+                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                import_clause,
+                module_specifier,
+                attributes,
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_named_imports(&self, elements: P<'db, NodeList<'db>>) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::NamedImports,
+            NamedImports { elements },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_keyword_expression(&self, kind: Kind) -> P<'db, Node<'db>> {
+        assert!(
+            matches!(
+                kind,
+                Kind::FalseKeyword
+                    | Kind::ImportKeyword
+                    | Kind::NullKeyword
+                    | Kind::SuperKeyword
+                    | Kind::ThisKeyword
+                    | Kind::TrueKeyword
+            ),
+            "Invalid node kind for KeywordExpression"
+        );
+        let (node, _) = self.factory.new_node_at(
+            kind,
+            KeywordExpression { flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) } },
+            0,
+            self.loc,
+            self.flags,
+        );
+        node
+    }
+
+    #[inline]
+    pub fn new_string_literal(&self, text: &'db str, token_flags: TokenFlags) -> P<'db, Node<'db>> {
+        self.factory.text_count.set(self.factory.text_count.get() + 1);
+        let (node, _) = self.factory.new_node_at(
+            Kind::StringLiteral,
+            StringLiteral {
+                literal_like_node_base: LiteralLikeNodeBase {
+                    text: PackedStr::new(self.factory.db, text),
+                    token_flags: OwnedCell::new(token_flags & TokenFlags::StringLiteralFlags),
+                },
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        node
+    }
+
+    #[inline]
+    pub fn new_numeric_literal(
+        &self,
+        text: &'db str,
+        token_flags: TokenFlags,
+    ) -> P<'db, Node<'db>> {
+        self.factory.text_count.set(self.factory.text_count.get() + 1);
+        let (node, _) = self.factory.new_node_at(
+            Kind::NumericLiteral,
+            NumericLiteral {
+                literal_like_node_base: LiteralLikeNodeBase {
+                    text: PackedStr::new(self.factory.db, text),
+                    token_flags: OwnedCell::new(token_flags & TokenFlags::NumericLiteralFlags),
+                },
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        node
+    }
+
+    #[inline]
+    pub fn new_big_int_literal(
+        &self,
+        text: &'db str,
+        token_flags: TokenFlags,
+    ) -> P<'db, Node<'db>> {
+        self.factory.text_count.set(self.factory.text_count.get() + 1);
+        let (node, _) = self.factory.new_node_at(
+            Kind::BigIntLiteral,
+            BigIntLiteral {
+                literal_like_node_base: LiteralLikeNodeBase {
+                    text: PackedStr::new(self.factory.db, text),
+                    token_flags: OwnedCell::new(token_flags & TokenFlags::NumericLiteralFlags),
+                },
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        node
+    }
+
+    #[inline]
+    pub fn new_regular_expression_literal(
+        &self,
+        text: &'db str,
+        token_flags: TokenFlags,
+    ) -> P<'db, Node<'db>> {
+        self.factory.text_count.set(self.factory.text_count.get() + 1);
+        let (node, _) = self.factory.new_node_at(
+            Kind::RegularExpressionLiteral,
+            RegularExpressionLiteral {
+                literal_like_node_base: LiteralLikeNodeBase {
+                    text: PackedStr::new(self.factory.db, text),
+                    token_flags: OwnedCell::new(
+                        token_flags & TokenFlags::RegularExpressionLiteralFlags,
+                    ),
+                },
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        node
+    }
+
+    #[inline]
+    pub fn new_no_substitution_template_literal(
+        &self,
+        text: &'db str,
+        template_flags: TokenFlags,
+    ) -> P<'db, Node<'db>> {
+        self.factory.text_count.set(self.factory.text_count.get() + 1);
+        let (node, _) = self.factory.new_node_at(
+            Kind::NoSubstitutionTemplateLiteral,
+            NoSubstitutionTemplateLiteral {
+                template_literal_like_node_base: TemplateLiteralLikeNodeBase {
+                    literal_like_node_base: LiteralLikeNodeBase {
+                        text: PackedStr::new(self.factory.db, text),
+                        token_flags: OwnedCell::new(TokenFlags::None),
+                    },
+                    raw_text: "",
+                    template_flags: template_flags & TokenFlags::TemplateLiteralLikeFlags,
+                },
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
         node
     }
 
@@ -16056,6 +16397,96 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
     }
 
     #[inline]
+    pub fn new_property_assignment(
+        &self,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::PropertyAssignment,
+            PropertyAssignment {
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                named_member_base: NamedMemberBase {
+                    modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
+                    name,
+                    postfix_token,
+                },
+                type_: OwnedCell::new(type_node),
+                initializer: OwnedCell::new(initializer),
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_shorthand_property_assignment(
+        &self,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        postfix_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        equals_token: Option<P<'db, Node<'db>>>,
+        object_assignment_initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::ShorthandPropertyAssignment,
+            ShorthandPropertyAssignment {
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                named_member_base: NamedMemberBase {
+                    modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
+                    name,
+                    postfix_token,
+                },
+                type_: OwnedCell::new(type_node),
+                equals_token,
+                object_assignment_initializer: OwnedCell::new(object_assignment_initializer),
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_keyword_type_node(&self, kind: Kind) -> P<'db, Node<'db>> {
+        assert!(
+            matches!(
+                kind,
+                Kind::VoidKeyword
+                    | Kind::AnyKeyword
+                    | Kind::BooleanKeyword
+                    | Kind::IntrinsicKeyword
+                    | Kind::NeverKeyword
+                    | Kind::NumberKeyword
+                    | Kind::ObjectKeyword
+                    | Kind::StringKeyword
+                    | Kind::SymbolKeyword
+                    | Kind::UndefinedKeyword
+                    | Kind::UnknownKeyword
+                    | Kind::BigIntKeyword
+            ),
+            "Invalid node kind for KeywordTypeNode"
+        );
+        let (node, _) = self.factory.new_node_at(kind, KeywordTypeNode, 0, self.loc, self.flags);
+        node
+    }
+
+    #[inline]
     pub fn new_array_type_node(&self, element_type: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let (node, payload) = self.factory.new_node_at(
             Kind::ArrayType,
@@ -16122,6 +16553,60 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::LiteralType,
             LiteralTypeNode { literal },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_import_clause(
+        &self,
+        phase_modifier: Kind,
+        name: Option<P<'db, Node<'db>>>,
+        named_bindings: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::ImportClause,
+            ImportClause {
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
+                phase_modifier: OwnedCell::new(phase_modifier),
+                name,
+                named_bindings,
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_import_specifier(
+        &self,
+        is_type_only: bool,
+        property_name: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::ImportSpecifier,
+            ImportSpecifier {
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
+                is_type_only,
+                property_name,
+                name,
+            },
             0,
             self.loc,
             self.flags,

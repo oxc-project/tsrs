@@ -329,9 +329,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             prop_types.push(t);
         }
         prop_types.extend_from_slice(&index_types);
+        // Lookup through an alias can return a property with a different name.
+        let stored_name = single_prop.name();
         let result = self.new_symbol_ex(
             prop_flags | optional_flag,
-            alloc_str(self.db.config, name),
+            if stored_name == name { stored_name } else { alloc_str(self.db.config, name) },
             check_flags | synthetic_flag,
         );
         result.set_declarations(self.db.config, &declarations);

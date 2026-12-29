@@ -1997,12 +1997,6 @@ impl<'db> Parser<'db> {
         );
         let is_optional_chain =
             question_dot_token.is_some() || Self::try_reparse_optional_chain(expression);
-        let property_access = self.factory.new_property_access_expression(
-            expression,
-            question_dot_token,
-            name,
-            if is_optional_chain { NodeFlags::OptionalChain } else { NodeFlags::None },
-        );
         if is_optional_chain && ast::is_private_identifier(name) {
             let loc = self.skip_range_trivia(name.loc());
             self.parse_error_at_range(
@@ -2027,7 +2021,12 @@ impl<'db> Parser<'db> {
                 &[],
             );
         }
-        self.finish_node(property_access, pos)
+        self.parsed_node(pos).new_property_access_expression(
+            expression,
+            question_dot_token,
+            name,
+            if is_optional_chain { NodeFlags::OptionalChain } else { NodeFlags::None },
+        )
     }
 
     #[inline]
@@ -2454,7 +2453,7 @@ impl<'db> Parser<'db> {
                     Parser::parse_assignment_expression_or_higher,
                 ));
             }
-            self.factory.new_shorthand_property_assignment(
+            self.parsed_node(pos).new_shorthand_property_assignment(
                 modifiers,
                 name,
                 postfix_token,
@@ -2469,7 +2468,7 @@ impl<'db> Parser<'db> {
                 false,
                 Parser::parse_assignment_expression_or_higher,
             );
-            self.factory.new_property_assignment(
+            self.parsed_node(pos).new_property_assignment(
                 modifiers,
                 name,
                 postfix_token,
@@ -2477,7 +2476,6 @@ impl<'db> Parser<'db> {
                 initializer,
             )
         };
-        self.finish_node(node, pos);
         self.with_jsdoc(node, jsdoc);
         node
     }
@@ -2630,29 +2628,30 @@ impl<'db> Parser<'db> {
 
     pub(crate) fn parse_keyword_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
-        let result = self.factory.new_keyword_expression(self.token);
+        let kind = self.token;
         self.next_token();
-        self.finish_leaf_node(result, pos)
+        self.parsed_node(pos).new_keyword_expression(kind)
     }
 
     pub(crate) fn parse_literal_expression(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let text = self.scanner.token_value();
         let token_flags = self.scanner.token_flags();
-        let result = match self.token {
-            Kind::StringLiteral => self.factory.new_string_literal(text, token_flags),
-            Kind::NumericLiteral => self.factory.new_numeric_literal(text, token_flags),
-            Kind::BigIntLiteral => self.factory.new_big_int_literal(text, token_flags),
+        let kind = self.token;
+        self.next_token();
+        let parsed = self.parsed_node(pos);
+        match kind {
+            Kind::StringLiteral => parsed.new_string_literal(text, token_flags),
+            Kind::NumericLiteral => parsed.new_numeric_literal(text, token_flags),
+            Kind::BigIntLiteral => parsed.new_big_int_literal(text, token_flags),
             Kind::RegularExpressionLiteral => {
-                self.factory.new_regular_expression_literal(text, token_flags)
+                parsed.new_regular_expression_literal(text, token_flags)
             }
             Kind::NoSubstitutionTemplateLiteral => {
-                self.factory.new_no_substitution_template_literal(text, token_flags)
+                parsed.new_no_substitution_template_literal(text, token_flags)
             }
             _ => panic!("Unhandled case in parseLiteralExpression"),
-        };
-        self.next_token();
-        self.finish_leaf_node(result, pos)
+        }
     }
 
     pub(crate) fn parse_identifier_name_error_on_unicode_escape_sequence(
@@ -2835,21 +2834,6 @@ impl<'db> Parser<'db> {
             self.has_parse_error = false;
         }
         flags
-    }
-
-    // Token factory results have no child nodes whose parents need updating.
-    #[inline]
-    pub(crate) fn finish_token_node(
-        &mut self,
-        token: P<'db, Node<'db>>,
-        pos: u32,
-    ) -> P<'db, Node<'db>> {
-        token.set_loc(TextRange::new(pos, self.node_pos()));
-        let flags = self.take_node_flags();
-        if !flags.is_empty() {
-            token.set_flags(flags);
-        }
-        token
     }
 
     pub(crate) fn finish_node_with_end(

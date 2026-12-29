@@ -193,8 +193,12 @@ impl<'db> NodeFactory<'db> {
     }
 
     // NewToken(Identifier) makes a zero-valued Identifier without counting text.
-    pub(crate) fn new_identifier_token(&self) -> P<'db, Node<'db>> {
-        self.new_stored_identifier("", undefined_text_range(), NodeFlags::None)
+    pub(crate) fn new_identifier_token(
+        &self,
+        loc: TextRange,
+        flags: NodeFlags,
+    ) -> P<'db, Node<'db>> {
+        self.new_stored_identifier("", loc, flags)
     }
 
     fn new_stored_identifier(

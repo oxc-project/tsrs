@@ -1272,7 +1272,7 @@ pub struct WideningContext<'db, 'cx> {
     pub(crate) property_name: &'db str,                           // Name of property in parent
     pub(crate) siblings: tsrs_core::OptionThinSliceCell<'cx, P<'cx, Type<'db, 'cx>>>, // Types of siblings (nil = not computed)
     pub(crate) resolved_properties: tsrs_core::OptionThinSliceCell<'cx, P<'db, Symbol<'db>>>, // Properties occurring in sibling object literals (nil = not computed)
-    pub(crate) child_contexts: GoMap<'cx, String, P<'cx, WideningContext<'db, 'cx>>>,
+    pub(crate) child_contexts: GoMap<'cx, &'db str, P<'cx, WideningContext<'db, 'cx>>>,
     pub(crate) widened_types: GoMap<'cx, P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>>,
 }
 

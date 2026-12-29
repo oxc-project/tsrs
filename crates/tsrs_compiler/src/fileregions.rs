@@ -16,9 +16,9 @@
 //! pass's callback), `free` drops its region with `Region::retire_on_free`: its pages go back to the system and its
 //! address range is never reused. Every other region lives for the rest of the process, as the thread arenas did.
 //!
-//! The linter does the same for each program of a request, after a leaf's rules have run (`tsrs_lint` engine.rs). It
-//! frees its programs, so a program that has loader regions (`ProgramOptions::regions`) keeps its file regions with
-//! them (`registry`) and they are dropped together.
+//! The linter does the same for each program of a request, after a leaf's rules have run — or right after checking
+//! when the file has no rules (`tsrs_lint` engine.rs). It frees its programs, so a program that has loader regions
+//! (`ProgramOptions::regions`) keeps its file regions with them (`registry`) and they are dropped together.
 #![expect(
     clippy::too_long_first_doc_paragraph,
     reason = "Public for the integration tests; the comment keeps its upstream wording."

@@ -25,10 +25,11 @@ pub fn main(args: Vec<String>) -> i32 {
         .name("tsrs-lint".into())
         .stack_size(512 * 1024 * 1024)
         .spawn(move || {
-            run(
+            run_with_mode(
                 args,
                 &mut io::stdin().lock(),
                 &mut io::BufWriter::new(tsrs_core::stdout::StdoutWriter::new()),
+                std::env::var_os("TSRS_ARENA_POISON").is_none_or(|value| value == "0"),
             )
         });
     match result {
@@ -58,6 +59,15 @@ pub fn run(
     args: impl IntoIterator<Item = String>,
     input: &mut dyn Read,
     output: &mut dyn Write,
+) -> i32 {
+    run_with_mode(args, input, output, false)
+}
+
+fn run_with_mode(
+    args: impl IntoIterator<Item = String>,
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    one_shot: bool,
 ) -> i32 {
     let mut options = engine::Options {
         suppress_program_diagnostics: std::env::var(
@@ -108,8 +118,12 @@ pub fn run(
             .map_err(|e| format!("error parsing config: {e}"))?;
         let cwd =
             std::env::current_dir().map_err(|e| format!("error getting current directory: {e}"))?;
-        engine::run(&payload, options, &cwd.to_string_lossy(), output)
-            .map_err(|e| format!("error running linter: {e}"))
+        if one_shot {
+            engine::run_one_shot(&payload, options, &cwd.to_string_lossy(), output)
+        } else {
+            engine::run(&payload, options, &cwd.to_string_lossy(), output)
+        }
+        .map_err(|e| format!("error running linter: {e}"))
     })();
     let code = match result {
         Ok(()) => 0,

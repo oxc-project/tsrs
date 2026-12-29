@@ -105,14 +105,14 @@ impl TypeOrValueSpecifier {
                 }
                 let types_package = get_types_package_name(&self.package);
                 files().any(|file| {
-                    source_file_package_name(program, file.file_name()).is_some_and(|name| {
-                        (path_is_in_package(&name, &self.package)
-                            || path_is_in_package(
-                                name.strip_prefix("@types/").unwrap_or(&name),
-                                &types_package,
-                            ))
-                            && program.is_source_file_from_external_library(file)
-                    })
+                    program.is_source_file_from_external_library(file)
+                        && source_file_package_name(program, file.file_name()).is_some_and(|name| {
+                            path_is_in_package(&name, &self.package)
+                                || path_is_in_package(
+                                    name.strip_prefix("@types/").unwrap_or(&name),
+                                    &types_package,
+                                )
+                        })
                 })
             }
         }
@@ -136,7 +136,7 @@ fn find_parent_module_declaration(mut node: P<Node>) -> Option<P<Node>> {
 }
 
 fn contains_node_modules_segment(path: &str) -> bool {
-    format!("/{path}/").contains("/node_modules/")
+    path.split('/').any(|segment| segment == "node_modules")
 }
 
 fn path_is_in_package(path: &str, package: &str) -> bool {

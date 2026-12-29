@@ -1,5 +1,76 @@
 # Safe storage migration
 
+## Keeping the first symbol lookup result
+
+The linear symbol tables now pass their occupied slice to one search
+function when the table variant is known. A long key comparison reuses
+the candidate name and handle. On a collision the linear tables resume
+at the next slot and the index skips the candidate already compared.
+The [earlier experiment](#direct-symbol-lookup-experiment) specialized
+the loop for three different buffer capacities. Here the loop takes
+a slice, and the long-name path also avoids a second table lookup.
+
+The following measurements isolate the lookup change against the
+cleanup queue build. Four full-symbol, unstripped release builds ran
+in rotating order on the M3 Max. Each mode had a warmup. Instructions
+use two single-checker runs and peak RSS and time use four default
+runs per build. Output and exit status matched across 320 invocations.
+Median changes were −0.25% instructions, +0.06% RSS and +0.67% time.
+Against the original `9cb24ea7c20d` they were +2.43%, −1.76% and
++4.68% respectively.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.36 → 72.13 (−0.32%) | 2055.1 → 2053.6 (−0.07%) | 895.7 → 913.5 (+1.99%) |
+| xstate-main | 5.49 → 5.48 (−0.14%) | 218.1 → 217.9 (−0.08%) | 120.8 → 121.2 (+0.31%) |
+| webpack | 9.47 → 9.43 (−0.44%) | 404.5 → 405.5 (+0.23%) | 141.1 → 146.6 (+3.84%) |
+| Compiler | 1.51 → 1.51 (+0.01%) | 73.0 → 73.0 (+0.11%) | 63.1 → 60.6 (−3.91%) |
+| Compiler-Unions | 2.53 → 2.52 (−0.23%) | 77.8 → 77.9 (+0.21%) | 92.6 → 91.1 (−1.64%) |
+| supabase-studio | 38.49 → 38.38 (−0.27%) | 1357.8 → 1358.6 (+0.06%) | 838.7 → 801.1 (−4.48%) |
+| mikro-orm | 38.26 → 38.18 (−0.20%) | 1378.6 → 1392.3 (+0.99%) | 634.0 → 625.3 (−1.37%) |
+| drizzle-orm | 5.51 → 5.49 (−0.29%) | 454.8 → 455.0 (+0.06%) | 155.3 → 159.4 (+2.63%) |
+| date-fns | 4.25 → 4.25 (+0.03%) | 167.6 → 167.6 (+0.01%) | 132.3 → 133.7 (+1.04%) |
+| sentry | 75.55 → 74.75 (−1.06%) | 1943.8 → 1934.0 (−0.50%) | 1159.9 → 1193.2 (+2.86%) |
+
+A longer repeat used six single-checker and twelve default runs per
+build. The medians were −0.21% instructions, +0.12% RSS and −0.88%
+time. The instruction reduction repeated on all four projects. The
+wall times varied more than the instruction counts across runs.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| webpack | 9.46 → 9.42 (−0.37%) | 403.9 → 404.6 (+0.18%) | 147.5 → 146.0 (−0.98%) |
+| Compiler-Unions | 2.53 → 2.53 (−0.16%) | 78.1 → 78.0 (−0.02%) | 91.7 → 90.6 (−1.15%) |
+| drizzle-orm | 5.50 → 5.49 (−0.26%) | 456.6 → 458.4 (+0.39%) | 160.9 → 159.6 (−0.78%) |
+| date-fns | 4.24 → 4.23 (−0.11%) | 167.8 → 167.9 (+0.07%) | 132.4 → 132.0 (−0.35%) |
+
+The three editor cases and five API cases used four to seven rounds
+after warmup against the same cleanup queue build.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 1.761 → 1.760 (−0.05%) | 45.92 → 45.98 (+0.14%) | 200.8 → 199.9 (−0.41%) |
+| 400, large | 2.748 → 2.746 (−0.07%) | 67.59 → 67.13 (−0.69%) | 226.2 → 217.3 (−3.93%) |
+| 2,000, large | 13.043 → 13.033 (−0.07%) | 71.55 → 71.04 (−0.71%) | 1001.5 → 1001.0 (−0.04%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.606 → 1.605 (−0.08%) | 17.86 → 17.88 (+0.09%) | 149.9 → 149.8 (−0.10%) |
+| 80 × 600 | 1.601 → 1.602 (+0.02%) | 20.11 → 20.11 (+0.00%) | 116.1 → 115.0 (−0.90%) |
+| 60 × 1,200 | 2.291 → 2.290 (−0.06%) | 23.84 → 23.84 (+0.00%) | 150.3 → 149.7 (−0.45%) |
+| 120 × 250 with library | 2.756 → 2.754 (−0.07%) | 80.11 → 80.03 (−0.10%) | 198.4 → 197.5 (−0.49%) |
+| 2,500 × 100 | 11.091 → 11.089 (−0.02%) | 17.76 → 17.77 (+0.04%) | 1072.5 → 1039.4 (−3.09%) |
+
+A new integration case checks two distinct keys with an equal 32-bit
+symbol hash through promotion, alias replacement and deletion. It
+passed alongside long-key collision and table reuse cases in Miri
+under Stacked and Tree Borrows with compressed, poisoned and plain
+pointers. The isolated compiler run passed 1,077 Rust cases with
+four ignored and 262 poisoned regression cases. The three 15,854-case
+runs had three known differences in checked mode, three with forced
+lazy declarations and five in fast mode. FourSlash passed 4,243
+cases with 408 skipped.
+
 ## Checking an AST projection once
 
 The generated accessors now ask the typed record for its payload once.

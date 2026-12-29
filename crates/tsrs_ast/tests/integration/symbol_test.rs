@@ -344,6 +344,41 @@ fn inline_tag_collision_survives_promotion_and_delete() {
 }
 
 #[test]
+fn full_key_collision_keeps_both_symbol_slots_after_growth() {
+    // Equal 32-bit symbol-map hashes. The two halves of the short name
+    // mix in opposite order. Both names must still be compared as text.
+    let a = "A123456712345670";
+    let b = "GTURSPQV7WTURSPQ";
+    assert_eq!(HashedName::new(a).hash(), HashedName::new(b).hash());
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let first = Symbol::new(db, SymbolFlags::Property, a);
+    let second = Symbol::new(db, SymbolFlags::Property, b);
+    let alias = Symbol::new(db, SymbolFlags::Property, "different");
+    let table = SymbolTable::new(db);
+    table.set(db, a, first);
+    assert_eq!(table.lookup(b), None);
+    table.set(db, b, alias);
+    let query = b.to_owned();
+    for len in [2, 3, 5, 9, 17, 48] {
+        for i in table.len()..len {
+            let name = tsrs_core::alloc_str(db, &format!("member{i}"));
+            table.set(db, name, Symbol::new(db, SymbolFlags::Property, name));
+        }
+        assert_eq!(table.lookup(a), Some(first));
+        assert_eq!(table.lookup_entry(&query), Some((b, alias)));
+        assert_eq!(table.index_of_hashed(HashedName::new(&query)), Some(1));
+        table.set(db, b, second);
+        assert_eq!(table.lookup(b), Some(second));
+        assert_eq!(table.len(), len);
+        table.set(db, b, alias);
+    }
+    table.delete(a);
+    assert_eq!(table.lookup(a), None);
+    assert_eq!(table.lookup_entry(&query), Some((b, alias)));
+    assert_eq!(table.index_of_hashed(HashedName::new(&query)), Some(0));
+}
+
+#[test]
 fn name_filter_keeps_every_key() {
     let db = &tsrs_ast::FileStorage::new(8192);
 

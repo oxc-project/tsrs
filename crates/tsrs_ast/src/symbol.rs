@@ -1112,11 +1112,22 @@ impl<'db> SymbolMap<'db> {
         Ok(self.push(entry, hash))
     }
 
-    /// Return the position and the entry together so callers need only one variant lookup.
-    /// `position` past the filter (`hash` = `hash_name(name)`): the first entry with the key's fingerprint, returned
-    /// at once when its key has the looked-up text and at most 16 bytes; anything else goes to `search_text`. Nearly
-    /// every search ends here (a miss, or a hit on a short name), and without a call on this path the function saves
-    /// no registers.
+    // The caller already knows which buffer is live. Only the occupied
+    // prefix can match, including after a deletion or a refill.
+    #[inline]
+    fn search_linear(
+        entries: &[SymbolMapEntry<'db>],
+        len: u8,
+        print: KeyPrint,
+    ) -> Option<(usize, EntryHandle<'db>)> {
+        let (i, entry) =
+            entries[..len as usize].iter().enumerate().find(|(_, e)| e.print() == print)?;
+        Some((i, entry.handle()))
+    }
+
+    /// After the filter, look up the first matching fingerprint. Return
+    /// its position and handle together. Short names usually match this
+    /// first candidate. Keep long names and collisions off that path.
     #[inline(never)]
     fn search(&self, name: &str, hash: u32) -> Option<FoundEntry<'db>> {
         let print = KeyPrint::of(hash);
@@ -1133,10 +1144,14 @@ impl<'db> SymbolMap<'db> {
                 };
                 (i, EntryHandle { stored: stored[i], tag: tags[i] })
             }
-            Self::Four { .. } | Self::Eight { .. } | Self::Sixteen { .. } => {
-                let (i, entry) =
-                    self.full_entries().iter().enumerate().find(|(_, e)| e.print() == print)?;
-                (i, entry.handle())
+            Self::Four { len, entries, .. } => {
+                Self::search_linear(entries.as_slice(), *len, print)?
+            }
+            Self::Eight { len, entries, .. } => {
+                Self::search_linear(entries.as_slice(), *len, print)?
+            }
+            Self::Sixteen { len, entries, .. } => {
+                Self::search_linear(entries.as_slice(), *len, print)?
             }
             Self::Indexed { map, .. } => {
                 let i = *map
@@ -1147,31 +1162,50 @@ impl<'db> SymbolMap<'db> {
             }
         };
         let key = entry.key();
-        if key.len() == name.len()
-            && (std::ptr::eq(key.as_ptr(), name.as_ptr())
-                || name.len() <= 16 && short_text_eq(key.as_bytes(), name.as_bytes()))
-        {
-            return Some(FoundEntry::new(i, entry));
+        let candidate = FoundEntry::new(i, entry);
+        if key.len() == name.len() {
+            if std::ptr::eq(key.as_ptr(), name.as_ptr()) {
+                return Some(candidate);
+            }
+            if name.len() > 16 {
+                return self.search_long(candidate, key, name, hash);
+            }
+            if short_text_eq(key.as_bytes(), name.as_bytes()) {
+                return Some(candidate);
+            }
         }
-        self.search_text(name, hash, i)
+        self.search_collision(name, hash, i)
     }
 
-    /// `search` from candidate `i` (the first entry with the key's fingerprint) on, comparing the text. Keys are
-    /// unique, so a candidate with the same text is the answer; after a fingerprint collision the linear scan goes on
-    /// past `i` and the index is probed again.
+    // A long key can still match the first candidate. Reuse its name and
+    // handle without touching the table again unless the bytes differ.
     #[inline(never)]
-    fn search_text(&self, name: &str, hash: u32, i: usize) -> Option<FoundEntry<'db>> {
+    fn search_long(
+        &self,
+        candidate: FoundEntry<'db>,
+        key: &str,
+        name: &str,
+        hash: u32,
+    ) -> Option<FoundEntry<'db>> {
+        if key.as_bytes() == name.as_bytes() {
+            Some(candidate)
+        } else {
+            self.search_collision(name, hash, candidate.index())
+        }
+    }
+
+    /// The first fingerprint matched but its key differed.
+    #[cold]
+    fn search_collision(&self, name: &str, hash: u32, i: usize) -> Option<FoundEntry<'db>> {
         if let Self::Inline { len, .. } = self {
             // Both entries may have the same seven-bit fingerprint.
-            let at = (i..*len as usize).find(|&j| same_text(self.entry(j).key(), name))?;
+            let at = (i + 1..*len as usize).find(|&j| same_text(self.entry(j).key(), name))?;
             return Some(FoundEntry::new(at, self.entry(at)));
         }
         let print = KeyPrint::of(hash);
         let entries = self.full_entries();
-        if same_text(entries[i].key(), name) {
-            return Some(FoundEntry::new(i, entries[i].handle()));
-        }
-        let matches = |j: usize| entries[j].print() == print && same_text(entries[j].key(), name);
+        let matches =
+            |j: usize| j != i && entries[j].print() == print && same_text(entries[j].key(), name);
         let at = match self.index() {
             None => (i + 1..entries.len()).find(|&j| matches(j)),
             Some(index) => {

@@ -1,5 +1,45 @@
 # Safe storage migration
 
+## Issuing handles at allocation
+
+An address and a lifetime do not describe all the access rights of a
+borrow. A scoped function can receive a mutable reference to a field
+through a guard, briefly read it and then continue writing. Compressing
+the temporary shared reference by address and reading from the base of
+the allocation could conflict with the still active mutable borrow.
+
+I reproduced this with a `RefCell<u64>` allocated in a record arena.
+Miri reported a protected borrow at handle reconstruction under Stacked
+Borrows. Since the native mapping is unavailable to Miri, this experiment
+used a 64 MiB aligned boxed allocation in a separate build. It tested
+the compressed offsets and pointer publication independently of the OS
+reservation. The [Rust pointer documentation](https://doc.rust-lang.org/std/ptr/index.html#provenance)
+describes how a reborrow can narrow the accesses allowed by a pointer.
+
+Both handle representations now require an allocator or a published
+record. The source file gets its payload handle together with the node
+header. A header projection must work for any borrow of the header and
+must preserve its address. The checker keeps the original slices for
+borrowed mappers. When copying two temporary targets, the checker stores
+the pair directly in the graph and keeps the handle from that allocation.
+
+A compile check against all three core builds accepted a borrow through
+an existing handle and rejected both removed reference constructors.
+The integration cases exercise a projection to the wrong field, a typed
+payload read on another thread, and reuse of the temporary target buffer.
+In the small compressed build with a stored mapping pointer, all 14
+selected checks passed under both Stacked Borrows and Tree Borrows.
+The plain build passed 71 strict-provenance Miri cases with poisoning.
+Six process and memory probes require native execution.
+
+The native core suites passed 243 default, 247 shared-graph and 231
+plain-pointer cases. The compiler suites each ran 15,854 variants with
+the same known differences (3 checked, 3 forced lazy with checks and
+5 fast). All 262 regression runs passed with poisoning and shared
+checks. A 100-edit API session with a package import, an explicit
+type dependency and a retained source file matched the pinned Go
+compiler on diagnostics, file changes and access to old versions.
+
 ## Checking unchanged bundled libraries after an edit
 
 A short-lived project checker was walking every library declaration on

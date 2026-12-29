@@ -20,7 +20,6 @@ fn pair_mapper_keeps_both_slices_and_uses_the_first_match() {
     let other = mapper_type(db, 1);
     let sources = alloc_slice(db, &[a, b]);
     let targets = tsrs_core::alloc(db, [b, a]);
-    assert_eq!(P::try_from_ref(targets), Some(P::from_ref(targets)));
     let mapper = new_array_type_mapper(db, sources, targets);
     let another = new_array_type_mapper(db, sources, targets);
     assert_ne!(mapper, another);
@@ -46,6 +45,30 @@ fn pair_mapper_keeps_both_slices_and_uses_the_first_match() {
 }
 
 #[test]
+fn copied_pairs_survive_reusing_the_target_buffer() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+    let a = mapper_type(db, 1);
+    let b = mapper_type(db, 2);
+    let sources = alloc_slice(db, &[a, b]);
+    let (swapped, same) = {
+        let mut buffer = [b, a];
+        let first = new_array_type_mapper_copying_targets(db, sources, &buffer);
+        buffer.swap(0, 1);
+        (first, new_array_type_mapper_copying_targets(db, sources, &buffer))
+    };
+    assert_eq!(swapped.map_known(a), Some(b));
+    assert_eq!(swapped.map_known(b), Some(a));
+    assert_eq!(same.map_known(a), Some(a));
+    assert_eq!(same.map_known(b), Some(b));
+    let TypeMapperData::Array { sources: kept, targets } = swapped.data() else {
+        panic!("pair must decode as an array");
+    };
+    assert!(std::ptr::eq(kept, sources));
+    assert_eq!(targets, [b, a]);
+}
+
+#[test]
 fn pair_mapper_preserves_unaligned_and_longer_target_slices() {
     let config_storage = tsrs_tsoptions::ConfigStorage::new();
     let db = &tsrs_checker::CheckerStorage::new(&config_storage);
@@ -57,7 +80,6 @@ fn pair_mapper_preserves_unaligned_and_longer_target_slices() {
     let all = tsrs_core::alloc(db, [c, b, a]);
     // Skipping one four-byte handle places this pair between compressed handle positions.
     let pair: &[P<Type>; 2] = all[1..].try_into().unwrap();
-    assert_eq!(P::try_from_ref(pair).is_none(), tsrs_core::COMPRESSED_PTRS);
     for targets in [pair.as_slice(), all.as_slice()] {
         let mapper = new_array_type_mapper(db, sources, targets);
         assert_eq!(mapper.map_known(a), Some(targets[0]));

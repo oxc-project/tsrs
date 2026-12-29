@@ -30,8 +30,8 @@ enum MapperValue<'db, 'cx> {
         source: SharedCell<P<'cx, Type<'db, 'cx>>>,
         target: SharedCell<P<'cx, Type<'db, 'cx>>>,
     },
-    // Both lengths are implicit. Keep the caller's two arrays directly, without a
-    // private target descriptor. Only the target needs to fit an arena handle.
+    // Two targets copied into the checker graph at construction. Both lengths
+    // are implicit, so this form needs no target descriptor.
     Pair {
         escaped: tsrs_core::SharedCell<bool>,
         targets: P<'cx, [P<'cx, Type<'db, 'cx>>; 2]>,
@@ -518,7 +518,7 @@ impl<'db: 'cx, 'cx> ConditionalMapper<'db, 'cx> {
             [_, _, ..] if sources.len() <= 4 && sources.len() == targets.len() => {
                 Self::short_array(pool, sources, targets)
             }
-            _ => new_array_type_mapper(db, sources, tsrs_core::alloc_slice(&db.data, targets)),
+            _ => new_array_type_mapper_copying_targets(db, sources, targets),
         })
     }
 
@@ -881,6 +881,28 @@ pub fn new_simple_type_mapper<'db: 'cx, 'cx>(
     )
 }
 
+/// Used when the caller's target buffer is temporary. Allocate a fixed pair
+/// directly as a record so its original handle goes into the mapper.
+#[cfg_attr(feature = "site-counts", track_caller)]
+pub fn new_array_type_mapper_copying_targets<'db: 'cx, 'cx>(
+    db: crate::CheckerDb<'db, 'cx>,
+    sources: &'cx [P<'cx, Type<'db, 'cx>>],
+    targets: &[P<'cx, Type<'db, 'cx>>],
+) -> P<'cx, TypeMapper<'db, 'cx>> {
+    if let Ok(sources) = <&[P<'cx, Type<'db, 'cx>>; 2]>::try_from(sources)
+        && let [first, second] = targets
+    {
+        crate::sitecount::hit("mapper", "array");
+        let targets = P::new(&db.data, [*first, *second]);
+        return TypeMapper::alloc(
+            db,
+            MapperValue::Pair { escaped: tsrs_core::SharedCell::new(false), sources, targets },
+        );
+    }
+    new_array_type_mapper(db, sources, tsrs_core::alloc_slice(&db.data, targets))
+}
+
+/// Borrow both slices, preserving their original identity and provenance.
 #[cfg_attr(feature = "site-counts", track_caller)]
 pub fn new_array_type_mapper<'db: 'cx, 'cx>(
     db: crate::CheckerDb<'db, 'cx>,
@@ -888,15 +910,6 @@ pub fn new_array_type_mapper<'db: 'cx, 'cx>(
     targets: &'cx [P<'cx, Type<'db, 'cx>>],
 ) -> P<'cx, TypeMapper<'db, 'cx>> {
     crate::sitecount::hit("mapper", "array");
-    if let Ok(sources) = <&[P<'cx, Type<'db, 'cx>>; 2]>::try_from(sources)
-        && let Ok(targets) = <&[P<'cx, Type<'db, 'cx>>; 2]>::try_from(targets)
-        && let Some(targets) = P::try_from_ref(targets)
-    {
-        return TypeMapper::alloc(
-            db,
-            MapperValue::Pair { escaped: tsrs_core::SharedCell::new(false), sources, targets },
-        );
-    }
     let ordered = sources.len() >= 32 && sources.windows(2).all(|pair| pair[0].id < pair[1].id);
     TypeMapper::alloc(
         db,

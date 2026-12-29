@@ -91,11 +91,12 @@ impl<S: Family, H, L, D> Block<S, H, L, D> {
 }
 
 impl<S: Family, H, L: Label> Record<S, H, L> {
-    /// Compress a transparent view of this allocation. Checking the address
-    /// lets the caller use a safe reference conversion for the wrapper.
+    /// Obtain a handle to a transparent view of this header. The projection
+    /// must borrow the header directly on any invocation. It cannot capture
+    /// a reference from a guard or from a different allocation.
     #[inline]
-    pub fn handle<'a, T>(&'a self, view: &'a T) -> crate::ArenaPtr<'a, T> {
-        crate::ArenaPtr::from_allocation(crate::arena::Allocation::of_record(self, view))
+    pub fn handle<T>(&self, project: fn(&Self) -> &T) -> crate::ArenaPtr<'_, T> {
+        crate::ArenaPtr::from_allocation(crate::arena::Allocation::of_record(self, project))
     }
 
     #[inline]
@@ -191,6 +192,25 @@ impl<S: Family, H: Send, L: Label + Send, D: Send + Sync> Block<S, H, L, D> {
         Self: 'a,
     {
         &writer.alloc_ref(self).record
+    }
+
+    /// Publish a handle to the payload together with the header. Both fields
+    /// borrow the freshly written block. The header's alignment also aligns
+    /// the start of the following payload for compression.
+    #[inline]
+    pub fn allocate_with_handle<'a>(
+        self,
+        writer: &RecordWriter<'a, Self>,
+    ) -> (&'a Record<S, H, L>, crate::ArenaPtr<'a, D>)
+    where
+        Self: 'a,
+    {
+        const {
+            assert!(Self::PAYLOAD_OFFSET.is_multiple_of(8));
+            assert!(std::mem::size_of::<D>() != 0);
+        }
+        let (record, data) = self.allocate_pair(writer);
+        (record, crate::ArenaPtr::from_aligned(data))
     }
 
     #[inline]

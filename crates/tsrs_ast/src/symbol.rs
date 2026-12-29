@@ -219,7 +219,7 @@ impl<'db> Symbol<'db> {
             block.allocate(&crate::storage::symbols(writer.db).split().0),
             block.allocate_local(writer.local)
         );
-        record.handle(Self::ref_cast(record))
+        record.handle(Self::ref_cast)
     }
 
     /// `new` with the links of the checker that makes the symbol in front of it (`links_offset`), `state` in them.
@@ -300,7 +300,7 @@ impl<'db> Symbol<'db> {
             block.allocate(&crate::storage::symbols(db).split().1),
             block.allocate_local(db.local())
         );
-        let s = record.handle(Self::ref_cast(record));
+        let s = record.handle(Self::ref_cast);
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
         }

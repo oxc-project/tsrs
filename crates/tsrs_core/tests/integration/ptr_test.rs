@@ -257,7 +257,7 @@ fn published_links_borrow_their_record_owner() {
         parent: Cell::new(HeaderLink::new(Some(first), 3)),
     });
     first.parent.set(HeaderLink::new(Some(second), 0x7ffff));
-    assert_eq!(ArenaPtr::from_ref(&*first), first);
+    assert!(std::ptr::eq(first.get(), first.into_ref()));
     let table = owner.alloc_copy(17u64);
     let link = Cell::new(TaggedLink::<_, _, 1>::new(2, PointerPair::Direct(Some(first))));
     std::thread::scope(|scope| {

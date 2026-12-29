@@ -1456,7 +1456,7 @@ macro_rules! type_payloads {
                     let label = tsrs_core::ptr::record::Choice { kind:Self::TAG, flag:distributed.0 };
                     let block=Self::PATH.pack(fields,label,self);
                     let header=block.allocate(&payload::Block::<Self>::writer(db));
-                    header.handle(Type::ref_cast(header))
+                    header.handle(Type::ref_cast)
                 }
             }
             impl<'db:'cx,'cx> TypePayload<'db,'cx> for $record<'db,'cx> {

@@ -114,10 +114,12 @@ Use the graph's typed allocation interface.
   data. Use `Option` when Go distinguishes a nil slice from an empty one.
 - Use `Option<P<'db, T>>` for a nullable pointer. On compressed targets a
   handle stores a 32-bit offset in eight-byte units from the reservation
-  base. Plain handles retain the original pointer. Use `P::from_ref` for
-  a borrow of a known representable arena object and `P::try_from_ref`
-  when checking representability. A reference to a Rust static can use
-  `SP<T>`. Store identity keys with `p.key()` or `p.to_bits()`.
+  base. Plain handles retain the original pointer. Keep the handle returned
+  by the allocator. For a typed block, `allocate_with_handle` also returns
+  the payload handle. Use `record.handle(Self::ref_cast)` for a transparent
+  header view. Ordinary references and slices retain their original borrow.
+  A reference to a Rust static can use `SP<T>`. Store identity keys with
+  `p.key()` or `p.to_bits()`.
 - Checker link stores own their records. Borrow a link for an immediate read
   or write. Save the typed key from `ensure` across recursive calls and
   borrow from the same store afterwards. See [checker links](CHECKER.md#links).

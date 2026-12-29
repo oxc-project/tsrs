@@ -2645,11 +2645,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let new_alias = new_alias.alias(self.db);
             let mut new_mapper = match type_parameters {
                 [source] => new_simple_type_mapper(&self.pool, *source, type_arguments[0]),
-                _ => new_array_type_mapper(
-                    self.db,
-                    type_parameters,
-                    alloc_slice(&self.db.data, &type_arguments),
-                ),
+                _ => {
+                    new_array_type_mapper_copying_targets(self.db, type_parameters, &type_arguments)
+                }
             };
             if target.object_flags().intersects(ObjectFlags::SingleSignatureType)
                 && let Some(m) = m

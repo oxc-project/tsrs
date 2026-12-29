@@ -165,6 +165,14 @@ impl<'db, T: Send> P<'db, T> {
 impl<'owner, T> ArenaPtr<'owner, T> {
     /// Only the arena can produce this aligned allocation.
     #[inline]
+    pub(crate) fn from_allocation(block: arena::Allocation<'owner, T>) -> Self {
+        Self::from_aligned(block.get())
+    }
+
+    // Only called for an arena allocation or its aligned, nonempty payload
+    // at publication. A later reborrow can carry narrower access rights,
+    // even if its address is in the reservation.
+    #[inline]
     #[cfg_attr(
         compressed_ptrs,
         expect(
@@ -172,8 +180,7 @@ impl<'owner, T> ArenaPtr<'owner, T> {
             reason = "the mask directly documents the arena's 8-byte alignment invariant"
         )
     )]
-    pub(crate) fn from_allocation(block: arena::Allocation<'owner, T>) -> Self {
-        let r = block.get();
+    fn from_aligned(r: &'owner T) -> Self {
         #[cfg(compressed_ptrs)]
         {
             let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::base().addr());
@@ -191,59 +198,6 @@ impl<'owner, T> ArenaPtr<'owner, T> {
         }
         #[cfg(not(compressed_ptrs))]
         ArenaPtr(r)
-    }
-}
-
-#[cfg(compressed_ptrs)]
-impl<'owner, T> ArenaPtr<'owner, T> {
-    /// Borrow a live arena object or a field within it. Compression needs an
-    /// eight-byte aligned address in the existing reservation. These checks
-    /// do not extend the borrow of the referent.
-    #[inline]
-    #[track_caller]
-    pub fn from_ref(r: &'owner T) -> Self {
-        match Self::try_from_ref(r) {
-            Some(p) => p,
-            None => from_ref_failed(std::any::type_name::<T>(), std::ptr::from_ref::<T>(r).addr()),
-        }
-    }
-
-    /// Like `from_ref`, returning `None` when a compressed handle cannot represent the address.
-    #[inline]
-    pub fn try_from_ref(r: &'owner T) -> Option<Self> {
-        let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::base().addr());
-        if off >= crate::reserve::RESERVE || off & 7 != 0 || !crate::reserve::is_reserved() {
-            return None;
-        }
-        Some(ArenaPtr(
-            std::num::NonZeroU32::new((off >> crate::reserve::UNIT_SHIFT) as u32)?,
-            std::marker::PhantomData,
-        ))
-    }
-}
-
-#[cfg(compressed_ptrs)]
-#[cold]
-#[inline(never)]
-#[track_caller]
-fn from_ref_failed(ty: &str, addr: usize) -> ! {
-    panic!(
-        "P::<{ty}>::from_ref({addr:#x}): not an 8-aligned object in the arena range (compressed pointers)"
-    )
-}
-
-#[cfg(not(compressed_ptrs))]
-impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
-    #[inline]
-    pub const fn from_ref(r: &'owner T) -> Self {
-        ArenaPtr(r)
-    }
-
-    /// Plain pointers can represent any shared reference.
-    #[inline]
-    #[expect(clippy::unnecessary_wraps, reason = "matches the fallible compressed handle API")]
-    pub const fn try_from_ref(r: &'owner T) -> Option<Self> {
-        Some(Self::from_ref(r))
     }
 }
 
@@ -294,7 +248,7 @@ impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
         T: Sized,
     {
         // SAFETY: a handle is the offset of a live arena object from the base of the reservation it lives in.
-        // Both constructors require a live mapping with exposed provenance.
+        // Only the original allocation or its typed record can issue a handle.
         // The nonzero offset is strictly inside that mapping.
         unsafe { &*crate::reserve::base().wrapping_add(self.to_bits()).cast::<T>() }
     }

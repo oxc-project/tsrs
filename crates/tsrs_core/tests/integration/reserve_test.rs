@@ -196,23 +196,17 @@ fn graph_slice_spans_two_released_chunks() {
 }
 
 #[test]
-fn an_address_cannot_create_a_handle_before_reservation() {
-    use tsrs_core::ArenaPtr;
-    if !crate::isolated::in_child(
-        "reserve_test::an_address_cannot_create_a_handle_before_reservation",
-    ) {
+fn first_handle_uses_the_reserved_mapping() {
+    if !crate::isolated::in_child("reserve_test::first_handle_uses_the_reserved_mapping") {
         return;
     }
 
-    // A valid reference can have an address inside the intended range
-    // before the allocator maps it. No memory access is needed to test it.
-    let address = base().addr() + GRANULE;
-    // SAFETY: a shared borrow of () requires a non-null aligned address and zero bytes.
-    let marker = unsafe { &*std::ptr::without_provenance::<()>(address) };
-    assert!(ArenaPtr::try_from_ref(marker).is_none());
-
+    let base_address = base().addr();
     let arena = tsrs_core::arena::RecordArena::<()>::new(4096);
     let value = arena.alloc_copy([11_u64, 22]);
-    let field = ArenaPtr::try_from_ref(&value[1]).unwrap();
+    assert_eq!(base().addr(), base_address);
+    assert!(value.to_bits() >= GRANULE);
+    assert_eq!(base_address + value.to_bits(), value.addr());
+    let field = &value.into_ref()[1];
     assert_eq!(*field, 22);
 }

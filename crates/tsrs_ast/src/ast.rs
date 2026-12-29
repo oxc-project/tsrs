@@ -577,7 +577,7 @@ impl<'db> Node<'db> {
     #[inline]
     pub(crate) fn handle(record: &'db NodeRecord<'db>) -> P<'db, Self> {
         use ref_cast::RefCast;
-        record.handle(Self::ref_cast(record))
+        record.handle(Self::ref_cast)
     }
     #[inline]
     pub(crate) fn payload<T: NodePayload<'db>>(&self) -> &T {
@@ -2199,9 +2199,8 @@ impl<'db> NodeFactory<'db> {
                 indexes: OnceLock::new(),
             },
         );
-        let (record, file) = block.allocate_pair(&crate::storage::source(self.db));
+        let (record, file) = block.allocate_with_handle(&crate::storage::source(self.db));
         let node = Node::handle(record);
-        let file = P::from_ref(file);
         assert!(file.handles.set((node, file)).is_ok());
         self.created(node)
     }

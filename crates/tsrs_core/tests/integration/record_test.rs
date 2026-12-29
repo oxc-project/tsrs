@@ -33,7 +33,7 @@ fn typed_block_keeps_padded_and_empty_payloads_with_their_headers() {
     assert_eq!(*record.fields(), 7);
     assert_eq!(record.tag(), 0);
     assert_eq!(record.label().variant(|tag| tag), 0);
-    assert_eq!(record.handle(record).addr(), std::ptr::from_ref(record).addr());
+    assert_eq!(record.handle(|header| header).addr(), std::ptr::from_ref(record).addr());
     assert!(empty.try_payload(left).is_none());
     assert_eq!(empty.tag(), 192);
     let (left, right) = Path::<Payloads<'_>, _>::root().split();
@@ -97,12 +97,26 @@ fn mismatched_typed_label_cannot_publish_a_block() {
 
 #[test]
 #[should_panic(expected = "addr_eq")]
-fn another_record_cannot_supply_a_transparent_view() {
+fn a_nontransparent_projection_cannot_supply_a_handle() {
     let owner = RecordArena::new(4096);
     let path = Path::<Payloads<'_>, _>::root().split().0;
-    let record = path.pack(7, Header::new(9, 9, 0, 0), Aligned("hello")).allocate(&owner.writer());
-    let other = path.pack(8, Header::new(1, 1, 0, 0), Aligned("world")).allocate(&owner.writer());
-    let _ = record.handle(other);
+    let record = path.pack(7, Header::new(1, 1, 0, 0), Aligned("hello")).allocate(&owner.writer());
+    let _ = record.handle(|header| header.fields());
+}
+
+#[test]
+fn payload_handle_borrows_the_published_block() {
+    let owner = RecordArena::new(4096);
+    let text = String::from("visible");
+    let path = Path::<Payloads<'_>, _>::root().split().0;
+    let (record, payload) =
+        path.pack(7, Header::new(1, 1, 0, 0), Aligned(&text)).allocate_with_handle(&owner.writer());
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            assert_eq!(payload.0, "visible");
+            assert!(std::ptr::eq(record.payload(path), payload.into_ref()));
+        });
+    });
 }
 
 struct Dense;

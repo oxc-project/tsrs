@@ -167,7 +167,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             Cow::Borrowed(s) => s,
             Cow::Owned(s) => alloc_vec(&self.db.data, s),
         };
-        new_array_type_mapper(self.db, sources, alloc_slice(&self.db.data, type_arguments))
+        new_array_type_mapper_copying_targets(self.db, sources, type_arguments)
     }
 
     // checker.go:19677

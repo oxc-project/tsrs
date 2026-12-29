@@ -104,8 +104,9 @@ impl<'a, T> Allocation<'a, T> {
     #[inline]
     pub(crate) fn of_record<S: crate::ptr::record::Family, H, L>(
         record: &'a crate::ptr::record::Record<S, H, L>,
-        view: &'a T,
+        project: fn(&crate::ptr::record::Record<S, H, L>) -> &T,
     ) -> Self {
+        let view = project(record);
         assert!(std::ptr::addr_eq(record, view));
         Self(view)
     }

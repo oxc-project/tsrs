@@ -5,6 +5,7 @@
 
 use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, SystemTime};
 
 fn tsrs(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_tsrs"))
@@ -32,6 +33,13 @@ fn emits_all_or_nothing() {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+        // `-b` rebuilds only for an input newer than the build info, and an edit right after a build can get the same
+        // time.
+        let edit = |file: &str, text: &str| {
+            write(file, text);
+            let file = std::fs::File::options().write(true).open(dir.join(file)).unwrap();
+            file.set_modified(SystemTime::now() + Duration::from_secs(60)).unwrap();
+        };
         write(
             "tsconfig.json",
             &format!(
@@ -49,13 +57,13 @@ fn emits_all_or_nothing() {
         assert!(output.contains("f3.ts(1,14): error TS2322"), "{name}: {output}");
         assert_eq!((status, emitted()), (Some(1), 0), "{name}: with an error");
 
-        write("f3.ts", "export const v3 = \"3\";\n");
+        edit("f3.ts", "export const v3 = \"3\";\n");
         assert_eq!(tsrs(&dir, args), (Some(0), String::new()), "{name}: fixed");
         assert_eq!(emitted(), 8, "{name}: fixed");
         assert!(dir.join("out/f3.d.ts").exists());
 
         // A declaration error counts too. (The incremental program finds it before the batch is decided.)
-        write(
+        edit(
             "f5.ts",
             "const s: unique symbol = Symbol();\nexport const v5 = class { private [s] = 1; };\n",
         );

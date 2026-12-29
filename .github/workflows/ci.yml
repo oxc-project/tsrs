@@ -126,31 +126,24 @@ jobs:
           # caches GitHub keeps per repository.
           cache: false
 
-      # The scenarios depend on the pinned commit and the dump tool, not on the runner's Go patch release.
-      - name: Restore Go scenarios
-        id: scenarios-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/tsctests-dump
-          key: tsctests-dump-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/oracle/tsctests/**') }}-${{ steps.ts.outputs.commit }}
-
-      # The Go tsc/tsbuild scenarios that tsctests::tsctests replays and compares with Go's baselines.
+      # The Go tsc/tsbuild scenarios that tsctests::tsctests replays and compares with Go's baselines. They depend on
+      # the pinned commit and the dump tool, and stay in target on the Namespace cache volume: GitHub's cache evicted
+      # them within the hour. dump.sh clears the directory and the stamp is written last, so a failed dump is repeated.
       - name: Dump Go scenarios
-        if: steps.scenarios-cache.outputs.cache-hit != 'true'
-        run: tools/oracle/tsctests/dump.sh "$RUNNER_TEMP/tsctests-dump"
-
-      - name: Save Go scenarios on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.scenarios-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/tsctests-dump
-          key: ${{ steps.scenarios-cache.outputs.cache-primary-key }}
+        env:
+          STAMP: ${{ steps.ts.outputs.commit }}-${{ hashFiles('tools/oracle/tsctests/**') }}
+        run: |
+          if [ "$(cat target/tsctests-dump/.stamp 2>/dev/null)" = "$STAMP" ]; then
+            echo "scenarios for $STAMP are on the cache volume"
+            exit 0
+          fi
+          tools/oracle/tsctests/dump.sh
+          echo "$STAMP" > target/tsctests-dump/.stamp
 
       # Warnings fail the build; Lint's clippy covers the targets no test builds (tool binaries without tests).
       - name: Workspace tests
         env:
           TSCTESTS_REQUIRE_DUMP: "1"
-          TSCTESTS_DUMP: ${{ runner.temp }}/tsctests-dump
         run: cargo test --profile ci --locked --config 'build.warnings="deny"'
 
   conformance:

@@ -1,5 +1,19 @@
 # Safe storage migration
 
+## Auto-import extraction
+
+An index update borrows the configuration and files. Its project checker
+pool, second pass over ambient modules and individual package extractions
+each own their temporary checker records. Only the exported data survives
+the extraction. Parsed files and symbols still belong to the session.
+
+In the unsaved-export integration case, rebuilding the index at
+`c0363753b` grew the calling thread's session checker storage from 6,256
+to 12,512 bytes. With separate ownership the second build left that
+storage unchanged and the new export appeared in the project bucket.
+This measures used bytes in that graph. It excludes allocator overhead,
+other graphs and the process working set.
+
 ## Grouping node and symbol links by ID
 
 Each group of 128 IDs keeps its initialized values together. A byte per

@@ -5,7 +5,6 @@ use std::time::Instant;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::SourceFile;
 use tsrs_compiler::Program;
-use tsrs_core::arena::Region;
 use tsrs_core::collections::{Set, SyncMap, new_set_from_items};
 use tsrs_core::context::Context;
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
@@ -504,28 +503,11 @@ impl Registry {
     // registry.go:407
     // Go's `Clone` (`clone` is taken by Rust). The host only lives for the duration of the call.
     //
-    // Memory regions (not in Go, where the GC collects an update's garbage): everything the update allocates in
-    // the arena (module and alias resolvers, the extraction checkers' types and symbols, resolution caches) goes
-    // to a scratch region freed before this returns. Directories share owned package.json entries.
+    // Extraction borrows the file graph. Each local checker owns its semantic
+    // records until extraction finishes. The returned index owns its exports.
     pub fn clone_registry<'db>(
         &self,
-        db: tsrs_checker::CheckerDb<'db, 'db>,
-        ctx: &Context,
-        change: &RegistryChange,
-        host: Arc<dyn RegistryCloneHost<'db> + 'db>,
-        logger: LogTree,
-    ) -> Arc<Registry> {
-        let scratch = Region::new(SCRATCH_REGION_FIRST_CHUNK);
-        let scratch_scope = scratch.enter();
-        let registry = self.clone_registry_in_scratch(db, ctx, change, host, logger);
-        drop(scratch_scope);
-        drop(scratch);
-        registry
-    }
-
-    fn clone_registry_in_scratch<'db>(
-        &self,
-        db: tsrs_checker::CheckerDb<'db, 'db>,
+        db: tsrs_tsoptions::ConfigDb<'db>,
         ctx: &Context,
         change: &RegistryChange,
         host: Arc<dyn RegistryCloneHost<'db> + 'db>,
@@ -617,8 +599,6 @@ impl Registry {
     }
 }
 
-const SCRATCH_REGION_FIRST_CHUNK: usize = 1 << 20;
-
 // registry.go:433
 pub struct BucketStats {
     pub name: String,
@@ -686,9 +666,6 @@ struct RegistryBuilder<'db, 'r> {
 
     unique_package_count: usize,
     entrypoints: EntrypointsBuilder,
-
-    // Memory regions, not in Go: the scratch regions of the threads that extracted packages (`extract_packages`).
-    extraction_regions: Vec<Region>,
 }
 
 // registry.go:539
@@ -707,7 +684,6 @@ fn new_registry_builder<'db, 's>(
         specifier_cache: dirty::new_map_builder(Arc::clone(&registry.specifier_cache), |v| v),
         unique_package_count: registry.unique_package_count,
         entrypoints: dirty::new_map_builder(Arc::clone(&registry.entrypoints), |v| v),
-        extraction_regions: Vec::new(),
     }
 }
 
@@ -1065,7 +1041,7 @@ impl<'db> RegistryBuilder<'db, '_> {
     // registry.go:781
     fn update_indexes(
         &mut self,
-        db: tsrs_checker::CheckerDb<'db, 'db>,
+        db: tsrs_tsoptions::ConfigDb<'db>,
         ctx: &Context,
         change: &RegistryChange,
         logger: &LogTree,
@@ -1456,8 +1432,9 @@ impl<'db> RegistryBuilder<'db, '_> {
                     }),
                 );
                 let alias_resolver = Arc::new(alias_resolver);
+                let storage = tsrs_checker::CheckerStorage::new(db);
                 let mut ch = tsrs_checker::new_checker(
-                    db,
+                    &storage,
                     Arc::<AliasResolver<'db>>::clone(&alias_resolver),
                 );
                 let sources = br.possible_failed_ambient_module_lookup_sources.to_map();
@@ -1647,7 +1624,7 @@ impl<'db> RegistryBuilder<'db, '_> {
     // registry.go:1229
     fn build_project_bucket(
         &self,
-        db: tsrs_checker::CheckerDb<'db, 'db>,
+        db: tsrs_tsoptions::ConfigDb<'db>,
         ctx: &Context,
         result: &mut BucketBuildResult,
         project_id: &ProjectID,
@@ -1671,7 +1648,8 @@ impl<'db> RegistryBuilder<'db, '_> {
         let program = self.host.get_program_for_project(project_id).unwrap();
         let project_root_path = (self.base.to_path)(program.get_current_directory());
         let symlink_cache = Some(program.get_symlink_cache());
-        let mut pool = create_checker_pool(program.checker_host());
+        let storage = tsrs_checker::CheckerStorage::new(db);
+        let mut pool = create_checker_pool(&storage, program.checker_host());
         // Go map (random iteration order).
         let mut exports: FxHashMap<Path, Vec<Arc<Export>>> = FxHashMap::default();
         let mut skipped_file_count = 0;
@@ -1695,7 +1673,7 @@ impl<'db> RegistryBuilder<'db, '_> {
                 continue;
             }
             if ctx.err().is_none() {
-                let checker = pool.get_checker(db);
+                let checker = pool.get_checker();
                 let mut extractor = new_export_extractor(
                     "",
                     checker,
@@ -1923,12 +1901,10 @@ impl<'db> RegistryBuilder<'db, '_> {
     }
 
     // registry.go:942 (the `wg.Go` calls of the extraction phase)
-    // Extracts every package of one pass at once, like Go's goroutine per package. The calling thread allocates in
-    // the update's scratch region (`clone_registry`); each other thread allocates in a region of its own, which the
-    // builder keeps until the update is done, since the extraction results point into it.
+    // Workers return owned export indexes. Each drops its checker before returning.
     fn extract_packages(
-        &mut self,
-        db: tsrs_checker::CheckerDb<'db, 'db>,
+        &self,
+        db: tsrs_tsoptions::ConfigDb<'db>,
         ctx: &Context,
         extractions: Vec<PackageExtraction>,
         project_reference_outputs: &FxHashMap<Path, String>,
@@ -1936,7 +1912,6 @@ impl<'db> RegistryBuilder<'db, '_> {
         extraction_cache: &mut FxHashMap<String, Arc<PerPackageExtractionResult>>,
     ) {
         let (host, base) = (&self.host, self.base);
-        let regions: Mutex<Vec<Region>> = Mutex::new(Vec::new());
         let extracted = crate::concurrent::run_concurrently(
             extractions,
             &|extraction: PackageExtraction| {
@@ -1956,16 +1931,8 @@ impl<'db> RegistryBuilder<'db, '_> {
                 );
                 (extraction.realpath, result)
             },
-            &|extract: &mut dyn FnMut()| {
-                let region = Region::new(SCRATCH_REGION_FIRST_CHUNK);
-                {
-                    let _scope = region.enter();
-                    extract();
-                }
-                regions.lock().unwrap().push(region);
-            },
+            &|extract| extract(),
         );
-        self.extraction_regions.extend(regions.into_inner().unwrap());
         for (realpath, result) in extracted {
             if let Some(result) = result {
                 extraction_cache.insert(realpath, Arc::new(result));
@@ -1978,7 +1945,7 @@ impl<'db> RegistryBuilder<'db, '_> {
     // This runs once per unique realpath during the extraction phase.
     // Returns nil if the package has no extractable entrypoints.
     fn extract_package(
-        db: tsrs_checker::CheckerDb<'db, 'db>,
+        db: tsrs_tsoptions::ConfigDb<'db>,
         host: Arc<dyn RegistryCloneHost<'db> + 'db>,
         base: &Registry,
         ctx: &Context,
@@ -2063,8 +2030,7 @@ impl<'db> RegistryBuilder<'db, '_> {
             }
             root_file_names.push((realpath_file_name, realpath_path));
         }
-        // Go gets and binds each entrypoint file on a goroutine; here they run on the parse workers. Each parsed file
-        // allocates in its own region (the parse cache's), so no worker allocates in this update's scratch region.
+        // Parse workers get and bind entrypoint files in the session's file graph.
         let root_files: Vec<P<'db, SourceFile<'db>>> = tsrs_compiler::worker_pool().install(|| {
             root_file_names
                 .par_iter()
@@ -2099,8 +2065,9 @@ impl<'db> RegistryBuilder<'db, '_> {
         );
         let alias_resolver = Arc::new(alias_resolver);
 
+        let storage = tsrs_checker::CheckerStorage::new(db);
         let mut ch =
-            tsrs_checker::new_checker(db, Arc::<AliasResolver<'db>>::clone(&alias_resolver));
+            tsrs_checker::new_checker(&storage, Arc::<AliasResolver<'db>>::clone(&alias_resolver));
         let mut extractor = new_export_extractor(
             package_name,
             &mut ch,

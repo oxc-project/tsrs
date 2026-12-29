@@ -245,25 +245,25 @@ pub(crate) fn add_project_reference_output_mappings(
 // util.go:203
 // Go's pool hands out up to GOMAXPROCS checkers to the extraction goroutines; extraction runs sequentially here,
 // so the pool holds the one checker the first request creates.
-pub(crate) struct CheckerPoolImpl<'db> {
+pub(crate) struct CheckerPoolImpl<'db, 'cx> {
+    storage: checker::CheckerDb<'db, 'cx>,
     program: std::sync::Arc<dyn checker::Program<'db> + 'db>,
-    checker: Option<Box<Checker<'db, 'db>>>,
+    checker: Option<Box<Checker<'db, 'cx>>>,
     created: usize,
 }
 
-pub(crate) fn create_checker_pool<'db>(
+pub(crate) fn create_checker_pool<'db, 'cx>(
+    storage: checker::CheckerDb<'db, 'cx>,
     program: std::sync::Arc<dyn checker::Program<'db> + 'db>,
-) -> CheckerPoolImpl<'db> {
-    CheckerPoolImpl { program, checker: None, created: 0 }
+) -> CheckerPoolImpl<'db, 'cx> {
+    CheckerPoolImpl { storage, program, checker: None, created: 0 }
 }
 
-impl<'db> CheckerPoolImpl<'db> {
-    pub(crate) fn get_checker(
-        &mut self,
-        db: tsrs_checker::CheckerDb<'db, 'db>,
-    ) -> &mut Checker<'db, 'db> {
+impl<'db: 'cx, 'cx> CheckerPoolImpl<'db, 'cx> {
+    pub(crate) fn get_checker(&mut self) -> &mut Checker<'db, 'cx> {
         if self.checker.is_none() {
-            self.checker = Some(checker::new_checker(db, std::sync::Arc::clone(&self.program)));
+            self.checker =
+                Some(checker::new_checker(self.storage, std::sync::Arc::clone(&self.program)));
             self.created += 1;
         }
         self.checker.as_mut().unwrap()
@@ -382,7 +382,7 @@ impl ResolutionHost<'_> for ResolutionHostImpl {
 
 // util.go:333
 pub(crate) fn get_module_resolver<'db>(
-    db: tsrs_checker::CheckerDb<'db, 'db>,
+    db: tsrs_ast::Db<'db>,
     host: &dyn RegistryCloneHost<'db>,
     realpath: PathFunc,
 ) -> DefaultResolver<'db, 'db> {

@@ -68,9 +68,13 @@ fn unsaved_export_after_auto_imports_computed() {
             "unsavedFn;".to_string(),
             lsproto::LanguageKind::TYPE_SCRIPT,
         );
+        // Rebuilding the index should retain the exported names without
+        // keeping the extraction checker's types in the session graph.
+        let before = db.checker.local_records().used_bytes();
         session.get_current_language_service_with_auto_imports(db, &ctx, &importer).unwrap();
         let stats = auto_import_stats(&session);
         let bucket = single_bucket(stats.project_buckets);
+        assert_eq!(db.checker.local_records().used_bytes(), before);
         assert!(
             bucket.export_count > 0,
             "exporter.ts exports should be indexed: {} ({} exports, {} files)",

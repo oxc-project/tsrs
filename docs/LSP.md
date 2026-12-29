@@ -198,17 +198,18 @@ for directories that do not exist yet, synthetic creates on promotion, 75 ms bat
 
 ## Memory management
 
-The server rebuilds programs after edits and uses regions to release old versions once nothing refers to them.
-Each region owns its arena allocations and releases them together. The ownership rules below replace Go's GC
-for server data; see [the memory design](../notes/lsp-mem.md) and
-[lifetime corrections](../notes/lsp-memfix.md).
+The CLI runs the language server inside `tsrs_compiler::with_session`.
+The session owns the file, configuration and checker graphs. Each worker
+allocates in its own chunks within a graph. Rust lifetimes tie a handle
+and the strings and slices it exposes to the graph that owns those records.
+See [borrowed compiler graphs](../notes/safe-storage-migration.md#borrowed-compiler-graphs).
 
-| object | Go lifetime | tsrs lifetime |
+| Object | Go lifetime | tsrs lifetime |
 | --- | --- | --- |
-| a parsed file version (text, AST, symbols, flow nodes, and its lazily filled data) | until neither the parse cache nor a live program refers to it | **file region**: the parse cache's parse function runs parse + bind in a fresh region; the cache entry owns it until its final `Deref`, and so does every program owner whose program contains the file |
-| types, signatures, links, transient symbols, synthetic nodes of a program's checkers | until nothing refers to the checker or its data | **checker region** per pooled checker: the holder's allocation target while it is created and while it is held; a disposed checker (idle timeout, cancellation) is freed once the requests that held it are done, or with the pool when its data may outlive them (see below) |
-| `Program` (file lists, maps, resolution data; cloned per edit by `ReuseProgram`) | GC | **shared program** held by each project version. The program data retains the version and file regions. The processed files retain the full build’s base region across updates. Checkers share the program data without owning their own pool. |
-| auto-import registry update scratch (module and alias resolvers, extraction checkers, resolution caches) | GC | **scratch region** per `Registry::clone_registry`, freed before it returns; files the update acquired are released at the end of the snapshot clone as in Go (and freed when nothing else holds them) |
+| Parsed file version | Parse cache and live programs | The parse cache indexes the version. Its source text, AST, symbols, flow nodes and lazy data belong to the file graph. |
+| Pooled checker | Reachable checker and results | Each checker owns its link tables and caches. The program checker graph owns its types and signatures. Symbols and synthetic nodes borrow the file graph. |
+| Program | Reachable program | Projects and active requests keep a shared program alive. Dropping a program releases the collections that belong to it. Versions can share file handles. |
+| Auto-import update | Working data for one update | An extraction checker borrows local semantic storage. Package extraction returns owned export data. The file graph owns the syntax it indexes. |
 | auto-import registry versions | GC | Each directory shares its package.json entry with the versions that still use it. Dropping the last reference releases the entry. |
 | package.json cache entries in resolution data | GC | Each cache clone copies the table and shares the entries through `Arc`. An entry owns its directory and shares parsed contents with entries for other spellings of that directory. |
 | Symlinks in the program and project reference host | GC | Updated programs share their cache through an `Arc`. The project reference host owns its own cache. Each table owns the paths and shares directory links and reverse lookup sets with readers. |
@@ -219,38 +220,26 @@ method returns a `LeasedSource` view. Text, parse options and indexed nodes
 borrow the lease. Callers can clone the cache key to request a second lease.
 Dropping a lease releases its reference even if the request unwinds.
 
-The public content-mapped parse cache accepts owned `ContentMappedInputs` on a
-miss. The caller produces the inputs before the cache enters its region.
-`ContentMappedFileView` borrows the lease and exposes text, file metadata and
-diagnostic codes. Each cache entry uses its own scratch root when the caller has
-an active scratch scope. A failed transform leaves the cache ready for a retry.
+On a content-mapped parse cache miss, the caller supplies owned
+`ContentMappedInputs`. The cache parses them in the file graph.
+`ContentMappedFileView` borrows its lease and exposes text, file metadata and
+diagnostic codes. A failed transform leaves the cache ready for a retry.
 
-Mechanism (`tsrs_core::arena`): `Region::enter` makes a region the thread's allocation target until the returned
-scope is dropped (scopes nest; `with_arena` reads one thread-local pointer, as before). A region is an `Arena` of its
-own. It keeps typed reuse tokens for initialized records and a drop list of the values allocated in it whose type needs drop, and freeing it
-runs those drops, so heap memory owned by links and tables goes too. Lazily filled data of a shared object is routed
-to the object's own region (`arena::enter_owner(addr)`: `SourceFile`'s JSDoc cache, line and position maps, name
-table, identifier set, token cache, declaration map; a command line's rootDir errors). Process-wide statics allocate in the thread arena
-(`arena::enter_thread_arena`). Regions bump upwards and their chunks are carved from per-thread
-slabs, and a file region is trimmed after binding: tens of thousands of file regions would otherwise each cost a
-partly used page.
+Two lifetimes matter when editing the server.
 
-Two ownership constraints matter when changing this code:
+- A language service can still use an older project after the corresponding
+  snapshot releases its cache references. Evicting a parse-cache entry
+  removes the lookup. A file handle borrowed from the session remains valid.
+- A request may convert diagnostics after returning its checker. The dispatch
+  loop gives each message a `CheckerDataLease`. The pool waits for the last
+  lease before disposing of a checker. A checker held without a lease, such
+  as the API checker, is pinned. The pool parks a disposed checker until
+  pool teardown if it is pinned or its scratch region escaped.
 
-- A program is not freed when Go's refcount drops it (snapshot dispose -> `ParseCache.Deref`): a request that got a
-  language service from an older snapshot holds no snapshot reference in Go either and relies on the GC. The owner
-  is therefore tied to Rust ownership of the `Project` values (snapshots and language services hold them), and file
-  regions are owned by program owners as well as by the cache entry.
-- A disposed checker (idle timeout, cancellation) is freed with its region once no request that held it can still
-  use its data: Go's language service keeps using results after releasing the checker (diagnostics are converted
-  after `GetSemanticDiagnostics` returned), so the dispatch loop gives every message a lease
-  (`CheckerDataLease` in `tsrs_project`). Each acquisition registers the checker and keeps its pool alive.
-  The checker drops its request context before check-in. The pool waits for the last lease to end. A checker held
-  without a lease (outside the server's dispatch loop; the API checker, whose handles outlive requests) is pinned,
-  and a checker whose data was stored in a pool- or program-lifetime structure is marked escaped
-  (`arena::note_escape`: the pool's accumulated global diagnostics, the program's declaration diagnostics cache, the
-  include processor's diagnostics); both are parked until the pool is freed. Holding a checker keeps the program
-  owner alive.
+A scratch region can release its own buffers independently. The compiler
+graphs retain their records across edits until the session ends. For example,
+a drop in the parse-cache entry count does not imply the same drop in resident
+memory. Use `TSRS_MEM_SPLIT=1` to distinguish graph allocations from the heap.
 
 Run the [arena recycling checks](DEBUGGING.md#arena-recycling-checks) after changes to region ownership.
 
@@ -273,13 +262,14 @@ file changing on disk through client notifications or the builtin watcher; fixtu
 
 ## Auto-import ownership
 
-The `tsrs_ls::autoimport` registry builds buckets sequentially where Go fans out to
-goroutines (discovery, extraction, bucket building; same results, the extraction checker pool holds one checker).
-`autoimport.ProjectID` (a Go `fmt.Stringer` interface) is a string newtype. Go shares one `*checker.Checker` between
-a request, its `autoimport.View` and the import adder built on the view; the view keeps the checker's address
-(`View::checker`, one `unsafe` with a SAFETY comment), because callers keep using the checker while the view is
-alive. The registry's clone host is only valid during `Registry::clone_registry`; the module resolvers, alias
-resolvers and checkers built from it live in the update's scratch region, freed before it returns. The
+The registry builds each project bucket with one lazily created checker.
+Independent packages can run on scoped workers. The clone host lives for
+the duration of `Registry::clone_registry`. Checkers borrow local semantic
+storage for each extraction. Only the export data goes into the index.
+
+A request's `View` holds the registry, program and importing file.
+Operations that need the request's checker take a mutable borrow for
+the call, including operations performed by the import adder. The
 extraction checker's `compareSymbols` is not a total order (files outside the alias resolver's root files map to
 index 0, as in Go), so `sort_symbols` uses Go's pdqsort port there (`checker::Program::source_files_complete`).
 

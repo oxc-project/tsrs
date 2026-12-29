@@ -21,12 +21,12 @@ use crate::lsutil;
 pub type ToPathFunc = Arc<dyn Fn(&str) -> Path + Send + Sync>;
 
 // extract.go:16
-pub struct SymbolExtractor<'db, 'a> {
+pub struct SymbolExtractor<'db, 'cx, 'a> {
     package_name: String,
     stats: Arc<ExtractorStats>,
 
     local_name_resolver: NameResolver<'db, ()>,
-    checker: &'a mut Checker<'db, 'db>,
+    checker: &'a mut Checker<'db, 'cx>,
     to_path: Option<ToPathFunc>,
     // realpath, if set, is used to resolve symlinks for ModuleID generation.
     // This ensures that symlinked packages use their realpath as ModuleID,
@@ -35,8 +35,8 @@ pub struct SymbolExtractor<'db, 'a> {
 }
 
 // extract.go:29
-pub struct ExportExtractor<'db, 'a> {
-    symbol_extractor: SymbolExtractor<'db, 'a>,
+pub struct ExportExtractor<'db, 'cx, 'a> {
+    symbol_extractor: SymbolExtractor<'db, 'cx, 'a>,
     module_resolver: &'a DefaultResolver<'db, 'a>,
 }
 
@@ -47,7 +47,7 @@ pub struct ExtractorStats {
     pub(crate) used_checker: AtomicUsize,
 }
 
-impl ExportExtractor<'_, '_> {
+impl ExportExtractor<'_, '_, '_> {
     // extract.go:39
     pub(crate) fn stats(&self) -> Arc<ExtractorStats> {
         Arc::clone(&self.symbol_extractor.stats)
@@ -63,12 +63,12 @@ pub struct CheckerLease {
 }
 
 // extract.go:58
-pub fn new_symbol_extractor<'db, 'a>(
+pub fn new_symbol_extractor<'db, 'cx, 'a>(
     package_name: &str,
-    checker: &'a mut Checker<'db, 'db>,
+    checker: &'a mut Checker<'db, 'cx>,
     to_path: Option<ToPathFunc>,
     realpath: Option<PathFunc>,
-) -> SymbolExtractor<'db, 'a> {
+) -> SymbolExtractor<'db, 'cx, 'a> {
     SymbolExtractor {
         package_name: package_name.to_string(),
         checker,
@@ -80,28 +80,28 @@ pub fn new_symbol_extractor<'db, 'a>(
 }
 
 // extract.go:71
-pub fn new_export_extractor<'db, 'a>(
+pub fn new_export_extractor<'db, 'cx, 'a>(
     package_name: &str,
-    checker: &'a mut Checker<'db, 'db>,
+    checker: &'a mut Checker<'db, 'cx>,
     module_resolver: &'a DefaultResolver<'db, 'a>,
     to_path: ToPathFunc,
     realpath: Option<PathFunc>,
-) -> ExportExtractor<'db, 'a> {
+) -> ExportExtractor<'db, 'cx, 'a> {
     ExportExtractor {
         symbol_extractor: new_symbol_extractor(package_name, checker, Some(to_path), realpath),
         module_resolver,
     }
 }
 
-impl<'db> SymbolExtractor<'db, '_> {
+impl<'db: 'cx, 'cx> SymbolExtractor<'db, 'cx, '_> {
     // extract.go:50 (checkerLease.GetChecker)
-    fn get_checker(&mut self, lease: &mut CheckerLease) -> &mut Checker<'db, 'db> {
+    fn get_checker(&mut self, lease: &mut CheckerLease) -> &mut Checker<'db, 'cx> {
         lease.used = true;
         self.checker
     }
 
     // extract.go:55 (checkerLease.TryChecker)
-    fn try_checker(&mut self, lease: &CheckerLease) -> Option<&mut Checker<'db, 'db>> {
+    fn try_checker(&mut self, lease: &CheckerLease) -> Option<&mut Checker<'db, 'cx>> {
         if lease.used {
             return Some(self.checker);
         }
@@ -135,7 +135,7 @@ impl<'db> SymbolExtractor<'db, '_> {
     }
 }
 
-impl<'db> ExportExtractor<'db, '_> {
+impl<'db: 'cx, 'cx> ExportExtractor<'db, 'cx, '_> {
     // extract.go:105
     pub(crate) fn extract_from_file(&mut self, file: P<'db, SourceFile<'db>>) -> Vec<Arc<Export>> {
         if file.symbol().is_some() {
@@ -298,7 +298,7 @@ fn is_non_pattern_ambient_module_declaration<'db>(
     !(file.pattern_ambient_modules().iter().any(|module| Some(module.symbol) == decl.symbol()))
 }
 
-impl<'db> SymbolExtractor<'db, '_> {
+impl<'db: 'cx, 'cx> SymbolExtractor<'db, 'cx, '_> {
     // extract.go:185
     pub(crate) fn extract_from_symbol(
         &mut self,

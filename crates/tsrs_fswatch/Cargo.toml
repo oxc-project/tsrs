@@ -18,16 +18,11 @@ workspace = true
 [dependencies]
 rustc-hash.workspace = true
 tsrs_core.workspace = true
-# Constants, and the calls rustix has no safe form of (Go: golang.org/x/sys/unix).
+# kqueue / pathconf / stat bindings (Go: golang.org/x/sys/unix).
 libc.workspace = true
 
-[target.'cfg(windows)'.dependencies]
-# The real path of a watched directory, without the verbatim prefix.
-tsrs_vfs.workspace = true
-windows-sys.workspace = true
-
-[target.'cfg(unix)'.dependencies]
-rustix.workspace = true
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["pipe"] }
 
 [lib]
 test = false

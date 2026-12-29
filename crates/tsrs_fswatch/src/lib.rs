@@ -14,8 +14,7 @@ pub mod fsevents_darwin;
 #[expect(unsafe_code, reason = "owns the CoreServices stream and callback")]
 pub mod fsevents_darwin_ffi;
 #[cfg(target_os = "linux")]
-#[expect(unsafe_code, reason = "manages inotify descriptors and events")]
-mod inotify_linux;
+pub mod inotify_linux;
 #[cfg(any(
     target_os = "macos",
     target_os = "freebsd",
@@ -29,6 +28,8 @@ pub mod pathcompare;
 pub mod pathkey;
 #[cfg(unix)]
 mod walkdir_unix;
+#[cfg(target_os = "linux")]
+mod watch_loop;
 pub mod watcher;
 #[cfg(windows)]
 pub mod windows;

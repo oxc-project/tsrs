@@ -1,5 +1,32 @@
 # Safe storage migration
 
+## Owned Linux watch descriptors
+
+An inotify thread now owns its queue and both ends of the shutdown
+pipe as [owned file descriptors](https://doc.rust-lang.org/std/os/fd/struct.OwnedFd.html).
+Watch operations borrow the queue while the loop is live. Shutdown
+writes under the teardown lock, then releases it while waiting. The
+polling thread drops its local reference before clearing the shared
+one and notifying waiters. A failed setup drops any descriptors it
+already acquired.
+
+The [rustix inotify reader](https://docs.rs/rustix/latest/rustix/fs/inotify/index.html)
+borrows each event from an 8 KiB buffer. We drain the nonblocking
+queue before notifying the touched watchers. As in the pinned Go
+backend, the buffer and list of touched watches survive between polls.
+The Rust implementation keeps its existing write-settling option.
+Both the loop and event handling forbid unsafe code. Ten native sites
+leave the inventory, which now has 106 entries.
+
+I ran the x86-64 Linux dev test binary under QEMU with a Linux 6.18
+kernel and a temporary filesystem. All 42 original integration cases
+passed on both builds. All 43 passed after adding the isolated case
+for two simultaneous subscriptions. Ten more runs verified that the
+two pipe descriptors and one inotify instance remain open after the
+creator drops, then close on final handle release. Strict Linux
+Clippy passed for the watcher crate. These runs check behavior and
+descriptor counts. I excluded emulated timings from performance results.
+
 ## Isolating writes after library publication
 
 The pinned Go checker merges into a transient symbol in place and

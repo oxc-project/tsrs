@@ -3,7 +3,9 @@ mod eventlist_test;
 #[cfg(target_os = "macos")]
 mod fsevents_darwin_test;
 mod fsevents_load;
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[cfg(target_os = "linux")]
+mod inotify_linux;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod isolated;
 mod kqueue_macos;
 #[cfg(target_os = "macos")]

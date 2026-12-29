@@ -875,9 +875,9 @@ impl Checker {
                     // tsrs-only: `mark_property_alias_referenced` would mark nothing here: it leaves a left side that
                     // is no identifier alone, and `mark_alias_referenced` a settled one. Go still looks up the property
                     // on the type of a settled left side first, to decide whether to mark; that lookup is dropped on
-                    // purpose. JavaScript-only emit already drops it (`js_emit_const_enum_names`). With declaration
-                    // emit the types and symbols it would create are missing, so `--extendedDiagnostics` can count a
-                    // few less, also after a full check; no emitted file was found to differ.
+                    // purpose. One-shot `--noCheck` JavaScript emit already drops it (`js_emit_const_enum_names`). Types
+                    // and symbols that only this lookup would create are then missing, so `--extendedDiagnostics` can
+                    // count a few less; no emitted file was found to differ.
                     let left = if is_property_access_expression(location) {
                         location.expression().unwrap()
                     } else {

@@ -2861,6 +2861,12 @@ impl Checker {
     // Return true if the given node is 'x' in an 'x.length', x.push(value)', 'x.unshift(value)' or
     // 'x[n] = value' operation, where 'n' is an expression of type any, undefined, or a number-like type.
     // flow.go:1542
+    /// Whether `node`'s reference root is accessed by element, the only case in which
+    /// `is_evolving_array_operation_target` reads types rather than just the tree.
+    pub(crate) fn is_element_access_reference(node: P<Node>) -> bool {
+        Self::get_reference_root(node).parent().unwrap().kind() == Kind::ElementAccessExpression
+    }
+
     pub(crate) fn is_evolving_array_operation_target(&mut self, node: P<Node>) -> bool {
         let root = Self::get_reference_root(node);
         let parent = root.parent().unwrap();

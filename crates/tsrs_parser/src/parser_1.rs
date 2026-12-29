@@ -358,13 +358,11 @@ impl<'db> Parser<'db> {
             let expression = if expressions.len() > 1 {
                 let end = self.node_pos();
                 let list = self.new_node_list(new_text_range(pos, end), &expressions);
-                let array = self.factory.new_array_literal_expression(list, false);
-                self.finish_node(array, pos)
+                self.parsed_node(pos).new_array_literal_expression(list, false)
             } else {
                 expressions[0]
             };
-            let statement = self.factory.new_expression_statement(expression);
-            let statement = self.finish_node(statement, pos);
+            let statement = self.parsed_node(pos).new_expression_statement(expression);
             let end = self.node_pos();
             statements = self.new_node_list(new_text_range(pos, end), &[statement]);
             eof = self.parse_expected_token(Kind::EndOfFile);
@@ -2046,8 +2044,7 @@ impl<'db> Parser<'db> {
                 open_brace_parsed,
                 open_brace_position,
             );
-            let result = self.factory.new_block(statements, multiline);
-            let result = self.finish_node(result, pos);
+            let result = self.parsed_node(pos).new_block(statements, multiline);
             self.with_jsdoc(result, jsdoc);
             if self.token == Kind::EqualsToken {
                 self.parse_error_at_current_token(&diagnostics::DECLARATION_OR_STATEMENT_EXPECTED_THIS_FOLLOWS_A_BLOCK_OF_STATEMENTS_SO_IF_YOU_INTENDED_TO_WRITE_A_DESTRUCTURING_ASSIGNMENT_YOU_MIGHT_NEED_TO_WRAP_THE_WHOLE_ASSIGNMENT_IN_PARENTHESES, &[]);
@@ -2056,8 +2053,7 @@ impl<'db> Parser<'db> {
             return result;
         }
         let statements = self.create_missing_list();
-        let result = self.factory.new_block(statements, multiline);
-        let result = self.finish_node(result, pos);
+        let result = self.parsed_node(pos).new_block(statements, multiline);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2254,8 +2250,7 @@ impl<'db> Parser<'db> {
             expression = Some(self.parse_expression_allow_in());
         }
         self.parse_semicolon();
-        let result = self.factory.new_return_statement(expression);
-        let result = self.finish_node(result, pos);
+        let result = self.parsed_node(pos).new_return_statement(expression);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2442,8 +2437,7 @@ impl<'db> Parser<'db> {
         if !self.try_parse_semicolon() {
             self.parse_error_for_missing_semicolon_after(expression);
         }
-        let result = self.factory.new_expression_statement(expression);
-        let result = self.finish_node(result, pos);
+        let result = self.parsed_node(pos).new_expression_statement(expression);
         if has_paren {
             jsdoc.remove(JsdocScannerInfo::HasJSDoc);
         }
@@ -2515,8 +2509,7 @@ impl<'db> Parser<'db> {
                 .unwrap();
             self.context_flags = save_context_flags;
         }
-        let result = self.factory.new_variable_declaration_list(declarations, flags);
-        self.finish_node(result, pos)
+        self.parsed_node(pos).new_variable_declaration_list(declarations, flags)
     }
 
     fn next_is_identifier_and_close_paren(&mut self) -> bool {
@@ -2555,9 +2548,12 @@ impl<'db> Parser<'db> {
         if self.token != Kind::InKeyword && self.token != Kind::OfKeyword {
             initializer = self.parse_initializer();
         }
-        let result =
-            self.factory.new_variable_declaration(name, exclamation_token, type_node, initializer);
-        let result = self.finish_node(result, pos);
+        let result = self.parsed_node(pos).new_variable_declaration(
+            name,
+            exclamation_token,
+            type_node,
+            initializer,
+        );
         self.with_jsdoc(result, jsdoc);
         self.check_js_syntax(result);
         result
@@ -2893,10 +2889,8 @@ impl<'db> Parser<'db> {
         let type_name = self.convert_entity_name_expression_to_entity_name(
             expression_with_type_arguments.expression(),
         );
-        let result = self
-            .factory
-            .new_type_reference_node(type_name, expression_with_type_arguments.type_arguments());
-        self.finish_node(result, pos)
+        self.parsed_node(pos)
+            .new_type_reference_node(type_name, expression_with_type_arguments.type_arguments())
     }
 }
 
@@ -2935,8 +2929,7 @@ impl<'db> Parser<'db> {
             return expression;
         }
         let type_arguments = self.parse_type_arguments();
-        let result = self.factory.new_expression_with_type_arguments(expression, type_arguments);
-        self.finish_node(result, pos)
+        self.parsed_node(pos).new_expression_with_type_arguments(expression, type_arguments)
     }
 
     fn parse_class_element(&mut self) -> P<'db, Node<'db>> {

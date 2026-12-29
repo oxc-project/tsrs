@@ -833,16 +833,14 @@ impl<'db> Parser<'db> {
                 } else {
                     self.parse_identifier_name()
                 };
-                let qualified = self.factory.new_qualified_name(name, right);
-                name = self.finish_node(qualified, pos);
+                name = self.parsed_node(pos).new_qualified_name(name, right);
             }
             while self.token == Kind::PrivateIdentifier {
                 self.scanner.re_scan_hash_token();
                 self.report_scan_errors();
                 self.next_token_jsdoc();
                 let right = self.parse_identifier();
-                let qualified = self.factory.new_qualified_name(name, right);
-                name = self.finish_node(qualified, pos);
+                name = self.parsed_node(pos).new_qualified_name(name, right);
             }
             return Some(name);
         }
@@ -1182,14 +1180,12 @@ impl<'db> Parser<'db> {
             self.parse_jsdoc_identifier_name(Some(&diagnostics::IDENTIFIER_EXPECTED));
         while self.parse_optional(Kind::DotToken) {
             let name = self.parse_jsdoc_identifier_name(Some(&diagnostics::IDENTIFIER_EXPECTED));
-            let qualified = self.factory.new_qualified_name(type_name, name);
-            type_name = self.finish_node(qualified, pos);
+            type_name = self.parsed_node(pos).new_qualified_name(type_name, name);
         }
         self.scanner.set_skip_jsdoc_leading_asterisks(true);
         let type_arguments = self.parse_type_arguments();
         self.scanner.set_skip_jsdoc_leading_asterisks(false);
-        let node = self.factory.new_type_reference_node(type_name, type_arguments);
-        let node = self.finish_node(node, pos);
+        let node = self.parsed_node(pos).new_type_reference_node(type_name, type_arguments);
         if used_brace {
             self.skip_whitespace();
             self.parse_expected(Kind::CloseBraceToken);
@@ -1681,8 +1677,7 @@ impl<'db> Parser<'db> {
                 self.parse_expected(Kind::CloseBracketToken);
             }
             let pos = entity.pos().expect_source("parsed nodes have source positions");
-            let qualified = self.factory.new_qualified_name(entity, name);
-            entity = self.finish_node(qualified, pos);
+            entity = self.parsed_node(pos).new_qualified_name(entity, name);
         }
         entity
     }

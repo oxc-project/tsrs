@@ -905,21 +905,21 @@ function genStruct(node: NodeType) {
 }
 
 // Builds the struct literal for a layout, pulling values from factory params by Go field name.
-function structLiteral(l: Layout, values: Map<string, string>, indent: string): string {
+function structLiteral(l: Layout, values: Map<string, string>, indent: string, db = "self.db"): string {
     if (isEmptyLayout(l)) return l.name;
     const lines: string[] = [`${l.name} {`];
-    if (needsStorage(l)) lines.push(`${indent}    db: self.db,`);
+    if (needsStorage(l)) lines.push(`${indent}    db: ${db},`);
     for (const e of l.embeds) {
-        lines.push(`${indent}    ${snake(e)}: ${structLiteral(baseLayout(e), values, indent + "    ")},`);
+        lines.push(`${indent}    ${snake(e)}: ${structLiteral(baseLayout(e), values, indent + "    ", db)},`);
     }
     for (const f of l.fields) {
         if (f.rare) continue;
         const v = values.get(f.name) ?? defaultValue(f.ty);
-        const value = f.cell ? `OwnedCell::new(${v})` : isPackedStr(f) ? `PackedStr::new(self.db, ${v})` : v;
+        const value = f.cell ? `OwnedCell::new(${v})` : isPackedStr(f) ? `PackedStr::new(${db}, ${v})` : v;
         lines.push(value === f.rust ? `${indent}    ${f.rust},` : `${indent}    ${f.rust}: ${value},`);
     }
     const rare = rareLiteral(l, values, indent + "    ");
-    if (rare) lines.push(`${indent}    rare: if ${rare.cond} { Some(P::new(self.db, ${rare.lit})) } else { None },`);
+    if (rare) lines.push(`${indent}    rare: if ${rare.cond} { Some(P::new(${db}, ${rare.lit})) } else { None },`);
     lines.push(`${indent}}`);
     return lines.join("\n");
 }
@@ -987,7 +987,7 @@ function genNewTokenFactory(token: NodeType) {
     w();
 }
 
-function genNewFactory(node: NodeType) {
+function genNewFactory(node: NodeType, parsed = false) {
     if (node.name === "Token") {
         genNewTokenFactory(node);
         return;
@@ -997,7 +997,9 @@ function genNewFactory(node: NodeType) {
     const params = factoryParams(node);
     const kindMember = params.find(p => p.m.isKindParam());
     const flagsMembers = params.filter(p => isNodeFlagsMember(p.m));
+    const factory = parsed ? "self.factory" : "self";
     const emit = (fnName: string, kindName: string) => {
+        if (parsed) w("    #[inline]");
         w(`    pub fn ${fnName}(&self${params.map(p => `, ${p.name}: ${p.ty}`).join("")}) -> P<'db, Node<'db>> {`);
         if (kindMember) {
             const kinds = canonicalKindsByNode().get(node) ?? [];
@@ -1005,17 +1007,25 @@ function genNewFactory(node: NodeType) {
             w(`        assert!(matches!(kind, ${kinds.map(kind => `Kind::${kind}`).join(" | ")}), "Invalid node kind for ${node.name}");`);
         }
         if (node.name === "ArrowFunction") {
-            w(`        let equals_greater_than_token = equals_greater_than_token.or_else(|| Some(self.new_token(Kind::EqualsGreaterThanToken)));`);
+            w(`        let equals_greater_than_token = equals_greater_than_token.or_else(|| Some(${factory}.new_token(Kind::EqualsGreaterThanToken)));`);
         }
         const values = new Map<string, string>();
         for (const p of params) {
             if (p.m.isKindParam() || isNodeFlagsMember(p.m)) continue;
             values.set(p.m.name, p.m.bitmask ? `${p.name} & ${flagConst(p.m.bitmask)}` : p.name);
         }
-        if (hasTextContent(node)) w(`        self.text_count.set(self.text_count.get() + 1);`);
+        if (hasTextContent(node)) w(`        ${factory}.text_count.set(${factory}.text_count.get() + 1);`);
         const kindArg = kindMember ? "kind" : `Kind::${kindName}`;
-        const newNode = `self.new_node(${kindArg}, ${structLiteral(l, values, "        ")})`;
-        if (flagsMembers.length > 0) {
+        const data = structLiteral(l, values, "        ", `${factory}.db`);
+        const newNode = `self.new_node(${kindArg}, ${data})`;
+        if (parsed) {
+            const flags = flagsMembers.map(f => f.m.bitmask ? `(${f.name} & ${flagConst(f.m.bitmask)})` : f.name);
+            const all = ["self.flags", ...flags].join(" | ");
+            w(`        let (node, payload) = self.factory.new_node_at(${kindArg}, ${data}, 0, self.loc, ${all});`);
+            w(`        payload.for_each_child(&mut |child| { child.set_parent(Some(node)); false });`);
+            w("        node");
+        }
+        else if (flagsMembers.length > 0) {
             w(`        let node = ${newNode};`);
             for (const f of flagsMembers) {
                 if (f.m.bitmask) w(`        node.flags.set(node.flags.get() | (${f.name} & ${flagConst(f.m.bitmask)}));`);
@@ -1289,7 +1299,7 @@ function genNodeDataEnum() {
     pub(crate) trait NodePayload<'db>: sealed::Sealed + Sized + Send + Sync + 'db {
         const TAG:NodeDataTag;
         const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self>;
-        fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> P<'db, Node<'db>>;
+        fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self);
     }
     macro_rules! payload {
         ($name:ident $(<$lt:lifetime>)?, [$($step:tt),+], $($side:tt),+) => {
@@ -1302,13 +1312,14 @@ function genNodeDataEnum() {
                     path
                 };
                 #[inline]
-                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> P<'db, Node<'db>> {
+                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
                     let block = Self::VARIANT.pack(fields, label, self);
-                    Node::handle(tsrs_core::shared_graph!(
-                        block.allocate(&crate::storage::nodes(db)$(.split().$side)+),
-                        block.allocate_local(local)
-                    ))
+                    let (record, payload) = tsrs_core::shared_graph!(
+                        block.allocate_pair(&crate::storage::nodes(db)$(.split().$side)+),
+                        block.allocate_local_pair(local)
+                    );
+                    (Node::handle(record), payload)
                 }
             }
         };
@@ -1505,6 +1516,34 @@ function genFactory() {
         if (n.handWritten) continue;
         genNewFactory(n);
         genUpdateFactory(n);
+    }
+    w("}");
+    w();
+    // Hot parser paths have all their children, context flags and range
+    // before allocation. Keep the general factory available for visitors.
+    const parsed = new Set([
+        "array_literal_expression",
+        "array_type_node",
+        "binary_expression",
+        "block",
+        "call_expression",
+        "expression_statement",
+        "expression_with_type_arguments",
+        "literal_type_node",
+        "object_literal_expression",
+        "parameter_declaration",
+        "parenthesized_expression",
+        "property_access_expression",
+        "qualified_name",
+        "return_statement",
+        "type_parameter_declaration",
+        "type_reference_node",
+        "variable_declaration",
+        "variable_declaration_list",
+    ]);
+    w("impl<'db> ParsedNodeFactory<'_, 'db> {");
+    for (const n of nodes) {
+        if (parsed.has(snake(n.name))) genNewFactory(n, true);
     }
     w("}");
     w();

@@ -105,7 +105,20 @@ pub struct NodeFactory<'db> {
     pub(crate) text_count: Rc<Cell<usize>>,
 }
 
+/// Location and parser context for one node. Generated constructors
+/// supply the concrete payload and install its immediate child links.
+pub struct ParsedNodeFactory<'a, 'db> {
+    pub(crate) factory: &'a NodeFactory<'db>,
+    pub(crate) loc: TextRange,
+    pub(crate) flags: NodeFlags,
+}
+
 impl<'db> NodeFactory<'db> {
+    #[inline]
+    pub fn parsed(&self, loc: TextRange, flags: NodeFlags) -> ParsedNodeFactory<'_, 'db> {
+        ParsedNodeFactory { factory: self, loc, flags }
+    }
+
     pub fn fresh(db: crate::Db<'db>) -> Self {
         new_node_factory(db, NodeFactoryHooks::default())
     }
@@ -141,6 +154,7 @@ pub(crate) fn new_node<'db, T: NodePayload<'db>>(
         new_header(kind, 0, T::TAG),
         node_fields(undefined_text_range(), NodeFlags::None),
     )
+    .0
 }
 
 impl<'db> NodeFactory<'db> {
@@ -161,12 +175,25 @@ impl<'db> NodeFactory<'db> {
     /// Creates a node whose data struct is `data` (Go: the data struct embeds `NodeBase`, one allocation).
     #[inline]
     pub(crate) fn new_node<T: NodePayload<'db>>(&self, kind: Kind, data: T) -> P<'db, Node<'db>> {
-        self.created(data.allocate(
+        self.new_node_at(kind, data, 0, undefined_text_range(), NodeFlags::None).0
+    }
+
+    #[inline]
+    pub(crate) fn new_node_at<T: NodePayload<'db>>(
+        &self,
+        kind: Kind,
+        data: T,
+        tag: u8,
+        loc: TextRange,
+        flags: NodeFlags,
+    ) -> (P<'db, Node<'db>>, &'db T) {
+        let (node, payload) = data.allocate(
             self.db,
             self.local,
-            new_header(kind, 0, T::TAG),
-            node_fields(undefined_text_range(), NodeFlags::None),
-        ))
+            new_header(kind, tag, T::TAG),
+            node_fields(loc, flags),
+        );
+        (self.created(node), payload)
     }
 
     /// Initialize both the source range and the identifier's storage tag before
@@ -179,12 +206,7 @@ impl<'db> NodeFactory<'db> {
         loc: TextRange,
         flags: NodeFlags,
     ) -> P<'db, Node<'db>> {
-        self.created(data.allocate(
-            self.db,
-            self.local,
-            new_header(Kind::Identifier, tag, NodeDataTag::Identifier),
-            node_fields(loc, flags),
-        ))
+        self.new_node_at(Kind::Identifier, data, tag, loc, flags).0
     }
 
     pub fn node_count(&self) -> usize {

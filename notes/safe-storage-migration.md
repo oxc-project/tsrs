@@ -1,5 +1,44 @@
 # Safe storage migration
 
+## Typed parser construction
+
+The generator now emits parser constructors for 18 common shapes.
+The parser takes the pending error flag once and provides the final
+range and context flags when allocating a node. The allocation returns
+the typed payload and its header together. That lets the parser install
+the immediate child links directly through the concrete visitor. The
+general factories still support transforms and emit. Regeneration in
+the pinned checkout reproduced the checked-in AST.
+
+The table compares the scoped worker, a build with the UTF-8 changes
+and generated constructors, and that build using the original payload
+borrow. The first two changes together reduced median instructions by
+0.11%. Using the borrow saved a further 0.12%, with a decrease in all
+nine projects. From first to last, median instructions fell 0.25% and
+time fell 0.65%. Peak RSS rose 0.21%. In a separate comparison with
+the UTF-8 changes held constant, the constructors alone saved 0.16%
+instructions and 0.02% RSS.
+
+Each mode had a warmup, then two single-checker instruction samples or
+four default-checker memory and time samples per build. All four
+builds had the same output and exit status in 288 invocations.
+Percentages compare the last build with each earlier one. The
+integration suites passed 453 cases. Checked, forced lazy and fast
+runs each covered 15,854 variants with three, three and five known
+differences. All 260 regressions passed with poisoning and shared checks.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.37 / 72.78 / 72.24 (−0.19% / −0.75%) | 2084.8 / 2087.1 / 2089.1 (+0.21% / +0.10%) | 914.7 / 937.4 / 933.5 (+2.05% / −0.42%) |
+| xstate-main | 5.47 / 5.55 / 5.45 (−0.42% / −1.83%) | 219.4 / 220.1 / 219.9 (+0.26% / −0.07%) | 121.0 / 119.6 / 119.5 (−1.26% / −0.11%) |
+| webpack | 9.43 / 9.41 / 9.40 (−0.25% / −0.11%) | 404.6 / 409.4 / 411.1 (+1.62% / +0.41%) | 153.7 / 142.2 / 145.4 (−5.42% / +2.25%) |
+| Compiler | 1.52 / 1.51 / 1.51 (−0.45% / −0.12%) | 74.0 / 74.2 / 74.1 (+0.13% / −0.19%) | 63.0 / 60.6 / 60.8 (−3.56% / +0.27%) |
+| Compiler-Unions | 2.49 / 2.49 / 2.49 (−0.18% / −0.12%) | 78.9 / 79.1 / 78.9 (−0.02% / −0.28%) | 92.6 / 90.6 / 92.2 (−0.43% / +1.73%) |
+| supabase-studio | 40.63 / 40.58 / 40.55 (−0.18% / −0.07%) | 1373.7 / 1374.9 / 1373.9 (+0.02% / −0.07%) | 875.7 / 855.9 / 849.7 (−2.97% / −0.72%) |
+| mikro-orm | 37.75 / 37.74 / 37.73 (−0.05% / −0.02%) | 1392.5 / 1388.7 / 1401.9 (+0.67% / +0.94%) | 639.9 / 630.5 / 648.3 (+1.32% / +2.83%) |
+| drizzle-orm | 1.50 / 1.50 / 1.50 (−0.26% / −0.10%) | 92.1 / 92.1 / 92.1 (−0.05% / +0.03%) | 45.5 / 46.6 / 46.5 (+2.20% / −0.19%) |
+| date-fns | 2.88 / 2.86 / 2.86 (−0.66% / −0.12%) | 134.6 / 134.2 / 135.0 (+0.29% / +0.55%) | 118.5 / 117.0 / 117.8 (−0.65% / +0.66%) |
+
 ## Crate boundaries and native calls
 
 All 38 libraries and all three binary roots under `crates/` set a Rust

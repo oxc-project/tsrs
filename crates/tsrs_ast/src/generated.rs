@@ -5712,7 +5712,7 @@ pub(crate) trait NodePayload<'db>: sealed::Sealed + Sized + Send + Sync + 'db {
         local: &'db tsrs_core::arena::RecordArena,
         label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>,
         fields: NodeFields,
-    ) -> P<'db, Node<'db>>;
+    ) -> (P<'db, Node<'db>>, &'db Self);
 }
 macro_rules! payload {
         ($name:ident $(<$lt:lifetime>)?, [$($step:tt),+], $($side:tt),+) => {
@@ -5725,13 +5725,14 @@ macro_rules! payload {
                     path
                 };
                 #[inline]
-                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> P<'db, Node<'db>> {
+                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
                     let block = Self::VARIANT.pack(fields, label, self);
-                    Node::handle(tsrs_core::shared_graph!(
-                        block.allocate(&crate::storage::nodes(db)$(.split().$side)+),
-                        block.allocate_local(local)
-                    ))
+                    let (record, payload) = tsrs_core::shared_graph!(
+                        block.allocate_pair(&crate::storage::nodes(db)$(.split().$side)+),
+                        block.allocate_local_pair(local)
+                    );
+                    (Node::handle(record), payload)
                 }
             }
         };
@@ -15720,6 +15721,445 @@ impl<'db> NodeFactory<'db> {
                 &self.hooks,
             );
         }
+        node
+    }
+}
+
+impl<'db> ParsedNodeFactory<'_, 'db> {
+    #[inline]
+    pub fn new_qualified_name(
+        &self,
+        left: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::QualifiedName,
+            QualifiedName {
+                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                left,
+                right,
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_return_statement(&self, expression: Option<P<'db, Node<'db>>>) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::ReturnStatement,
+            ReturnStatement {
+                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                expression: OwnedCell::new(expression),
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_expression_statement(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::ExpressionStatement,
+            ExpressionStatement {
+                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                expression,
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_block(
+        &self,
+        statements: P<'db, NodeList<'db>>,
+        multi_line: bool,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::Block,
+            Block {
+                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                locals_container_base: LocalsContainerBase {
+                    locals: OwnedCell::new(None),
+                    next_container: OwnedCell::new(None),
+                },
+                statements,
+                multi_line,
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_variable_declaration(
+        &self,
+        name: P<'db, Node<'db>>,
+        exclamation_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::VariableDeclaration,
+            VariableDeclaration {
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
+                name,
+                exclamation_token,
+                type_: OwnedCell::new(type_node),
+                initializer: OwnedCell::new(initializer),
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_variable_declaration_list(
+        &self,
+        declarations: P<'db, NodeList<'db>>,
+        flags: NodeFlags,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::VariableDeclarationList,
+            VariableDeclarationList { declarations },
+            0,
+            self.loc,
+            self.flags | flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_parameter_declaration(
+        &self,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        dot_dot_dot_token: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+        question_token: Option<P<'db, Node<'db>>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        initializer: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::Parameter,
+            ParameterDeclaration {
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
+                name,
+                question_token: OwnedCell::new(question_token),
+                type_: OwnedCell::new(type_node),
+                rare: if dot_dot_dot_token.is_some() || initializer.is_some() {
+                    Some(P::new(
+                        self.factory.db,
+                        ParameterDeclarationRare { dot_dot_dot_token, initializer },
+                    ))
+                } else {
+                    None
+                },
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_binary_expression(
+        &self,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        left: P<'db, Node<'db>>,
+        type_node: Option<P<'db, Node<'db>>>,
+        operator_token: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::BinaryExpression,
+            BinaryExpression {
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
+                left,
+                type_: OwnedCell::new(type_node),
+                operator_token,
+                right: OwnedCell::new(right),
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_property_access_expression(
+        &self,
+        expression: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+        name: P<'db, Node<'db>>,
+        flags: NodeFlags,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::PropertyAccessExpression,
+            PropertyAccessExpression {
+                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                expression,
+                question_dot_token,
+                name,
+            },
+            0,
+            self.loc,
+            self.flags | (flags & NodeFlags::OptionalChain),
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_call_expression(
+        &self,
+        expression: P<'db, Node<'db>>,
+        question_dot_token: Option<P<'db, Node<'db>>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+        arguments: P<'db, NodeList<'db>>,
+        flags: NodeFlags,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::CallExpression,
+            CallExpression {
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                expression,
+                arguments,
+                rare: if question_dot_token.is_some() || type_arguments.is_some() {
+                    Some(P::new(
+                        self.factory.db,
+                        CallExpressionRare { question_dot_token, type_arguments },
+                    ))
+                } else {
+                    None
+                },
+            },
+            0,
+            self.loc,
+            self.flags | (flags & NodeFlags::OptionalChain),
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_parenthesized_expression(&self, expression: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::ParenthesizedExpression,
+            ParenthesizedExpression { expression: OwnedCell::new(expression) },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_array_literal_expression(
+        &self,
+        elements: P<'db, NodeList<'db>>,
+        multi_line: bool,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::ArrayLiteralExpression,
+            ArrayLiteralExpression { elements, multi_line },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_object_literal_expression(
+        &self,
+        properties: P<'db, NodeList<'db>>,
+        multi_line: bool,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::ObjectLiteralExpression,
+            ObjectLiteralExpression {
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                properties,
+                multi_line,
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_array_type_node(&self, element_type: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::ArrayType,
+            ArrayTypeNode { element_type },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_type_reference_node(
+        &self,
+        type_name: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::TypeReference,
+            TypeReferenceNode {
+                node_with_type_arguments_base: NodeWithTypeArgumentsBase { type_arguments },
+                type_name,
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_expression_with_type_arguments(
+        &self,
+        expression: P<'db, Node<'db>>,
+        type_arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::ExpressionWithTypeArguments,
+            ExpressionWithTypeArguments {
+                expression,
+                type_arguments: OwnedCell::new(type_arguments),
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_literal_type_node(&self, literal: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::LiteralType,
+            LiteralTypeNode { literal },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
+        node
+    }
+
+    #[inline]
+    pub fn new_type_parameter_declaration(
+        &self,
+        modifiers: Option<P<'db, ModifierList<'db>>>,
+        name: P<'db, Node<'db>>,
+        constraint: Option<P<'db, Node<'db>>>,
+        expression: Option<P<'db, Node<'db>>>,
+        default_type: Option<P<'db, Node<'db>>>,
+    ) -> P<'db, Node<'db>> {
+        let (node, payload) = self.factory.new_node_at(
+            Kind::TypeParameter,
+            TypeParameterDeclaration {
+                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
+                name,
+                constraint,
+                expression,
+                default_type,
+            },
+            0,
+            self.loc,
+            self.flags,
+        );
+        payload.for_each_child(&mut |child| {
+            child.set_parent(Some(node));
+            false
+        });
         node
     }
 }

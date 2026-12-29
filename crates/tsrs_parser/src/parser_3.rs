@@ -842,14 +842,13 @@ impl<'db> Parser<'db> {
         right: P<'db, Node<'db>>,
         pos: u32,
     ) -> P<'db, Node<'db>> {
-        let node = self.factory.new_binary_expression(
+        let node = self.parsed_node(pos).new_binary_expression(
             None, /*modifiers*/
             left,
             None, /*typeNode*/
             operator_token,
             right,
         );
-        let node = self.finish_node(node, pos);
         self.check_common_js_module_indicator(node)
     }
 
@@ -1132,14 +1131,13 @@ impl<'db> Parser<'db> {
                 &diagnostics::JSX_EXPRESSIONS_MUST_HAVE_ONE_PARENT_ELEMENT,
                 &[],
             );
-            let binary = self.factory.new_binary_expression(
+            result = self.parsed_node(pos).new_binary_expression(
                 None, /*modifiers*/
                 result,
                 None, /*typeNode*/
                 operator_token,
                 invalid_element,
             );
-            result = self.finish_node(binary, pos);
         }
         result
     }
@@ -1364,13 +1362,12 @@ impl<'db> Parser<'db> {
                 false, /*allowPrivateIdentifiers*/
                 false, /*allowUnicodeEscapeSequenceInIdentifierName*/
             );
-            let node = self.factory.new_property_access_expression(
+            expression = self.parsed_node(pos).new_property_access_expression(
                 expression,
                 None,
                 name,
                 NodeFlags::None,
             );
-            expression = self.finish_node(node, pos);
         }
         expression
     }
@@ -1712,9 +1709,9 @@ impl<'db> Parser<'db> {
                     &diagnostics::X_SUPER_MAY_NOT_USE_TYPE_ARGUMENTS,
                     &[],
                 );
-                let node =
-                    self.factory.new_expression_with_type_arguments(expression, type_arguments);
-                expression = self.finish_node(node, pos);
+                expression = self
+                    .parsed_node(pos)
+                    .new_expression_with_type_arguments(expression, type_arguments);
             }
         }
         if self.token == Kind::OpenParenToken
@@ -1735,13 +1732,12 @@ impl<'db> Parser<'db> {
             true, /*allowPrivateIdentifiers*/
             true, /*allowUnicodeEscapeSequenceInIdentifierName*/
         );
-        let node = self.factory.new_property_access_expression(
+        self.parsed_node(pos).new_property_access_expression(
             expression,
             None, /*questionDotToken*/
             name,
             NodeFlags::None,
-        );
-        self.finish_node(node, pos)
+        )
     }
 
     fn is_template_start_of_tagged_template(&self) -> bool {
@@ -1960,9 +1956,9 @@ impl<'db> Parser<'db> {
                 }
                 let type_arguments = self.try_parse_type_arguments_in_expression();
                 if type_arguments.is_some() {
-                    let node =
-                        self.factory.new_expression_with_type_arguments(expression, type_arguments);
-                    expression = self.finish_node(node, pos);
+                    expression = self
+                        .parsed_node(pos)
+                        .new_expression_with_type_arguments(expression, type_arguments);
                     continue;
                 }
             }
@@ -2143,14 +2139,13 @@ impl<'db> Parser<'db> {
                 let argument_list = self.parse_argument_list();
                 let is_optional_chain =
                     question_dot_token.is_some() || Self::try_reparse_optional_chain(expression);
-                let node = self.factory.new_call_expression(
+                let node = self.parsed_node(pos).new_call_expression(
                     expression,
                     question_dot_token,
                     type_arguments,
                     argument_list,
                     if is_optional_chain { NodeFlags::OptionalChain } else { NodeFlags::None },
                 );
-                let node = self.finish_node(node, pos);
                 let node = self.check_js_syntax(node);
                 expression = self.check_common_js_module_indicator(node);
                 Self::unparse_expression_with_type_arguments(
@@ -2164,13 +2159,12 @@ impl<'db> Parser<'db> {
                 // We parsed `?.` but then failed to parse anything, so report a missing identifier here.
                 self.parse_error_at_current_token(&diagnostics::IDENTIFIER_EXPECTED, &[]);
                 let name = self.create_missing_identifier();
-                let node = self.factory.new_property_access_expression(
+                expression = self.parsed_node(pos).new_property_access_expression(
                     expression,
                     question_dot_token,
                     name,
                     NodeFlags::OptionalChain,
                 );
-                expression = self.finish_node(node, pos);
             }
             break;
         }
@@ -2341,8 +2335,7 @@ impl<'db> Parser<'db> {
         self.parse_expected(Kind::OpenParenToken);
         let expression = self.parse_expression_allow_in();
         self.parse_expected(Kind::CloseParenToken);
-        let node = self.factory.new_parenthesized_expression(expression);
-        let result = self.finish_node(node, pos);
+        let result = self.parsed_node(pos).new_parenthesized_expression(expression);
         self.with_jsdoc(result, jsdoc);
         result
     }
@@ -2364,8 +2357,7 @@ impl<'db> Parser<'db> {
             open_bracket_parsed,
             open_bracket_position,
         );
-        let node = self.factory.new_array_literal_expression(elements, multi_line);
-        self.finish_node(node, pos)
+        self.parsed_node(pos).new_array_literal_expression(elements, multi_line)
     }
 
     pub(crate) fn parse_object_literal_expression(&mut self) -> P<'db, Node<'db>> {
@@ -2385,8 +2377,7 @@ impl<'db> Parser<'db> {
             open_brace_parsed,
             open_brace_position,
         );
-        let node = self.factory.new_object_literal_expression(properties, multi_line);
-        self.finish_node(node, pos)
+        self.parsed_node(pos).new_object_literal_expression(properties, multi_line)
     }
 
     fn parse_object_literal_element(&mut self) -> P<'db, Node<'db>> {
@@ -2821,6 +2812,14 @@ impl<'db> Parser<'db> {
         nodes: &[P<'db, Node<'db>>],
     ) -> P<'db, ModifierList<'db>> {
         self.factory.new_modifier_list_at(loc, nodes)
+    }
+
+    // Finish the header at construction when the payload is already known.
+    #[inline]
+    pub(crate) fn parsed_node(&mut self, pos: u32) -> tsrs_ast::ParsedNodeFactory<'_, 'db> {
+        let loc = TextRange::new(pos, self.node_pos());
+        let flags = self.take_node_flags();
+        self.factory.parsed(loc, flags)
     }
 
     pub(crate) fn finish_node(&mut self, node: P<'db, Node<'db>>, pos: u32) -> P<'db, Node<'db>> {

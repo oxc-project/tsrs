@@ -158,7 +158,18 @@ impl<S: Family, H: Send, L: Label + Send, D: Send + Sync> Block<S, H, L, D> {
     where
         Self: 'a,
     {
-        &local.alloc_ref_dropless(self).record
+        self.allocate_local_pair(local).0
+    }
+
+    /// Keep the original typed payload when the creator still needs to
+    /// visit its fields after publishing the header.
+    #[inline]
+    pub fn allocate_local_pair<'a>(self, local: &'a RecordArena) -> (&'a Record<S, H, L>, &'a D)
+    where
+        Self: 'a,
+    {
+        let block = local.alloc_ref_dropless(self);
+        (&block.record, &block.data)
     }
 
     #[inline]

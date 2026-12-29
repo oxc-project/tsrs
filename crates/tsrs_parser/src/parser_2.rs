@@ -472,12 +472,11 @@ impl<'db> Parser<'db> {
         let pos = self.node_pos();
         let name = self.parse_identifier();
         let constraint = self.try_parse_constraint_of_infer_type();
-        let node = self.factory.new_type_parameter_declaration(
+        self.parsed_node(pos).new_type_parameter_declaration(
             None, /*modifiers*/
             name, constraint, None, /*expression*/
             None, /*defaultType*/
-        );
-        self.finish_node(node, pos)
+        )
     }
 
     fn try_parse_constraint_of_infer_type(&mut self) -> Option<P<'db, Node<'db>>> {
@@ -524,8 +523,7 @@ impl<'db> Parser<'db> {
                         type_node = self.finish_node(node, pos);
                     } else {
                         self.parse_expected(Kind::CloseBracketToken);
-                        let node = self.factory.new_array_type_node(type_node);
-                        type_node = self.finish_node(node, pos);
+                        type_node = self.parsed_node(pos).new_array_type_node(type_node);
                     }
                 }
                 _ => return type_node,
@@ -705,16 +703,14 @@ impl<'db> Parser<'db> {
             let node = self.factory.new_prefix_unary_expression(Kind::MinusToken, expression);
             expression = self.finish_node(node, pos);
         }
-        let node = self.factory.new_literal_type_node(expression);
-        self.finish_node(node, pos)
+        self.parsed_node(pos).new_literal_type_node(expression)
     }
 
     fn parse_type_reference(&mut self) -> P<'db, Node<'db>> {
         let pos = self.node_pos();
         let type_name = self.parse_entity_name_of_type_reference();
         let type_arguments = self.parse_type_arguments_of_type_reference();
-        let node = self.factory.new_type_reference_node(type_name, type_arguments);
-        self.finish_node(node, pos)
+        self.parsed_node(pos).new_type_reference_node(type_name, type_arguments)
     }
 
     fn parse_entity_name_of_type_reference(&mut self) -> P<'db, Node<'db>> {
@@ -749,8 +745,7 @@ impl<'db> Parser<'db> {
                 allow_private_name,
                 true, /*allowUnicodeEscapeSequenceInIdentifierName*/
             );
-            let node = self.factory.new_qualified_name(entity, right);
-            entity = self.finish_node(node, pos);
+            entity = self.parsed_node(pos).new_qualified_name(entity, right);
         }
         entity
     }
@@ -1101,14 +1096,13 @@ impl<'db> Parser<'db> {
         let name = self.parse_identifier_name();
         self.parse_expected(Kind::InKeyword);
         let type_node = self.parse_type();
-        let node = self.factory.new_type_parameter_declaration(
+        self.parsed_node(pos).new_type_parameter_declaration(
             None, /*modifiers*/
             name,
             Some(type_node),
             None, /*expression*/
             None, /*defaultType*/
-        );
-        self.finish_node(node, pos)
+        )
     }
 
     pub(crate) fn parse_type_member(&mut self) -> P<'db, Node<'db>> {
@@ -1226,14 +1220,13 @@ impl<'db> Parser<'db> {
         if self.parse_optional(Kind::EqualsToken) {
             default_type = Some(self.parse_type());
         }
-        let result = self.factory.new_type_parameter_declaration(
+        self.parsed_node(pos).new_type_parameter_declaration(
             modifiers,
             name,
             constraint,
             expression,
             default_type,
-        );
-        self.finish_node(result, pos)
+        )
     }
 
     pub(crate) fn parse_parameters(&mut self, flags: ParseFlags) -> P<'db, NodeList<'db>> {
@@ -1347,7 +1340,7 @@ impl<'db> Parser<'db> {
         let question_token = self.parse_optional_token(Kind::QuestionToken);
         let type_annotation = self.parse_type_annotation();
         let initializer = self.parse_initializer();
-        let result = self.factory.new_parameter_declaration(
+        let result = self.parsed_node(pos).new_parameter_declaration(
             modifiers,
             dot_dot_dot_token,
             name,
@@ -1355,7 +1348,6 @@ impl<'db> Parser<'db> {
             type_annotation,
             initializer,
         );
-        let result = self.finish_node(result, pos);
         self.with_jsdoc(result, jsdoc);
         Some(result)
     }

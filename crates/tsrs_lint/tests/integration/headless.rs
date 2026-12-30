@@ -2308,10 +2308,7 @@ fn no_deprecated_skips_primitive_intersections_in_object_literal_contexts() {
     assert_eq!(frames.len(), 1, "{frames:?}");
     let Value::Object(diagnostic) = &frames[0].1 else { panic!() };
     let Value::Object(message) = &diagnostic["message"] else { panic!() };
-    assert_eq!(
-        message["description"],
-        Value::String("`bold` is deprecated. legacy".into())
-    );
+    assert_eq!(message["description"], Value::String("`bold` is deprecated. legacy".into()));
 }
 
 #[test]

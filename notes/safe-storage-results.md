@@ -75,3 +75,38 @@ executable includes that correction. The two sets were measured separately.
 The allocator lowered instruction counts on all five projects. The list
 changes lowered peak RSS on all five and increased instruction counts on
 three. The original compiler still had lower peak RSS on every project.
+
+## Direct payload borrows in fast mode
+
+AST nodes and checker types now build their headers after the payload
+has its final address. The header can borrow the payload directly. This
+removes the atomic store during publication and the atomic load when
+projecting a payload. The header's temporary `Option` adds no space.
+
+This comparison uses the same setup and repetition counts with
+`TSRS_FAST=1`, the benchmark suite default. All 160 invocations agreed
+on output and exit status for each project and checker count. Builds
+were running concurrently, so elapsed times need a quiet rerun.
+
+The first number is the original compiler at `9cb24ea7c20d`. The second
+is the safe compiler with direct borrows.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.03 → 70.88 (−0.21%) | 1872.6 → 2995.0 (+59.94%) | 1416.0 → 1556.9 (+9.95%) |
+| xstate-main | 5.50 → 5.31 (−3.46%) | 222.5 → 316.2 (+42.09%) | 154.1 → 171.3 (+11.16%) |
+| webpack | 9.31 → 9.30 (−0.05%) | 443.7 → 596.6 (+34.46%) | 215.2 → 261.9 (+21.68%) |
+| mikro-orm | 37.08 → 35.93 (−3.09%) | 1444.5 → 2143.5 (+48.39%) | 742.9 → 872.6 (+17.46%) |
+| drizzle-orm | 5.25 → 5.33 (+1.42%) | 470.9 → 712.0 (+51.19%) | 178.5 → 223.2 (+25.08%) |
+
+Compared with the preceding safe build with compact lists, direct borrows
+reduced instructions on all five projects. Peak RSS was nearly unchanged
+in the median and rose most on drizzle-orm.
+
+| Project | Instructions | Peak RSS | Elapsed |
+| --- | ---: | ---: | ---: |
+| vscode | −3.40% | −0.06% | −0.39% |
+| xstate-main | −3.23% | +0.28% | −2.32% |
+| webpack | −4.15% | −0.64% | −7.04% |
+| mikro-orm | −4.68% | +0.12% | −7.67% |
+| drizzle-orm | −4.24% | +1.23% | −2.29% |

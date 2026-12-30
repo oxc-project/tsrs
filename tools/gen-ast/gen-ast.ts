@@ -1307,7 +1307,7 @@ function genNodeDataEnum() {
     w("pub enum NodeLinks<'db> {");
     for (const name of tags) {
         const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
-        const slot = inlineData.has(name) ? `${name}${suffix}` : `tsrs_core::ptr::record::Field<'db, ${name}${suffix}>`;
+        const slot = inlineData.has(name) ? `${name}${suffix}` : `&'db ${name}${suffix}`;
         w(`    ${name}(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, ${slot}),`);
     }
     w("}");
@@ -1379,14 +1379,7 @@ function genNodeDataEnum() {
                 fn slots() {}
                 #[inline]
                 fn project<'s>(():&'s (),header:&'s NodeHeader<'db>) -> Option<&'s Self> {
-                    if let NodeLinks::$name(_, _, _, link)=header.slots() {link.get()} else {None}
-                }
-            }
-            impl<'db> tsrs_core::ptr::record::Publish<'db,NodeFamily<'db>,NodeHeader<'db>> for $name $(<$lt>)? {
-                #[inline]
-                fn publish(&'db self,():&(), header:&NodeHeader<'db>) {
-                    let NodeLinks::$name(_, _, _, link)=header.slots() else {unreachable!()};
-                    link.publish(self);
+                    if let NodeLinks::$name(_, _, _, data)=header.slots() {Some(*data)} else {None}
                 }
             }
             impl<'db> NodePayload<'db> for $name $(<$lt>)? {
@@ -1398,13 +1391,15 @@ function genNodeDataEnum() {
                 #[inline]
                 fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
-                    let label = new_header(NodeLinks::$name(OwnedCell::new(markers), kind, Default::default(),Default::default()));
-                    let block = Self::VARIANT.pack(fields, label, self);
-                    let (record, payload) = tsrs_core::shared_graph!(
-                        block.allocate_pair(&crate::storage::nodes(db)$(.split().$side)+),
-                        block.allocate_local_pair(local)
+                    let make_header=|data| {
+                        let label=new_header(NodeLinks::$name(OwnedCell::new(markers),kind,Default::default(),data));
+                        Self::VARIANT.header(fields,label)
+                    };
+                    let (record,payload)=tsrs_core::shared_graph!(
+                        NodeAlloc::<Self>::allocate(&crate::storage::nodes(db)$(.split().$side)+,self,make_header),
+                        NodeAlloc::<Self>::allocate_local(local,self,make_header)
                     );
-                    (Node::handle(record), payload)
+                    (Node::handle(record),payload)
                 }
             }
         };

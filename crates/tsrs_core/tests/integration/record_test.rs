@@ -77,6 +77,42 @@ fn typed_block_keeps_padded_and_empty_payloads_with_their_headers() {
 }
 
 #[test]
+fn joined_records_borrow_their_final_payload_and_drop_even_after_a_panic() {
+    use tsrs_core::ptr::record::Joined;
+    let shared = Arc::new(23);
+    {
+        type Bound<'a> = Joined<&'a usize, Arc<usize>>;
+        let graph = GraphArena::<Bound<'_>>::new(4096);
+        let (header, payload) =
+            Bound::allocate(&graph.writer(), Arc::clone(&shared), |slot| slot.as_ref());
+        assert!(std::ptr::eq(*header, payload.as_ref()));
+        let fail = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ =
+                Bound::allocate(&graph.writer(), Arc::clone(&shared), |_| panic!("header failed"));
+        }));
+        assert!(fail.is_err());
+        assert_eq!(Arc::strong_count(&shared), 3);
+        assert_eq!(**header, 23);
+    }
+    assert_eq!(Arc::strong_count(&shared), 1);
+}
+
+#[test]
+fn joined_batch_keeps_direct_borrows_across_growth() {
+    use tsrs_core::ptr::record::Joined;
+    type Bound<'a> = Joined<&'a u64, u64>;
+    let graph = GraphArena::<Bound<'_>>::new(4096);
+    let batch = tsrs_core::arena::RecordBatch::default();
+    let pairs = (0..4096)
+        .map(|n| Bound::allocate_batch(&batch, || graph.writer(), n, |value| value))
+        .collect::<Vec<_>>();
+    for (index, (header, payload)) in pairs.into_iter().enumerate() {
+        assert!(std::ptr::eq(*header, payload));
+        assert_eq!(**header, index as u64);
+    }
+}
+
+#[test]
 fn typed_block_keeps_the_payload_live_on_other_workers_and_drops_it_once() {
     let data = Arc::<str>::from("retained");
     {

@@ -165,6 +165,11 @@ Use the graph's typed allocation interface.
   one type from the graph. Its writer closure can be skipped on a hit.
   Keep the batch with its worker and start new batches on a fork.
   A published handle borrows the graph even after the batch drops.
+- A `Joined<H, D>` record lets a header borrow its adjacent payload.
+  The writer first places the payload in its final slot. A closure then
+  builds the header from a shared borrow of that payload. The writer
+  owns the payload even if the closure panics. For a frequently allocated
+  header, check that `Option<H>` has the same size as `H`.
 - Use `Option<P<'db, T>>` for a nullable pointer. A handle stores the
   original shared reference. Keep the handle returned
   by the allocator. For a typed block, `allocate_with_handle` also returns

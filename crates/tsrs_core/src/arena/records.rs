@@ -39,7 +39,12 @@ enum Entry<T> {
 }
 
 impl<T> Records<T> {
-    fn insert(&self, value: Entry<T>, batch: bool) -> &[T] {
+    fn insert_with<'a, R>(
+        &'a self,
+        value: Entry<T>,
+        batch: bool,
+        init: impl FnOnce(&'a mut [T]) -> R,
+    ) -> R {
         let entries = self
             .entries
             .get_or_init(|| Box::new(Entries { values: List::new(), batches: List::new() }));
@@ -48,22 +53,29 @@ impl<T> Records<T> {
         // unique guard borrows the value for the life of the list, even
         // for Send-only elements. The list still owns and drops the box.
         let entry = entries.push_get(Box::new(Mutex::new(value)));
-        match MutexGuard::leak(entry.lock()) {
-            Entry::Value(value) => std::slice::from_ref(value),
+        init(match MutexGuard::leak(entry.lock()) {
+            Entry::Value(value) => std::slice::from_mut(value),
             Entry::Slice(values) => values,
-        }
+        })
     }
 }
 
 impl<'a, T: Send> RecordWriter<'a, T> {
     #[inline]
     pub(super) fn write(&self, value: T) -> Allocation<'a, T> {
+        self.initialize(value, |slot| Allocation(slot))
+    }
+
+    /// Complete a record at its final address before exposing any shared view.
+    #[inline]
+    pub(crate) fn initialize<R>(&self, value: T, init: impl FnOnce(&'a mut T) -> R) -> R {
         if !needs_drop::<T>() || !self.arena.track_drops {
-            return Storage::Private(self.arena).write(value);
+            return Storage::Private(self.arena).initialize(value, init);
         }
-        let values = self.records.insert(Entry::Value(value), false);
-        self.arena.track(values, 1);
-        Allocation(&values[0])
+        self.records.insert_with(Entry::Value(value), false, |values| {
+            self.arena.track(values, 1);
+            init(&mut values[0])
+        })
     }
 
     #[inline]
@@ -87,7 +99,7 @@ impl<'a, T: Send> RecordWriter<'a, T> {
             return &[];
         }
         let batch = items.len() > 1;
-        self.records.insert(Entry::Slice(items.into_boxed_slice()), batch)
+        self.records.insert_with(Entry::Slice(items.into_boxed_slice()), batch, |values| &*values)
     }
 }
 
@@ -174,15 +186,32 @@ impl<'owner> Storage<'owner> {
 
     #[inline]
     fn write<T>(self, value: T) -> Allocation<'owner, T> {
+        self.initialize(value, |slot| Allocation(slot))
+    }
+
+    #[inline]
+    fn initialize<T: 'owner, R>(self, value: T, init: impl FnOnce(&'owner mut T) -> R) -> R {
         // Reserve a byte for identity even for a zero-sized, aligned type.
         if size_of::<T>() == 0 {
             #[repr(C)]
             struct Identity<T>(T, u8);
             let slot = self.slots(1)[0].write(Identity(value, 0));
-            Allocation(&slot.0)
+            init(&mut slot.0)
         } else {
-            Allocation(self.slots(1)[0].write(value))
+            init(self.slots(1)[0].write(value))
         }
+    }
+
+    #[inline]
+    pub(super) fn initialize_dropless<T: 'owner, R>(
+        self,
+        value: T,
+        init: impl FnOnce(&'owner mut T) -> R,
+    ) -> R {
+        const {
+            assert!(!needs_drop::<T>());
+        }
+        self.initialize(value, init)
     }
 
     #[inline]
@@ -265,9 +294,19 @@ impl<'a, T: Send> RecordBatch<'a, T> {
         value: T,
         writer: impl FnOnce() -> super::RecordWriter<'a, T>,
     ) -> Allocation<'a, T> {
+        self.initialize(value, writer, |slot| Allocation(slot))
+    }
+
+    #[inline]
+    pub(crate) fn initialize<R>(
+        &self,
+        value: T,
+        writer: impl FnOnce() -> super::RecordWriter<'a, T>,
+        init: impl FnOnce(&'a mut T) -> R,
+    ) -> R {
         // Preserve destruction and the distinct addresses of zero-sized records.
         if std::mem::needs_drop::<T>() || size_of::<T>() == 0 || size_of::<T>() > 128 {
-            return writer().write(value);
+            return writer().initialize(value, init);
         }
         let mut slots = self.spare.take();
         if slots.is_empty() {
@@ -275,6 +314,6 @@ impl<'a, T: Send> RecordBatch<'a, T> {
         }
         let (slot, tail) = slots.split_first_mut().unwrap();
         self.spare.set(tail);
-        Allocation(&slot.write(Slot(value)).0)
+        init(&mut slot.write(Slot(value)).0)
     }
 }

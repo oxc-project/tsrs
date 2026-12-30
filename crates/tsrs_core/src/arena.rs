@@ -1011,6 +1011,15 @@ impl<T> RecordOwner<T> {
     }
 
     #[inline]
+    pub(crate) fn initialize_dropless<'a, U: 'a, R>(
+        &'a self,
+        value: U,
+        init: impl FnOnce(&'a mut U) -> R,
+    ) -> R {
+        Storage::Private(&self.storage.arena).initialize_dropless(value, init)
+    }
+
+    #[inline]
     pub fn alloc_ref_dropless<U>(&self, value: U) -> &U {
         Storage::Private(&self.storage.arena).allocate_dropless(value).get()
     }

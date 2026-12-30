@@ -619,8 +619,10 @@ impl<'db> HeaderParts<'db> {
 pub(crate) type NodeHeader<'db> = tsrs_core::ptr::record::Tagged<HeaderParts<'db>>;
 pub(crate) type NodeRecord<'db> =
     tsrs_core::ptr::record::Record<NodeFamily<'db>, NodeFields, NodeHeader<'db>>;
-pub type NodeAlloc<'db, T> =
-    tsrs_core::ptr::record::Block<NodeFamily<'db>, NodeFields, NodeHeader<'db>, T>;
+pub type NodeAlloc<'db, T> = tsrs_core::ptr::record::Joined<NodeRecord<'db>, T>;
+
+// Joined stores the header in an Option while the payload moves into place.
+const _: () = assert!(size_of::<Option<NodeRecord>>() == size_of::<NodeRecord>());
 
 impl std::ops::Deref for Node<'_> {
     type Target = NodeFields;
@@ -2247,70 +2249,71 @@ impl<'db> NodeFactory<'db> {
         {
             panic!("fileName should be normalized and absolute: {:?}", opts.file_name);
         }
-        let block = <SourceFile<'db> as NodePayload<'db>>::VARIANT.pack(
-            node_fields(undefined_text_range(), NodeFlags::None),
-            new_header(NodeLinks::SourceFile(
-                OwnedCell::new(0),
-                Kind::SourceFile,
-                AtomicU32::default(),
-                tsrs_core::ptr::record::Field::default(),
-            )),
-            SourceFile {
-                db: self.db,
-                handles: OnceLock::new(),
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
-                locals_container_base: LocalsContainerBase {
-                    locals: OwnedCell::new(None),
-                    next_container: OwnedCell::new(None),
-                },
-                parse_options: opts,
-                text,
-                text_has_lone_surrogates: OwnedCell::new(false),
-                content_mapper_info: OnceLock::new(),
-                statements,
-                end_of_file_token,
-                diagnostics: OwnedCell::new(&[]),
-                js_diagnostics: OwnedCell::new(&[]),
-                jsdoc_diagnostics: OwnedCell::new(&[]),
-                language_variant: OwnedCell::new(LanguageVariant::default()),
-                script_kind: OwnedCell::new(ScriptKind::default()),
-                is_declaration_file: OwnedCell::new(false),
-                uses_uri_style_node_core_modules: OwnedCell::new(Tristate::Unknown),
-                identifier_count: OwnedCell::new(0),
-                identifier_source: OwnedCell::default(),
-                imports: OwnedCell::new(&[]),
-                module_augmentations: OwnedCell::new(&[]),
-                ambient_module_names: OwnedCell::new(&[]),
-                comments: OnceLock::new(),
-                jsdoc_cache: OnceLock::new(),
-                lazy_jsdoc_cache: RwLock::new(FxHashMap::default()),
-                has_lazy_jsdoc: OwnedCell::new(false),
-                reparsed_clones: OwnedCell::new(&[]),
-                lazy_lists: OwnedCell::new(&[]),
-                referenced_files: OwnedCell::new(&[]),
-                type_reference_directives: OwnedCell::new(&[]),
-                lib_reference_directives: OwnedCell::new(&[]),
-                check_js_directive: OnceLock::new(),
-                node_count: OwnedCell::new(0),
-                text_count: OwnedCell::new(0),
-                hash: OwnedCell::new(0),
-                common_js_module_indicator: OwnedCell::new(None),
-                external_module_indicator: OwnedCell::new(None),
-                is_bound: AtomicBool::new(false),
-                bind_once: Once::new(),
-                publication: tsrs_core::arena::FileRecords::default(),
-                bind_diagnostics: OwnedCell::new(&[]),
-                symbol_count: OwnedCell::new(0),
-                pattern_ambient_modules: OwnedCell::new(&[]),
-                global_exports: OwnedCell::new(None),
-                has_expando_assignments: OwnedCell::new(false),
-                check_leaf: AtomicU8::new(0),
-                tree_reclaimable: AtomicBool::new(false),
-                ecma_line_map: OnceLock::new(),
-                indexes: OnceLock::new(),
+        let value = SourceFile {
+            db: self.db,
+            handles: OnceLock::new(),
+            declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+            locals_container_base: LocalsContainerBase {
+                locals: OwnedCell::new(None),
+                next_container: OwnedCell::new(None),
             },
-        );
-        let (record, file) = block.allocate_with_handle(&crate::storage::source(self.db));
+            parse_options: opts,
+            text,
+            text_has_lone_surrogates: OwnedCell::new(false),
+            content_mapper_info: OnceLock::new(),
+            statements,
+            end_of_file_token,
+            diagnostics: OwnedCell::new(&[]),
+            js_diagnostics: OwnedCell::new(&[]),
+            jsdoc_diagnostics: OwnedCell::new(&[]),
+            language_variant: OwnedCell::new(LanguageVariant::default()),
+            script_kind: OwnedCell::new(ScriptKind::default()),
+            is_declaration_file: OwnedCell::new(false),
+            uses_uri_style_node_core_modules: OwnedCell::new(Tristate::Unknown),
+            identifier_count: OwnedCell::new(0),
+            identifier_source: OwnedCell::default(),
+            imports: OwnedCell::new(&[]),
+            module_augmentations: OwnedCell::new(&[]),
+            ambient_module_names: OwnedCell::new(&[]),
+            comments: OnceLock::new(),
+            jsdoc_cache: OnceLock::new(),
+            lazy_jsdoc_cache: RwLock::new(FxHashMap::default()),
+            has_lazy_jsdoc: OwnedCell::new(false),
+            reparsed_clones: OwnedCell::new(&[]),
+            lazy_lists: OwnedCell::new(&[]),
+            referenced_files: OwnedCell::new(&[]),
+            type_reference_directives: OwnedCell::new(&[]),
+            lib_reference_directives: OwnedCell::new(&[]),
+            check_js_directive: OnceLock::new(),
+            node_count: OwnedCell::new(0),
+            text_count: OwnedCell::new(0),
+            hash: OwnedCell::new(0),
+            common_js_module_indicator: OwnedCell::new(None),
+            external_module_indicator: OwnedCell::new(None),
+            is_bound: AtomicBool::new(false),
+            bind_once: Once::new(),
+            publication: tsrs_core::arena::FileRecords::default(),
+            bind_diagnostics: OwnedCell::new(&[]),
+            symbol_count: OwnedCell::new(0),
+            pattern_ambient_modules: OwnedCell::new(&[]),
+            global_exports: OwnedCell::new(None),
+            check_leaf: AtomicU8::new(0),
+            tree_reclaimable: AtomicBool::new(false),
+            ecma_line_map: OnceLock::new(),
+            indexes: OnceLock::new(),
+        };
+        let (record, file) =
+            NodeAlloc::allocate_with_handle(&crate::storage::source(self.db), value, |data| {
+                SourceFile::VARIANT.header(
+                    node_fields(undefined_text_range(), NodeFlags::None),
+                    new_header(NodeLinks::SourceFile(
+                        OwnedCell::new(0),
+                        Kind::SourceFile,
+                        AtomicU32::default(),
+                        data,
+                    )),
+                )
+            });
         let node = Node::handle(record);
         assert!(file.handles.set((node, file)).is_ok());
         self.created(node)

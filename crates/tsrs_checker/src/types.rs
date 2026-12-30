@@ -1326,6 +1326,7 @@ impl<'db: 'cx, 'cx> std::ops::Deref for Type<'db, 'cx> {
 }
 const _: () =
     assert!(std::mem::size_of::<Type>() == if cfg!(target_pointer_width = "32") { 32 } else { 40 });
+const _: () = assert!(size_of::<Option<payload::Header>>() == size_of::<payload::Header>());
 
 pub(crate) mod payload {
     use super::*;
@@ -1437,8 +1438,7 @@ pub(crate) mod payload {
     pub(super) type Label<'db, 'cx> = record::Tagged<TypeLinks<'db, 'cx>>;
     pub type Header<'db, 'cx> =
         record::Record<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label<'db, 'cx>>;
-    pub type Block<'db, 'cx, D> =
-        record::Block<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label<'db, 'cx>, D>;
+    pub type Block<'db, 'cx, D> = record::Joined<Header<'db, 'cx>, D>;
 
     type Slots<'db, 'cx, D> = tsrs_core::arena::RecordBatch<'cx, Block<'db, 'cx, D>>;
 
@@ -1485,7 +1485,7 @@ macro_rules! type_payloads {
         #[doc(hidden)]
         #[repr(u8)]
         pub enum TypeLinks<'db,'cx> {
-            $($tag(payload::Properties, tsrs_core::SharedCell<ObjectFlags>, tsrs_core::ptr::record::Field<'cx,$record<'db,'cx>>),)+
+            $($tag(payload::Properties, tsrs_core::SharedCell<ObjectFlags>, &'cx $record<'db,'cx>),)+
         }
 
         impl TypeLinks<'_, '_> {
@@ -1512,14 +1512,7 @@ macro_rules! type_payloads {
                 fn slots() {}
                 #[inline]
                 fn project<'s>(_:&(),links:&'s payload::Label<'db,'cx>)->Option<&'s Self>{
-                    if let TypeLinks::$tag(_, _, field)=&links.0 {field.get()} else {None}
-                }
-            }
-            impl<'db:'cx,'cx> tsrs_core::ptr::record::Publish<'cx,payload::Family<'db,'cx>,payload::Label<'db,'cx>> for $record<'db,'cx> {
-                #[inline]
-                fn publish(&'cx self,_:&(),links:&payload::Label<'db,'cx>) {
-                    let TypeLinks::$tag(_, _, field)=&links.0 else{unreachable!()};
-                    field.publish(self);
+                    if let TypeLinks::$tag(_, _, field)=&links.0 {Some(*field)} else {None}
                 }
             }
             impl<'db:'cx,'cx> $record<'db,'cx> {
@@ -1537,13 +1530,15 @@ macro_rules! type_payloads {
                         symbol: Default::default(),
                     };
                     let properties=payload::Properties::new(flags,object_flags,&distributed);
-                    let label = tsrs_core::ptr::record::Tagged(TypeLinks::$tag(properties,tsrs_core::SharedCell::new(object_flags), Default::default()));
-                    let block=Self::PATH.pack(fields,label,self);
+                    let make_header=|data| {
+                        let label=tsrs_core::ptr::record::Tagged(TypeLinks::$tag(properties,tsrs_core::SharedCell::new(object_flags),data));
+                        Self::PATH.header(fields,label)
+                    };
                     $(if let Some(batches) = _batches {
-                        let header=block.allocate_batch(&batches.$slot,||payload::Block::<Self>::writer(db));
+                        let (header,_)=payload::Block::<Self>::allocate_batch(&batches.$slot,||payload::Block::<Self>::writer(db),self,make_header);
                         return header.handle(Type::ref_cast);
                     })?
-                    let header=block.allocate(&payload::Block::<Self>::writer(db));
+                    let (header,_)=payload::Block::<Self>::allocate(&payload::Block::<Self>::writer(db),self,make_header);
                     header.handle(Type::ref_cast)
                 }
             }

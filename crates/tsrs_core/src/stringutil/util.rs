@@ -305,7 +305,7 @@ pub fn slice_go_text(text: &str, start: usize, end: usize) -> Cow<'_, str> {
 /// cold function, without the `String` and its drop.
 #[inline]
 pub fn slice_go_text_static<'db>(
-    db: &'db crate::arena::GraphArena<impl Sized>,
+    db: &'db crate::arena::Graph<impl Sized>,
     text: &'db str,
     start: usize,
     end: usize,
@@ -319,7 +319,7 @@ pub fn slice_go_text_static<'db>(
 #[cold]
 #[inline(never)]
 fn alloc_slice_inside_character<'db>(
-    db: &'db crate::arena::GraphArena<impl Sized>,
+    db: &'db crate::arena::Graph<impl Sized>,
     text: &str,
     start: usize,
     end: usize,

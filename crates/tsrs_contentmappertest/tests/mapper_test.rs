@@ -88,7 +88,7 @@ fn test_out_of_process() {
         })
         .unwrap();
 
-    let graph = tsrs_core::arena::GraphArena::new(4096);
+    let graph = tsrs_core::arena::Graph::new(4096);
     let result = project.transform(&graph, &mappers[0], request).unwrap();
     assert!(result.text.contains("export const version = 7;"), "got {:?}", result.text);
     assert!(result.mappings.is_some());

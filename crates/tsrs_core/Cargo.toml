@@ -25,6 +25,8 @@ plain-ptrs = ["dep:atomic_cell", "dep:enum-ptr"]
 shared-graph = []
 
 [dependencies]
+elsa.workspace = true
+parking_lot.workspace = true
 crossbeam-utils.workspace = true
 zerocopy.workspace = true
 thread_local.workspace = true

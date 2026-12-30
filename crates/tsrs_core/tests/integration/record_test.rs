@@ -19,7 +19,10 @@ type OwnedBlock<'a> = Block<Payloads<'a>, u32, Header<'a>, Arc<String>>;
 #[test]
 fn typed_block_keeps_padded_and_empty_payloads_with_their_headers() {
     let source = String::from("source");
-    let owner = RecordArena::new(4096);
+    let owner = tsrs_core::arena::RecordOwner::<(
+        tsrs_core::arena::Records<_>,
+        tsrs_core::arena::Records<_>,
+    )>::new(4096);
     let (padded, empty) = owner.writer().split();
     let (left, right) = Path::<Payloads<'_>, _>::root().split();
     let record = left.pack(7, Header::new(9, 0, 0), Aligned(&source)).allocate(&padded);

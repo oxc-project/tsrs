@@ -2,10 +2,9 @@
 
 #![forbid(unsafe_code)]
 
-use super::{RecordArena, RecordWriter};
-use std::marker::PhantomData;
+use super::{RecordArena, Records, Writer};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use thread_local::ThreadLocal;
 
 /// Cumulative bytes of arena chunks acquired by a group of graphs.
@@ -24,15 +23,16 @@ impl GraphCapacity {
     }
 }
 
+pub type GraphArena<T = ()> = Graph<Records<T>>;
+
 /// A graph that keeps each worker's records alive after the worker exits.
 ///
 /// Each thread writes to a distinct set of chunks. Handles borrow the
 /// graph and can cross scoped threads for Sync data.
 ///
-/// Only this type can issue writers for T. The owning marker checks the
-/// destructors of T, keeps the type invariant and requires Send to move or
-/// share the owner. The marker adds no lock to the allocation path.
-pub struct GraphArena<T = ()> {
+/// Workers share ownership of the typed records and use private cursors
+/// for append-only allocations.
+pub struct Graph<T> {
     private: OnceLock<Box<ThreadLocal<RecordArena>>>,
     buffer: Option<GraphBuffer>,
     first_chunk: usize,
@@ -40,10 +40,10 @@ pub struct GraphArena<T = ()> {
     mode: super::SlabMode,
     process: OnceLock<()>,
     measured: Option<GraphCapacity>,
-    records: PhantomData<Mutex<T>>,
+    records: OnceLock<Box<T>>,
 }
 
-impl<T> GraphArena<T> {
+impl<T> Graph<T> {
     pub const fn new(first_chunk: usize) -> Self {
         Self::named(first_chunk, "")
     }
@@ -58,7 +58,7 @@ impl<T> GraphArena<T> {
             first_chunk,
             process: OnceLock::new(),
             measured: None,
-            records: PhantomData,
+            records: OnceLock::new(),
         }
     }
 
@@ -92,8 +92,8 @@ impl<T> GraphArena<T> {
 
     /// Match the lifetime policy of a related graph. Each retains its
     /// own worker table, capacity counter and allocation records.
-    pub fn peer<U>(&self, first_chunk: usize, label: &'static str) -> GraphArena<U> {
-        GraphArena { mode: self.mode, ..GraphArena::named(first_chunk, label) }
+    pub fn peer<U>(&self, first_chunk: usize, label: &'static str) -> Graph<U> {
+        Graph { mode: self.mode, ..Graph::named(first_chunk, label) }
     }
 
     /// A worker can cache this borrow across allocations. The allocator
@@ -122,8 +122,14 @@ impl<T> GraphArena<T> {
     }
 
     #[inline]
-    pub fn writer(&self) -> RecordWriter<'_, T> {
-        RecordWriter { arena: &self.private().storage.arena, records: PhantomData }
+    pub fn writer(&self) -> Writer<'_, T>
+    where
+        T: Default,
+    {
+        Writer {
+            arena: &self.private().storage.arena,
+            records: self.records.get_or_init(Default::default),
+        }
     }
 }
 
@@ -179,6 +185,9 @@ impl GraphBuffer {
     }
 
     pub fn graph<T>(&self) -> GraphArena<T> {
-        GraphArena { buffer: Some(self.clone()), ..GraphArena::new(self.first_chunk) }
+        self.graph_with_records()
+    }
+    pub fn graph_with_records<S>(&self) -> Graph<S> {
+        Graph { buffer: Some(self.clone()), ..Graph::new(self.first_chunk) }
     }
 }

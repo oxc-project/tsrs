@@ -9,7 +9,10 @@ struct Links {
 
 #[test]
 fn link_store() {
-    let owner = RecordArena::<(Links, Links)>::new(4096);
+    let owner = tsrs_core::arena::RecordOwner::<(
+        tsrs_core::arena::Records<Links>,
+        tsrs_core::arena::Records<Links>,
+    )>::new(4096);
     let (by_object, by_index) = owner.writer().split();
     let store = LinkStore::with_writer(by_object);
     let k = owner.alloc_copy(1);

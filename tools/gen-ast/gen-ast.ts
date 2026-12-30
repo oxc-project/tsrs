@@ -1275,7 +1275,7 @@ function genNodeDataEnum() {
             const name = names[0];
             paths.set(name, path);
             const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
-            return `NodeAlloc<'db, ${name}${suffix}>`;
+            return `tsrs_core::arena::Records<NodeAlloc<'db, ${name}${suffix}>>`;
         }
         const mid = Math.ceil(names.length / 2);
         return `(${blocks(names.slice(0, mid), [...path, 0])}, ${blocks(names.slice(mid), [...path, 1])})`;

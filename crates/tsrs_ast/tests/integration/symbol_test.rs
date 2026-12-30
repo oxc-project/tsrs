@@ -4,7 +4,7 @@ use tsrs_core::P;
 #[test]
 fn file_writer_records_outlive_the_binding_thread() {
     let graph = tsrs_core::arena::GraphBuffer::new(8192);
-    let db: &FileStorage<'_> = &graph.graph();
+    let db: &FileStorage<'_> = &graph.graph_with_records();
     let declaration = NodeFactory::fresh(db).new_identifier("member");
     let (table, flow) = std::thread::scope(|scope| {
         scope

@@ -19,7 +19,7 @@ pub struct PseudoBigInt<'db> {
 }
 
 pub fn new_pseudo_big_int<'db>(
-    db: &'db crate::arena::GraphArena<impl Sized>,
+    db: &'db crate::arena::Graph<impl Sized>,
     value: &str,
     negative: bool,
 ) -> PseudoBigInt<'db> {
@@ -71,7 +71,7 @@ impl fmt::Display for PseudoBigInt<'_> {
 }
 
 pub fn parse_valid_big_int<'db>(
-    db: &'db crate::arena::GraphArena<impl Sized>,
+    db: &'db crate::arena::Graph<impl Sized>,
     text: &str,
 ) -> PseudoBigInt<'db> {
     let (text, negative) = match text.strip_prefix('-') {

@@ -4,24 +4,27 @@
 
 use crate::{ast, diagnostic, flow, generated, lazylist, symbol};
 use tsrs_core::P;
-use tsrs_core::arena::{GraphArena, RecordArena, RecordWriter};
+use tsrs_core::arena::{Graph, RecordArena, RecordWriter, Records, Writer};
 
 pub type Db<'db> = &'db FileStorage<'db>;
 
 type Source<'db> = ast::NodeAlloc<'db, ast::SourceFile<'db>>;
 type Owned<'db> = (
-    (Source<'db>, symbol::SymbolTable<'db>),
-    (diagnostic::Diagnostic<'db>, (lazylist::LazyNodeList<'db>, ast::PatternAmbientModule<'db>)),
+    (Records<Source<'db>>, Records<symbol::SymbolTable<'db>>),
+    (
+        Records<diagnostic::Diagnostic<'db>>,
+        (Records<lazylist::LazyNodeList<'db>>, Records<ast::PatternAmbientModule<'db>>),
+    ),
 );
-type Symbols<'db> = (symbol::SymbolWithData<'db>, symbol::SymbolBlock<'db, ()>);
+type Symbols<'db> = (Records<symbol::SymbolWithData<'db>>, Records<symbol::SymbolBlock<'db, ()>>);
 type Shared<'db> = tsrs_core::shared_graph!(
     storage(
-        (ast::NodeList<'db>, symbol::SymbolTables<'db>),
-        (flow::FlowNode<'db>, flow::FlowList<'db>),
+        (Records<ast::NodeList<'db>>, Records<symbol::SymbolTables<'db>>),
+        (Records<flow::FlowNode<'db>>, Records<flow::FlowList<'db>>),
     )
 );
 pub type FileStorage<'db> =
-    GraphArena<(Owned<'db>, (generated::NodeBlocks<'db>, (Symbols<'db>, Shared<'db>)))>;
+    Graph<(Owned<'db>, (generated::NodeBlocks<'db>, (Symbols<'db>, Shared<'db>)))>;
 
 #[inline]
 pub fn source(db: Db<'_>) -> RecordWriter<'_, Source<'_>> {
@@ -30,12 +33,12 @@ pub fn source(db: Db<'_>) -> RecordWriter<'_, Source<'_>> {
 
 tsrs_core::shared_graph!(items
     #[inline]
-    pub fn nodes(db:Db<'_>)->RecordWriter<'_,generated::NodeBlocks<'_>>{
+    pub fn nodes(db:Db<'_>)->Writer<'_,generated::NodeBlocks<'_>>{
         db.writer().split().1.split().0
     }
 );
 #[inline]
-pub fn symbols(db: Db<'_>) -> RecordWriter<'_, Symbols<'_>> {
+pub fn symbols(db: Db<'_>) -> Writer<'_, Symbols<'_>> {
     db.writer().split().1.split().1.split().0
 }
 

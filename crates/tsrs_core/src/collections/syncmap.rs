@@ -197,11 +197,7 @@ impl<K: Hash + Eq + Clone, V: Clone> SyncMap<K, V> {
 }
 
 impl<'db> SyncMap<&'db str, ()> {
-    pub(super) fn intern(
-        &self,
-        db: &'db crate::arena::GraphArena<impl Sized>,
-        text: &str,
-    ) -> &'db str {
+    pub(super) fn intern(&self, db: &'db crate::arena::Graph<impl Sized>, text: &str) -> &'db str {
         let hash = hash_of(text);
         let shard = self.shard_or_init(hash);
         if let Some(&(found, ())) = read(shard).find(hash, |&(key, ())| key == text) {

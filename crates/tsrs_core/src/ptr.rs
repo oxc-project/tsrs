@@ -153,7 +153,7 @@ impl<T: Send> P<'static, T> {
     }
 }
 impl<'db, T: Send> P<'db, T> {
-    pub fn new_owned(db: &'db crate::arena::GraphArena<impl Sized>, value: T) -> Self
+    pub fn new_owned(db: &'db crate::arena::Graph<impl Sized>, value: T) -> Self
     where
         T: 'static,
     {
@@ -162,7 +162,7 @@ impl<'db, T: Send> P<'db, T> {
 
     /// Allocate a record without drop glue in this graph.
     #[inline]
-    pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, value: T) -> P<'db, T> {
+    pub fn new(db: &'db crate::arena::Graph<impl Sized>, value: T) -> P<'db, T> {
         db.local().alloc_dropless(value)
     }
 }
@@ -472,7 +472,7 @@ impl<'db> PackedStr<'db> {
         }
     }
     #[inline]
-    pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, text: &'db str) -> Self {
+    pub fn new(db: &'db crate::arena::Graph<impl Sized>, text: &'db str) -> Self {
         #[cfg(target_pointer_width = "64")]
         return Self::new_in(db.local(), text);
         #[cfg(target_pointer_width = "32")]
@@ -524,7 +524,7 @@ pub struct PackedSlice<'a, T, E = std::convert::Infallible>(Result<&'a [T], E>);
 
 impl<'db, T> ThinSlice<'db, T> {
     #[inline]
-    pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, items: &'db [T]) -> Self {
+    pub fn new(db: &'db crate::arena::Graph<impl Sized>, items: &'db [T]) -> Self {
         Self::from_slice(db, items)
     }
 }
@@ -559,7 +559,7 @@ impl<'a, T> PackedSlice<'a, T> {
 impl<'a, T, E: Copy> PackedSlice<'a, T, E> {
     /// Borrow a slice with an optional alternate representation.
     #[inline]
-    pub fn from_slice(db: &'a crate::arena::GraphArena<impl Sized>, items: &'a [T]) -> Self {
+    pub fn from_slice(db: &'a crate::arena::Graph<impl Sized>, items: &'a [T]) -> Self {
         #[cfg(target_pointer_width = "64")]
         return Self(db.local().alloc_ref_dropless(Ok(items)));
         #[cfg(target_pointer_width = "32")]
@@ -749,7 +749,7 @@ pub struct ThinSliceCell<'db, T: 'db>(crate::SharedCell<ThinSlice<'db, T>>);
 
 impl<'db, T> ThinSliceCell<'db, T> {
     #[inline]
-    pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, s: &'db [T]) -> Self {
+    pub fn new(db: &'db crate::arena::Graph<impl Sized>, s: &'db [T]) -> Self {
         ThinSliceCell(crate::SharedCell::new(ThinSlice::new(db, s)))
     }
     #[inline]
@@ -757,7 +757,7 @@ impl<'db, T> ThinSliceCell<'db, T> {
         self.0.get().get()
     }
     #[inline]
-    pub fn set(&self, db: &'db crate::arena::GraphArena<impl Sized>, s: &'db [T]) {
+    pub fn set(&self, db: &'db crate::arena::Graph<impl Sized>, s: &'db [T]) {
         self.0.set(ThinSlice::new(db, s));
     }
 }
@@ -778,7 +778,7 @@ impl<'db, T> OptionThinSliceCell<'db, T> {
         self.0.get().as_ref().map(ThinSlice::get)
     }
     #[inline]
-    pub fn set(&self, db: &'db crate::arena::GraphArena<impl Sized>, s: Option<&'db [T]>) {
+    pub fn set(&self, db: &'db crate::arena::Graph<impl Sized>, s: Option<&'db [T]>) {
         self.0.set(s.map(|s| ThinSlice::new(db, s)));
     }
 }
@@ -804,7 +804,7 @@ pub type PSliceCell<'db, T> = ThinSliceCell<'db, T>;
 /// Copies a slice into the arena. Use for Go slices that are stored in long-lived objects.
 #[inline]
 pub fn alloc_slice<'db, T: Copy>(
-    db: &'db crate::arena::GraphArena<impl Sized>,
+    db: &'db crate::arena::Graph<impl Sized>,
     items: &[T],
 ) -> &'db [T] {
     db.local().alloc_slice(items)
@@ -813,7 +813,7 @@ pub fn alloc_slice<'db, T: Copy>(
 /// Copy a vector into the graph without registering a destructor.
 #[inline]
 pub fn alloc_vec<'db, T: Copy + 'db>(
-    db: &'db crate::arena::GraphArena<impl Sized>,
+    db: &'db crate::arena::Graph<impl Sized>,
     items: Vec<T>,
 ) -> &'db [T] {
     db.local().alloc_vec_dropless(items)
@@ -821,16 +821,13 @@ pub fn alloc_vec<'db, T: Copy + 'db>(
 
 /// Copies a string into the arena.
 #[inline]
-pub fn alloc_str<'db>(db: &'db crate::arena::GraphArena<impl Sized>, s: &str) -> &'db str {
+pub fn alloc_str<'db>(db: &'db crate::arena::Graph<impl Sized>, s: &str) -> &'db str {
     db.local().alloc_str(s)
 }
 
 /// Return a graph borrow for a record that needs no handle or destructor.
 #[inline]
-pub fn alloc<'db, T: Send + 'db>(
-    db: &'db crate::arena::GraphArena<impl Sized>,
-    value: T,
-) -> &'db T {
+pub fn alloc<'db, T: Send + 'db>(db: &'db crate::arena::Graph<impl Sized>, value: T) -> &'db T {
     db.local().alloc_ref_dropless(value)
 }
 

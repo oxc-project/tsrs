@@ -32,7 +32,7 @@ fn graph(connection: Arc<Connection>, history: Arc<project::ParseVersions>) -> G
         marker: (),
         config_builder: |()| {
             let mut config = ConfigStorage::new();
-            config.files = tsrs_core::arena::GraphArena::independent(65_536, "file");
+            config.files = tsrs_core::arena::Graph::independent(65_536, "file");
             config
         },
         program_builder: |config| ProgramStorage::new(config),

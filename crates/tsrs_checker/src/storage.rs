@@ -16,7 +16,7 @@ pub struct CheckerStorage<'db, 'cx> {
         std::sync::OnceLock<[(&'static str, P<'db, tsrs_ast::Symbol<'db>>); 6]>,
     /// Select this graph explicitly for records that must outlive the checker.
     pub config: tsrs_tsoptions::ConfigDb<'db>,
-    pub(crate) data: tsrs_core::arena::GraphArena<Records<'db, 'cx>>,
+    pub(crate) data: tsrs_core::arena::Graph<Records<'db, 'cx>>,
 }
 impl<'db: 'cx, 'cx> CheckerStorage<'db, 'cx> {
     pub fn count_chunks(&mut self, capacity: &tsrs_core::arena::GraphCapacity) {
@@ -73,7 +73,7 @@ macro_rules! checker_records {
         checker_records!(@impl [$($path)* .split().1] $($tail)*);
     };
     ($([$($member:ty,)+],)+) => {
-        pub type Records<'db,'cx> = checker_records!(@types $(checker_records!(@types $($member,)+),)+);
+        pub type Records<'db,'cx> = checker_records!(@types $(checker_records!(@types $(tsrs_core::arena::Records<$member>,)+),)+);
         checker_records!(@impl [] $([$($member,)+],)+);
     };
 }

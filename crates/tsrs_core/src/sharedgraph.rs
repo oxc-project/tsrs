@@ -302,7 +302,7 @@ pub struct OvOptionThinSliceCell<'db, T: 'db>(OvCell<Option<crate::ThinSlice<'db
 
 impl<'db, T> OvOptionThinSliceCell<'db, T> {
     #[inline]
-    pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, s: Option<&'db [T]>) -> Self {
+    pub fn new(db: &'db crate::arena::Graph<impl Sized>, s: Option<&'db [T]>) -> Self {
         OvOptionThinSliceCell(OvCell::new(s.map(|s| crate::ThinSlice::new(db, s))))
     }
     #[inline]
@@ -310,7 +310,7 @@ impl<'db, T> OvOptionThinSliceCell<'db, T> {
         self.0.get().as_ref().map(crate::ThinSlice::get)
     }
     #[inline]
-    pub fn set(&self, db: &'db crate::arena::GraphArena<impl Sized>, s: Option<&'db [T]>)
+    pub fn set(&self, db: &'db crate::arena::Graph<impl Sized>, s: Option<&'db [T]>)
     where
         T: Sync,
     {

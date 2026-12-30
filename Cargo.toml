@@ -37,6 +37,8 @@ static_assertions = "1.1.0"
 ref-cast = "1.0.25"
 thread_local = "1.1.10"
 alloc_counter = { version = "0.0.4", default-features = false, features = ["std"] }
+elsa = "1.11.2"
+parking_lot = "0.13.0"
 atomic_cell = "0.2.0"
 enum-ptr = { version = "0.2.0", default-features = false }
 atomic_ref = "0.2.1"

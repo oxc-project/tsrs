@@ -387,7 +387,7 @@ impl TokenStorage {
     }
 }
 
-impl<T: Send> TokenAllocator for tsrs_core::arena::GraphArena<T> {
+impl<T: Send + Sync> TokenAllocator for tsrs_core::arena::Graph<T> {
     fn copy(&self, value: &str) -> &str {
         self.local().alloc_str(value)
     }

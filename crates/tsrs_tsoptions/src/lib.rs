@@ -52,9 +52,15 @@ pub struct ConfigStorage<'db> {
         >,
     >,
     pub files: tsrs_ast::FileStorage<'db>,
-    data: tsrs_core::arena::GraphArena<(
-        (TsConfigSourceFile<'db>, ExtendedConfigCacheEntry<'db>),
-        (SourceOutputAndProjectReference<'db>, ParsedCommandLine<'db>),
+    data: tsrs_core::arena::Graph<(
+        (
+            tsrs_core::arena::Records<TsConfigSourceFile<'db>>,
+            tsrs_core::arena::Records<ExtendedConfigCacheEntry<'db>>,
+        ),
+        (
+            tsrs_core::arena::Records<SourceOutputAndProjectReference<'db>>,
+            tsrs_core::arena::Records<ParsedCommandLine<'db>>,
+        ),
     )>,
 }
 impl<'db> std::ops::Deref for ConfigStorage<'db> {
@@ -79,7 +85,7 @@ impl<'db> ConfigStorage<'db> {
         Self {
             mapper_options: std::sync::Mutex::default(),
             files: tsrs_ast::FileStorage::named(65536, "file"),
-            data: tsrs_core::arena::GraphArena::named(4096, "config"),
+            data: tsrs_core::arena::Graph::named(4096, "config"),
         }
     }
 }

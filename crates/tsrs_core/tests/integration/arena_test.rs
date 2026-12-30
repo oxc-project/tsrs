@@ -125,7 +125,6 @@ fn graph_buffer_reuses_chunks_but_drops_borrowed_records_per_graph() {
 #[test]
 fn parallel_graph_retains_records_after_workers_exit() {
     use std::sync::{Arc, Barrier};
-    use tsrs_core::arena::GraphArena;
     use tsrs_core::{ArenaPtr, SharedCell};
 
     struct File<'a> {
@@ -142,7 +141,10 @@ fn parallel_graph_retains_records_after_workers_exit() {
     const COUNT: usize = 4;
     let owner = Arc::new(());
     {
-        let graph = GraphArena::<(File<'_>, Symbol<'_>)>::new(4096);
+        let graph = tsrs_core::arena::Graph::<(
+            tsrs_core::arena::Records<File<'_>>,
+            tsrs_core::arena::Records<Symbol<'_>>,
+        )>::new(4096);
         let gate = Barrier::new(COUNT);
         let symbols = std::thread::scope(|scope| {
             let jobs = (0..COUNT)
@@ -190,7 +192,6 @@ fn parallel_graph_retains_records_after_workers_exit() {
 #[test]
 fn typed_writers_share_storage_for_a_cycle_of_different_records() {
     use std::sync::Arc;
-    use tsrs_core::arena::RecordArena;
     use tsrs_core::{ArenaPtr, SharedCell};
 
     struct File<'a> {
@@ -205,7 +206,10 @@ fn typed_writers_share_storage_for_a_cycle_of_different_records() {
 
     let witness = Arc::new(());
     {
-        let records = RecordArena::<(File<'_>, (Declaration<'_>, String))>::new(4096);
+        let records = tsrs_core::arena::RecordOwner::<(
+            tsrs_core::arena::Records<File<'_>>,
+            (tsrs_core::arena::Records<Declaration<'_>>, tsrs_core::arena::Records<String>),
+        )>::new(4096);
         let file = {
             let (files, remaining) = records.writer().split();
             let (declarations, names) = remaining.split();

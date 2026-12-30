@@ -33,7 +33,7 @@ use crate::reserve::{Backing as Chunk, alloc_backing as alloc_chunk};
 use plain::{Chunk, alloc_chunk};
 pub type Db<'db> = &'db GraphArena;
 
-pub use graph::{GraphArena, GraphBuffer, GraphCapacity};
+pub use graph::{Graph, GraphArena, GraphBuffer, GraphCapacity};
 
 /// Select a storage strategy consistently across crates under feature unification.
 #[macro_export]
@@ -1095,20 +1095,48 @@ impl RegionInner {
     }
 }
 
-/// Single-owner storage for a graph of records of type `T` and their copied
-/// data.
+/// Typed ownership of a family of records. A tuple of these is a tree
+/// of independent writers, with one leaf per concrete type.
+pub struct Records<T> {
+    batches: std::sync::OnceLock<Box<Batches<T>>>,
+}
+
+type Batches<T> = elsa::sync::FrozenVec<Box<parking_lot::Mutex<Box<[T]>>>>;
+
+impl<T> Default for Records<T> {
+    fn default() -> Self {
+        Self { batches: std::sync::OnceLock::new() }
+    }
+}
+
+impl<T> Records<T> {
+    fn batch(&self, values: Vec<T>) -> &[T] {
+        let batches = self.batches.get_or_init(|| Box::new(Batches::new()));
+        // Each lock is acquired exactly once. Its unique guard gives the
+        // inserting worker access for the lifetime of the owner, even for
+        // Send-only elements. No lookup or second lock operation is exposed.
+        // The vector owns and drops the lock and its slice, including on unwind.
+        let entry = batches.push_get(Box::new(parking_lot::Mutex::new(values.into_boxed_slice())));
+        parking_lot::MutexGuard::leak(entry.lock())
+    }
+}
+
+pub type RecordArena<T = ()> = RecordOwner<Records<T>>;
+pub type RecordWriter<'a, T> = Writer<'a, Records<T>>;
+
+/// Single-owner storage for a tree of record types and their copied data.
 ///
 /// A record may own buffers and borrow other records, including cycles.
 /// A destructor that reads a borrow requires its source to outlive this owner.
 ///
 /// The private, unregistered storage is dropped here and can never be cloned,
-/// looked up by address or entered as a thread allocation target. Its drop
-/// glue and the owning marker make Rust check the drop requirements of `T`.
-/// The cell makes the owner invariant in `T` and prevents concurrent allocation.
+/// looked up by address or entered as a thread allocation target. The typed tree
+/// enforces the drop requirements of every record. The cell makes the
+/// owner invariant in `T` and prevents concurrent allocation.
 /// Handles to Sync records can still be sent to scoped worker threads.
-pub struct RecordArena<T = ()> {
+pub struct RecordOwner<T> {
     storage: PrivateStorage,
-    records: PhantomData<Cell<T>>,
+    records: OnceCell<Box<T>>,
 }
 
 struct PrivateStorage {
@@ -1121,7 +1149,7 @@ impl Drop for PrivateStorage {
     }
 }
 
-impl<T> RecordArena<T> {
+impl<T> RecordOwner<T> {
     pub fn new(first_chunk: usize) -> Self {
         Self::with_mode(first_chunk, SlabMode::Small)
     }
@@ -1130,7 +1158,7 @@ impl<T> RecordArena<T> {
             storage: PrivateStorage {
                 arena: Box::new(Arena::with_first_chunk(first_chunk.max(PAGE), None, true, mode)),
             },
-            records: PhantomData,
+            records: OnceCell::new(),
         }
     }
 
@@ -1162,26 +1190,11 @@ impl<T> RecordArena<T> {
 
     /// Borrow the allocator while keeping destruction tied to this owner.
     #[inline]
-    pub fn writer(&self) -> RecordWriter<'_, T> {
-        RecordWriter { arena: &self.storage.arena, records: PhantomData }
-    }
-
-    /// Store a record and run its destructor when this arena is dropped.
-    #[inline]
-    pub fn alloc(&self, value: T) -> crate::ArenaPtr<'_, T>
+    pub fn writer(&self) -> Writer<'_, T>
     where
-        T: Send,
+        T: Default,
     {
-        self.writer().alloc(value)
-    }
-
-    /// Own the batch as a boxed slice until this arena drops.
-    #[inline]
-    pub fn alloc_vec(&self, items: Vec<T>) -> &[T]
-    where
-        T: Send,
-    {
-        self.writer().alloc_vec(items)
+        Writer { arena: &self.storage.arena, records: self.records.get_or_init(Default::default) }
     }
 
     /// Store a value that owns its data alongside the graph's borrowed records.
@@ -1246,13 +1259,33 @@ impl<T> RecordArena<T> {
     }
 }
 
+impl<T> RecordArena<T> {
+    /// Store a record and run its destructor when this arena is dropped.
+    #[inline]
+    pub fn alloc(&self, value: T) -> crate::ArenaPtr<'_, T>
+    where
+        T: Send,
+    {
+        self.writer().alloc(value)
+    }
+
+    /// Own the batch as a boxed slice until this arena drops.
+    #[inline]
+    pub fn alloc_vec(&self, items: Vec<T>) -> &[T]
+    where
+        T: Send,
+    {
+        self.writer().alloc_vec(items)
+    }
+}
+
 /// A non-owning allocator for a record type tracked by a `RecordArena`.
 ///
 /// The writer stays on the allocating thread. Invariance prevents shortening
 /// a field lifetime and inserting a value whose destructor would outlive it.
-pub struct RecordWriter<'arena, T> {
+pub struct Writer<'arena, T> {
     arena: &'arena Arena,
-    records: PhantomData<&'arena Cell<T>>,
+    records: &'arena T,
 }
 
 impl<'arena, T: Send> RecordWriter<'arena, T> {
@@ -1283,18 +1316,20 @@ impl<'arena, T: Send> RecordWriter<'arena, T> {
     /// outside the arena, so use `alloc_slice_clone` for overlay slots.
     #[inline]
     pub fn alloc_vec(&self, items: Vec<T>) -> &'arena [T] {
-        if items.is_empty() { &[] } else { Storage::Private(self.arena).write_records(items) }
+        match items.len() {
+            0 => &[],
+            1 => Storage::Private(self.arena).write_records(items),
+            _ => self.records.batch(items),
+        }
     }
 }
 
-impl<'arena, A, B> RecordWriter<'arena, (A, B)> {
-    /// Both fields participate in the owner's drop check. The two writers
-    /// use one storage area and register only the concrete values they write.
-    /// Nested pairs allow several record types to share a graph.
-    pub fn split(&self) -> (RecordWriter<'arena, A>, RecordWriter<'arena, B>) {
+impl<'arena, A, B> Writer<'arena, (A, B)> {
+    #[inline]
+    pub fn split(&self) -> (Writer<'arena, A>, Writer<'arena, B>) {
         (
-            RecordWriter { arena: self.arena, records: PhantomData },
-            RecordWriter { arena: self.arena, records: PhantomData },
+            Writer { arena: self.arena, records: &self.records.0 },
+            Writer { arena: self.arena, records: &self.records.1 },
         )
     }
 }

@@ -4924,34 +4924,43 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                     (
                         (
                             (
-                                (NodeAlloc<'db, Token>, NodeAlloc<'db, Identifier<'db>>),
                                 (
-                                    NodeAlloc<'db, PrivateIdentifier<'db>>,
-                                    NodeAlloc<'db, QualifiedName<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, Token>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, Identifier<'db>>>
+                                ),
+                                (
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, PrivateIdentifier<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, QualifiedName<'db>>>
                                 )
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, ComputedPropertyName<'db>>,
-                                    NodeAlloc<'db, Decorator<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ComputedPropertyName<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, Decorator<'db>>>
                                 ),
-                                NodeAlloc<'db, EmptyStatement<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, EmptyStatement<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, IfStatement<'db>>,
-                                    NodeAlloc<'db, DoStatement<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, IfStatement<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, DoStatement<'db>>>
                                 ),
-                                NodeAlloc<'db, WhileStatement<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, WhileStatement<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, ForStatement<'db>>,
-                                    NodeAlloc<'db, ForInOrOfStatement<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, ForStatement<'db>>>,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ForInOrOfStatement<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, BreakStatement<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, BreakStatement<'db>>>
                             )
                         )
                     ),
@@ -4959,33 +4968,37 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, ContinueStatement<'db>>,
-                                    NodeAlloc<'db, ReturnStatement<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ContinueStatement<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, ReturnStatement<'db>>>
                                 ),
-                                NodeAlloc<'db, WithStatement<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, WithStatement<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, SwitchStatement<'db>>,
-                                    NodeAlloc<'db, CaseBlock<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, SwitchStatement<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, CaseBlock<'db>>>
                                 ),
-                                NodeAlloc<'db, CaseClause<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, CaseClause<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, DefaultClause<'db>>,
-                                    NodeAlloc<'db, ThrowStatement<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, DefaultClause<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, ThrowStatement<'db>>>
                                 ),
-                                NodeAlloc<'db, TryStatement<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, TryStatement<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, CatchClause<'db>>,
-                                    NodeAlloc<'db, DebuggerStatement<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, CatchClause<'db>>>,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, DebuggerStatement<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, LabeledStatement<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, LabeledStatement<'db>>>
                             )
                         )
                     )
@@ -4995,33 +5008,45 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, ExpressionStatement<'db>>,
-                                    NodeAlloc<'db, Block<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ExpressionStatement<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, Block<'db>>>
                                 ),
-                                NodeAlloc<'db, VariableStatement<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, VariableStatement<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, VariableDeclaration<'db>>,
-                                    NodeAlloc<'db, VariableDeclarationList<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, VariableDeclaration<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, VariableDeclarationList<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, BindingPattern<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, BindingPattern<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, ParameterDeclaration<'db>>,
-                                    NodeAlloc<'db, BindingElement<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ParameterDeclaration<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, BindingElement<'db>>>
                                 ),
-                                NodeAlloc<'db, MissingDeclaration<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, MissingDeclaration<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, FunctionDeclaration<'db>>,
-                                    NodeAlloc<'db, ClassDeclaration<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, FunctionDeclaration<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ClassDeclaration<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, ClassExpression<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, ClassExpression<'db>>>
                             )
                         )
                     ),
@@ -5029,33 +5054,43 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, HeritageClause<'db>>,
-                                    NodeAlloc<'db, InterfaceDeclaration<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, HeritageClause<'db>>>,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, InterfaceDeclaration<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, TypeAliasDeclaration<'db>>
+                                tsrs_core::arena::Records<
+                                    NodeAlloc<'db, TypeAliasDeclaration<'db>>,
+                                >
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, EnumMember<'db>>,
-                                    NodeAlloc<'db, EnumDeclaration<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, EnumMember<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, EnumDeclaration<'db>>>
                                 ),
-                                NodeAlloc<'db, ModuleBlock<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, ModuleBlock<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, NotEmittedStatement<'db>>,
-                                    NodeAlloc<'db, NotEmittedTypeElement<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, NotEmittedStatement<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, NotEmittedTypeElement<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, ImportDeclaration<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, ImportDeclaration<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, ExternalModuleReference<'db>>,
-                                    NodeAlloc<'db, NamespaceImport<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ExternalModuleReference<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, NamespaceImport<'db>>>
                                 ),
-                                NodeAlloc<'db, NamedImports<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, NamedImports<'db>>>
                             )
                         )
                     )
@@ -5067,36 +5102,54 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, ExportAssignment<'db>>,
-                                    NodeAlloc<'db, NamespaceExportDeclaration<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ExportAssignment<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, NamespaceExportDeclaration<'db>>,
+                                    >
                                 ),
                                 (
-                                    NodeAlloc<'db, NamespaceExport<'db>>,
-                                    NodeAlloc<'db, NamedExports<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, NamespaceExport<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, NamedExports<'db>>>
                                 )
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, ExportSpecifier<'db>>,
-                                    NodeAlloc<'db, CallSignatureDeclaration<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, ExportSpecifier<'db>>>,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, CallSignatureDeclaration<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, ConstructSignatureDeclaration<'db>>
+                                tsrs_core::arena::Records<
+                                    NodeAlloc<'db, ConstructSignatureDeclaration<'db>>,
+                                >
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, ConstructorDeclaration<'db>>,
-                                    NodeAlloc<'db, GetAccessorDeclaration<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ConstructorDeclaration<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, GetAccessorDeclaration<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, SetAccessorDeclaration<'db>>
+                                tsrs_core::arena::Records<
+                                    NodeAlloc<'db, SetAccessorDeclaration<'db>>,
+                                >
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, IndexSignatureDeclaration<'db>>,
-                                    NodeAlloc<'db, MethodSignatureDeclaration<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, IndexSignatureDeclaration<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, MethodSignatureDeclaration<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, MethodDeclaration<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, MethodDeclaration<'db>>>
                             )
                         )
                     ),
@@ -5104,33 +5157,45 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, PropertySignatureDeclaration<'db>>,
-                                    NodeAlloc<'db, PropertyDeclaration<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, PropertySignatureDeclaration<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, PropertyDeclaration<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, SemicolonClassElement<'db>>
+                                tsrs_core::arena::Records<
+                                    NodeAlloc<'db, SemicolonClassElement<'db>>,
+                                >
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, ClassStaticBlockDeclaration<'db>>,
-                                    NodeAlloc<'db, OmittedExpression>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ClassStaticBlockDeclaration<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, OmittedExpression>>
                                 ),
-                                NodeAlloc<'db, KeywordExpression<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, KeywordExpression<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, StringLiteral<'db>>,
-                                    NodeAlloc<'db, NumericLiteral<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, StringLiteral<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, NumericLiteral<'db>>>
                                 ),
-                                NodeAlloc<'db, BigIntLiteral<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, BigIntLiteral<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, RegularExpressionLiteral<'db>>,
-                                    NodeAlloc<'db, NoSubstitutionTemplateLiteral<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, RegularExpressionLiteral<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, NoSubstitutionTemplateLiteral<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, BinaryExpression<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, BinaryExpression<'db>>>
                             )
                         )
                     )
@@ -5140,33 +5205,47 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, PrefixUnaryExpression<'db>>,
-                                    NodeAlloc<'db, PostfixUnaryExpression<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, PrefixUnaryExpression<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, PostfixUnaryExpression<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, YieldExpression<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, YieldExpression<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, ArrowFunction<'db>>,
-                                    NodeAlloc<'db, FunctionExpression<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, ArrowFunction<'db>>>,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, FunctionExpression<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, AsExpression<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, AsExpression<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, SatisfiesExpression<'db>>,
-                                    NodeAlloc<'db, ConditionalExpression<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, SatisfiesExpression<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ConditionalExpression<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, PropertyAccessExpression<'db>>
+                                tsrs_core::arena::Records<
+                                    NodeAlloc<'db, PropertyAccessExpression<'db>>,
+                                >
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, ElementAccessExpression<'db>>,
-                                    NodeAlloc<'db, CallExpression<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ElementAccessExpression<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, CallExpression<'db>>>
                                 ),
-                                NodeAlloc<'db, NewExpression<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, NewExpression<'db>>>
                             )
                         )
                     ),
@@ -5174,33 +5253,51 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, MetaProperty<'db>>,
-                                    NodeAlloc<'db, NonNullExpression<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, MetaProperty<'db>>>,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, NonNullExpression<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, SpreadElement<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, SpreadElement<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, TemplateExpression<'db>>,
-                                    NodeAlloc<'db, TemplateSpan<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, TemplateExpression<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, TemplateSpan<'db>>>
                                 ),
-                                NodeAlloc<'db, TaggedTemplateExpression<'db>>
+                                tsrs_core::arena::Records<
+                                    NodeAlloc<'db, TaggedTemplateExpression<'db>>,
+                                >
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, ParenthesizedExpression<'db>>,
-                                    NodeAlloc<'db, ArrayLiteralExpression<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ParenthesizedExpression<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ArrayLiteralExpression<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, ObjectLiteralExpression<'db>>
+                                tsrs_core::arena::Records<
+                                    NodeAlloc<'db, ObjectLiteralExpression<'db>>,
+                                >
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, SpreadAssignment<'db>>,
-                                    NodeAlloc<'db, PropertyAssignment<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, SpreadAssignment<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, PropertyAssignment<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, ShorthandPropertyAssignment<'db>>
+                                tsrs_core::arena::Records<
+                                    NodeAlloc<'db, ShorthandPropertyAssignment<'db>>,
+                                >
                             )
                         )
                     )
@@ -5214,36 +5311,46 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, DeleteExpression<'db>>,
-                                    NodeAlloc<'db, TypeOfExpression<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, DeleteExpression<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, TypeOfExpression<'db>>,
+                                    >
                                 ),
                                 (
-                                    NodeAlloc<'db, VoidExpression<'db>>,
-                                    NodeAlloc<'db, AwaitExpression<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, VoidExpression<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, AwaitExpression<'db>>>
                                 )
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, TypeAssertion<'db>>,
-                                    NodeAlloc<'db, KeywordTypeNode>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, TypeAssertion<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, KeywordTypeNode>>
                                 ),
-                                NodeAlloc<'db, UnionTypeNode<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, UnionTypeNode<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, IntersectionTypeNode<'db>>,
-                                    NodeAlloc<'db, ConditionalTypeNode<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, IntersectionTypeNode<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ConditionalTypeNode<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, TypeOperatorNode<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, TypeOperatorNode<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, InferTypeNode<'db>>,
-                                    NodeAlloc<'db, ArrayTypeNode<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, InferTypeNode<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, ArrayTypeNode<'db>>>
                                 ),
-                                NodeAlloc<'db, IndexedAccessTypeNode<'db>>
+                                tsrs_core::arena::Records<
+                                    NodeAlloc<'db, IndexedAccessTypeNode<'db>>,
+                                >
                             )
                         )
                     ),
@@ -5251,33 +5358,41 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, TypeReferenceNode<'db>>,
-                                    NodeAlloc<'db, ExpressionWithTypeArguments<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, TypeReferenceNode<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ExpressionWithTypeArguments<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, LiteralTypeNode<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, LiteralTypeNode<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, ThisTypeNode>,
-                                    NodeAlloc<'db, TypePredicateNode<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, ThisTypeNode>>,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, TypePredicateNode<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, ImportAttribute<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, ImportAttribute<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, ImportAttributes<'db>>,
-                                    NodeAlloc<'db, TypeQueryNode<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ImportAttributes<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, TypeQueryNode<'db>>>
                                 ),
-                                NodeAlloc<'db, MappedTypeNode<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, MappedTypeNode<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, TypeLiteralNode<'db>>,
-                                    NodeAlloc<'db, TupleTypeNode<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, TypeLiteralNode<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, TupleTypeNode<'db>>>
                                 ),
-                                NodeAlloc<'db, NamedTupleMember<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, NamedTupleMember<'db>>>
                             )
                         )
                     )
@@ -5287,33 +5402,49 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, OptionalTypeNode<'db>>,
-                                    NodeAlloc<'db, RestTypeNode<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, OptionalTypeNode<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, RestTypeNode<'db>>>
                                 ),
-                                NodeAlloc<'db, ParenthesizedTypeNode<'db>>
+                                tsrs_core::arena::Records<
+                                    NodeAlloc<'db, ParenthesizedTypeNode<'db>>,
+                                >
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, FunctionTypeNode<'db>>,
-                                    NodeAlloc<'db, ConstructorTypeNode<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, FunctionTypeNode<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ConstructorTypeNode<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, TemplateHead<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, TemplateHead<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, TemplateMiddle<'db>>,
-                                    NodeAlloc<'db, TemplateTail<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, TemplateMiddle<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, TemplateTail<'db>>>
                                 ),
-                                NodeAlloc<'db, TemplateLiteralTypeNode<'db>>
+                                tsrs_core::arena::Records<
+                                    NodeAlloc<'db, TemplateLiteralTypeNode<'db>>,
+                                >
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, TemplateLiteralTypeSpan<'db>>,
-                                    NodeAlloc<'db, SyntheticExpression<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, TemplateLiteralTypeSpan<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, SyntheticExpression<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, PartiallyEmittedExpression<'db>>
+                                tsrs_core::arena::Records<
+                                    NodeAlloc<'db, PartiallyEmittedExpression<'db>>,
+                                >
                             )
                         )
                     ),
@@ -5321,33 +5452,41 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, JsxElement<'db>>,
-                                    NodeAlloc<'db, JsxAttributes<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JsxElement<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JsxAttributes<'db>>>
                                 ),
-                                NodeAlloc<'db, JsxNamespacedName<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JsxNamespacedName<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, JsxOpeningElement<'db>>,
-                                    NodeAlloc<'db, JsxSelfClosingElement<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JsxOpeningElement<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JsxSelfClosingElement<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, JsxFragment<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JsxFragment<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, JsxOpeningFragment>,
-                                    NodeAlloc<'db, JsxClosingFragment>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JsxOpeningFragment>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JsxClosingFragment>>
                                 ),
-                                NodeAlloc<'db, JsxAttribute<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JsxAttribute<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, JsxSpreadAttribute<'db>>,
-                                    NodeAlloc<'db, JsxClosingElement<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JsxSpreadAttribute<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JsxClosingElement<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, JsxExpression<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JsxExpression<'db>>>
                             )
                         )
                     )
@@ -5358,31 +5497,40 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                     (
                         (
                             (
-                                (NodeAlloc<'db, JsxText<'db>>, NodeAlloc<'db, SyntaxList<'db>>),
-                                NodeAlloc<'db, JSDoc<'db>>
+                                (
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JsxText<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, SyntaxList<'db>>>
+                                ),
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDoc<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, JSDocTypeExpression<'db>>,
-                                    NodeAlloc<'db, JSDocNonNullableType<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JSDocTypeExpression<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JSDocNonNullableType<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, JSDocNullableType<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocNullableType<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, JSDocAllType>,
-                                    NodeAlloc<'db, JSDocVariadicType<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JSDocAllType>>,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JSDocVariadicType<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, JSDocOptionalType<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocOptionalType<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, JSDocTypeTag<'db>>,
-                                    NodeAlloc<'db, JSDocUnknownTag<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JSDocTypeTag<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JSDocUnknownTag<'db>>>
                                 ),
-                                NodeAlloc<'db, JSDocTemplateTag<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocTemplateTag<'db>>>
                             )
                         )
                     ),
@@ -5390,33 +5538,43 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, JSDocReturnTag<'db>>,
-                                    NodeAlloc<'db, JSDocPublicTag<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JSDocReturnTag<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JSDocPublicTag<'db>>>
                                 ),
-                                NodeAlloc<'db, JSDocPrivateTag<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocPrivateTag<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, JSDocProtectedTag<'db>>,
-                                    NodeAlloc<'db, JSDocReadonlyTag<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JSDocProtectedTag<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JSDocReadonlyTag<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, JSDocOverrideTag<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocOverrideTag<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, JSDocDeprecatedTag<'db>>,
-                                    NodeAlloc<'db, JSDocSeeTag<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JSDocDeprecatedTag<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JSDocSeeTag<'db>>>
                                 ),
-                                NodeAlloc<'db, JSDocImplementsTag<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocImplementsTag<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, JSDocAugmentsTag<'db>>,
-                                    NodeAlloc<'db, JSDocSatisfiesTag<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JSDocAugmentsTag<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JSDocSatisfiesTag<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, JSDocThrowsTag<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocThrowsTag<'db>>>
                             )
                         )
                     )
@@ -5426,33 +5584,41 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, JSDocThisTag<'db>>,
-                                    NodeAlloc<'db, JSDocImportTag<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JSDocThisTag<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JSDocImportTag<'db>>>
                                 ),
-                                NodeAlloc<'db, JSDocCallbackTag<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocCallbackTag<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, JSDocOverloadTag<'db>>,
-                                    NodeAlloc<'db, JSDocTypedefTag<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JSDocOverloadTag<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JSDocTypedefTag<'db>>>
                                 ),
-                                NodeAlloc<'db, JSDocSignature<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocSignature<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, JSDocNameReference<'db>>,
-                                    NodeAlloc<'db, SourceFile<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JSDocNameReference<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, SourceFile<'db>>>
                                 ),
-                                NodeAlloc<'db, ModuleDeclaration<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, ModuleDeclaration<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, ImportEqualsDeclaration<'db>>,
-                                    NodeAlloc<'db, ExportDeclaration<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ImportEqualsDeclaration<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, ExportDeclaration<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, ImportTypeNode<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, ImportTypeNode<'db>>>
                             )
                         )
                     ),
@@ -5460,33 +5626,41 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    NodeAlloc<'db, ImportClause<'db>>,
-                                    NodeAlloc<'db, ImportSpecifier<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, ImportClause<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, ImportSpecifier<'db>>>
                                 ),
-                                NodeAlloc<'db, JSDocText<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocText<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, JSDocLink<'db>>,
-                                    NodeAlloc<'db, JSDocLinkPlain<'db>>
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JSDocLink<'db>>>,
+                                    tsrs_core::arena::Records<NodeAlloc<'db, JSDocLinkPlain<'db>>>
                                 ),
-                                NodeAlloc<'db, JSDocLinkCode<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocLinkCode<'db>>>
                             )
                         ),
                         (
                             (
                                 (
-                                    NodeAlloc<'db, TypeParameterDeclaration<'db>>,
-                                    NodeAlloc<'db, SyntheticReferenceExpression<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, TypeParameterDeclaration<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, SyntheticReferenceExpression<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, JSDocTypeLiteral<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocTypeLiteral<'db>>>
                             ),
                             (
                                 (
-                                    NodeAlloc<'db, JSDocParameterOrPropertyTag<'db>>,
-                                    NodeAlloc<'db, FlowSwitchClauseData<'db>>
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, JSDocParameterOrPropertyTag<'db>>,
+                                    >,
+                                    tsrs_core::arena::Records<
+                                        NodeAlloc<'db, FlowSwitchClauseData<'db>>,
+                                    >
                                 ),
-                                NodeAlloc<'db, FlowReduceLabelData<'db>>
+                                tsrs_core::arena::Records<NodeAlloc<'db, FlowReduceLabelData<'db>>>
                             )
                         )
                     )

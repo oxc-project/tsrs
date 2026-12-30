@@ -1263,7 +1263,7 @@ impl<'db> Parser<'db> {
                 0,
             )
         });
-        let storage = buffer.graph();
+        let storage = buffer.graph_with_records();
         let mut p = new_parser(&storage);
         p.initialize_text_state(self.source_text, self.script_kind);
         p.identifier_source = self.identifier_source;

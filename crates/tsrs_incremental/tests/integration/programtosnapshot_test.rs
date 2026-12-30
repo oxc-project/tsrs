@@ -767,3 +767,75 @@ fn unchanged_diagnostics_survive_the_previous_program() {
             .any(|d| d.file().is_some_and(|f| f.path() == &path))
     );
 }
+
+#[test]
+fn watch_history_rebinds_cached_diagnostics_after_both_old_graphs_drop() {
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{ "compilerOptions": { "noLib": true, "incremental": true, "noEmit": true, "types": [] } }"#,
+        ),
+        (
+            "/src/lib.d.ts",
+            "interface Array<T> {} interface Boolean {} interface CallableFunction {} interface Function {} interface IArguments {} interface NewableFunction {} interface Number {} interface Object {} interface RegExp {} interface String {}",
+        ),
+        ("/src/model.ts", "export interface Model { value: number }"),
+        ("/src/use.ts", "import type { Model } from './model'; export const m: Model = {};"),
+        ("/src/edit.ts", "export const n = 1;"),
+    ];
+    let ctx = Context::default();
+    let path = Path::from("/src/use.ts");
+    let clean = Path::from("/src/model.ts");
+    let (checkpoint, states) = {
+        let config = tsrs_compiler::ConfigStorage::new();
+        let db = &tsrs_compiler::ProgramStorage::new(&config);
+        let program = incremental(db, compiler_program(db, &files), None);
+        let diagnostics = program.get_semantic_diagnostics(&ctx, None);
+        assert_eq!(diagnostics.iter().map(|d| d.code()).collect::<Vec<_>>(), [2741]);
+        // A cold entry must also serialize exactly like a live diagnostic.
+        let saved = program.watch_snapshot().restore(db);
+        let [live, cold] = [&program.snapshot, &saved.snapshot].map(|snapshot| {
+            tsrs_incremental::snapshot_to_build_info(
+                snapshot,
+                program.get_program(),
+                "/src/tsconfig.tsbuildinfo",
+            )
+            .unwrap()
+            .marshal()
+        });
+        assert_eq!(cold, live);
+        (saved.watch_snapshot(), file_states(&program))
+    };
+    // Checkpoint the cold cache once more, before resolving a single diagnostic.
+    let saved = {
+        let config = tsrs_compiler::ConfigStorage::new();
+        let db = &tsrs_compiler::ProgramStorage::new(&config);
+        let old = checkpoint.restore(db);
+        assert_eq!(file_states(&old), states);
+        assert!(old.program.is_none());
+        old.watch_snapshot()
+    };
+    let config = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
+    let mut changed = files;
+    changed[4].1 = "export const n = 2;";
+    let current = incremental(db, compiler_program(db, &changed), Some(saved.restore(db)));
+    for file in [&clean, &path] {
+        assert!(current.snapshot.semantic_diagnostics_per_file.load(file).is_some());
+    }
+    let diagnostics = current.get_semantic_diagnostics(&ctx, None);
+    assert_eq!(diagnostics.len(), 1);
+    let error = diagnostics[0];
+    assert_eq!(error.code(), 2741);
+    assert_eq!(error.file(), current.get_program().get_source_file_by_path(&path));
+    assert_eq!(error.related_information().len(), 1);
+    assert_eq!(
+        error.related_information()[0].file(),
+        current.get_program().get_source_file_by_path(&clean)
+    );
+
+    changed[2].1 = "export interface Model { value?: number }";
+    let next =
+        incremental(db, compiler_program(db, &changed), Some(current.watch_snapshot().restore(db)));
+    assert_eq!(next.get_semantic_diagnostics(&ctx, None), []);
+}

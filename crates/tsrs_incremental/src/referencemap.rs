@@ -327,6 +327,11 @@ pub struct ReferenceMap {
 }
 
 impl ReferenceMap {
+    /// Share the immutable sets without copying the reverse index or its query count.
+    pub(crate) fn clone_references(&self) -> Self {
+        Self { references: self.references.clone_map(), ..Self::default() }
+    }
+
     // referencemap.go:18, for a set that other entries share.
     pub fn store_shared_references(&self, path: Path, refs: Arc<RefSet>) {
         self.references.store(path, refs);

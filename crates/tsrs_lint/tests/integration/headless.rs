@@ -2263,6 +2263,55 @@ fn no_deprecated_preserves_bigint_property_names() {
 }
 
 #[test]
+fn no_deprecated_skips_primitive_intersections_in_object_literal_contexts() {
+    let file = std::env::current_dir()
+        .unwrap()
+        .join("target/lint-deprecated-primitive-intersection/virtual.ts")
+        .to_string_lossy()
+        .into_owned();
+    let payload = |source: &str| {
+        protocol::object([
+            ("version", Value::Integer(2)),
+            (
+                "configs",
+                Value::Array(vec![protocol::object([
+                    ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                    (
+                        "rules",
+                        Value::Array(vec![protocol::object([(
+                            "name",
+                            Value::String("no-deprecated".into()),
+                        )])]),
+                    ),
+                ])]),
+            ),
+            (
+                "source_overrides",
+                Value::Object(
+                    std::iter::once((file.clone(), Value::String(source.into()))).collect(),
+                ),
+            ),
+        ])
+    };
+    for source in [
+        "type Cell = (string | { text: string; bold?: boolean }) & { colSpan?: number };\n\nexport const cell: Cell = { text: 'a', bold: true };\n",
+        "interface CellProps { colSpan?: number }\ninterface Text { text: string; bold?: boolean }\ntype Cell = (string & CellProps) | (Text & CellProps);\nconst cell: Cell = { text: 'x', bold: true };\n",
+    ] {
+        let (status, frames) = run(&payload(source), &[]);
+        assert_eq!(status, 0, "{frames:?}");
+        assert!(frames.is_empty(), "{source}: {frames:?}");
+    }
+
+    let source = "interface CellProps { colSpan?: number }\ninterface Text {\n  /** @deprecated legacy */\n  bold?: boolean;\n}\ntype Cell = (string & CellProps) | (Text & CellProps);\nconst cell: Cell = { bold: true };\n";
+    let (status, frames) = run(&payload(source), &[]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    let Value::Object(diagnostic) = &frames[0].1 else { panic!() };
+    let Value::Object(message) = &diagnostic["message"] else { panic!() };
+    assert_eq!(message["description"], Value::String("`bold` is deprecated. legacy".into()));
+}
+
+#[test]
 fn no_duplicate_type_constituents_obeys_options_and_fix_flags_with_unicode() {
     let file = std::env::current_dir()
         .unwrap()

@@ -1680,7 +1680,7 @@ fn child_on_path<'p>(dir: &str, path: &'p str) -> &'p str {
 // watcher.go:1108
 // isDirectChild reports whether path is an immediate child of dir.
 // Both paths must be absolute. Returns false for path == dir.
-fn is_direct_child(dir: &str, path: &str) -> bool {
+pub(crate) fn is_direct_child(dir: &str, path: &str) -> bool {
     if !path.starts_with(dir) {
         return false;
     }

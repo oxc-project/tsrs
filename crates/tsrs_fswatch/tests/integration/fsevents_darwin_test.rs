@@ -162,6 +162,98 @@ fn a_drop_under_one_root_does_not_overflow_another() {
 }
 
 #[test]
+fn write_settling_ignores_descendants_of_a_nonrecursive_watch() {
+    if !crate::isolated::in_child(
+        "fsevents_darwin_test::write_settling_ignores_descendants_of_a_nonrecursive_watch",
+    ) {
+        return;
+    }
+    tsrs_fswatch::set_write_settling(true);
+    let (base, dirs) = root_dirs(1);
+    let nested = format!("{}/other", dirs[0]);
+    std::fs::create_dir(&nested).unwrap();
+    let direct = format!("{}/a.ts", dirs[0]);
+    let unrelated = format!("{nested}/b.ts");
+    for path in [&direct, &unrelated] {
+        std::fs::write(path, "export {};\n").unwrap();
+    }
+    let flags = tsrs_fswatch::fsevents_darwin::FLAG_ITEM_CREATED
+        | tsrs_fswatch::fsevents_darwin::FLAG_ITEM_IS_FILE;
+    for recursive in [false, true] {
+        let db = Debounce::new_without_loop_for_test();
+        let watch = DirWatch::new(
+            dirs[0].clone(),
+            dirs[0].clone(),
+            &db,
+            BytePathComparer::default(),
+            None,
+            recursive,
+        );
+        let cb = tsrs_fswatch::fsevents_darwin_ffi::new_stream_callback(&[
+            tsrs_fswatch::fsevents_darwin::FseventsWatchSnapshot {
+                w: Arc::clone(&watch),
+                state: Arc::new(tsrs_fswatch::fsevents_darwin::FseventsState::default()),
+            },
+        ])
+        .unwrap();
+        tsrs_fswatch::fsevents_darwin_ffi::dispatch_test_events(
+            &cb,
+            &[(&unrelated, flags), (&direct, flags)],
+        );
+        assert_eq!(db.leading_edge_is_held_for_test(), recursive);
+        watch.destroy_debounce_for_test();
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn write_settling_coalesces_an_inode_change_with_the_following_write() {
+    if !crate::isolated::in_child(
+        "fsevents_darwin_test::write_settling_coalesces_an_inode_change_with_the_following_write",
+    ) {
+        return;
+    }
+    tsrs_fswatch::set_write_settling(true);
+    let (base, dirs) = root_dirs(1);
+    let path = format!("{}/a.ts", dirs[0]);
+    std::fs::write(&path, "export {};\n").unwrap();
+    let db = Debounce::new_without_loop_for_test();
+    let watch = DirWatch::new(
+        dirs[0].clone(),
+        dirs[0].clone(),
+        &db,
+        BytePathComparer::default(),
+        None,
+        true,
+    );
+    let cb = tsrs_fswatch::fsevents_darwin_ffi::new_stream_callback(&[
+        tsrs_fswatch::fsevents_darwin::FseventsWatchSnapshot {
+            w: Arc::clone(&watch),
+            state: Arc::new(tsrs_fswatch::fsevents_darwin::FseventsState::default()),
+        },
+    ])
+    .unwrap();
+
+    // FSEvents delivered these flags in separate callbacks for one save.
+    // By the first callback the file already had its final contents.
+    let metadata = tsrs_fswatch::fsevents_darwin::FLAG_ITEM_IS_FILE | 0x0400;
+    let written = metadata | 0x1000;
+    dispatch_test_event(&cb, &path, written);
+    assert!(!db.leading_edge_is_held_for_test());
+    let _ = watch.events.drain();
+
+    dispatch_test_event(&cb, &path, metadata);
+    assert!(db.leading_edge_is_held_for_test());
+    assert_eq!(watch.events.get_events().len(), 1);
+    dispatch_test_event(&cb, &path, written);
+    let events = watch.events.get_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].path, path);
+    watch.destroy_debounce_for_test();
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
 fn write_settling_holds_multi_file_native_batches() {
     const CHILD: &str = "write-settling-batch-child";
     if !std::env::args().any(|arg| arg == CHILD) {

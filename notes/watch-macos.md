@@ -45,7 +45,8 @@ it (debounce, cycle start, status line) adds under 1 ms.
 | Edits through a symlinked directory never seen (tsgo too) | a recursive watch does not follow a symlink below its root | such directories get their own watch | `watch_macos.rs` (both modes) |
 | Edit during the first build missed (tsgo too) | watches start after the build | files changed since they were read are queued | `watch_macos.rs` (both modes) |
 | Own outputs started a second full rebuild per save (tsgo too) | outDir inside `include: ["**/*"]` | events for the config's outputs are dropped | `watch_macos.rs` |
-| chmod / setup writes started cycles | FSEvents delivers ~12 ms late, metadata changes report the file | events for files unchanged since parsed are dropped | `watch_macos.rs` |
+| A single save produced two cycles | FSEvents delivered a separate inode event and content event after the write | hold an inode-only notification for the existing quiet period | `write_settling_coalesces_an_inode_change_with_the_following_write` |
+| A new package failed to resolve under unrelated writes | Empty files below a nonrecursive watch held every subscription's callbacks | check the watch depth before tracking a pending write | `write_settling_ignores_descendants_of_a_nonrecursive_watch` |
 | 1 wakeup a second while idle | `run_loop`'s 1 s wait timeout | no timeout; `stop` notifies under the lock | `watch_macos.rs` (proc_pid_rusage) |
 | A new directory beside the project ran a cycle | any directory under any watch counted | only wildcard matches, lookup paths and node_modules count | `watch_macos.rs` (both modes) |
 | kqueue: past 256 files, edits silently missed | Rust keeps the shell's 256-descriptor soft limit (Go raises it) | raise it like Go; child descriptor exhaustion is an error naming `ulimit -n`; opening the watch root already reports its path and OS error | `kqueue_macos.rs` accepts either root or child exhaustion wording, since map order decides which fails first |
@@ -53,8 +54,8 @@ it (debounce, cycle start, status line) adds under 1 ms.
 | `-b --watch` repeat edit 578 ms, detected 121 ms | wildcard reload every cycle, 10k realpaths per cycle, every file reread | skip the reload for edits, cache realpaths, reuse files by mtime | `watchcheck.mjs`, `savepatterns.mjs`, tsctests |
 | A batch to 284 callbacks took 133-301 ms under the locks (stalled new watches 49 ms) | per-callback snapshot and case-folded rebase of every event | index by parent directory, outside the locks | `watcher_test.rs` (differential) |
 
-Since entry 162 of `typescript-7.1-nightly-ports.md`, `--watch` follows Go in three of these rows: Go's record of the
-files a build wrote replaces the own-outputs fix, and chmod, a late setup write and a new directory beside the project
+Since entry 162 of `typescript-7.1-nightly-ports.md`, `--watch` uses Go's record of the files a build wrote
+in place of the own-outputs fix. A chmod, a late setup write and a new directory beside the project
 run a cycle again (with unchanged diagnostics), as dropping them could hide an edit that keeps the file's time or
 leave out a cycle Go reports. `-b --watch` keeps only the new-directory fix: it also runs a cycle for chmod and a late
 setup write, and reads a file an event names again. The dropped events had also hidden a second cycle for a save just
@@ -62,6 +63,25 @@ after its first status line (the rescan of files changed during the build took t
 line now prints once the watches are started and the rescan has run. `--watch` printed its first status line before
 its rescan too, and ran the same second cycle (2 of 20 runs of `edits_after_the_first_build_are_seen_in_watch`
 passed); it now rescans first as well (20 of 20), and `watch_linux.rs` checks the order on Linux.
+
+## Coalescing writes under overlapping watches
+
+A truncate followed by a write sometimes produced two events about a
+millisecond apart. Both observations showed a nonempty file with the final
+length and modification time. The extra cycle could report the first edit
+again while the caller waited for a second edit. With write settling on, an
+inode change alone waits for 50 ms of quiet. A content change in the first
+event can still run immediately. The temporary-directory case passed 66
+consecutive runs after this change.
+
+A second reproduction installed a package while a sibling directory
+received a new empty file every 130 ms. FSEvents includes descendants even
+for a nonrecursive subscription. Those files never reached the subscriber
+but kept the shared debounce waiting for a close. The classifier now checks
+the subscription depth before reading metadata. Watches in the same callback
+share one metadata read per event. The previous build timed out four times.
+The fix and the pinned Go compiler each resolved the import on all four
+runs. The 22 CLI watch cases passed together.
 
 ## Evaluated and rejected (do not redo)
 

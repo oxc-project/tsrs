@@ -29,7 +29,7 @@ use crate::fsevents_darwin_ffi::{
 use crate::pathcompare::ComparisonPath;
 use crate::watcher::{
     DirWatch, DwKey, ERR_OVERFLOW, Error, PlatformWatcher, WatcherBase, WatcherImpl,
-    err_watched_directory_removed,
+    err_watched_directory_removed, is_direct_child,
 };
 
 // ----- FSEvents flag bits (from FSEvents.h) ------------------------------
@@ -41,6 +41,7 @@ const FLAG_HISTORY_DONE: u32 = 0x0000_0010;
 
 pub const FLAG_ITEM_CREATED: u32 = 0x0000_0100;
 const FLAG_ITEM_REMOVED: u32 = 0x0000_0200;
+const FLAG_ITEM_INODE_META_MOD: u32 = 0x0000_0400;
 const FLAG_ITEM_RENAMED: u32 = 0x0000_0800;
 pub const FLAG_ITEM_IS_FILE: u32 = 0x0001_0000;
 const FLAG_ITEM_IS_DIR: u32 = 0x0002_0000;
@@ -426,6 +427,45 @@ impl WatcherImpl for FsEventsBackend {
     }
 }
 
+// A stream can cover multiple logical roots. Count each file at most once,
+// after finding a watch that can receive the change.
+#[derive(Default)]
+struct WriteBatch {
+    first_file: Option<String>,
+    burst: bool,
+}
+
+impl WriteBatch {
+    fn being_written(&mut self, path: &str, flag: u32) -> bool {
+        if flag & (FLAG_ITEM_REMOVED | FLAG_ITEM_CREATED) == FLAG_ITEM_REMOVED {
+            return false;
+        }
+        let Ok(metadata) = std::fs::metadata(path) else {
+            return false;
+        };
+        if !metadata.is_file() {
+            return false;
+        }
+        // Multiple live files suggest a tool writing a batch. A lone inode
+        // change can precede the content event even when the write already
+        // finished. Both use the debounce's quiet period. An atomic save's
+        // temporary file is usually gone by the time its event arrives.
+        if !self.burst {
+            if flag & !IGNORED_FLAGS == FLAG_ITEM_INODE_META_MOD {
+                self.burst = true;
+            } else {
+                match &self.first_file {
+                    None => self.first_file = Some(path.to_string()),
+                    Some(first) => self.burst = first != path,
+                }
+            }
+        }
+        // FSEvents has no close event. A truncated file holds the callbacks
+        // until it is nonempty, removed or the hold expires.
+        metadata.len() == 0
+    }
+}
+
 // fsevents_darwin.go:467
 // fsEventsCallback processes a batch of FSEvents (on the stream's serial dispatch queue thread).
 pub(crate) fn fs_events_callback(cb: &StreamCallback, payload: &FsEventsCallbackPayload<'_>) {
@@ -438,8 +478,7 @@ pub(crate) fn fs_events_callback(cb: &StreamCallback, payload: &FsEventsCallback
         }
     };
 
-    let mut first_file: Option<String> = None;
-    let mut burst = false;
+    let mut writes = WriteBatch::default();
     for (flag, event_id, path) in payload.events() {
         if path.is_empty() {
             continue;
@@ -481,37 +520,8 @@ pub(crate) fn fs_events_callback(cb: &StreamCallback, payload: &FsEventsCallback
         let raw_path = &path;
         let mut path_exists = false;
         let mut path_exists_known = false;
-        // tsrs-only (`set_write_settling`): FSEvents has no close event, but a save that truncates the file and
-        // writes it later (a slow writer, or `ftruncate` and then `write`) is seen empty by the time its event
-        // arrives (FSEvents delivers about 12 ms after the write). An empty file holds the callbacks like an
-        // unclosed one on inotify, until an event shows it non-empty or removed, or the hold times out. A save that
-        // is not empty when its event arrives is not delayed.
-        let file_len =
-            (crate::watcher::write_settling() && flag & FLAG_ITEM_IS_FILE != 0).then(|| {
-                if is_removed && !is_created {
-                    None
-                } else {
-                    std::fs::metadata(raw_path)
-                        .ok()
-                        .filter(std::fs::Metadata::is_file)
-                        .map(|m| m.len())
-                }
-            });
-        let being_written = file_len.map(|len| len == Some(0));
-        // tsrs-only (`set_write_settling`): a batch that changed two files that still exist is a tool writing many
-        // files (a formatter, a checkout, a code generator), and the rest of its writes are still on the way.
-        // Starting at once (the debounce's leading edge) would build on the first few and run a second cycle for the
-        // rest, so the batch counts as a fire instead: the callbacks wait for 50 ms of quiet. A save, which changes
-        // one file (an atomic save's temporary file is gone by the time its event arrives), is not delayed.
-        if let Some(Some(_)) = file_len
-            && !burst
-        {
-            match &first_file {
-                None => first_file = Some(path.clone()),
-                Some(first) => burst = *first != path,
-            }
-        }
-
+        let settle = crate::watcher::write_settling() && flag & FLAG_ITEM_IS_FILE != 0;
+        let mut being_written = None;
         for watch in watches {
             if watch.state.terminated.load(Ordering::SeqCst) {
                 continue;
@@ -530,10 +540,15 @@ pub(crate) fn fs_events_callback(cb: &StreamCallback, payload: &FsEventsCallback
             if display_path == w.dir && !is_removed && !is_renamed {
                 continue;
             }
-            match being_written {
-                Some(true) => w.write_started(&display_path),
-                Some(false) => w.write_finished(&display_path),
-                None => {}
+            // FSEvents always includes the subtree. A nonrecursive watch
+            // filters grandchildren out before delivery. Letting their
+            // empty files hold the shared debounce can starve every watch.
+            if settle && (w.recursive || is_direct_child(&w.dir, &display_path)) {
+                if *being_written.get_or_insert_with(|| writes.being_written(raw_path, flag)) {
+                    w.write_started(&display_path);
+                } else {
+                    w.write_finished(&display_path);
+                }
             }
 
             if is_removed && !is_created {
@@ -591,7 +606,9 @@ pub(crate) fn fs_events_callback(cb: &StreamCallback, payload: &FsEventsCallback
         }
     }
 
-    if burst && let Some(w) = touched.first() {
+    if writes.burst
+        && let Some(w) = touched.first()
+    {
         w.hold_leading_edge();
     }
     for w in touched {

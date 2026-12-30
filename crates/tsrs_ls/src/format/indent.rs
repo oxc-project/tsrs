@@ -157,13 +157,12 @@ fn get_comment_indent(
     options: &FormatCodeSettings,
     enclosing_comment_range: &CommentRange,
 ) -> i32 {
-    let previous_line = scanner::get_ecma_line_of_position(source_file.get(), position)
-        .checked_sub(1)
-        .expect("an enclosing comment has a preceding line");
+    let line = scanner::get_ecma_line_of_position(source_file.get(), position);
     let comment_start_line =
         scanner::get_ecma_line_of_position(source_file.get(), enclosing_comment_range.pos());
 
-    if previous_line <= comment_start_line {
+    // Go: `previousLine <= commentStartLine` with `previousLine = line - 1`, which is -1 on the first line.
+    if line <= comment_start_line + 1 {
         let line_starts = scanner::get_ecma_line_starts(source_file.get());
         return find_first_non_whitespace_column(
             line_starts[comment_start_line],
@@ -174,7 +173,7 @@ fn get_comment_indent(
     }
 
     let line_starts = scanner::get_ecma_line_starts(source_file.get());
-    let start_position_of_line = line_starts[previous_line];
+    let start_position_of_line = line_starts[line - 1];
     let (character, column) = find_first_non_whitespace_character_and_column(
         start_position_of_line,
         position,

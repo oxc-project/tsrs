@@ -597,7 +597,11 @@ impl Checker {
         }
         let s = ast::get_source_file_of_node(n);
         let file = s.map_or(0, |s| s.as_node().key());
-        let index = s.and_then(|s| self.file_index_map.get(&s).copied()).unwrap_or(0);
+        let index = s
+            .and_then(|s| {
+                self.file_index_map.get(&s).copied().or_else(|| self.index_of_deferred_file(s))
+            })
+            .unwrap_or(0);
         self.node_file_cache[slot] = (key, file, index);
         (file, index)
     }

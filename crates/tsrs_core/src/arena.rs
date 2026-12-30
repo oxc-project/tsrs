@@ -487,30 +487,42 @@ impl<'owner> Storage<'owner> {
     }
 
     #[inline]
-    fn with_bump<R>(self, layout: Layout, fill: impl FnOnce(&'owner BumpSlice) -> R) -> R {
+    fn with_bump<R>(self, layout: Layout, fill: impl Fn(&'owner BumpSlice) -> Option<R>) -> R {
         self.access(|arena| {
-            let ptr = arena.ptr.get();
-            let padding = ptr.wrapping_neg() & (layout.align() - 1);
-            let block = if !arena.sealed.get() && padding + layout.size() <= arena.end.get() - ptr {
-                match self {
-                    Self::Private(local) => local.blocks.last(),
-                    Self::Shared(shared) => shared
-                        .1
-                        .leases
-                        .get(shared.1.leases.len() - 1)
-                        .and_then(slabs::Lease::block)
-                        .filter(|b| slabs::position(b) == ptr),
+            let current = match self {
+                // A private block is the whole chunk. The allocator already
+                // checks alignment and capacity when it reserves typed slots.
+                Self::Private(local) => local.blocks.last(),
+                Self::Shared(shared) => {
+                    // A lease can cover only part of a block. Respect its
+                    // limit and reject a cursor advanced by a sibling.
+                    let ptr = arena.ptr.get();
+                    let padding = ptr.wrapping_neg() & (layout.align() - 1);
+                    if !arena.sealed.get() && padding + layout.size() <= arena.end.get() - ptr {
+                        shared
+                            .1
+                            .leases
+                            .get(shared.1.leases.len() - 1)
+                            .and_then(slabs::Lease::block)
+                            .filter(|b| slabs::position(b) == ptr)
+                    } else {
+                        None
+                    }
                 }
-            } else {
-                None
             };
-            let block = block.unwrap_or_else(|| self.grow(arena, arena.growth(layout)));
-            // Only reserve slots here. Initialization may call Clone, which
-            // is allowed to allocate again or to unwind.
-            let result = fill(block);
-            arena.ptr.set(slabs::position(block));
-            debug_assert!(arena.ptr.get() <= arena.end.get());
-            arena.observe(arena.ptr.get() - layout.size(), layout.size());
+            // Reserve before initializing. A Clone can allocate again or unwind.
+            let (block, result) = if let Some(block) = current
+                && let Some(result) = fill(block)
+            {
+                (block, result)
+            } else {
+                let block = self.grow(arena, arena.growth(layout));
+                (block, fill(block).expect("new chunk fits reserved slots"))
+            };
+            let position = slabs::position(block);
+            arena.ptr.set(position);
+            debug_assert!(position <= arena.end.get());
+            arena.observe(position - layout.size(), layout.size());
             result
         })
     }

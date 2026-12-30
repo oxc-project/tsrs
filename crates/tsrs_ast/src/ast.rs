@@ -8,8 +8,8 @@ use rustc_hash::FxHashMap;
 use tsrs_core::collections::Set;
 use tsrs_core::tspath::Path;
 use tsrs_core::{
-    LanguageVariant, OwnedCell, P, ResolutionMode, ScriptKind, TextPos, TextRange, ThinSlice,
-    Tristate, alloc_slice, alloc_str, alloc_vec, compute_ecma_line_starts, undefined_text_range,
+    LanguageVariant, OwnedCell, P, ResolutionMode, ScriptKind, TextPos, TextRange, Tristate,
+    alloc_slice, alloc_str, alloc_vec, compute_ecma_line_starts, undefined_text_range,
 };
 use tsrs_diagnostics as diagnostics;
 use tsrs_spanmap::SpanMap;
@@ -261,10 +261,10 @@ pub(crate) fn clone_node<'db>(
 
 // NodeList
 
-// A lazy or missing list uses the same descriptor as an overflow
-// slice. The location remains inline for every kind of list.
+// A null slice data pointer leaves room for the lazy record in the
+// other word. The source range stays inline for all three cases.
 pub struct NodeList<'db> {
-    nodes: ThinSlice<'db, P<'db, Node<'db>>, Option<P<'db, crate::lazylist::LazyNodeList<'db>>>>,
+    nodes: Result<&'db [P<'db, Node<'db>>], Option<P<'db, crate::lazylist::LazyNodeList<'db>>>>,
     location: NodeListLocation,
 }
 
@@ -312,7 +312,7 @@ impl std::ops::Deref for NodeList<'_> {
 }
 
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<NodeList>() == 16);
+    assert!(std::mem::size_of::<NodeList>() == 8 + 2 * size_of::<usize>());
 };
 
 impl<'db> NodeFactory<'db> {
@@ -368,7 +368,7 @@ impl<'db> NodeFactory<'db> {
         record: Option<P<'db, crate::lazylist::LazyNodeList<'db>>>,
     ) -> P<'db, NodeList<'db>> {
         let location = NodeListLocation { loc: LocationCell::new(loc) };
-        let nodes = ThinSlice::alternate_in(self.local, record);
+        let nodes = Err(record);
         crate::store_local(self.db, self.local, NodeList { nodes, location })
     }
 }
@@ -377,16 +377,16 @@ impl<'db> NodeList<'db> {
     /// A list value (callers allocate it with `P::new`); `nodes()` returns `nodes` (same slice).
     #[inline]
     pub fn new(
-        db: crate::Db<'db>,
+        _db: crate::Db<'db>,
         loc: TextRange,
         nodes: &'db [P<'db, Node<'db>>],
     ) -> NodeList<'db> {
         let location = NodeListLocation { loc: LocationCell::new(loc) };
-        NodeList { nodes: ThinSlice::from_slice(db, nodes), location }
+        NodeList { nodes: Ok(nodes), location }
     }
     #[inline]
     pub fn nodes(&self) -> &'db [P<'db, Node<'db>>] {
-        match self.nodes.try_get() {
+        match self.nodes {
             Ok(nodes) => nodes,
             Err(Some(record)) => record.force_nodes(),
             Err(None) => &[],
@@ -396,7 +396,7 @@ impl<'db> NodeList<'db> {
     /// The record of a list made by `new_lazy_node_list`, even after forcing.
     #[inline]
     pub fn lazy_record(&self) -> Option<P<'db, crate::lazylist::LazyNodeList<'db>>> {
-        self.nodes.try_get().err().flatten()
+        self.nodes.err().flatten()
     }
     #[inline]
     pub fn loc(&self) -> TextRange {
@@ -420,7 +420,7 @@ impl<'db> NodeList<'db> {
 
     /// Empty lists written in the source are present, even at a zero-width location.
     pub fn is_missing(&self) -> bool {
-        matches!(self.nodes.try_get(), Err(None))
+        matches!(self.nodes, Err(None))
     }
 
     pub fn clone_list(&self, f: &NodeFactory<'db>) -> P<'db, NodeList<'db>> {

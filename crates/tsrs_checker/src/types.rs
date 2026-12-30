@@ -1312,7 +1312,6 @@ pub struct Type<'db, 'cx>(payload::Header<'db, 'cx>);
 
 pub struct TypeFields<'db, 'cx> {
     flags: TypeFlags,
-    object_flags: tsrs_core::SharedCell<ObjectFlags>,
     pub id: TypeId,
     alias: tsrs_core::SharedCell<Option<P<'cx, TypeAlias<'db, 'cx>>>>,
     symbol: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>,
@@ -1324,16 +1323,8 @@ impl<'db: 'cx, 'cx> std::ops::Deref for Type<'db, 'cx> {
         self.0.fields()
     }
 }
-const _: () = assert!(
-    std::mem::size_of::<Type>()
-        == if cfg!(target_pointer_width = "32") {
-            32
-        } else if tsrs_core::COMPRESSED_PTRS {
-            40
-        } else {
-            56
-        }
-);
+const _: () =
+    assert!(std::mem::size_of::<Type>() == if cfg!(target_pointer_width = "32") { 32 } else { 48 });
 
 pub(crate) mod payload {
     use super::*;
@@ -1442,7 +1433,8 @@ pub(crate) mod payload {
         }
     }
 
-    pub(super) type Label = record::Choice<TypeDataTag, Properties>;
+    pub(super) type Label =
+        record::Choice<TypeDataTag, Properties, tsrs_core::SharedCell<ObjectFlags>>;
     pub type Header<'db, 'cx> = record::Record<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label>;
     pub type Block<'db, 'cx, D> = record::Block<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label, D>;
 
@@ -1519,11 +1511,10 @@ macro_rules! type_payloads {
                     use ref_cast::RefCast;
                     let fields = TypeFields {
                         flags, id,
-                        object_flags: tsrs_core::SharedCell::new(object_flags),
                         alias: Default::default(),
                         symbol: Default::default(),
                     };
-                    let label = tsrs_core::ptr::record::Choice { kind:Self::TAG, flag:payload::Properties::new(flags,object_flags,&distributed) };
+                    let label = tsrs_core::ptr::record::Choice { kind:Self::TAG, attributes:tsrs_core::SharedCell::new(object_flags), flag:payload::Properties::new(flags,object_flags,&distributed) };
                     let block=Self::PATH.pack(fields,label,self);
                     $(if let Some(batches) = _batches {
                         let header=block.allocate_batch(&batches.$slot,||payload::Block::<Self>::writer(db));
@@ -1636,7 +1627,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
 
     #[inline]
     pub fn object_flags(&self) -> ObjectFlags {
-        self.object_flags.get()
+        self.0.label().attributes.get()
     }
 
     /// Read this checker's lazy flags in addition to the flags present at
@@ -1645,7 +1636,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     #[inline]
     pub(crate) fn object_flags_lazy(&self) -> ObjectFlags {
         let flags = self.object_flags();
-        if !tsrs_core::sharedgraph::dirty(std::ptr::from_ref(&self.object_flags).addr()) {
+        if !tsrs_core::sharedgraph::dirty(std::ptr::from_ref(&self.0.label().attributes).addr()) {
             return flags;
         }
         self.frozen_object_flags(flags)
@@ -1668,13 +1659,13 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
         );
         if tsrs_core::sharedgraph::frozen(self) {
             tsrs_core::sharedgraph::set_id_word_frozen(
-                std::ptr::from_ref(&self.object_flags).addr(),
+                std::ptr::from_ref(&self.0.label().attributes).addr(),
                 self.id.0,
                 flags.bits() as u64,
             );
             return;
         }
-        self.object_flags.set(flags);
+        self.0.label().attributes.set(flags);
     }
 
     // Casts for concrete struct types
@@ -1985,7 +1976,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
 
     #[inline]
     pub fn is_class(&self) -> bool {
-        self.object_flags.get().intersects(ObjectFlags::Class)
+        self.0.label().attributes.get().intersects(ObjectFlags::Class)
     }
 
     #[inline]
@@ -2001,12 +1992,12 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     /// Go `t.IsTupleType()` (= `isTupleType(t)`).
     #[inline]
     pub fn is_tuple_type(&self) -> bool {
-        self.object_flags.get().intersects(ObjectFlags::Reference)
+        self.0.label().attributes.get().intersects(ObjectFlags::Reference)
             && self
                 .as_type_reference()
                 .target
                 .get()
-                .is_some_and(|t| t.object_flags.get().intersects(ObjectFlags::Tuple))
+                .is_some_and(|t| t.object_flags().intersects(ObjectFlags::Tuple))
     }
 }
 

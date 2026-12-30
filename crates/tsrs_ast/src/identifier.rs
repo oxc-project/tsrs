@@ -1,11 +1,11 @@
 // Identifier node data (written by hand; tools/gen-ast/gen-ast.ts skips it).
 //
-// A source token is normally a slice ending at the node's end. Compressed
-// identifiers keep a typed handle to the file's slice and the length in six
+// A source token is normally a slice ending at the node's end. Short names
+// keep a typed handle to the file's slice and the length in six
 // spare header bits. Other names retain their own slice. Neither form needs
 // a process-wide registry or a particular flow node.
 
-use tsrs_core::{OwnedCell, P, PackedStr, TextRange, undefined_text_range};
+use tsrs_core::{OwnedCell, P, TextRange, undefined_text_range};
 
 use crate::NodeFlags;
 use crate::ast::{Node, NodeAlloc, NodeFactory, clone_node};
@@ -43,18 +43,7 @@ const STORED_FIXED: u8 = 63;
 // Preserve the range contract of the original 17-bit token length.
 const FIXED_END_LIMIT: usize = (1 << 17) - 1;
 
-trait IdentifierLayout<'db> {
-    type Text: IdentifierText<'db>;
-}
-
-impl<'db> IdentifierLayout<'db> for u32 {
-    type Text = P<'db, &'db str>;
-}
-impl<'db> IdentifierLayout<'db> for usize {
-    type Text = PackedStr<'db>;
-}
-
-type Text<'db> = <tsrs_core::PKey as IdentifierLayout<'db>>::Text;
+type Text<'db> = P<'db, &'db str>;
 
 pub struct Identifier<'db> {
     flow: OwnedCell<Option<P<'db, FlowNode<'db>>>>,
@@ -108,29 +97,6 @@ impl<'db> IdentifierText<'db> for P<'db, &'db str> {
     fn len(&self, node: &Node<'db>) -> usize {
         let tag = node.identifier_text_tag();
         if tag == STORED || tag == STORED_FIXED { self.get().len() } else { tag as usize }
-    }
-}
-
-// A plain pointer occupies a full word. Use that word for the actual text.
-impl<'db> IdentifierText<'db> for PackedStr<'db> {
-    #[inline]
-    fn stored(db: crate::Db<'db>, text: &'db str) -> Self {
-        Self::new(db, text)
-    }
-
-    #[inline]
-    fn source(db: crate::Db<'db>, _: P<'db, &'db str>, text: &'db str) -> (Self, u8) {
-        (Self::new(db, text), STORED_FIXED)
-    }
-
-    #[inline]
-    fn read(&self, _: &Node<'db>) -> &'db str {
-        self.as_str()
-    }
-
-    #[inline]
-    fn len(&self, _: &Node<'db>) -> usize {
-        self.as_str().len()
     }
 }
 

@@ -157,13 +157,11 @@ impl<'owner> Storage<'owner> {
             // A Vec of zero-sized values has usize::MAX capacity and owns
             // no heap allocation. Its descriptor stays with the worker.
             let slot = self.with_bump(std::alloc::Layout::new::<Vec<T>>(), |block| {
-                LeakBox::leak(block.bump_box::<Vec<T>>().unwrap())
+                block.bump_box::<Vec<T>>().ok().map(LeakBox::leak)
             });
             return &mut slot.write(Vec::new()).spare_capacity_mut()[..n];
         }
-        self.with_bump(layout, |block| {
-            LeakBox::leak(block.bump_array::<T>(n).expect("reserved typed slots"))
-        })
+        self.with_bump(layout, |block| block.bump_array::<T>(n).ok().map(LeakBox::leak))
     }
 
     #[inline]

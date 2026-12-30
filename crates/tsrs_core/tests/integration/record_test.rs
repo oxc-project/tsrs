@@ -179,7 +179,7 @@ fn dense_choices_project_only_the_matching_payload() {
     let (a, b) = left.split();
     let (c, d) = right.split();
     assert_eq!([a.index(), b.index(), c.index(), d.index()], [0, 1, 2, 3]);
-    let label = Choice { kind: c.index(), flag: true };
+    let label = Choice { kind: c.index(), flag: true, attributes: () };
     let record = c.pack(7, label, 42u8).allocate_local(&owner);
     assert_eq!(*record.payload(c), 42);
     assert!(record.label().flag);

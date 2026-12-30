@@ -976,23 +976,36 @@ pub fn is_break_or_continue_statement(node: P<Node>) -> bool {
 // prior to invoking `GetModuleInstanceState` is not sufficient. It is, however, necessary that the `Parent` pointers
 // for all ancestors of the `Node` provided to `GetModuleInstanceState` have been set.
 //
-// Go passes the ancestor stack by value (append/reslice); the port copies it where Go's slice semantics would.
+// Go passes the ancestor stack as a slice (append/reslice); here each entry links to the previous one, so a push
+// copies nothing.
+//
+// Deliberate difference (docs/DEFAULTS.md): Go's `append` can overwrite entries that a caller still uses, because the
+// slices share an array. In `namespace M1 { namespace M2 { interface y {} export { M3, y }; } namespace M3 {} }`, looking
+// up `M3` replaces `M2` on the stack, so Go looks for `y` in the wrong namespaces, but not with `export { y, M3 }`. It can
+// then take a namespace for instantiated (here `M1`: it is emitted, and using it as a value gives no TS2708) or, when it
+// finds another `y`, for not instantiated. tsrs doesn't depend on the order, like TypeScript 6. Reported as
+// https://github.com/microsoft/TypeScript/issues/66115.
+#[derive(Clone, Copy)]
+struct Ancestors<'a> {
+    parent: P<Node>,
+    previous: Option<&'a Ancestors<'a>>,
+}
 
 // Push a virtual parent pointer onto `ancestors` and return it.
-fn push_ancestor(ancestors: &[P<Node>], parent: P<Node>) -> Vec<P<Node>> {
-    let mut result = ancestors.to_vec();
-    result.push(parent);
-    result
+fn push_ancestor<'a>(ancestors: Option<&'a Ancestors<'a>>, parent: P<Node>) -> Ancestors<'a> {
+    Ancestors { parent, previous: ancestors }
 }
 
 // If a virtual `Parent` exists on the stack, returns the previous stack entry and the virtual `Parent“.
 // Otherwise, we return `nil` and the value of `node.Parent`.
-fn pop_ancestor(ancestors: &[P<Node>], node: P<Node>) -> (&[P<Node>], Option<P<Node>>) {
-    if ancestors.is_empty() {
-        return (&[], node.parent());
+fn pop_ancestor<'a>(
+    ancestors: Option<&'a Ancestors<'a>>,
+    node: P<Node>,
+) -> (Option<&'a Ancestors<'a>>, Option<P<Node>>) {
+    match ancestors {
+        None => (None, node.parent()),
+        Some(top) => (top.previous, Some(top.parent)),
     }
-    let n = ancestors.len() - 1;
-    (&ancestors[..n], Some(ancestors[n]))
 }
 
 #[repr(u32)]
@@ -1006,18 +1019,18 @@ pub enum ModuleInstanceState {
 }
 
 pub fn get_module_instance_state(node: P<Node>) -> ModuleInstanceState {
-    get_module_instance_state_ex(node, &[], &mut FxHashMap::default())
+    get_module_instance_state_ex(node, None, &mut FxHashMap::default())
 }
 
 // Go `getModuleInstanceState` (unexported); renamed to avoid clashing with the exported wrapper.
 fn get_module_instance_state_ex(
     node: P<Node>,
-    ancestors: &[P<Node>],
+    ancestors: Option<&Ancestors<'_>>,
     visited: &mut FxHashMap<NodeId, ModuleInstanceState>,
 ) -> ModuleInstanceState {
     let module = node.as_module_declaration();
     if let Some(body) = module.body() {
-        get_module_instance_state_cached(body, &push_ancestor(ancestors, node), visited)
+        get_module_instance_state_cached(body, Some(&push_ancestor(ancestors, node)), visited)
     } else {
         ModuleInstanceState::Instantiated
     }
@@ -1025,7 +1038,7 @@ fn get_module_instance_state_ex(
 
 fn get_module_instance_state_cached(
     node: P<Node>,
-    ancestors: &[P<Node>],
+    ancestors: Option<&Ancestors<'_>>,
     visited: &mut FxHashMap<NodeId, ModuleInstanceState>,
 ) -> ModuleInstanceState {
     let node_id = get_node_id(node);
@@ -1048,7 +1061,7 @@ fn get_module_instance_state_cached(
 
 fn get_module_instance_state_worker(
     node: P<Node>,
-    ancestors: &[P<Node>],
+    ancestors: Option<&Ancestors<'_>>,
     visited: &mut FxHashMap<NodeId, ModuleInstanceState>,
 ) -> ModuleInstanceState {
     // A module is uninstantiated if it contains only
@@ -1073,12 +1086,15 @@ fn get_module_instance_state_worker(
                 && export_clause.kind() == Kind::NamedExports
             {
                 let mut state = ModuleInstanceState::NonInstantiated;
-                let ancestors = push_ancestor(&push_ancestor(ancestors, node), export_clause);
+                let ancestors = push_ancestor(ancestors, node);
+                let ancestors = push_ancestor(Some(&ancestors), export_clause);
                 state = match export_clause.elements().iter().try_fold(
                     state,
                     |mut state, &specifier| {
                         let specifier_state = get_module_instance_state_for_alias_target(
-                            specifier, &ancestors, visited,
+                            specifier,
+                            Some(&ancestors),
+                            visited,
                         );
                         if specifier_state > state {
                             state = specifier_state;
@@ -1099,7 +1115,7 @@ fn get_module_instance_state_worker(
             let mut state = ModuleInstanceState::NonInstantiated;
             let ancestors = push_ancestor(ancestors, node);
             node.for_each_child(&mut |n| {
-                let child_state = get_module_instance_state_cached(n, &ancestors, visited);
+                let child_state = get_module_instance_state_cached(n, Some(&ancestors), visited);
                 match child_state {
                     ModuleInstanceState::NonInstantiated => false,
                     ModuleInstanceState::ConstEnumOnly => {
@@ -1127,7 +1143,7 @@ fn get_module_instance_state_worker(
 
 fn get_module_instance_state_for_alias_target(
     node: P<Node>,
-    ancestors: &[P<Node>],
+    ancestors: Option<&Ancestors<'_>>,
     visited: &mut FxHashMap<NodeId, ModuleInstanceState>,
 ) -> ModuleInstanceState {
     let name = node.property_name_or_name().unwrap();
@@ -1142,8 +1158,11 @@ fn get_module_instance_state_for_alias_target(
             let statements_ancestors = push_ancestor(ancestors, parent);
             for &statement in parent.statements() {
                 if node_has_name(statement, name) {
-                    let state =
-                        get_module_instance_state_cached(statement, &statements_ancestors, visited);
+                    let state = get_module_instance_state_cached(
+                        statement,
+                        Some(&statements_ancestors),
+                        visited,
+                    );
                     if found == ModuleInstanceState::Unknown || state > found {
                         found = state;
                     }

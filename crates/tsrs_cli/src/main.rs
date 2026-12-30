@@ -113,7 +113,12 @@ fn main() -> std::process::ExitCode {
     // main.go:65: `--lsp` runs the language server (its threads have their own stacks); `--api` runs the
     // native API server (docs/NODE_API.md). Type checking recurses deeply, so each command runs on a thread with a
     // large stack (Go's goroutine stacks grow on demand).
-    match args.first().map(String::as_str) {
+    let command = args.first().map(String::as_str);
+    if matches!(command, Some("--lsp" | "--api")) {
+        // TSRS_MEM_SPLIT: a server's request threads allocate at any time, so no program reports.
+        tsrs_core::memsplit::set_concurrent_programs(true);
+    }
+    match command {
         // A panic ends the language server with Rust's panic status, as when it ran on the main thread.
         Some("--lsp") => {
             let status =

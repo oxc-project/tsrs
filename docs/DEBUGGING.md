@@ -292,7 +292,11 @@ heap and other anonymous memory, and file-backed pages, with a one-line split `a
 heap live + heap retained (in pages, outside pages) | stacks | file` (`crates/tsrs_core/src/memsplit.rs`,
 notes/mem-linux-residency-32.md). `TSRS_MEM_SPLIT=purge` also has mimalloc purge its freed memory after `check end`
 (`mi_collect(true)`) and prints the split again. Under `tsc -b` with more than one builder, programs build at once, so
-it prints only at `exit`, without the mimalloc walk (which collects frees on pages other threads own).
+it prints only at `exit`, without the mimalloc walk (which collects frees on pages other threads own, so it is safe only
+while those threads are parked). A watch session (`--watch`, `-b --watch`) also skips the walk, because the file
+watcher's threads keep running: its reports have the other lines, and the Linux split shows `?` for the heap parts. The
+language server (`--lsp`) and the API server (`--api`) print no reports, since their request threads allocate at any time.
+Run the project once without `--watch` for the heap numbers.
 The thread arena line also gives the bytes on their free lists. A checker that runs in a region of its own (watch mode,
 `--maxMemory`, or `TSRS_CHECKER_REGIONS=1`) gets a line of its own: the region's capacity, used and resident bytes, its
 drop list (the values whose type needs drop, and the heap the list takes), its free lists, and the frees of such values

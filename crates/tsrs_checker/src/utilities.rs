@@ -15,13 +15,20 @@ pub fn new_diagnostic_for_node<'db>(
     message: Option<&'static Message>,
     args: &[&dyn Display],
 ) -> P<'db, Diagnostic<'db>> {
+    let (file, loc) = diagnostic_location_for_node(node);
+    ast::new_diagnostic(db, file, loc, message.unwrap(), args)
+}
+
+pub(crate) fn diagnostic_location_for_node<'db>(
+    node: Option<P<'db, Node<'db>>>,
+) -> (Option<P<'db, SourceFile<'db>>>, TextRange) {
     let mut file: Option<P<'db, SourceFile<'db>>> = None;
     let mut loc = TextRange::default();
     if let Some(node) = node {
         file = ast::get_source_file_of_node(node);
         loc = tsrs_scanner::get_error_range_for_node(file.unwrap(), node);
     }
-    ast::new_diagnostic(db, file, loc, message.unwrap(), args)
+    (file, loc)
 }
 
 // utilities.go:31

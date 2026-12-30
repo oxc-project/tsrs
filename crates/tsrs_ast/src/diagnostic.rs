@@ -613,6 +613,33 @@ impl<'db> DiagnosticsCollection<'db> {
         diagnostics
     }
 
+    /// Look for a plain, argument-free catalog message before allocating it.
+    /// This is only a fast path. A miss (including a collision) still goes
+    /// through the full equality and insertion logic in `add`.
+    pub fn find_plain_diagnostic(
+        &self,
+        file: Option<P<'db, SourceFile<'db>>>,
+        loc: TextRange,
+        message: &'static Message,
+    ) -> Option<P<'db, Diagnostic<'db>>> {
+        let loc = loc.is_valid().then_some(loc);
+        let key = DiagnosticLocationKey { file, loc, code: message.code() };
+        let &existing = self.diagnostic_index.get(&key)?;
+        let MessageData::Direct(DiagnosticMessage(DirectMessage::Catalog(entry))) =
+            &existing.message
+        else {
+            return None;
+        };
+        (std::ptr::eq(*entry, message)
+            && existing.file() == file
+            && existing.loc() == loc
+            && existing.category() == message.category()
+            && existing.message_args().is_empty()
+            && existing.message_chain().is_empty()
+            && existing.related_information().is_empty())
+        .then_some(existing)
+    }
+
     pub fn add(&mut self, diagnostic: P<'db, Diagnostic<'db>>) -> P<'db, Diagnostic<'db>> {
         let key = get_diagnostic_location_key(diagnostic);
         match self.diagnostic_index.entry(key) {

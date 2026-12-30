@@ -7,6 +7,37 @@ use tsrs_diagnostics::Category;
 use tsrs_ast::diagnostic::*;
 
 #[test]
+fn plain_diagnostic_lookup_requires_an_unadorned_catalog_message() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let mut collection = DiagnosticsCollection::default();
+    let message = &diagnostics::TYPE_INSTANTIATION_IS_EXCESSIVELY_DEEP_AND_POSSIBLY_INFINITE;
+    let loc = TextRange::new(10, 24);
+    let find = |collection: &DiagnosticsCollection<'_>| {
+        collection.find_plain_diagnostic(None, loc, message).is_some()
+    };
+    assert!(!find(&collection));
+    let first = collection.add(new_diagnostic(db, None, loc, message, &[]));
+    assert_eq!(collection.find_plain_diagnostic(None, loc, message), Some(first));
+    assert!(collection.find_plain_diagnostic(None, TextRange::new(10, 25), message).is_none());
+
+    first.set_category(Category::Warning);
+    assert!(!find(&collection));
+    first.set_category(message.category());
+    assert!(find(&collection));
+    first.add_related_info(Some(new_compiler_diagnostic(
+        db,
+        &diagnostics::X_0_IS_DECLARED_HERE,
+        &[&"x"],
+    )));
+    assert!(!find(&collection));
+
+    let second = collection.add(new_diagnostic(db, None, loc, message, &[]));
+    assert_ne!(first, second);
+    assert_eq!(collection.add(new_diagnostic(db, None, loc, message, &[])), second);
+    assert_eq!(collection.count(), 2);
+}
+
+#[test]
 fn diagnostics_collection_deduplicates_exact_diagnostics_on_add() {
     let db = &tsrs_ast::FileStorage::new(8192);
 

@@ -2210,7 +2210,18 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         message: &'static Message,
         args: &[&dyn Display],
     ) -> P<'db, Diagnostic<'db>> {
-        self.add_diagnostic(new_diagnostic_for_node(self.db.config, location, Some(message), args))
+        let (file, loc) = diagnostic_location_for_node(location);
+        // An instantiation limit can repeat the same report hundreds of
+        // thousands of times. Reuse the record, but still report each attempt
+        // for diagnostic tracking and file-piece collection. A suppressed
+        // diagnostic must remain independent in case the caller changes it.
+        if args.is_empty()
+            && self.serialization_level < MAX_SERIALIZATION_LEVEL
+            && let Some(existing) = self.diagnostics.find_plain_diagnostic(file, loc, message)
+        {
+            return self.add_diagnostic(existing);
+        }
+        self.add_diagnostic(ast::new_diagnostic(self.db.config, file, loc, message, args))
     }
 
     // checker.go:14241

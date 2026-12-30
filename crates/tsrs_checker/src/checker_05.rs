@@ -1,10 +1,8 @@
 use crate::*;
-use std::cell::Cell;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in checker.go:8749-10856 (hand-ported by checker-foundation):
 //   type constructorAccessibilityError (checker.go:8829)

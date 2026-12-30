@@ -1,10 +1,4 @@
 use tsrs_core::collections::OrderedMap;
-use tsrs_lsproto::ErrorCode;
-use tsrs_lsproto::IntegerOrString;
-use tsrs_lsproto::Location;
-use tsrs_lsproto::MarkupKind;
-use tsrs_lsproto::Position;
-use tsrs_lsproto::Range;
 use tsrs_lsproto::RequestMessage;
 use tsrs_lsproto::json::marshal;
 use tsrs_lsproto::json::unmarshal;

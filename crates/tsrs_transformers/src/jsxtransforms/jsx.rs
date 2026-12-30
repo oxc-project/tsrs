@@ -1,6 +1,4 @@
 use crate::*;
-use printer::EmitFlags;
-use tsrs_core::TextRange;
 use tsrs_core::collections::OrderedMap;
 use tsrs_core::stringutil;
 use tsrs_core::{JsxEmit, LanguageVariant};

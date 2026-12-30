@@ -1,5 +1,4 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use tsrs_ast as ast;
 use tsrs_ast::*;

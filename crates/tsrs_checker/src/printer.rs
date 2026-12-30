@@ -1,7 +1,6 @@
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;

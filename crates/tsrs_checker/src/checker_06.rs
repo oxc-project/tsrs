@@ -4,7 +4,6 @@ use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Go closure state of getInstantiationExpressionType.
 struct InstantiationExpressionState {

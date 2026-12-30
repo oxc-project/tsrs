@@ -7,14 +7,11 @@ pub(crate) struct AliasInstantiationMemoKey {
     pub(crate) arity: u8,
     pub(crate) args: [u32; 4],
 }
-use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use tsrs_ast as ast;
 use tsrs_ast::*;
-use tsrs_core::collections::OrderedSet;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in checker.go:21764-23953 (hand-ported by checker-foundation):
 //   type TupleNormalizer (checker.go:23816)

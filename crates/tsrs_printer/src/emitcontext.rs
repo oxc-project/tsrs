@@ -7,7 +7,7 @@ use tsrs_ast::*;
 use tsrs_core::collections::OrderedSet;
 use tsrs_core::*;
 
-use crate::factory::{NodeFactory, new_node_factory_for_context};
+use crate::factory::NodeFactory;
 use crate::*;
 
 // Stores side-table information used during transformation that can be read by the printer to customize emit

@@ -1,8 +1,4 @@
 use std::f64::consts::PI;
-use tsrs_core::jsnum::jsnum::MIN_SAFE_INTEGER;
-use tsrs_core::jsnum::jsnum::NEGATIVE_ZERO;
-use tsrs_core::jsnum::jsnum::inf;
-use tsrs_core::jsnum::jsnum::nan;
 
 use crate::jsnum::jsnum_test::{assert_equal_number, number_from_bits};
 use crate::jsnum::ryu_test::ryu_tests;

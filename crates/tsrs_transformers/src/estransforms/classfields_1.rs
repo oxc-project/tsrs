@@ -7,7 +7,7 @@
 // to `visitInNewClassLexicalEnvironment`). Part 2 is classfields_2.rs.
 
 use super::*;
-use printer::{EmitFlags, PrivateIdentifierKind};
+use printer::PrivateIdentifierKind;
 use tsrs_core::TextPos;
 
 bitflags::bitflags! {

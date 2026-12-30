@@ -1,5 +1,4 @@
 use crate::*;
-use printer::{AssignedNameOptions, EmitFlags, NameOptions};
 
 struct LegacyDecoratorsTransformer {
     base: Transformer,

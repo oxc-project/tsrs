@@ -1,11 +1,9 @@
 use crate::*;
-use rustc_hash::FxHashSet;
 use std::fmt::Display;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in checker.go:13069-15238 (hand-ported by checker-foundation):
 //   type PredicateSemantics (checker.go:13085)

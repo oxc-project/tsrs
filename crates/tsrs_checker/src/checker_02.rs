@@ -1,11 +1,9 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::fmt::Display;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 impl Checker {
     // Return the type-only declaration node (if any) for the given alias symbol (non-transitively)

@@ -1,9 +1,7 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in checker.go:1-2172 (hand-ported by checker-foundation):
 //   type CheckMode (checker.go:36)

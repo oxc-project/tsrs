@@ -118,6 +118,7 @@ The other source checks cover `crates/*/src` and `tasks/*/src`. Test files and g
 | Literals | `needless_raw_strings` | An `r` prefix means the text has a backslash or a quote. |
 | Test assertions | `assertions_on_result_states` | `r.unwrap()` and `r.unwrap_err()` print the value a failed test got; `assert!(r.is_ok())` and `assert!(r.is_err())` do not. |
 | Unused code | `dead_code`, `unused_imports`, `unused_variables`, `unused_mut` (rustc) | Clippy denies unused code in its scope; ordinary compiler warnings are denied in every CI build. Unused variables were not prefixed with `_` in bulk: in a port an unused parameter can mean the Rust code dropped something the Go code uses, so each was checked against Go. Bun denies `dead_code`. |
+| Imports | `redundant_imports` (rustc) | An import of a name that a glob import or the prelude already brings in. |
 
 Global exceptions beyond oxc's list are limited to active Go-port patterns documented in `Cargo.toml`: Go-shaped
 visibility and signatures, checked numeric-domain crossings, source-order control flow and declarations, and names

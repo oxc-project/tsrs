@@ -1,5 +1,3 @@
-use tsrs_ast::checkflags::CheckFlags;
-use tsrs_ast::symbolflags::SymbolFlags;
 use tsrs_ast::*;
 use tsrs_core::P;
 

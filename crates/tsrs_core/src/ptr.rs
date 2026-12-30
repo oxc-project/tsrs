@@ -566,7 +566,7 @@ mod packed_pair;
 pub use packed_pair::{PackedPair, PairValue};
 #[forbid(unsafe_code)]
 mod pair;
-pub use pair::PointerPair;
+pub use pair::{PointerPair, PointerSlice};
 
 mod plain;
 

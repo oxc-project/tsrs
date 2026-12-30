@@ -762,20 +762,10 @@ function w(s = "") {
     out.push(s);
 }
 
-// Node data structs written by hand although ast.json generates them (struct, getters, factory, clone): `Identifier`
-// packs its flow node and its text into one word (crates/tsrs_ast/src/identifier.rs).
+// Identifier keeps a shared source descriptor and a compact token length.
 const HAND_WRITTEN_DATA = new Set(["Identifier"]);
 
-// Identifier and literal text is stored as a `PackedStr` (8 bytes: pointer and length in one word, tsrs_core::ptr); the getter
-// and the factory parameter stay `&'db str`.
-const PACKED_STR_FIELDS = new Set(["Identifier.Text", "PrivateIdentifier.Text", "LiteralLikeNodeBase.Text"]);
-
-function isPackedStr(f: { owner: string; name: string; }): boolean {
-    return PACKED_STR_FIELDS.has(`${f.owner}.${f.name}`);
-}
-
 function fieldDecl(f: Field): string {
-    if (isPackedStr(f)) return "PackedStr<'db>";
     return f.cell ? `OwnedCell<${f.ty}>` : f.ty;
 }
 
@@ -824,7 +814,7 @@ function header() {
     w("#![forbid(unsafe_code)]");
     w();
     w();
-    w("use tsrs_core::{OwnedCell, PackedStr, P};");
+    w("use tsrs_core::{OwnedCell, P};");
     w();
     w("use crate::ast::*;");
     w("use crate::flow::*;");
@@ -866,7 +856,7 @@ function genGetters(l: Layout) {
         w(`    #[inline]`);
         w(`    pub fn ${fnName}(&self) -> ${f.ty} {`);
         if (f.rare) w(`        self.rare?.${f.rust}`);
-        else w(`        self.${f.path}${f.cell ? ".get()" : isPackedStr(f) ? ".as_str()" : ""}`);
+        else w(`        self.${f.path}${f.cell ? ".get()" : ""}`);
         w(`    }`);
         if (f.cell) {
             w(`    #[inline]`);
@@ -915,7 +905,7 @@ function structLiteral(l: Layout, values: Map<string, string>, indent: string, d
     for (const f of l.fields) {
         if (f.rare) continue;
         const v = values.get(f.name) ?? defaultValue(f.ty);
-        const value = f.cell ? `OwnedCell::new(${v})` : isPackedStr(f) ? `PackedStr::new(${db}, ${v})` : v;
+        const value = f.cell ? `OwnedCell::new(${v})` : v;
         lines.push(value === f.rust ? `${indent}    ${f.rust},` : `${indent}    ${f.rust}: ${value},`);
     }
     const rare = rareLiteral(l, values, indent + "    ");

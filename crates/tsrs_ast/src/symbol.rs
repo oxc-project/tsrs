@@ -5,7 +5,8 @@ use std::hash::BuildHasher;
 use std::sync::atomic::AtomicU32;
 
 use rustc_hash::FxBuildHasher;
-use tsrs_core::{FrozenCell, OwnedCell, P, ThinSlice};
+use tsrs_core::ptr::PointerSlice;
+use tsrs_core::{FrozenCell, OwnedCell, P};
 
 use crate::*;
 
@@ -43,8 +44,8 @@ pub struct SymbolData<'db> {
     // A table can store this symbol directly and cache a fingerprint of
     // its name. Aliases use a name proxy, leaving this key immutable.
     name: &'db str,
-    // Copies share a slice descriptor. Appending replaces it.
-    declarations: OwnedCell<ThinSlice<'db, P<'db, Node<'db>>>>,
+    // A single declaration borrows its slot. Appending replaces the list.
+    declarations: OwnedCell<PointerSlice<'db, Node<'db>>>,
 }
 
 impl<'db> SymbolData<'db> {
@@ -141,9 +142,9 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     {
-        // A fat string and a fat slice each need a four-byte borrow counter.
+        // An inline string and the declaration link share the data payload.
         assert!(std::mem::size_of::<Symbol>() == 24);
-        assert!(std::mem::size_of::<SymbolWithData>() == 48);
+        assert!(std::mem::size_of::<SymbolWithData>() == 40);
     };
 };
 
@@ -226,13 +227,8 @@ impl<'db> Symbol<'db> {
         declaration: &'db P<'db, Node<'db>>,
     ) -> P<'db, Symbol<'db>> {
         let writer = writer.into();
-        let data = SymbolData {
-            declarations: OwnedCell::new(ThinSlice::new_in(
-                writer.local,
-                std::slice::from_ref(declaration),
-            )),
-            name,
-        };
+        let data =
+            SymbolData { declarations: OwnedCell::new(PointerSlice::single(declaration)), name };
         let tags = if flags.intersects(SymbolFlags::Value) { TAG_VALUE_FIRST } else { 0 };
         let s = Symbol::alloc(writer, flags, data, SymbolLink::new(tags, Target::Direct(parent)));
         if tsrs_core::sharedgraph::on_seed_thread() {
@@ -457,7 +453,7 @@ impl<'db> Symbol<'db> {
         self.declaration_storage().get()
     }
     #[inline]
-    pub fn declaration_storage(&self) -> ThinSlice<'db, P<'db, Node<'db>>> {
+    pub fn declaration_storage(&self) -> PointerSlice<'db, Node<'db>> {
         self.with_data(|data, _| data.declarations.get())
     }
     /// Go `symbol.Declarations = slices.Clone(declarations)`-like: stores a copy.
@@ -481,7 +477,7 @@ impl<'db> Symbol<'db> {
                 data.tables_for_write(db).value_declaration.set(Some(value_declaration));
             }
         }
-        data.own_data().declarations.set(ThinSlice::new(db, declarations));
+        data.own_data().declarations.set(PointerSlice::new(db, declarations));
     }
     /// Go `append(symbol.Declarations, declarations...)`.
     pub fn append_declarations(&self, db: crate::Db<'db>, declarations: &[P<'db, Node<'db>>]) {

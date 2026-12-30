@@ -44,14 +44,13 @@ pub trait Resolver<'db>: Send + Sync {
 #[repr(C, packed(4))]
 #[derive(Clone, Copy, Debug)]
 pub struct ModeAwareCacheKey<'db> {
-    name: &'db PackedStr<'db>,
+    name: &'db &'db str,
     pub mode: ResolutionMode,
 }
 
 impl<'db> ModeAwareCacheKey<'db> {
     pub fn new(db: tsrs_ast::Db<'db>, name: &'db str, mode: ResolutionMode) -> Self {
-        let text = PackedStr::new(db, name);
-        Self { name: db.local().alloc_ref_dropless(text), mode }
+        Self { name: db.local().alloc_ref_dropless(name), mode }
     }
 
     #[inline]
@@ -69,7 +68,7 @@ impl<'db> ModeAwareCacheKey<'db> {
     }
 
     pub fn name(&self) -> &'db str {
-        self.name.as_str()
+        self.name
     }
 }
 

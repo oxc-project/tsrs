@@ -480,3 +480,81 @@ elapsed time.
 | Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
 | --- | ---: | ---: | ---: |
 | xstate-main | 5.21 → 5.20 (-0.11%) | 305.7 → 304.7 (-0.32%) | 173.0 → 155.2 (-10.30%) |
+
+## Full fast-mode catalog after the symbol changes
+
+This run compares `28f35537c` to both the original compiler at
+`9cb24ea7c20d` and the safe build at `78060d37f` before the two symbol
+changes. A fourth build tried a smaller type header and signature,
+short mapper arrays and direct allocation of member slots. All four used the same
+release profile and pinned public projects with the catalog overlays
+and `TSRS_FAST=1`. There were no concurrent compiler builds.
+
+Each project and checker count ran one warmup per binary and four
+measured runs per binary. Each binary occupied each position in the
+run order once. Exit status and output bytes agreed for each project
+and checker count across all 880 invocations, including warmups.
+
+The percentages are medians of 22 per-project changes. Parentheses count
+projects with a reduction. Instructions use one checker. Peak RSS
+and elapsed time use the default checker count.
+
+| Comparison | Instructions | Peak RSS | Elapsed |
+| --- | ---: | ---: | ---: |
+| Original → symbol changes | -3.05% (22/22) | +31.13% (0/22) | +9.65% (0/22) |
+| Previous safe build → symbol changes | -0.23% (20/22) | -2.75% (22/22) | -0.33% (14/22) |
+| Symbol changes → experimental checker | +0.37% (2/22) | -2.44% (22/22) | +0.54% (10/22) |
+
+### Original compiler to the safe compiler at 28f35537c
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.33 → 68.21 (-4.37%) | 1877.9 → 2848.7 (+51.70%) | 885.7 → 989.9 (+11.77%) |
+| xstate-main | 5.38 → 5.19 (-3.50%) | 224.0 → 301.0 (+34.40%) | 122.4 → 127.1 (+3.86%) |
+| webpack | 9.17 → 8.92 (-2.69%) | 446.0 → 560.9 (+25.77%) | 145.4 → 160.5 (+10.37%) |
+| mui-docs | 33.33 → 32.00 (-4.00%) | 1415.0 → 1612.6 (+13.97%) | 1107.6 → 1114.0 (+0.58%) |
+| Compiler | 1.50 → 1.44 (-3.61%) | 73.6 → 94.8 (+28.72%) | 58.8 → 63.5 (+8.00%) |
+| Compiler-Unions | 2.53 → 2.34 (-7.50%) | 78.5 → 101.7 (+29.50%) | 88.5 → 95.6 (+8.11%) |
+| cal-diy | 27.26 → 26.20 (-3.88%) | 1538.1 → 2002.1 (+30.17%) | 643.6 → 703.8 (+9.36%) |
+| formbricks-web | 35.99 → 34.95 (-2.90%) | 1711.1 → 2247.6 (+31.35%) | 761.2 → 853.7 (+12.15%) |
+| supabase-studio | 39.88 → 36.10 (-9.49%) | 1426.4 → 1867.2 (+30.90%) | 797.0 → 876.2 (+9.94%) |
+| t3code-server | 30.22 → 29.41 (-2.70%) | 1406.3 → 2028.1 (+44.21%) | 656.0 → 765.8 (+16.74%) |
+| mikro-orm | 36.83 → 34.64 (-5.96%) | 1426.8 → 1991.7 (+39.59%) | 612.6 → 654.5 (+6.84%) |
+| next-packages-next | 15.19 → 14.58 (-4.05%) | 577.3 → 739.9 (+28.15%) | 235.2 → 261.6 (+11.21%) |
+| next-root | 16.81 → 16.46 (-2.09%) | 439.1 → 602.9 (+37.31%) | 385.8 → 461.0 (+19.48%) |
+| storybook | 8.61 → 8.51 (-1.18%) | 425.7 → 531.2 (+24.76%) | 169.4 → 187.4 (+10.62%) |
+| nuxt | 8.78 → 8.52 (-2.94%) | 429.5 → 541.1 (+25.99%) | 195.8 → 204.6 (+4.51%) |
+| playwright | 6.52 → 6.32 (-3.13%) | 413.9 → 522.8 (+26.28%) | 129.4 → 140.2 (+8.33%) |
+| drizzle-orm | 5.24 → 5.18 (-1.28%) | 466.8 → 674.6 (+44.51%) | 155.2 → 172.6 (+11.21%) |
+| typeorm | 6.83 → 6.70 (-1.92%) | 226.8 → 298.0 (+31.41%) | 167.4 → 178.5 (+6.65%) |
+| date-fns | 4.21 → 4.15 (-1.37%) | 169.3 → 220.6 (+30.27%) | 123.7 → 127.7 (+3.20%) |
+| opencode-core | 21.78 → 21.14 (-2.97%) | 1604.3 → 2263.7 (+41.10%) | 874.9 → 1000.6 (+14.37%) |
+| lobehub | 154.29 → 151.26 (-1.96%) | 5739.4 → 7812.6 (+36.12%) | 5664.7 → 6485.7 (+14.49%) |
+| sentry | 73.88 → 70.48 (-4.61%) | 1911.3 → 2688.6 (+40.67%) | 1445.2 → 1489.7 (+3.07%) |
+
+### Effect of the two symbol changes together
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 68.45 → 68.21 (-0.34%) | 2933.8 → 2848.7 (-2.90%) | 1001.2 → 989.9 (-1.12%) |
+| xstate-main | 5.20 → 5.19 (-0.16%) | 306.9 → 301.0 (-1.92%) | 127.2 → 127.1 (-0.08%) |
+| webpack | 8.95 → 8.92 (-0.27%) | 584.6 → 560.9 (-4.05%) | 170.4 → 160.5 (-5.79%) |
+| mui-docs | 32.09 → 32.00 (-0.28%) | 1698.9 → 1612.6 (-5.08%) | 1113.1 → 1114.0 (+0.08%) |
+| Compiler | 1.45 → 1.44 (-0.19%) | 96.0 → 94.8 (-1.31%) | 63.5 → 63.5 (-0.01%) |
+| Compiler-Unions | 2.35 → 2.34 (-0.21%) | 103.2 → 101.7 (-1.39%) | 94.9 → 95.6 (+0.76%) |
+| cal-diy | 26.29 → 26.20 (-0.32%) | 2085.5 → 2002.1 (-4.00%) | 719.1 → 703.8 (-2.13%) |
+| formbricks-web | 35.53 → 34.95 (-1.64%) | 2300.6 → 2247.6 (-2.31%) | 869.2 → 853.7 (-1.78%) |
+| supabase-studio | 36.19 → 36.10 (-0.26%) | 1934.0 → 1867.2 (-3.46%) | 855.5 → 876.2 (+2.42%) |
+| t3code-server | 29.48 → 29.41 (-0.24%) | 2084.6 → 2028.1 (-2.71%) | 781.9 → 765.8 (-2.06%) |
+| mikro-orm | 34.72 → 34.64 (-0.25%) | 2048.8 → 1991.7 (-2.79%) | 687.5 → 654.5 (-4.80%) |
+| next-packages-next | 14.61 → 14.58 (-0.22%) | 765.9 → 739.9 (-3.40%) | 263.1 → 261.6 (-0.57%) |
+| next-root | 16.50 → 16.46 (-0.26%) | 614.2 → 602.9 (-1.84%) | 531.4 → 461.0 (-13.24%) |
+| storybook | 8.52 → 8.51 (-0.21%) | 555.8 → 531.2 (-4.44%) | 187.5 → 187.4 (-0.03%) |
+| nuxt | 8.55 → 8.52 (-0.27%) | 545.1 → 541.1 (-0.74%) | 209.8 → 204.6 (-2.48%) |
+| playwright | 6.33 → 6.32 (-0.23%) | 536.5 → 522.8 (-2.56%) | 140.0 → 140.2 (+0.14%) |
+| drizzle-orm | 5.18 → 5.18 (-0.04%) | 696.2 → 674.6 (-3.10%) | 171.4 → 172.6 (+0.69%) |
+| typeorm | 6.71 → 6.70 (-0.24%) | 300.6 → 298.0 (-0.88%) | 176.2 → 178.5 (+1.29%) |
+| date-fns | 4.15 → 4.15 (-0.13%) | 222.6 → 220.6 (-0.92%) | 129.4 → 127.7 (-1.29%) |
+| opencode-core | 21.17 → 21.14 (-0.17%) | 2305.8 → 2263.7 (-1.83%) | 990.4 → 1000.6 (+1.03%) |
+| lobehub | 150.69 → 151.26 (+0.37%) | 8080.1 → 7812.6 (-3.31%) | 6300.5 → 6485.7 (+2.94%) |
+| sentry | 70.15 → 70.48 (+0.47%) | 2783.0 → 2688.6 (-3.39%) | 1581.0 → 1489.7 (-5.78%) |

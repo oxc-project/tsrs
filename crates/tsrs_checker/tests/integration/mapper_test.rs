@@ -116,7 +116,13 @@ fn compact_mapper_kinds_and_payloads_survive_arena_growth() {
         Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
     let other =
         Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(3), IntrinsicType::default());
-    source.as_type_parameter().is_this_type.set(true);
+    let parameter = source.as_type_parameter();
+    assert!(!parameter.is_this_type());
+    parameter.set_is_this_type(true);
+    assert!(parameter.is_this_type());
+    parameter.set_is_this_type(false);
+    assert!(!parameter.is_this_type());
+    parameter.set_is_this_type(true);
 
     let simple = new_simple_type_mapper(&pool, source, target);
     let array = new_array_type_mapper(
@@ -383,5 +389,50 @@ fn active_mapper_cache_reuses_storage_without_reviving_old_results() {
         }
         assert_eq!(cache.get(CacheHashKey::default()), Some(b));
         cache.clear();
+    }
+}
+
+#[test]
+fn short_mappers_keep_slice_identity_and_copy_temporary_targets() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+    let a = mapper_type(db, 1);
+    let b = mapper_type(db, 2);
+    let c = mapper_type(db, 3);
+    let other = mapper_type(db, 1);
+    for len in 2..=5 {
+        let sources = db.local_records().alloc_slice(&[a, b, a, c, b][..len]);
+        let targets = db.local_records().alloc_slice(&[b, c, c, a, b][..len]);
+        let m = new_array_type_mapper(db, sources, targets);
+        let TypeMapperData::Array { sources: xs, targets: ys } = m.data() else {
+            panic!("expected array mapper")
+        };
+        assert!(std::ptr::eq(xs, sources));
+        assert!(std::ptr::eq(ys, targets));
+        let mut buf = targets.to_vec();
+        let copy = new_array_type_mapper_copying_targets(db, sources, &buf);
+        buf.fill(a);
+        for mapper in [m, copy] {
+            assert_eq!(mapper.map_known(a), Some(b));
+            assert_eq!(mapper.map_known(b), Some(c));
+            assert_eq!(mapper.map_known(other), Some(other));
+            assert_eq!(mapper.map_known(c), Some(if len >= 4 { a } else { c }));
+            assert_eq!(mapper.kind(), TypeMapperKind::Array);
+        }
+    }
+}
+
+#[test]
+fn inference_lists_borrow_singletons_and_keep_merged_slices() {
+    let lists = tsrs_core::arena::GraphArena::<()>::new(4096);
+    let storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&storage);
+    let context = InferenceContext::default();
+    let a = new_inference_info(db, mapper_type(db, 1));
+    let b = new_inference_info(db, mapper_type(db, 2));
+    let source = db.local_records().alloc_slice(&[a, b]);
+    for list in [&source[..1], source, &source[1..1], &source[1..]] {
+        context.inferences.set(&lists, list);
+        assert!(std::ptr::eq(context.inferences.get(), list));
     }
 }

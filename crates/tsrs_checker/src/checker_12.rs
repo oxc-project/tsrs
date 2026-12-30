@@ -168,7 +168,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let mut error_type = self.error_types.get(&key);
             if error_type.is_none() {
                 let t = self.new_intrinsic_type(TypeFlags::Any, "error");
-                t.set_alias(Some(alias));
+                t.set_alias(self.db, Some(alias));
                 self.error_types.insert(key, t);
                 error_type = Some(t);
             }
@@ -739,7 +739,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             };
             if enum_type.flags().intersects(TypeFlags::Union) {
                 debug_assert!(enum_type.flags().intersects(TypeFlags::EnumLiteral));
-                enum_type.set_symbol(Some(symbol));
+                enum_type.set_symbol(self.db, Some(symbol));
             }
             self.declared_type_links[links].declared_type.set(Some(enum_type));
         }
@@ -758,9 +758,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:24387
     fn create_computed_enum_type(&mut self, symbol: P<'db, Symbol<'db>>) -> P<'cx, Type<'db, 'cx>> {
         let regular_type = self.new_literal_type(TypeFlags::Enum, None, None);
-        regular_type.set_symbol(Some(symbol));
+        regular_type.set_symbol(self.db, Some(symbol));
         let fresh_type = self.new_literal_type(TypeFlags::Enum, None, Some(regular_type));
-        fresh_type.set_symbol(Some(symbol));
+        fresh_type.set_symbol(self.db, Some(symbol));
         regular_type.as_literal_type().fresh_type.set(Some(fresh_type));
         fresh_type.as_literal_type().fresh_type.set(Some(fresh_type));
         regular_type
@@ -1343,7 +1343,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if self.type_node_links[links].resolved_type.get().is_none() {
             let t = self.new_object_type(ObjectFlags::Mapped, node.symbol());
             t.as_mapped_type().declaration.set(Some(node));
-            t.set_alias(self.get_alias_for_type_node(node));
+            t.set_alias(self.db, self.get_alias_for_type_node(node));
             self.type_node_links[links].resolved_type.set(Some(t));
             // Eagerly resolve the constraint type which forces an error if the constraint type circularly
             // references itself through one or more type aliases.
@@ -1674,10 +1674,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             // Return a deferred type for a check that is neither definitely true nor definitely false
             result = self.new_conditional_type(root, mapper, combined_mapper);
             if alias.is_some() {
-                result.set_alias(alias);
+                result.set_alias(self.db, alias);
             } else {
                 let instantiated_alias = self.instantiate_type_alias(root.alias, mapper);
-                result.set_alias(instantiated_alias);
+                result.set_alias(self.db, instantiated_alias);
             }
             break;
         }
@@ -2319,7 +2319,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let d = t.as_tuple_type();
         let this_type = self.new_type_parameter(None);
         d.this_type.set(Some(this_type));
-        this_type.as_type_parameter().is_this_type.set(true);
+        this_type.as_type_parameter().set_is_this_type(true);
         this_type.as_type_parameter().constraint.set(Some(t));
         type_parameters.push(this_type);
         d.all_type_parameters.set(&self.db.data, alloc_vec(&self.db.data, type_parameters));
@@ -2712,6 +2712,16 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         object_flags: ObjectFlags,
         data: T,
     ) -> P<'cx, Type<'db, 'cx>> {
+        self.new_named_type(flags, object_flags, None, data)
+    }
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    fn new_named_type<T: TypePayload<'db, 'cx>>(
+        &mut self,
+        flags: TypeFlags,
+        object_flags: ObjectFlags,
+        symbol: Option<P<'db, Symbol<'db>>>,
+        data: T,
+    ) -> P<'cx, Type<'db, 'cx>> {
         let id = self.next_type_id(flags, object_flags);
         Type::alloc_in(
             &self.batches,
@@ -2723,6 +2733,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     | ObjectFlags::MembersResolved
                     | ObjectFlags::WeakTypeMemo),
             id,
+            symbol,
             data,
         )
     }
@@ -2814,9 +2825,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             _marker: std::marker::PhantomData,
             name: alloc_str(self.db.config, name),
         };
-        let t = self.new_type(TypeFlags::UniqueESSymbol, ObjectFlags::None, data);
-        t.set_symbol(Some(symbol));
-        t
+        self.new_named_type(TypeFlags::UniqueESSymbol, ObjectFlags::None, Some(symbol), data)
     }
 
     // checker.go:25533
@@ -2826,27 +2835,40 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         object_flags: ObjectFlags,
         symbol: Option<P<'db, Symbol<'db>>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        let t = if object_flags.intersects(ObjectFlags::ClassOrInterface) {
-            self.new_type(TypeFlags::Object, object_flags, InterfaceType::default())
+        if object_flags.intersects(ObjectFlags::ClassOrInterface) {
+            self.new_named_type(TypeFlags::Object, object_flags, symbol, InterfaceType::default())
         } else if object_flags.intersects(ObjectFlags::Tuple) {
-            self.new_type(TypeFlags::Object, object_flags, TupleType::default())
+            self.new_named_type(TypeFlags::Object, object_flags, symbol, TupleType::default())
         } else if object_flags.intersects(ObjectFlags::Reference) {
-            self.new_type(TypeFlags::Object, object_flags, TypeReference::default())
+            self.new_named_type(TypeFlags::Object, object_flags, symbol, TypeReference::default())
         } else if object_flags.intersects(ObjectFlags::Mapped) {
-            self.new_type(TypeFlags::Object, object_flags, MappedType::default())
+            self.new_named_type(TypeFlags::Object, object_flags, symbol, MappedType::default())
         } else if object_flags.intersects(ObjectFlags::ReverseMapped) {
-            self.new_type(TypeFlags::Object, object_flags, ReverseMappedType::default())
+            self.new_named_type(
+                TypeFlags::Object,
+                object_flags,
+                symbol,
+                ReverseMappedType::default(),
+            )
         } else if object_flags.intersects(ObjectFlags::EvolvingArray) {
-            self.new_type(TypeFlags::Object, object_flags, EvolvingArrayType::default())
+            self.new_named_type(
+                TypeFlags::Object,
+                object_flags,
+                symbol,
+                EvolvingArrayType::default(),
+            )
         } else if object_flags.intersects(ObjectFlags::InstantiationExpressionType) {
-            self.new_type(TypeFlags::Object, object_flags, InstantiationExpressionType::default())
+            self.new_named_type(
+                TypeFlags::Object,
+                object_flags,
+                symbol,
+                InstantiationExpressionType::default(),
+            )
         } else if object_flags.intersects(ObjectFlags::Anonymous) {
-            self.new_type(TypeFlags::Object, object_flags, ObjectType::default())
+            self.new_named_type(TypeFlags::Object, object_flags, symbol, ObjectType::default())
         } else {
             panic!("Unhandled case in newObjectType")
-        };
-        t.set_symbol(symbol);
-        t
+        }
     }
 
     // checker.go:25560
@@ -2908,13 +2930,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             // always a reference, even when it originated at a type node.
             let flags = ObjectFlags::Reference | object_flags | propagating_flags;
             debug_assert!(!flags.intersects(ObjectFlags::ClassOrInterface | ObjectFlags::Tuple));
-            let reference = self.new_type(
+            self.new_named_type(
                 TypeFlags::Object,
                 flags,
+                target.symbol(),
                 TypeReference::instantiated(self.db, target, type_arguments),
-            );
-            reference.set_symbol(target.symbol());
-            reference
+            )
         })
     }
 
@@ -2941,8 +2962,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             ObjectFlags::Reference,
             TypeReference::deferred(self.db, node),
         );
-        t.set_symbol(target.symbol());
-        t.set_alias(alias);
+        t.set_symbol(self.db, target.symbol());
+        t.set_alias(self.db, alias);
         let d = t.as_type_reference();
         d.target.set(Some(target));
         d.mapper.set(mapper);
@@ -2998,10 +3019,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         &mut self,
         symbol: Option<P<'db, Symbol<'db>>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        let t =
-            self.new_type(TypeFlags::TypeParameter, ObjectFlags::None, TypeParameter::default());
-        t.set_symbol(symbol);
-        t
+        self.new_named_type(
+            TypeFlags::TypeParameter,
+            ObjectFlags::None,
+            symbol,
+            TypeParameter::default(),
+        )
     }
 
     // This function is used to propagate certain flags when creating new object type references and union types.
@@ -3087,9 +3110,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         target: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         let data = StringMappingType::new(target);
-        let t = self.new_type(TypeFlags::StringMapping, ObjectFlags::None, data);
-        t.set_symbol(Some(symbol));
-        t
+        self.new_named_type(TypeFlags::StringMapping, ObjectFlags::None, Some(symbol), data)
     }
 
     // checker.go:25700
@@ -3236,7 +3257,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let d = t.as_literal_type();
             if d.fresh_type.get().is_none() {
                 let f = self.new_literal_type(t.flags(), d.value(), Some(t));
-                f.set_symbol(t.symbol());
+                f.set_symbol(self.db, t.symbol());
                 f.as_literal_type().fresh_type.set(Some(f));
                 d.fresh_type.set(Some(f));
             }
@@ -3419,7 +3440,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     let mut t = self.enum_nan_literal_types.get(&enum_symbol).copied();
                     if t.is_none() {
                         let literal = self.new_literal_type(flags, Some(value), None);
-                        literal.set_symbol(Some(symbol));
+                        literal.set_symbol(self.db, Some(symbol));
                         self.enum_nan_literal_types.insert(enum_symbol, literal);
                         t = Some(literal);
                     }
@@ -3433,7 +3454,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let mut t = self.enum_literal_types.get(&key).copied();
         if t.is_none() {
             let literal = self.new_literal_type(flags, Some(value), None);
-            literal.set_symbol(Some(symbol));
+            literal.set_symbol(self.db, Some(symbol));
             self.enum_literal_types.insert(key, literal);
             t = Some(literal);
         }

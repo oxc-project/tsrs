@@ -1431,14 +1431,14 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         let d = t.as_type_parameter();
-        if d.resolved_default_type.get().is_none() {
+        if d.resolved_default_type().is_none() {
             if let Some(target) = d.target.get() {
                 let target_default = self.get_resolved_type_parameter_default(target);
                 let resolved = self.instantiate_type(target_default, d.mapper.get());
-                d.resolved_default_type.set(Some(resolved));
+                d.set_resolved_default_type(resolved);
             } else {
                 // To block recursion, set the initial value to the resolvingDefaultType.
-                d.resolved_default_type.set(Some(self.resolving_default_type));
+                d.set_resolved_default_type(self.resolving_default_type);
                 let mut default_type = self.no_constraint_type;
                 if let Some(symbol) = t.symbol() {
                     let default_declaration = symbol.declarations().iter().find_map(|&decl| {
@@ -1451,16 +1451,16 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                         default_type = self.get_type_from_type_node(default_declaration);
                     }
                 }
-                if d.resolved_default_type.get() == Some(self.resolving_default_type) {
+                if d.resolved_default_type() == Some(self.resolving_default_type) {
                     // If we have not been called recursively, set the correct default type.
-                    d.resolved_default_type.set(Some(default_type));
+                    d.set_resolved_default_type(default_type);
                 }
             }
-        } else if d.resolved_default_type.get() == Some(self.resolving_default_type) {
+        } else if d.resolved_default_type() == Some(self.resolving_default_type) {
             // If we are called recursively for this type parameter, mark the default as circular.
-            d.resolved_default_type.set(Some(self.circular_constraint_type));
+            d.set_resolved_default_type(self.circular_constraint_type);
         }
-        d.resolved_default_type.get().unwrap()
+        d.resolved_default_type().unwrap()
     }
 
     // checker.go:22440
@@ -2828,7 +2828,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if alias.is_none() {
             alias = self.instantiate_type_alias(t.alias(), Some(m));
         }
-        result.set_alias(alias);
+        result.set_alias(self.db, alias);
         if let Some(alias) = alias
             && !alias.type_arguments().is_empty()
         {
@@ -4139,7 +4139,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 self.type_node_links[links].resolved_type.set(Some(self.empty_type_literal_type));
             } else {
                 let t = self.new_object_type(ObjectFlags::Anonymous, node.symbol());
-                t.set_alias(alias);
+                t.set_alias(self.db, alias);
                 self.type_node_links[links].resolved_type.set(Some(t));
             }
         }
@@ -4313,12 +4313,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         let tp = t.as_type_parameter();
-        if let Some(distributed_type) = tp.distributed_type.get() {
+        if let Some(distributed_type) = tp.distributed_type() {
             return distributed_type;
         }
         let id = self.next_type_id(TypeFlags::TypeParameter, ObjectFlags::None);
         let distributed_type = Type::alloc_distributed_parameter(self.db, id, t);
-        tp.distributed_type.set(Some(distributed_type));
+        tp.set_distributed_type(self.db, distributed_type);
         distributed_type
     }
 

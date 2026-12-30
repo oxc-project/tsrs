@@ -733,7 +733,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             super::checker::Checker::get_regular_type_of_object_literal,
         );
         let regular = self.new_type(t.flags(), ObjectFlags::Anonymous, ObjectType::default());
-        regular.set_symbol(t.symbol());
+        regular.set_symbol(self.db, t.symbol());
         self.set_structured_type_members(
             regular,
             Some(members),

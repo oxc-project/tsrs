@@ -262,3 +262,51 @@ impl<'a, 'b, A, B, C, D, E> PackedLink<'a, 'b, A, B, C, D, E> {
         }
     }
 }
+
+/// Two optional links to different graphs. Only simultaneous non-empty
+/// links need their own record. The targets must be four-byte aligned.
+pub struct SparsePair<'a: 'b, 'b, A, B>(
+    crate::SharedCell<enum_ptr::Compact<First<'a, 'b, A, B, (P<'a, A>, P<'b, B>)>>>,
+);
+
+impl<A, B> Default for SparsePair<'_, '_, A, B> {
+    fn default() -> Self {
+        Self::with_first(None)
+    }
+}
+impl<'a: 'b, 'b, A, B> SparsePair<'a, 'b, A, B> {
+    #[inline]
+    pub fn with_first(first: Option<P<'a, A>>) -> Self {
+        Self(crate::SharedCell::new(First::Primary(first.map(P::into_ref)).into()))
+    }
+    #[inline]
+    pub fn first(&self) -> Option<P<'a, A>> {
+        match self.0.get().extract() {
+            First::Primary(p) => p.map(super::ArenaPtr),
+            First::Secondary(_) => None,
+            First::Indirect(pair) => Some(pair.0),
+        }
+    }
+    #[inline]
+    pub fn second(&self) -> Option<P<'b, B>> {
+        match self.0.get().extract() {
+            First::Primary(_) => None,
+            First::Secondary(p) => p.map(super::ArenaPtr),
+            First::Indirect(pair) => Some(pair.1),
+        }
+    }
+    #[inline]
+    pub fn set(
+        &self,
+        db: &'b crate::arena::Graph<impl Sized>,
+        first: Option<P<'a, A>>,
+        second: Option<P<'b, B>>,
+    ) {
+        let pair = match (first, second) {
+            (p, None) => First::Primary(p.map(P::into_ref)),
+            (None, Some(q)) => First::Secondary(Some(q.into_ref())),
+            (Some(p), Some(q)) => First::Indirect(db.local().alloc_ref_dropless((p, q))),
+        };
+        self.0.set(pair.into());
+    }
+}

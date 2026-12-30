@@ -139,3 +139,55 @@ impl<T> PartialEq for AlignedSlice<'_, T> {
         }
     }
 }
+
+/// A replaceable list with one to four existing pointer slots.
+///
+/// The array length replaces an allocated slice descriptor.
+/// Each slot has at least four-byte alignment on the supported hosts.
+pub struct ShortPointerList<'a, T>(crate::SharedCell<enum_ptr::Compact<ShortSlots<'a, T>>>);
+
+#[derive(enum_ptr::EnumPtr)]
+#[enum_ptr(copy)]
+#[repr(C, usize)]
+enum ShortSlots<'a, T> {
+    One(&'a [ArenaPtr<'a, T>; 1]),
+    Two(&'a [ArenaPtr<'a, T>; 2]),
+    Three(&'a [ArenaPtr<'a, T>; 3]),
+    Four(&'a [ArenaPtr<'a, T>; 4]),
+}
+impl<T> Copy for ShortSlots<'_, T> {}
+impl<T> Clone for ShortSlots<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<'a, T> ShortPointerList<'a, T> {
+    #[inline]
+    fn pack(values: &'a [ArenaPtr<'a, T>]) -> enum_ptr::Compact<ShortSlots<'a, T>> {
+        match values.len() {
+            1 => ShortSlots::One(values.try_into().unwrap()),
+            2 => ShortSlots::Two(values.try_into().unwrap()),
+            3 => ShortSlots::Three(values.try_into().unwrap()),
+            4 => ShortSlots::Four(values.try_into().unwrap()),
+            _ => panic!("expected one to four pointer slots"),
+        }
+        .into()
+    }
+    #[inline]
+    pub fn new(values: &'a [ArenaPtr<'a, T>]) -> Self {
+        Self(crate::SharedCell::new(Self::pack(values)))
+    }
+    #[inline]
+    pub fn get(&self) -> &'a [ArenaPtr<'a, T>] {
+        match self.0.get().extract() {
+            ShortSlots::One(a) => a,
+            ShortSlots::Two(a) => a,
+            ShortSlots::Three(a) => a,
+            ShortSlots::Four(a) => a,
+        }
+    }
+    #[inline]
+    pub fn set(&self, values: &'a [ArenaPtr<'a, T>]) {
+        self.0.set(Self::pack(values));
+    }
+}

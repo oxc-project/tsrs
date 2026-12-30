@@ -1599,7 +1599,7 @@ pub(crate) fn get_containing_class_excluding_class_decorators<'db>(
 
 // utilities.go:1056
 pub(crate) fn is_this_type_parameter<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
-    t.flags().intersects(TypeFlags::TypeParameter) && t.as_type_parameter().is_this_type.get()
+    t.flags().intersects(TypeFlags::TypeParameter) && t.as_type_parameter().is_this_type()
 }
 
 // utilities.go:1060

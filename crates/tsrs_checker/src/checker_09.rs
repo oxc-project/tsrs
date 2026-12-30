@@ -402,7 +402,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 let d = t.as_interface_type();
                 let this_type = self.new_type_parameter(Some(symbol));
                 d.this_type.set(Some(this_type));
-                this_type.as_type_parameter().is_this_type.set(true);
+                this_type.as_type_parameter().set_is_this_type(true);
                 this_type.as_type_parameter().constraint.set(Some(t));
                 type_parameters.push(this_type);
                 d.all_type_parameters.set(&self.db.data, alloc_vec(&self.db.data, type_parameters));

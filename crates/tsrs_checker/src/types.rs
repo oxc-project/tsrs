@@ -1505,8 +1505,7 @@ impl<'db: 'cx, 'cx> TypeAliasOptExt<'db, 'cx> for Option<P<'cx, TypeAlias<'db, '
 
 // Type
 //
-// Attach the payload directly to the header. The type's symbol and alias
-// are shared by all variants and fit alongside the flags without a body link.
+// The optional symbol and alias share a slot until both are present.
 #[repr(C, align(8))]
 pub struct Type<'db, 'cx> {
     links: TypeLinks<'db, 'cx>,
@@ -1516,8 +1515,13 @@ pub struct Type<'db, 'cx> {
 pub struct TypeFields<'db, 'cx> {
     flags: TypeFlags,
     pub id: TypeId,
-    alias: tsrs_core::SharedCell<Option<P<'cx, TypeAlias<'db, 'cx>>>>,
-    symbol: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>,
+    names: tsrs_core::ptr::SparsePair<'db, 'cx, Symbol<'db>, TypeAlias<'db, 'cx>>,
+}
+impl<'db: 'cx, 'cx> TypeFields<'db, 'cx> {
+    #[inline]
+    fn new(flags: TypeFlags, id: TypeId, symbol: Option<P<'db, Symbol<'db>>>) -> Self {
+        Self { flags, id, names: tsrs_core::ptr::SparsePair::with_first(symbol) }
+    }
 }
 impl<'db: 'cx, 'cx> std::ops::Deref for Type<'db, 'cx> {
     type Target = TypeFields<'db, 'cx>;
@@ -1527,7 +1531,7 @@ impl<'db: 'cx, 'cx> std::ops::Deref for Type<'db, 'cx> {
     }
 }
 const _: () =
-    assert!(std::mem::size_of::<Type>() == if cfg!(target_pointer_width = "32") { 32 } else { 40 });
+    assert!(std::mem::size_of::<Type>() == if cfg!(target_pointer_width = "32") { 24 } else { 32 });
 
 const _: () = assert!(size_of::<Option<Type>>() == size_of::<Type>());
 
@@ -1590,9 +1594,8 @@ pub(crate) mod payload {
         fn into_type(
             self,
             db: crate::CheckerDb<'db, 'cx>,
-            flags: TypeFlags,
+            fields: TypeFields<'db, 'cx>,
             object_flags: ObjectFlags,
-            id: TypeId,
             distributed: Distribution,
             batches: Option<&Batches<'db, 'cx>>,
         ) -> P<'cx, Type<'db, 'cx>>;
@@ -1636,14 +1639,9 @@ macro_rules! type_payloads {
         $(
             impl<'db:'cx,'cx> payload::Sealed<'db,'cx> for $record<'db,'cx> {
                 #[inline]
-                fn into_type(self,db:crate::CheckerDb<'db,'cx>,flags: TypeFlags,object_flags: ObjectFlags,id:TypeId,distributed:payload::Distribution,_batches: Option<&payload::Batches<'db,'cx>>)->P<'cx,Type<'db,'cx>> {
+                fn into_type(self,db:crate::CheckerDb<'db,'cx>,fields: TypeFields<'db,'cx>,object_flags: ObjectFlags,distributed:payload::Distribution,_batches: Option<&payload::Batches<'db,'cx>>)->P<'cx,Type<'db,'cx>> {
                     use crate::storage::CheckerRecord;
-                    let fields = TypeFields {
-                        flags, id,
-                        alias: Default::default(),
-                        symbol: Default::default(),
-                    };
-                    let properties=payload::Properties::new(flags,object_flags,&distributed);
+                    let properties=payload::Properties::new(fields.flags,object_flags,&distributed);
                     let make_header=|data| Type {
                         links: TypeLinks::$tag(properties,tsrs_core::SharedCell::new(object_flags),data),
                         fields,
@@ -1712,7 +1710,13 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
         id: TypeId,
         data: T,
     ) -> P<'cx, Type<'db, 'cx>> {
-        data.into_type(db, flags, object_flags, id, payload::Distribution(false), None)
+        data.into_type(
+            db,
+            TypeFields::new(flags, id, None),
+            object_flags,
+            payload::Distribution(false),
+            None,
+        )
     }
 
     #[inline]
@@ -1722,9 +1726,16 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
         flags: TypeFlags,
         object_flags: ObjectFlags,
         id: TypeId,
+        symbol: Option<P<'db, Symbol<'db>>>,
         data: T,
     ) -> P<'cx, Type<'db, 'cx>> {
-        data.into_type(db, flags, object_flags, id, payload::Distribution(false), Some(batches))
+        data.into_type(
+            db,
+            TypeFields::new(flags, id, symbol),
+            object_flags,
+            payload::Distribution(false),
+            Some(batches),
+        )
     }
 
     pub(crate) fn alloc_distributed_parameter(
@@ -1734,17 +1745,14 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     ) -> P<'cx, Type<'db, 'cx>> {
         let data = TypeParameter::default();
         data.constraint.set(Some(source));
-        let t = payload::Sealed::into_type(
+        payload::Sealed::into_type(
             data,
             db,
-            TypeFlags::TypeParameter,
+            TypeFields::new(TypeFlags::TypeParameter, id, source.symbol()),
             ObjectFlags::None,
-            id,
             payload::Distribution(true),
             None,
-        );
-        t.set_symbol(source.symbol());
-        t
+        )
     }
 
     #[inline]
@@ -2060,22 +2068,30 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
 
     #[inline]
     pub fn symbol(&self) -> Option<P<'db, Symbol<'db>>> {
-        self.symbol.get()
+        self.names.first()
     }
 
     #[inline]
-    pub(crate) fn set_symbol(&self, symbol: Option<P<'db, Symbol<'db>>>) {
-        self.symbol.set(symbol);
+    pub(crate) fn set_symbol(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        symbol: Option<P<'db, Symbol<'db>>>,
+    ) {
+        self.names.set(&db.data, symbol, self.alias());
     }
 
     #[inline]
     pub fn alias(&self) -> Option<P<'cx, TypeAlias<'db, 'cx>>> {
-        self.alias.get()
+        self.names.second()
     }
 
     #[inline]
-    pub(crate) fn set_alias(&self, alias: Option<P<'cx, TypeAlias<'db, 'cx>>>) {
-        self.alias.set(alias);
+    pub(crate) fn set_alias(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        alias: Option<P<'cx, TypeAlias<'db, 'cx>>>,
+    ) {
+        self.names.set(&db.data, self.symbol(), alias);
     }
 
     #[inline]
@@ -2767,7 +2783,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 }
             }
             let properties =
-                alloc_vec(&self.db.data, slots.iter().filter_map(OvCell::get).collect());
+                <MemberSlot<'db> as crate::storage::CheckerRecord<'db, 'cx>>::writer(self.db)
+                    .collect_links(slots);
             data.set_properties(self.db, Some(properties));
             return properties;
         }
@@ -2877,10 +2894,6 @@ pub struct TypeReference<'db, 'cx> {
         crate::storage::OvOptionListCell<'cx, P<'cx, Type<'db, 'cx>>>, // nil = not computed (Go tests against nil)
 }
 embeds!(TypeReference, object_type, ObjectType);
-
-const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(size_of::<TypeReference>() == size_of::<ObjectType>() + 2 * size_of::<usize>());
-};
 
 // Ordinary instantiations need only the lazy member state. Deferred
 // references retain their syntax as well. In a frozen graph the immutable
@@ -2995,10 +3008,8 @@ impl<'db: 'cx, 'cx> LazyState<'db, 'cx> {
         self.slots().unwrap_or_else(|| {
             // Each slot must be inside the graph so writes in a fork use
             // its overlay even when the seed has already allocated this array.
-            let empty: Vec<_> =
-                std::iter::repeat_with(OvCell::default).take(self.layout.members.len()).collect();
             let slots = <MemberSlot<'db> as crate::storage::CheckerRecord<'db, 'cx>>::writer(db)
-                .alloc_slice_clone(&empty);
+                .alloc_empty_slots(self.layout.members.len());
             self.slots.set(&db.data, Some(slots));
             slots
         })
@@ -3742,23 +3753,93 @@ impl<'db: 'cx, 'cx> IntersectionType<'db, 'cx> {
 
 // TypeParameter
 
+// The implicit 'this' parameter and an instantiated parameter both
+// carry a possible target. Preserve that tag when replacing a target.
+type ParameterLink<'db, 'cx> = tsrs_core::ptr::PointerChoice<'cx, Type<'db, 'cx>, Type<'db, 'cx>>;
+#[derive(Default)]
+pub(crate) struct ParameterTarget<'db, 'cx>(tsrs_core::SharedCell<ParameterLink<'db, 'cx>>);
+impl<'db: 'cx, 'cx> ParameterTarget<'db, 'cx> {
+    #[inline]
+    pub(crate) fn get(&self) -> Option<P<'cx, Type<'db, 'cx>>> {
+        match self.0.get() {
+            ParameterLink::First(t) | ParameterLink::Second(t) => t,
+        }
+    }
+    #[inline]
+    pub(crate) fn set(&self, value: Option<P<'cx, Type<'db, 'cx>>>) {
+        self.0.set(match self.0.get() {
+            ParameterLink::First(_) => ParameterLink::First(value),
+            ParameterLink::Second(_) => ParameterLink::Second(value),
+        });
+    }
+}
+
+// Distributing a parameter is uncommon. Until then only its default
+// (including the resolving sentinel) needs a slot.
+type ParameterCache<'db, 'cx> =
+    tsrs_core::ptr::PointerPair<'cx, Type<'db, 'cx>, DistributedParameter<'db, 'cx>>;
+pub(crate) struct DistributedParameter<'db, 'cx> {
+    distributed: P<'cx, Type<'db, 'cx>>,
+    resolved_default: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
+}
 #[derive(Default)]
 #[repr(C)]
 pub struct TypeParameter<'db, 'cx> {
     constrained_type: ConstrainedType<'db, 'cx>,
     pub(crate) constraint: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
-    pub(crate) target: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>,
+    pub(crate) target: ParameterTarget<'db, 'cx>,
     pub(crate) mapper: MapperCell<'db, 'cx>,
-    pub is_this_type: tsrs_core::SharedCell<bool>,
-    pub(crate) resolved_default_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
-    pub(crate) distributed_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
+    cache: OvExact<ParameterCache<'db, 'cx>>,
 }
 embeds!(TypeParameter, constrained_type, ConstrainedType);
 
-impl TypeParameter<'_, '_> {
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(size_of::<TypeParameter>() == 5 * size_of::<usize>());
+};
+impl<'db: 'cx, 'cx> TypeParameter<'db, 'cx> {
     #[inline]
     pub fn is_this_type(&self) -> bool {
-        self.is_this_type.get()
+        matches!(self.target.0.get(), ParameterLink::Second(_))
+    }
+    pub fn set_is_this_type(&self, value: bool) {
+        let target = self.target.get();
+        self.target.0.set(if value {
+            ParameterLink::Second(target)
+        } else {
+            ParameterLink::First(target)
+        });
+    }
+    #[inline]
+    pub(crate) fn resolved_default_type(&self) -> Option<P<'cx, Type<'db, 'cx>>> {
+        match self.cache.get() {
+            ParameterCache::Direct(v) => v,
+            ParameterCache::Indirect(p) => p.resolved_default.get(),
+        }
+    }
+    #[inline]
+    pub(crate) fn set_resolved_default_type(&self, value: P<'cx, Type<'db, 'cx>>) {
+        match self.cache.get() {
+            ParameterCache::Direct(_) => self.cache.set(ParameterCache::Direct(Some(value))),
+            ParameterCache::Indirect(p) => p.resolved_default.set(Some(value)),
+        }
+    }
+    #[inline]
+    pub(crate) fn distributed_type(&self) -> Option<P<'cx, Type<'db, 'cx>>> {
+        match self.cache.get() {
+            ParameterCache::Direct(_) => None,
+            ParameterCache::Indirect(p) => Some(p.distributed),
+        }
+    }
+    pub(crate) fn set_distributed_type(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        distributed: P<'cx, Type<'db, 'cx>>,
+    ) {
+        let data = DistributedParameter {
+            distributed,
+            resolved_default: OvCell::new(self.resolved_default_type()),
+        };
+        self.cache.set(ParameterCache::Indirect(db.record(data)));
     }
 }
 
@@ -4028,9 +4109,11 @@ pub struct Signature<'db, 'cx> {
     pub flags: tsrs_core::SharedCell<SignatureFlags>,
     // Keep ordinary arities inline. A very large parameter list stores
     // its full counts in the tail instead of truncating either result.
-    min_argument_count: u16,
-    resolved_min_argument_count: OvExact<u16>,
-    no_type_predicate: OvExact<bool>,
+    min_argument_count: u8,
+    // Each checker owns its resolution state. The low seven bits hold
+    // the resolved arity plus one, with zero for unknown and 127 for the
+    // full-width tail. The high bit caches the no-predicate sentinel.
+    resolution: OvExact<u8>,
     pub(crate) declaration: tsrs_core::SharedCell<Option<P<'db, Node<'db>>>>,
     pub(crate) parameters: crate::storage::ListCell<'cx, P<'db, Symbol<'db>>>,
     pub resolved_return_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
@@ -4045,11 +4128,11 @@ pub struct Signature<'db, 'cx> {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<Signature>() == 64);
+    assert!(std::mem::size_of::<Signature>() == 56);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<Signature>() == 36);
+    assert!(std::mem::size_of::<Signature>() == 32);
 };
 
 #[derive(Default)]
@@ -4136,7 +4219,7 @@ impl<'db: 'cx, 'cx> Signature<'db, 'cx> {
         &self,
         no_type_predicate: P<'cx, TypePredicate<'db, 'cx>>,
     ) -> Option<P<'cx, TypePredicate<'db, 'cx>>> {
-        if self.no_type_predicate.get() {
+        if self.resolution.get() & Self::NO_PREDICATE != 0 {
             return Some(no_type_predicate);
         }
         self.rare.tail()?.resolved_type_predicate.get()
@@ -4150,7 +4233,8 @@ impl<'db: 'cx, 'cx> Signature<'db, 'cx> {
         no_type_predicate: P<'cx, TypePredicate<'db, 'cx>>,
     ) {
         let none = predicate == Some(no_type_predicate);
-        self.no_type_predicate.set(none);
+        let arity = self.resolution.get() & Self::LARGE_ARITY;
+        self.resolution.set(arity | if none { Self::NO_PREDICATE } else { 0 });
         let stored = if none { None } else { predicate };
         if stored.is_some() || self.rare.tail().is_some() {
             self.rare_for_write(db).resolved_type_predicate.set(stored);
@@ -4206,18 +4290,20 @@ impl<'db: 'cx, 'cx> Signature<'db, 'cx> {
     pub fn has_rest_parameter(&self) -> bool {
         self.flags.get().intersects(SignatureFlags::HasRestParameter)
     }
+    const NO_PREDICATE: u8 = 1 << 7;
+    const LARGE_ARITY: u8 = Self::NO_PREDICATE - 1;
     #[inline]
     pub fn min_argument_count(&self) -> usize {
         match self.min_argument_count {
-            u16::MAX => self.rare.tail().unwrap().large_min.get(),
+            u8::MAX => self.rare.tail().unwrap().large_min.get(),
             n => n as usize,
         }
     }
 
     pub fn new_with_arity(db: crate::CheckerDb<'db, 'cx>, min: usize) -> Self {
         let signature =
-            Self { min_argument_count: u16::try_from(min).unwrap_or(u16::MAX), ..Self::default() };
-        if signature.min_argument_count == u16::MAX {
+            Self { min_argument_count: u8::try_from(min).unwrap_or(u8::MAX), ..Self::default() };
+        if signature.min_argument_count == u8::MAX {
             signature.rare_for_write(db).large_min.set(min);
         }
         signature
@@ -4225,22 +4311,22 @@ impl<'db: 'cx, 'cx> Signature<'db, 'cx> {
 
     #[inline]
     pub fn resolved_min_argument_count(&self) -> Option<usize> {
-        match self.resolved_min_argument_count.get() {
+        match self.resolution.get() & Self::LARGE_ARITY {
             0 => None,
-            u16::MAX => self.rare.tail().unwrap().large_resolved_min.get(),
+            Self::LARGE_ARITY => self.rare.tail().unwrap().large_resolved_min.get(),
             n => Some(usize::from(n - 1)),
         }
     }
 
     #[inline]
     pub fn set_resolved_min_argument_count(&self, db: crate::CheckerDb<'db, 'cx>, min: usize) {
-        let code = if min < usize::from(u16::MAX - 1) {
-            (min + 1) as u16
+        let code = if min < usize::from(Self::LARGE_ARITY - 1) {
+            (min + 1) as u8
         } else {
             self.rare_for_write(db).large_resolved_min.set(Some(min));
-            u16::MAX
+            Self::LARGE_ARITY
         };
-        self.resolved_min_argument_count.set(code);
+        self.resolution.set((self.resolution.get() & Self::NO_PREDICATE) | code);
     }
 }
 

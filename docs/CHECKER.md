@@ -237,15 +237,14 @@ is ported in util.rs as `process_entrypoint_ending`.
 ## Types
 
 ```rust
-pub struct Type {                           // schematic, 40 bytes native, 32 on wasm32
+pub struct Type {                           // schematic, 32 bytes native, 24 on wasm32
     links: TypeLinks,                       // typed payload, object flags and distribution bit
     fields: TypeFields,
 }
 pub struct TypeFields {
     flags: TypeFlags,                       // fixed at construction
     pub id: TypeId,
-    alias: SharedCell<Option<P<TypeAlias>>>,
-    symbol: SharedCell<Option<P<Symbol>>>,
+    names: SparsePair<Symbol, TypeAlias>,
 }
 #[derive(Clone, Copy)]
 pub enum TypeData<'a> { Intrinsic(&'a IntrinsicType), Literal(&'a LiteralType), UniqueESSymbol(..),
@@ -261,8 +260,11 @@ The writer places the payload in its final slot, then builds the header from
 a shared borrow of that payload. The allocation owns both values.
 
 Each `TypeLinks` variant borrows its concrete payload. Match on the borrowed
-`TypeData` returned by `t.data()`. The flag words, ID, alias and symbol reside
-in the header. Use `t.symbol()` and `t.alias()` to read the two links.
+`TypeData` returned by `t.data()`. The header holds the flags, ID and one word for the
+optional symbol and alias. A single link fits directly in that word. When
+both links are present, the word points to an immutable pair in the
+checker's graph. Read them with `t.symbol()` and `t.alias()`. Pass the
+checker database to the setters so they can allocate a new pair.
 The `tsrs_checker` crate forbids unsafe code. Keep the region owner alive
 while using a handle or any reference derived from it.
 
@@ -284,7 +286,7 @@ exactly like Go: `t.as_interface_type().resolved_type_arguments.get()`, `t.as_ob
   then be read directly. Shared fields that change
   use `SharedCell`, overlay cells or checked borrow guards. Checker-local records may use
   `Cell` or `RefCell`. Release table guards before recursive resolution.
-- Go nil-vs-empty slices that matter are `Option<&'static [T]>`
+- Where Go distinguishes nil and empty slices, use an optional borrow tied to the graph
   (`VarianceLinks.variances`, `WideningContext.siblings`/`resolved_properties`, `ContainingSymbolLinks.extended_containers`,
   `TypeReference.resolved_type_arguments`, `UnionOrIntersectionType.resolved_properties`, `TypeNodeLinks.outer_type_parameters`,
   `SwitchStatementLinks.witnesses`).
@@ -292,8 +294,13 @@ exactly like Go: `t.as_interface_type().resolved_type_arguments.get()`, `t.as_ob
   keys or inference visits. A nesting walk has exclusive access to the cached identities.
   Drop the guard before a recursive comparison or inference action and borrow again on return.
 - A union or intersection stores a typed `TypeTail`. The variant determines which record to
-  allocate on the first write. Both records contain shared property caches. Signatures store the
-  no-predicate flag separately from their optional tail. These fields hold arena handles.
+  allocate on the first write. Both records contain shared property caches.
+- A type parameter keeps the implicit `this` flag with its target. Use `is_this_type()`
+  and `set_is_this_type(value)` to read and change the flag. Inference lists can borrow
+  a singleton slot directly. Their setter takes the graph that owns the list.
+- A signature stores the no-predicate flag and the cached minimum arity in one byte.
+  Use the arity accessors for the full count. The optional tail stores a declared
+  minimum of 255 or more and a resolved minimum of 126 or more.
 - The relater's stack caches a `RecursionId` or an intersection target. Expand an intersection
   only as far as a match requires. Resolving later constituents early can change diagnostic
   ordering and the instantiation budget. Pooled relaters keep their original handle for callbacks.
@@ -319,9 +326,10 @@ exactly like Go: `t.as_interface_type().resolved_type_arguments.get()`, `t.as_ob
   `Option<P<TypeAlias>>` via `TypeAliasOptExt`. `TypeFlags`/`VarianceFlags` implement `Display` (Go `String()`),
   `format_type_flags(flags)`.
 - `TypeMapper` holds a typed variant with its escape marker. It occupies 16 bytes on 32-bit
-  targets and 24 bytes on 64-bit targets. An array uses a private
-  target descriptor except when two targets fit a typed pair handle. Both forms preserve slice
-  identity in `m.data()`. The checker reuses simple, merged and composite mappers only after
+  targets and 24 bytes on 64-bit targets. Array mappers with matching lists of two to
+  four elements borrow both fixed-size arrays directly. Other lengths use
+  slice descriptors. Both forms preserve slice identity in `m.data()`.
+  The checker reuses simple, merged and composite mappers only after
   the owning call finishes and only in the same allocator. Temporary conditional mappings
   have a non-copyable owner. A temporary array of two to four targets uses initialized
   slots. Its `TypeMapperData` view snapshots the targets, so a later checkout cannot alter

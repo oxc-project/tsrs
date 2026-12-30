@@ -2068,3 +2068,72 @@ fn graph_capacity_counts_every_worker_and_growth_once() {
     let _private = buffered.writer().alloc(String::from("private"));
     assert!(capacity.bytes() > initial + worker);
 }
+
+#[test]
+fn graph_links_start_empty_and_copy_only_present_entries() {
+    use tsrs_core::P;
+    use tsrs_core::arena::RecordArena;
+    use tsrs_core::sharedgraph::OvCell;
+    let owners = RecordArena::<u32>::new(4096);
+    let a = owners.writer().alloc(1);
+    let b = owners.writer().alloc(2);
+    let storage = RecordArena::<OvCell<Option<P<'_, u32>>>>::new(4096);
+    let writer = storage.writer();
+    assert!(writer.alloc_empty_slots(0).is_empty());
+    let slots = writer.alloc_empty_slots(5);
+    assert!(storage.contains(slots.as_ptr().addr()));
+    assert!(slots.iter().all(|slot| slot.get().is_none()));
+    assert_eq!(writer.collect_links(slots), []);
+    slots[1].set(Some(b));
+    slots[3].set(Some(a));
+    let compact = writer.collect_links(slots);
+    let _growth = writer.alloc_empty_slots(8192);
+    slots[0].set(Some(a));
+    slots[2].set(Some(b));
+    slots[4].set(Some(a));
+    assert_eq!(compact, &[b, a]);
+    assert_eq!(writer.collect_links(slots), &[a, b, b, a, a]);
+    assert!(storage.contains(compact.as_ptr().addr()));
+}
+
+#[test]
+fn short_pointer_lists_can_change_length_without_moving_the_elements() {
+    use tsrs_core::arena::RecordArena;
+    use tsrs_core::ptr::ShortPointerList;
+    let db = RecordArena::<usize>::new(4096);
+    let writer = db.writer();
+    let pointers = [writer.alloc(1), writer.alloc(2), writer.alloc(3), writer.alloc(4)];
+    let initial = &pointers[..2];
+    let list = ShortPointerList::new(initial);
+    let pair = list.get();
+    for v in [&pointers[1..], &pointers[3..], &pointers[..], &pointers[..2]] {
+        list.set(v);
+        assert!(std::ptr::eq(list.get(), v));
+        assert!(std::ptr::eq(pair, initial));
+    }
+    assert_eq!(std::mem::size_of_val(&list), std::mem::size_of::<usize>());
+}
+
+#[test]
+fn sparse_link_pairs_preserve_both_graphs_and_clear_independently() {
+    use tsrs_core::{P, arena::GraphArena, ptr::SparsePair};
+    let files = GraphArena::<()>::new(4096);
+    let symbol = P::new(&files, 17_u32);
+    let checker = GraphArena::<()>::new(4096);
+    let alias = P::new(&checker, 23_u64);
+    let pair = SparsePair::default();
+    assert!(pair.first().is_none());
+    assert!(pair.second().is_none());
+    for (first, second) in [
+        (Some(symbol), None),
+        (Some(symbol), Some(alias)),
+        (None, Some(alias)),
+        (Some(symbol), Some(alias)),
+        (Some(symbol), None),
+        (None, None),
+    ] {
+        pair.set(&checker, first, second);
+        assert_eq!(pair.first(), first);
+        assert_eq!(pair.second(), second);
+    }
+}

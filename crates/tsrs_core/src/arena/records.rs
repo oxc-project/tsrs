@@ -103,6 +103,51 @@ impl<'a, T: Send> RecordWriter<'a, T> {
     }
 }
 
+type GraphSlot<'db, T> = crate::sharedgraph::OvCell<Option<crate::ArenaPtr<'db, T>>>;
+
+impl<'a, 'db: 'a, T: Sync + 'db> RecordWriter<'a, GraphSlot<'db, T>> {
+    /// Create unfilled graph links at their final overlay addresses.
+    /// This constructor only writes empty pointers. It cannot invoke an
+    /// application callback or reenter the allocator while a chunk grows.
+    #[inline]
+    pub fn alloc_empty_slots(&self, n: usize) -> &'a [GraphSlot<'db, T>] {
+        if n == 0 {
+            return &[];
+        }
+        if needs_drop::<GraphSlot<'db, T>>() && self.arena.track_drops {
+            let values = self.batch(std::iter::repeat_with(GraphSlot::default).take(n).collect());
+            self.arena.track(values, n);
+            return values;
+        }
+        let layout = std::alloc::Layout::array::<GraphSlot<'db, T>>(n)
+            .expect("arena allocation size overflow");
+        self.arena
+            .private_alloc(layout, |b| b.try_alloc_slice_fill_with(n, |_| GraphSlot::default()))
+    }
+    /// Copy the present links in order into a permanent graph slice.
+    /// Most lists have no holes. A missing property can leave an empty
+    /// slot, in which case we expose only the populated prefix.
+    #[inline]
+    pub fn collect_links(&self, slots: &[GraphSlot<'db, T>]) -> &'a [crate::ArenaPtr<'db, T>] {
+        let mut present = slots.iter().filter_map(crate::sharedgraph::OvCell::get);
+        let Some(first) = present.next() else { return &[] };
+        let n = slots.len();
+        let layout = std::alloc::Layout::array::<crate::ArenaPtr<'db, T>>(n)
+            .expect("arena allocation size overflow");
+        let len = std::cell::Cell::new(n);
+        let items = self.arena.private_alloc(layout, |b| {
+            let mut links = std::iter::once(first).chain(present.clone());
+            b.try_alloc_slice_fill_with(n, |i| {
+                links.next().unwrap_or_else(|| {
+                    len.set(len.get().min(i));
+                    first
+                })
+            })
+        });
+        &items[..len.get()]
+    }
+}
+
 // Regions and owned graph data accept arbitrary Send + 'static values.
 // Downcasting is confined to insertion, while the concrete type is known.
 trait Stored: Send {

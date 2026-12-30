@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::direct_bitflags as bitflags;
 
+use crate::storage::ListCell;
 use crate::*;
-use tsrs_core::PSliceCell;
 
 // CheckMode
 
@@ -331,8 +331,8 @@ bitflags! {
 
 #[derive(Default)]
 pub struct InferenceContext<'db, 'cx> {
-    pub inferences: PSliceCell<'cx, P<'cx, InferenceInfo<'db, 'cx>>>, // Inferences made for each type parameter
-    pub(crate) flags: tsrs_core::SharedCell<InferenceFlags>,          // Inference flags
+    pub inferences: ListCell<'cx, P<'cx, InferenceInfo<'db, 'cx>>>, // Inferences made for each type parameter
+    pub(crate) flags: tsrs_core::SharedCell<InferenceFlags>,        // Inference flags
     pub(crate) signature: tsrs_core::SharedCell<Option<P<'cx, Signature<'db, 'cx>>>>, // Generic signature for which inferences are made (if any)
     pub(crate) compare_types: Option<TypeComparison<'db, 'cx>>, // Type comparer function
     // Mapper that fixes inferences / that doesn't: created on first use with `TSRS_LAZY_INFERENCE_MAPPERS` (`mapper()`,
@@ -347,7 +347,7 @@ pub struct InferenceContext<'db, 'cx> {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<InferenceContext>() == 64);
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<InferenceContext>() == 40);
+const _: () = assert!(std::mem::size_of::<InferenceContext>() == 32);
 
 #[derive(Default)]
 pub(crate) struct InferenceContextRare<'db, 'cx> {
@@ -367,7 +367,7 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
         compare_types: TypeComparison<'db, 'cx>,
     ) -> InferenceContext<'db, 'cx> {
         InferenceContext {
-            inferences: PSliceCell::new(&db.data, inferences),
+            inferences: ListCell::new(&db.data, inferences),
             signature: tsrs_core::SharedCell::new(signature),
             flags: tsrs_core::SharedCell::new(flags),
             compare_types: Some(compare_types),

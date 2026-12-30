@@ -103,6 +103,7 @@ checker_records! {
         types::StructuredMembers<'db,'cx>,
         WideningContext<'db,'cx>,
         types::LazyState<'db,'cx>,
+        types::DistributedParameter<'db,'cx>,
         types::DeferredReference<'db,'cx>,
         types::ConditionalRoot<'db,'cx>,
         types::MemberSlot<'db>,
@@ -150,15 +151,15 @@ impl<'db: 'cx, 'cx> MapperPool<'db, 'cx> {
 pub struct ListCell<'a, T: 'a>(tsrs_core::SharedCell<tsrs_core::ptr::AlignedSlice<'a, T>>);
 impl<'a, T> ListCell<'a, T> {
     #[inline]
-    pub(crate) fn new(db: &'a tsrs_core::arena::Graph<impl Sized>, items: &'a [T]) -> Self {
+    pub fn new(db: &'a tsrs_core::arena::Graph<impl Sized>, items: &'a [T]) -> Self {
         Self(tsrs_core::SharedCell::new(tsrs_core::ptr::AlignedSlice::new(db, items)))
     }
     #[inline]
-    pub(crate) fn get(&self) -> &'a [T] {
+    pub fn get(&self) -> &'a [T] {
         self.0.get().get()
     }
     #[inline]
-    pub(crate) fn set(&self, db: &'a tsrs_core::arena::Graph<impl Sized>, items: &'a [T]) {
+    pub fn set(&self, db: &'a tsrs_core::arena::Graph<impl Sized>, items: &'a [T]) {
         self.0.set(tsrs_core::ptr::AlignedSlice::new(db, items));
     }
 }

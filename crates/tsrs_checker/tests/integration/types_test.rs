@@ -384,13 +384,34 @@ fn synthetic_types_reject_foreign_slot_with_same_index() {
 fn signature_arity_retains_full_width_at_inline_boundaries() {
     let config_storage = tsrs_tsoptions::ConfigStorage::new();
     let db = &tsrs_checker::CheckerStorage::new(&config_storage);
-    for n in [0, 1, 65_533, 65_534, 65_535, 65_536, 1_000_000, u32::MAX as usize - 1] {
+    let no_predicate = db.local_records().alloc_dropless(TypePredicate::default());
+    for n in [
+        0,
+        1,
+        125,
+        126,
+        127,
+        128,
+        254,
+        255,
+        256,
+        65_533,
+        65_534,
+        65_535,
+        65_536,
+        1_000_000,
+        u32::MAX as usize - 1,
+    ] {
         let sig = Signature::new_with_arity(db, n);
         assert_eq!(sig.min_argument_count(), n);
         assert_eq!(sig.resolved_min_argument_count(), None);
-        assert_eq!(sig.rare.tail().is_none(), n < 65_535);
-        for resolved in [n, 3, 65_535, 100_000, 0] {
+        assert_eq!(sig.rare.tail().is_none(), n < 255);
+        for resolved in [n, 3, 125, 126, 127, 128, 254, 255, 65_535, 100_000, 0] {
+            sig.set_resolved_type_predicate(db, Some(no_predicate), no_predicate);
             sig.set_resolved_min_argument_count(db, resolved);
+            assert_eq!(sig.resolved_type_predicate(no_predicate), Some(no_predicate));
+            sig.set_resolved_type_predicate(db, None, no_predicate);
+            assert_eq!(sig.resolved_type_predicate(no_predicate), None);
             assert_eq!(sig.resolved_min_argument_count(), Some(resolved));
             assert_eq!(sig.min_argument_count(), n);
         }

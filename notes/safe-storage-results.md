@@ -558,3 +558,40 @@ and elapsed time use the default checker count.
 | opencode-core | 21.17 → 21.14 (-0.17%) | 2305.8 → 2263.7 (-1.83%) | 990.4 → 1000.6 (+1.03%) |
 | lobehub | 150.69 → 151.26 (+0.37%) | 8080.1 → 7812.6 (-3.31%) | 6300.5 → 6485.7 (+2.94%) |
 | sentry | 70.15 → 70.48 (+0.47%) | 2783.0 → 2688.6 (-3.39%) | 1581.0 → 1489.7 (-5.78%) |
+
+### Type headers, mappers and checker lists
+
+A type now holds one slot for its symbol and alias. Both are optional.
+Only the case with two links needs a separate pair. Object constructors
+can install the symbol directly. The header takes 32 bytes on a 64-bit
+host and 24 bytes on wasm32, down from 40 and 32 respectively.
+
+A type parameter keeps the `this` bit with its target and stores the
+default directly until it needs a distribution result. A signature keeps
+small arities inline. The cached arity and the no-predicate flag share
+a byte. Larger arities still use the full-width fields. On a 64-bit
+host a type parameter payload went from 56 to 40 bytes and a signature
+went from 64 to 56.
+
+Array mappers borrow short arrays directly, preserving both original
+slice addresses. Conditional mappers can still reuse their short target
+arrays. Member layouts allocate empty slots and collect occupied links
+in order in the checker graph. This avoids temporary vectors. Inference
+contexts can borrow an existing singleton slot.
+
+The starting build is `28f35537c`. This fast-mode comparison used the same
+release settings and machine as the catalog run above, with one warmup,
+three single-checker runs and six default-checker runs per build and
+project. All 330 invocations of the six builds matched on output and exit
+status within each project and checker count. Peak RSS dropped on each
+project. Both instructions and time rose on XState and Drizzle. The
+three instruction counts on XState ranged from 5.19 to 5.37 billion for
+the starting build and from 5.21 to 5.39 billion for the candidate.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 68.44 → 68.31 (-0.20%) | 2850.7 → 2795.7 (-1.93%) | 996.1 → 988.2 (-0.79%) |
+| xstate-main | 5.20 → 5.38 (+3.50%) | 301.6 → 294.6 (-2.31%) | 123.1 → 128.2 (+4.10%) |
+| webpack | 8.93 → 8.92 (-0.13%) | 558.4 → 554.6 (-0.69%) | 229.3 → 228.8 (-0.24%) |
+| mikro-orm | 34.96 → 34.83 (-0.38%) | 1975.2 → 1899.9 (-3.81%) | 730.4 → 725.2 (-0.71%) |
+| drizzle-orm | 5.16 → 5.17 (+0.28%) | 652.7 → 644.0 (-1.34%) | 170.3 → 171.2 (+0.57%) |

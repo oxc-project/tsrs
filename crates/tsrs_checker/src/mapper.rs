@@ -30,12 +30,22 @@ enum MapperValue<'db, 'cx> {
         source: SharedCell<P<'cx, Type<'db, 'cx>>>,
         target: SharedCell<P<'cx, Type<'db, 'cx>>>,
     },
-    // Two targets copied into the checker graph at construction. Both lengths
-    // are implicit, so this form needs no target descriptor.
+    // Short maps borrow both arrays at their original addresses. The array
+    // length in the variant replaces two out-of-line slice descriptors.
     Pair {
-        escaped: tsrs_core::SharedCell<bool>,
-        targets: P<'cx, [P<'cx, Type<'db, 'cx>>; 2]>,
+        escaped: SharedCell<bool>,
         sources: &'cx [P<'cx, Type<'db, 'cx>>; 2],
+        targets: &'cx [P<'cx, Type<'db, 'cx>>; 2],
+    },
+    Triple {
+        escaped: SharedCell<bool>,
+        sources: &'cx [P<'cx, Type<'db, 'cx>>; 3],
+        targets: &'cx [P<'cx, Type<'db, 'cx>>; 3],
+    },
+    Quad {
+        escaped: SharedCell<bool>,
+        sources: &'cx [P<'cx, Type<'db, 'cx>>; 4],
+        targets: &'cx [P<'cx, Type<'db, 'cx>>; 4],
     },
     Array {
         escaped: tsrs_core::SharedCell<bool>,
@@ -114,7 +124,7 @@ pub struct ConditionalSnapshot<'db, 'cx, 'a> {
 }
 
 struct ConditionalSlots<'db, 'cx> {
-    sources: crate::storage::ListCell<'cx, P<'cx, Type<'db, 'cx>>>,
+    sources: tsrs_core::ptr::ShortPointerList<'cx, Type<'db, 'cx>>,
     targets: [SharedCell<P<'cx, Type<'db, 'cx>>>; 4],
 }
 
@@ -165,8 +175,14 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
             MapperValue::Simple { ref source, ref target, .. } => {
                 TypeMapperData::Simple { source: source.get(), target: target.get() }
             }
-            MapperValue::Pair { sources, ref targets, .. } => {
-                TypeMapperData::Array { sources, targets: targets.get() }
+            MapperValue::Pair { sources, targets, .. } => {
+                TypeMapperData::Array { sources, targets }
+            }
+            MapperValue::Triple { sources, targets, .. } => {
+                TypeMapperData::Array { sources, targets }
+            }
+            MapperValue::Quad { sources, targets, .. } => {
+                TypeMapperData::Array { sources, targets }
             }
             MapperValue::Array { ref sources, targets, .. } => {
                 TypeMapperData::Array { sources: sources.get(), targets: targets.into_ref() }
@@ -199,6 +215,8 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
         match &self.0 {
             MapperValue::Simple { escaped, .. }
             | MapperValue::Pair { escaped, .. }
+            | MapperValue::Triple { escaped, .. }
+            | MapperValue::Quad { escaped, .. }
             | MapperValue::Array { escaped, .. }
             | MapperValue::ConditionalArray { escaped, .. }
             | MapperValue::ArrayToSingle { escaped, .. }
@@ -224,29 +242,26 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
     }
 
     #[inline]
-    fn map_pair(
-        sources: [P<'cx, Type<'db, 'cx>>; 2],
-        targets: P<'cx, [P<'cx, Type<'db, 'cx>>; 2]>,
+    fn map_fixed<const N: usize>(
+        sources: &[P<'cx, Type<'db, 'cx>>; N],
+        targets: &[P<'cx, Type<'db, 'cx>>; N],
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        if t == sources[0] {
-            targets[0]
-        } else if t == sources[1] {
-            targets[1]
-        } else {
-            t
-        }
+        sources.iter().position(|&s| s == t).map_or(t, |i| targets[i])
     }
 
-    /// Keep single and pair lookups inline. Decoding both array descriptors
-    /// here also pushed the common cases out of line in recursive mappings.
+    /// Keep just a single substitution in the recursive caller. Longer maps
+    /// dispatch once in `map_other`, including in a composite's right branch.
     #[inline]
     pub(crate) fn map(
         &self,
         c: &mut Checker<'db, 'cx>,
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        self.map_direct(t).unwrap_or_else(|| self.map_other(c, t))
+        if let MapperValue::Simple { ref source, ref target, .. } = self.0 {
+            return if t == source.get() { target.get() } else { t };
+        }
+        self.map_other(c, t)
     }
 
     // These cases can neither read the checker stack nor invoke a user of the mapper.
@@ -257,7 +272,13 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
                 Some(if t == source.get() { target.get() } else { t })
             }
             MapperValue::Pair { sources, targets, .. } => {
-                Some(Self::map_pair(*sources, targets, t))
+                Some(Self::map_fixed(sources, targets, t))
+            }
+            MapperValue::Triple { sources, targets, .. } => {
+                Some(Self::map_fixed(sources, targets, t))
+            }
+            MapperValue::Quad { sources, targets, .. } => {
+                Some(Self::map_fixed(sources, targets, t))
             }
             MapperValue::ConditionalArray { slots, .. } => Some(slots.map(t)),
             _ => None,
@@ -310,9 +331,11 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         match self.0 {
-            MapperValue::Simple { .. }
-            | MapperValue::Pair { .. }
-            | MapperValue::ConditionalArray { .. } => unreachable!(),
+            MapperValue::Simple { .. } => unreachable!(),
+            MapperValue::Pair { .. }
+            | MapperValue::Triple { .. }
+            | MapperValue::Quad { .. }
+            | MapperValue::ConditionalArray { .. } => self.map_direct(t).unwrap(),
             MapperValue::SingleBackreference { source, target, .. } => {
                 if t == source {
                     target
@@ -386,7 +409,13 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
                 Some(if t == source { target } else { t })
             }
             MapperValue::Pair { sources, targets, .. } => {
-                Some(Self::map_pair(*sources, targets, t))
+                Some(Self::map_fixed(sources, targets, t))
+            }
+            MapperValue::Triple { sources, targets, .. } => {
+                Some(Self::map_fixed(sources, targets, t))
+            }
+            MapperValue::Quad { sources, targets, .. } => {
+                Some(Self::map_fixed(sources, targets, t))
             }
             MapperValue::Array { ref sources, targets, .. } => Some(
                 sources.get().iter().position(|&s| s == t).map_or(t, |i| targets.into_ref()[i]),
@@ -414,6 +443,8 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
         match self.0 {
             MapperValue::Simple { .. } => TypeMapperKind::Simple,
             MapperValue::Pair { .. }
+            | MapperValue::Triple { .. }
+            | MapperValue::Quad { .. }
             | MapperValue::ConditionalArray { .. }
             | MapperValue::Array { .. } => TypeMapperKind::Array,
             MapperValue::Merged { .. } => TypeMapperKind::Merged,
@@ -423,7 +454,7 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
 
     #[inline]
     pub fn maps_this_only(&self) -> bool {
-        // Only the sources matter. In particular a pair can never be a singleton.
+        // Only the sources matter. In particular a fixed array can never be a singleton.
         let sources = match self.0 {
             MapperValue::Simple { ref source, .. } => return is_this_type_parameter(source.get()),
             MapperValue::SingleBackreference { source, .. } => {
@@ -530,7 +561,7 @@ impl<'db: 'cx, 'cx> ConditionalMapper<'db, 'cx> {
         values[..targets.len()].copy_from_slice(targets);
         if let Some(IdleMapper(m)) = IdleMapper::take(pool, CONDITIONAL_ARRAY) {
             let MapperValue::ConditionalArray { slots, .. } = m.0 else { unreachable!() };
-            slots.sources.set(&db.data, sources);
+            slots.sources.set(sources);
             for (slot, value) in slots.targets.iter().zip(values) {
                 slot.set(value);
             }
@@ -543,7 +574,7 @@ impl<'db: 'cx, 'cx> ConditionalMapper<'db, 'cx> {
                 slots: P::new(
                     &db.data,
                     ConditionalSlots {
-                        sources: crate::storage::ListCell::new(&db.data, sources),
+                        sources: tsrs_core::ptr::ShortPointerList::new(sources),
                         targets: values.map(SharedCell::new),
                     },
                 ),
@@ -877,24 +908,13 @@ pub fn new_simple_type_mapper<'db: 'cx, 'cx>(
     )
 }
 
-/// Used when the caller's target buffer is temporary. Allocate a fixed pair
-/// directly as a record so its original handle goes into the mapper.
+/// Copy temporary targets into the graph before borrowing both arrays.
 #[cfg_attr(feature = "site-counts", track_caller)]
 pub fn new_array_type_mapper_copying_targets<'db: 'cx, 'cx>(
     db: crate::CheckerDb<'db, 'cx>,
     sources: &'cx [P<'cx, Type<'db, 'cx>>],
     targets: &[P<'cx, Type<'db, 'cx>>],
 ) -> P<'cx, TypeMapper<'db, 'cx>> {
-    if let Ok(sources) = <&[P<'cx, Type<'db, 'cx>>; 2]>::try_from(sources)
-        && let [first, second] = targets
-    {
-        crate::sitecount::hit("mapper", "array");
-        let targets = P::new(&db.data, [*first, *second]);
-        return TypeMapper::alloc(
-            db,
-            MapperValue::Pair { escaped: tsrs_core::SharedCell::new(false), sources, targets },
-        );
-    }
     new_array_type_mapper(db, sources, tsrs_core::alloc_slice(&db.data, targets))
 }
 
@@ -906,6 +926,24 @@ pub fn new_array_type_mapper<'db: 'cx, 'cx>(
     targets: &'cx [P<'cx, Type<'db, 'cx>>],
 ) -> P<'cx, TypeMapper<'db, 'cx>> {
     crate::sitecount::hit("mapper", "array");
+    if let (Ok(sources), Ok(targets)) = (sources.try_into(), targets.try_into()) {
+        return TypeMapper::alloc(
+            db,
+            MapperValue::Pair { escaped: SharedCell::new(false), sources, targets },
+        );
+    }
+    if let (Ok(sources), Ok(targets)) = (sources.try_into(), targets.try_into()) {
+        return TypeMapper::alloc(
+            db,
+            MapperValue::Triple { escaped: SharedCell::new(false), sources, targets },
+        );
+    }
+    if let (Ok(sources), Ok(targets)) = (sources.try_into(), targets.try_into()) {
+        return TypeMapper::alloc(
+            db,
+            MapperValue::Quad { escaped: SharedCell::new(false), sources, targets },
+        );
+    }
     let ordered = sources.len() >= 32 && sources.windows(2).all(|pair| pair[0].id < pair[1].id);
     TypeMapper::alloc(
         db,

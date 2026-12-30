@@ -2263,7 +2263,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let ct = containing_type.unwrap();
         if ct.flags().intersects(TypeFlags::TypeParameter) {
             // get the original type -- represented as the type constraint of the 'this' type
-            if ct.as_type_parameter().is_this_type.get() {
+            if ct.as_type_parameter().is_this_type() {
                 containing_type = self.get_constraint_of_type_parameter(ct);
             } else {
                 containing_type = self.get_base_constraint_of_type(ct);

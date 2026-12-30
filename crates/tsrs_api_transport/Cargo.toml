@@ -24,8 +24,8 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-interprocess.workspace = true
-widestring.workspace = true
+win-authorization-sys.workspace = true
+win-pipes-sys.workspace = true
 win-security-identifier.workspace = true
 windows-sys.workspace = true
 

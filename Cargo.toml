@@ -68,7 +68,6 @@ filedescriptor = "0.8.3"
 flate2 = "1"
 crumbkit-signal = "0.10.0"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
-interprocess = "2.4.11"
 libc = "0.2"
 libproc = "0.15.0"
 nix = { version = "0.31.3", features = ["event"] }
@@ -90,7 +89,8 @@ tar = { version = "0.4", default-features = false }
 tz-rs = "0.7.3"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 whichdisk = { version = "0.7.0", default-features = false }
-widestring = "1.2.1"
+win-authorization-sys = "0.1.0"
+win-pipes-sys = "0.1.1"
 win-security-identifier = "0.2.0"
 windows-sys = { version = "0.61.2", features = [
     "Wdk_Storage_FileSystem",

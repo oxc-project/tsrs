@@ -1,47 +1,33 @@
 //! Windows half of the IPC pipe transport (`tsc/internal/ipc/transport_windows.go`).
 
-use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::num::NonZeroU8;
-use std::os::windows::io::{AsRawHandle, OwnedHandle};
+use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::{Arc, Mutex};
 
-use interprocess::os::windows::{
-    named_pipe::{PipeListenerOptions, pipe_mode},
-    security_descriptor::{AsSecurityDescriptor, SecurityDescriptor},
+use win_authorization_sys::{SecurityAttributes, SecurityCaptureError, SecurityDescriptor};
+use win_pipes_sys::{
+    NamedPipeOptions, PipeMode, PipeOpenMode, SynchronousPipe, connect_named_pipe,
+    disconnect_named_pipe,
 };
-use widestring::U16CString;
 use win_security_identifier::{GetCurrentSid, SecurityIdentifier};
-use windows_sys::Win32::Foundation::ERROR_PIPE_CONNECTED;
 use windows_sys::Win32::System::IO::CancelIoEx;
-use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
-
-/// Owns the security descriptor and its access-control list.
-pub struct LocalAllocation(SecurityDescriptor);
-
-impl LocalAllocation {
-    /// Borrow the descriptor for a read-only Win32 query.
-    pub fn as_ptr(&self) -> *mut c_void {
-        self.0.as_sd().cast_mut()
-    }
-}
 
 /// A protected DACL with exactly one access-control entry for the
 /// current process user. No inherited grant can expose the API pipe.
-pub fn private_security_descriptor() -> io::Result<LocalAllocation> {
+pub fn private_security_descriptor() -> io::Result<SecurityDescriptor> {
     let sid = SecurityIdentifier::get_current_user_sid().map_err(io::Error::other)?;
-    let sddl = U16CString::from_str(format!("D:P(A;;GA;;;{sid})")).map_err(io::Error::other)?;
-    SecurityDescriptor::deserialize(&sddl).map(LocalAllocation)
+    let sddl = format!("D:P(A;;GA;;;{sid})");
+    SecurityDescriptor::from_sddl(&sddl.as_str().into()).map_err(SecurityCaptureError::into_source)
 }
 
 /// A listener owns its first pipe instance from bind until the single accept. This makes the
 /// name available before the client tries to connect, matching the Go listener contract.
 pub struct PipeListener {
     path: PathBuf,
-    pub pipe: Mutex<Option<File>>,
+    pub pipe: Mutex<Option<SynchronousPipe>>,
 }
 
 impl PipeListener {
@@ -53,21 +39,19 @@ impl PipeListener {
         if path.as_os_str().is_empty() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid pipe path"));
         }
-        let wide = U16CString::from_os_str(path.as_os_str())
-            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid pipe path"))?;
-        let descriptor = private_security_descriptor()?;
-        let listener = PipeListenerOptions::new()
-            .path(wide.as_ucstr())
-            .instance_limit(NonZeroU8::new(1))
-            .accept_remote(false)
-            .input_buffer_size_hint(64 * 1024)
-            .output_buffer_size_hint(64 * 1024)
-            .security_descriptor(Some(descriptor.0))
-            .create_duplex::<pipe_mode::Bytes>()?;
-        // Take the first server handle directly. The generic listener
-        // creates a replacement instance on accept. This listener permits
-        // only one connection for the lifetime of the server.
-        let pipe = File::from(OwnedHandle::from(listener));
+        let security = SecurityAttributes::new(Some(private_security_descriptor()?), false);
+        let options = NamedPipeOptions {
+            open_mode: PipeOpenMode::ACCESS_DUPLEX | PipeOpenMode::FIRST_PIPE_INSTANCE,
+            pipe_mode: PipeMode::TYPE_BYTE
+                | PipeMode::READMODE_BYTE
+                | PipeMode::WAIT
+                | PipeMode::REJECT_REMOTE_CLIENTS,
+            max_instances: 1,
+            out_buffer_size: 64 * 1024,
+            in_buffer_size: 64 * 1024,
+            default_timeout_ms: 0,
+        };
+        let pipe = SynchronousPipe::create(path, &options, Some(&security))?;
         Ok(Self { path: path.to_path_buf(), pipe: Mutex::new(Some(pipe)) })
     }
 
@@ -75,7 +59,7 @@ impl PipeListener {
         &self.path
     }
 
-    #[expect(unsafe_code, reason = "connects and cancels blocking I/O on the owned pipe")]
+    #[expect(unsafe_code, reason = "cancels blocking I/O on the owned pipe")]
     pub fn accept(&self) -> io::Result<super::Stream> {
         let pipe = self
             .pipe
@@ -85,16 +69,9 @@ impl PipeListener {
             .ok_or_else(|| {
                 io::Error::new(io::ErrorKind::NotConnected, "pipe listener already accepted")
             })?;
-        // SAFETY: `pipe` owns a live named-pipe server instance. Null OVERLAPPED selects blocking
-        // connect; ERROR_PIPE_CONNECTED means a client connected between create and accept.
-        if unsafe { ConnectNamedPipe(pipe.as_raw_handle(), ptr::null_mut()) } == 0 {
-            let error = io::Error::last_os_error();
-            if error.raw_os_error() != Some(ERROR_PIPE_CONNECTED as i32) {
-                return Err(error);
-            }
-        }
-
-        let shared = Arc::new(pipe);
+        // Connect also succeeds if the client connected between bind and accept.
+        connect_named_pipe(&pipe)?;
+        let shared = Arc::new(File::from(pipe.into_owned()));
         let closer = Arc::clone(&shared);
         Ok(super::Stream {
             reader: Box::new(SharedPipe(Arc::clone(&shared))),
@@ -104,8 +81,8 @@ impl PipeListener {
                 // pending I/O then disconnecting wakes a reader during asynchronous shutdown.
                 unsafe {
                     CancelIoEx(closer.as_raw_handle(), ptr::null());
-                    DisconnectNamedPipe(closer.as_raw_handle());
                 }
+                let _ = disconnect_named_pipe(closer.as_ref());
             })),
         })
     }

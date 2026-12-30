@@ -2,7 +2,6 @@
 # file	item	kind	class	safety	verdict	note. --update keeps class, verdict and note of a row whose key
 # (file, item, kind, safety) still exists; a new site gets a class from its crate and verdict `unknown`.
 crates/tsrs_api_transport/src/transport_windows.rs	PipeListener::accept	block	boundary	`closer` keeps the same server handle used for reads alive. Cancelling	keep	Synchronous connection and shutdown of the owned Win32 pipe
-crates/tsrs_api_transport/src/transport_windows.rs	PipeListener::accept	block	boundary	`pipe` owns a live named-pipe server instance. Null OVERLAPPED selects blocking	keep	Synchronous connection and shutdown of the owned Win32 pipe
 crates/tsrs_cli/src/main.rs	mimalloc_collect	block	boundary	collects the calling thread's heap; no arguments to get wrong.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	mimalloc_heap_stats	block	boundary	`mi_heap_main` is the live main heap; the visitor only reads areas, and other threads are parked.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	mimalloc_heap_stats	extern	boundary		keep	OS, FFI or allocator call

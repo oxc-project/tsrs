@@ -618,12 +618,7 @@ impl BuildTask {
         }
     }
 
-    #[expect(
-        clippy::unused_self,
-        reason = "Keeps the same method-call site as before the region-detaching change."
-    )]
     pub(crate) fn free_built_program(
-        &self,
         program: P<tsrs_incremental::Program>,
         regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     ) {

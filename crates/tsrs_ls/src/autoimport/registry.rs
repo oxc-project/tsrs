@@ -1999,10 +1999,6 @@ impl RegistryBuilder<'_> {
     // extractPackage extracts exports from a single package.json.
     // This runs once per unique realpath during the extraction phase.
     // Returns nil if the package has no extractable entrypoints.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "Go's method arguments plus the builder fields it reads"
-    )]
     fn extract_package(
         host: &'static dyn RegistryCloneHost,
         base: &Registry,

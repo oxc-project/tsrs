@@ -497,7 +497,6 @@ impl Drop for ContentMappers {
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "request context passed from run")]
 fn run_in_region(
     payload: &Payload,
     options: Options,
@@ -832,7 +831,6 @@ fn parse_config(
 }
 
 /// Lints one tsconfig program into `writer`: its config errors, or its files.
-#[expect(clippy::too_many_arguments, reason = "the request state each program reads")]
 fn lint_program(
     config_path: &str,
     discovered: Option<ParsedCommandLine>,
@@ -916,7 +914,6 @@ fn lint_program(
     run_program(program_ref, &program_files, payload, options, writer, file_configs, timings)
 }
 
-#[expect(clippy::too_many_arguments, reason = "program construction parameters")]
 fn create_program(
     mut config: ParsedCommandLine,
     fs: Arc<dyn FS>,
@@ -1213,7 +1210,6 @@ type FileVisitor<'a> = dyn Fn(
 
 /// Runs the configured rules on one file. Rules see a content-mapped file's virtual text: a report is kept only when
 /// both its start and its end map into the original file, so reports on code that only the mapper wrote are dropped.
-#[expect(clippy::too_many_arguments, reason = "per-file lint state")]
 fn lint_one(
     program: &'static Program,
     file: P<SourceFile>,

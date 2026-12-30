@@ -1200,13 +1200,7 @@ impl EsDecoratorTransformer {
     fn emit_member_info_declarations(&self, ci: P<ClassInfo>, is_static: bool) -> Vec<P<Node>> {
         let f = self.base.factory();
         let mut stmts: Vec<P<Node>> = Vec::new();
-        #[expect(
-            clippy::needless_collect,
-            reason = "release the member-info borrow before constructing declarations, as in the original traversal"
-        )]
-        let entries: Vec<(P<Node>, P<MemberInfo>)> =
-            ci.member_infos.borrow().iter().map(|(k, v)| (*k, *v)).collect();
-        stmts = entries.into_iter().fold(stmts, |mut stmts, (member, mi)| {
+        stmts = ci.member_infos.borrow().iter().fold(stmts, |mut stmts, (&member, &mi)| {
             if ast::is_static(member) != is_static {
                 return stmts;
             }

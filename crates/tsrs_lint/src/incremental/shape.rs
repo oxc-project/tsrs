@@ -18,9 +18,9 @@ use tsrs_core::{LanguageVariant, P};
 use tsrs_scanner::{get_source_text_of_node_from_source_file, is_identifier_text};
 
 use super::parts::{
-    Different, MODULE_MARK, Name, Names, PartHashes, Parts, declared_names, module_mark, name_of,
-    parts, words_of,
+    Different, Name, Names, PartHashes, Parts, declared_names, name_of, parts, words_of,
 };
+use super::printed::{Mark, Printed, write_module_mark};
 
 pub(super) struct Shape {
     /// Changes when the file starts to look different to others. The names in the file's declarations stand for
@@ -130,9 +130,9 @@ fn shape(
     declarations: &str,
     data: &WriteFileData,
 ) -> Shape {
-    let source = file.text();
+    let printed = Printed::new(declarations);
     let mut facts = Facts {
-        declarations,
+        printed: &printed,
         names: words_of(declarations).collect(),
         text: String::new(),
         of_names: Vec::new(),
@@ -150,25 +150,23 @@ fn shape(
     let mut text = String::with_capacity(declarations.len() + 256);
     let mut shown: FxHashSet<P<SourceFile>> = FxHashSet::default();
     let mut has_unknown_module = !is_complete;
-    let mut rest = if is_complete { declarations } else { source };
-    while let Some(at) = rest.find(MODULE_MARK) {
-        text.push_str(&rest[..at]);
-        let Some((name, module, after)) = module_mark(&rest[at..]) else {
-            has_unknown_module = true;
-            text.push_str(MODULE_MARK);
-            rest = &rest[at + MODULE_MARK.len()..];
-            continue;
-        };
-        text.extend([name, ":", &relative_name(program, root, module)]);
-        match program.get_source_file(module) {
-            Some(file) => shown.extend([file]),
-            None => has_unknown_module = true,
+    if is_complete {
+        let mut end = 0;
+        for (range, mark) in printed.marks_in(&(0..declarations.len())) {
+            let &Mark::Module { name, file } = mark else { continue };
+            text.push_str(&declarations[end..range.start]);
+            write_module_mark(&mut text, name, &relative_name(program, root, file));
+            match program.get_source_file(file) {
+                Some(file) => shown.extend([file]),
+                None => has_unknown_module = true,
+            }
+            end = range.end;
         }
-        rest = after;
+        text.push_str(&declarations[end..]);
+    } else {
+        text.push_str(file.text());
     }
-    text.push_str(rest);
     has_unknown_module = has_unknown_module || names_an_unmarked_module(file, &text);
-    let printed = declarations;
     let declarations = text.clone();
     // How other files see this one's default export.
     let format = program.get_source_file_meta_data(file.path()).implied_node_format;
@@ -194,7 +192,7 @@ fn shape(
     let is_module = ast::is_external_module(file) && !file.is_js();
     let parts = if is_module && !has_unknown_module {
         facts.of_names.push((Vec::new(), format!("\0{format:?}")));
-        parts(program, root, file, printed, &facts.of_names)
+        parts(program, root, file, &printed, &facts.of_names)
     } else {
         None
     };
@@ -219,7 +217,7 @@ fn names_an_unmarked_module(file: P<SourceFile>, declarations: &str) -> bool {
 /// Collects what the declarations that are written out in the declaration text do not show there. What is in a function's
 /// body or an initializer is seen through its type, and the printer looks at the declarations that a type is made from.
 struct Facts<'a> {
-    declarations: &'a str,
+    printed: &'a Printed<'a>,
     /// The words of the declaration text.
     names: FxHashSet<&'a str>,
     text: String,
@@ -295,7 +293,7 @@ impl Facts<'_> {
         match node.kind() {
             Kind::Decorator => return,
             Kind::ExportAssignment => {
-                self.is_complete &= self.shows_export(node.expression().unwrap());
+                self.is_complete &= shows_export(node.expression().unwrap());
                 return;
             }
             Kind::ExpressionStatement => {
@@ -318,7 +316,7 @@ impl Facts<'_> {
             }
             // The text leaves out a member whose computed name is in error.
             Kind::ComputedPropertyName => {
-                self.is_complete &= self.shows_text(node);
+                self.is_complete &= self.printed.has_code(&source_text(node));
                 return;
             }
             _ => {}
@@ -373,21 +371,6 @@ impl Facts<'_> {
         })
     }
 
-    fn shows_text(&self, node: P<Node>) -> bool {
-        self.declarations.contains(&*source_text(node))
-    }
-
-    /// Whether the text shows all that `expression` stands for in an `export default` or `export =`: `C.B` can be a type,
-    /// too, and the text has only that of the value.
-    fn shows_export(&self, expression: P<Node>) -> bool {
-        ast::is_identifier(expression)
-            || !ast::is_entity_name_expression(expression)
-            || self.shows_text(expression)
-            || local_symbol(ast::get_first_identifier(expression)).is_none_or(|symbol| {
-                !symbol.flags().intersects(SymbolFlags::Namespace | SymbolFlags::Alias)
-            })
-    }
-
     /// Whether the text shows the member that `expression` adds to a function, if it is a `f.member = ...`.
     fn shows_assignment(&self, expression: P<Node>) -> bool {
         if expression.symbol().is_none() || !ast::is_binary_expression(expression) {
@@ -417,8 +400,18 @@ impl Facts<'_> {
             });
         is_named
             && has_own_namespace
-            && self.declarations.contains(&format!("namespace {} ", function.text()))
+            && self.printed.has_code(&format!("namespace {} ", function.text()))
     }
+}
+
+/// Whether the text shows all that `expression` stands for in an `export default` or `export =`: `C.B` can be a type, too,
+/// and the text of the export has only that of the value.
+fn shows_export(expression: P<Node>) -> bool {
+    ast::is_identifier(expression)
+        || !ast::is_entity_name_expression(expression)
+        || local_symbol(ast::get_first_identifier(expression)).is_none_or(|symbol| {
+            !symbol.flags().intersects(SymbolFlags::Namespace | SymbolFlags::Alias)
+        })
 }
 
 fn source_text(node: P<Node>) -> String {

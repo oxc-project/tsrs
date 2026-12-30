@@ -433,6 +433,13 @@ cases! {
             "export declare const b: { [missing](): number };\n",
             "export declare const b: { [missing](): string };\n",
         )];
+    a_member_with_a_computed_name_in_error_that_a_string_has: "no-floating-promises" "",
+        [("src/a.ts", "import { b } from './b';\nexport const a: number = b[0]!();\n")],
+        [(
+            "src/b.ts",
+            "export const c = \"[missing]\";\nexport declare const b: { [missing](): number };\n",
+            "export const c = \"[missing]\";\nexport declare const b: { [missing](): string };\n",
+        )];
     the_space_before_a_parameter: "prefer-includes" "",
         [("src/a.ts", "import { list } from './b';\nexport const has = list.indexOf(1) !== -1;\n")],
         [(

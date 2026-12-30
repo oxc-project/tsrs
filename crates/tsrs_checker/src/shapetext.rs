@@ -306,7 +306,8 @@ impl NodeBuilderImpl {
         if !self.prints_shape_text() || symbol.flags().intersects(SymbolFlags::TypeParameter) {
             return;
         }
-        let mut last = self.ctx().enclosing_file.get();
+        let enclosing_file = self.ctx().enclosing_file.get();
+        let mut last = enclosing_file;
         for &declaration in symbol.declarations() {
             // No declaration text has what a function declares, only the name.
             let is_local =
@@ -318,6 +319,7 @@ impl NodeBuilderImpl {
             }
             let file = ast::get_source_file_of_node(declaration);
             if file != last
+                && file != enclosing_file
                 && let Some(file) = file
                 && (ast::is_external_or_common_js_module(file)
                     || ast::is_module_declaration(declaration))

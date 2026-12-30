@@ -17,7 +17,7 @@ pub const CONFIG: &str = r#"{"compilerOptions":{"strict":true,"noEmit":true,"mod
 const NONE: Vec<String> = Vec::new();
 
 pub struct Project {
-    directory: PathBuf,
+    pub(crate) directory: PathBuf,
     pub(crate) rules: Vec<(&'static str, Value)>,
     /// `--build-info-dir`, relative to the project.
     build_info_directory: &'static str,

@@ -17,7 +17,7 @@ use tsrs_incremental::snapshot::Snapshot;
 
 use super::cache::Entry;
 use super::parts::{
-    Different, Name, Names, is_in_order, name_of, stands_for_all_names, used_names,
+    Different, Name, Names, declared_names, is_in_order, name_of, stands_for_all_names, used_names,
 };
 use super::shape::{self, Shape, module_file};
 use super::{OldState, ProgramFacts, has_shape};
@@ -292,7 +292,7 @@ impl<'a> Augmentations<'a> {
                 }
                 let mut names = Named::new(program, file);
                 for block in blocks {
-                    names.visit(block);
+                    names.visit_block(block);
                 }
                 #[expect(
                     clippy::iter_over_hash_type,
@@ -331,7 +331,10 @@ impl<'a> Augmentations<'a> {
 struct Named<'a> {
     program: &'a Program,
     file: P<SourceFile>,
-    /// With the file itself for a name that stands for more than a type that is written out.
+    /// The module that the current block adds to. Its names are in scope there, and what the block declares is added to
+    /// what the module has under the same name, which can be of another module.
+    augmented: Option<P<SourceFile>>,
+    /// With the file itself, whose declarations another file can add to.
     modules: FxHashMap<P<SourceFile>, Names>,
     has_ambient_module: bool,
     seen: FxHashSet<P<Symbol>>,
@@ -342,10 +345,25 @@ impl Named<'_> {
         Named {
             program,
             file,
+            augmented: None,
             modules: FxHashMap::default(),
             has_ambient_module: false,
             seen: FxHashSet::default(),
         }
+    }
+
+    /// `block` is a `declare global` or a `declare module`.
+    fn visit_block(&mut self, block: P<Node>) {
+        let specifier = block.name().filter(|&name| ast::is_string_literal(name));
+        self.augmented = specifier.and_then(|specifier| self.resolve(specifier));
+        if let Some(module) = self.augmented {
+            let statements = block.body().into_iter().flat_map(|body| body.statements());
+            for name in statements.filter_map(|&statement| declared_names(statement)).flatten() {
+                self.add(module, Some(name));
+            }
+        }
+        self.visit(block);
+        self.augmented = None;
     }
 
     fn visit(&mut self, node: P<Node>) {
@@ -355,6 +373,9 @@ impl Named<'_> {
             self.add_module(is_literal.then(|| argument.as_literal_type_node().literal), None);
         }
         if ast::is_identifier(node) {
+            if let Some(module) = self.augmented {
+                self.add(module, Some(name_of(node.text())));
+            }
             match self.file.locals() {
                 Some(locals) => {
                     if let Some(symbol) = locals.get().get(node.text()) {
@@ -376,7 +397,6 @@ impl Named<'_> {
         }
         for &declaration in symbol.declarations() {
             match declaration.kind() {
-                Kind::InterfaceDeclaration | Kind::TypeAliasDeclaration => self.visit(declaration),
                 Kind::ImportClause | Kind::ImportSpecifier | Kind::NamespaceImport => {
                     let import = ast::find_ancestor(declaration, ast::is_import_declaration);
                     let name = match declaration.kind() {
@@ -390,7 +410,14 @@ impl Named<'_> {
                     let specifier = import.and_then(|import| import.module_specifier());
                     self.add_module(specifier, name.map(name_of));
                 }
-                _ => self.add(self.file, Some(name_of(symbol.name()))),
+                kind => {
+                    self.add(self.file, Some(name_of(symbol.name())));
+                    if matches!(kind, Kind::InterfaceDeclaration | Kind::TypeAliasDeclaration) {
+                        let augmented = self.augmented.take();
+                        self.visit(declaration);
+                        self.augmented = augmented;
+                    }
+                }
             }
         }
     }
@@ -406,13 +433,17 @@ impl Named<'_> {
             self.add(self.file, None);
             return;
         };
-        let module = self.program.get_resolved_module_from_module_specifier(self.file, specifier);
-        match module.and_then(|module| module_file(self.program, module.resolved_file_name)) {
+        match self.resolve(specifier) {
             Some(module) => self.add(
                 module,
                 name.filter(|&name| !stands_for_all_names(self.program, module, name)),
             ),
             None => self.has_ambient_module = true,
         }
+    }
+
+    fn resolve(&self, specifier: P<Node>) -> Option<P<SourceFile>> {
+        let module = self.program.get_resolved_module_from_module_specifier(self.file, specifier);
+        module_file(self.program, module?.resolved_file_name)
     }
 }

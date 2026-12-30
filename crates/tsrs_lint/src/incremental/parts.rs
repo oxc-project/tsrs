@@ -7,6 +7,7 @@
 
 use std::fmt::Write as _;
 use std::hash::Hash;
+use std::ops::Range;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{self as ast, Kind, ModifierFlags, Node, SourceFile};
@@ -16,6 +17,7 @@ use tsrs_core::tspath::Path;
 use tsrs_core::{ModuleKind, P, ScriptKind};
 use xxhash_rust::xxh3::xxh3_64;
 
+use super::printed::{Mark, Printed, write_module_mark};
 use super::shape::{module_file, relative_name};
 
 /// Stands for a name. Two names of a module can share a number, and then a part, too.
@@ -203,7 +205,8 @@ struct Draft {
 }
 
 impl Draft {
-    fn add_words(&mut self, text: &str) {
+    fn add_text(&mut self, text: &str) {
+        self.text.push_str(text);
         self.words.extend(words_of(text).map(name_of));
     }
 }
@@ -218,6 +221,7 @@ struct Target {
 struct Drafts<'a> {
     program: &'a Program,
     root: &'a str,
+    printed: &'a Printed<'a>,
     targets: FxHashMap<&'static str, Target>,
     /// The names in the order of their declarations, with one again for each declaration that does not follow another of
     /// the same name.
@@ -226,13 +230,13 @@ struct Drafts<'a> {
     stars: Vec<P<SourceFile>>,
 }
 
-/// The parts of `file`, a module whose declaration text is `declarations`. `facts` has what the text does not show, with
-/// the names it belongs to. `None` if the module can only be seen as a whole.
+/// The parts of `file`, a module whose declaration text is `printed`. `facts` has what the text does not show, with the
+/// names it belongs to. `None` if the module can only be seen as a whole.
 pub(super) fn parts(
     program: &Program,
     root: &str,
     file: P<SourceFile>,
-    declarations: &str,
+    printed: &Printed,
     facts: &[(Vec<Name>, String)],
 ) -> Option<Parts> {
     let mut targets: FxHashMap<&str, Target> = FxHashMap::default();
@@ -248,12 +252,13 @@ pub(super) fn parts(
         }
     }
     // The words of the text are not names if a part of one is written as its code.
-    if declarations.contains("\\u") {
+    if printed.text.contains("\\u") {
         return None;
     }
     let mut drafts = Drafts {
         program,
         root,
+        printed,
         targets,
         declared: Vec::new(),
         by_name: FxHashMap::default(),
@@ -269,12 +274,12 @@ pub(super) fn parts(
             path: Path::from("/shape.d.ts"),
             ..Default::default()
         };
-        let printed =
-            tsrs_parser::parse_source_file_owned(options, declarations.to_owned(), ScriptKind::TS);
-        if !printed.diagnostics().is_empty() {
+        let parsed =
+            tsrs_parser::parse_source_file_owned(options, printed.text.to_owned(), ScriptKind::TS);
+        if !parsed.diagnostics().is_empty() {
             return None;
         }
-        drafts.add_statements(declarations, printed.statements().nodes())?;
+        drafts.add_statements(parsed.statements().nodes())?;
     }
     for (names, text) in facts {
         let is_known =
@@ -328,17 +333,20 @@ impl Drafts<'_> {
         self.by_name.entry(name).or_default()
     }
 
-    fn add_statements(&mut self, declarations: &str, statements: &[P<Node>]) -> Option<()> {
-        let texts: Vec<&str> =
-            statements.iter().map(|&node| text_of(declarations, node)).collect::<Option<_>>()?;
+    fn text_of(&self, node: P<Node>) -> Option<&str> {
+        self.printed.text.get(range_of(node)?)
+    }
+
+    fn add_statements(&mut self, statements: &[P<Node>]) -> Option<()> {
         let names: Vec<Vec<Name>> = statements
             .iter()
             .map(|&node| declared_names(node).unwrap_or_else(|| vec![REST]))
             .collect();
         // The statements that have the same type: only one of them has all the marks of it.
         let mut with_type: FxHashMap<u32, Vec<usize>> = FxHashMap::default();
-        for (index, text) in texts.iter().enumerate() {
-            for number in text.split(TYPE_MARK).skip(1).filter_map(type_number) {
+        for (index, &statement) in statements.iter().enumerate() {
+            for (_, mark) in self.printed.marks_in(&range_of(statement)?) {
+                let &Mark::Type(number) = mark else { continue };
                 let indices = with_type.entry(number).or_default();
                 if indices.last() != Some(&index) {
                     indices.push(index);
@@ -351,17 +359,17 @@ impl Drafts<'_> {
                 sharing[index].extend(indices);
             }
         }
-        for (index, (&statement, text)) in statements.iter().zip(&texts).enumerate() {
+        for (index, &statement) in statements.iter().enumerate() {
             match statement.kind() {
-                Kind::ImportDeclaration => self.add_import(declarations, statement)?,
-                Kind::ExportDeclaration => self.add_export(declarations, statement)?,
+                Kind::ImportDeclaration => self.add_import(statement)?,
+                Kind::ExportDeclaration => self.add_export(statement)?,
                 Kind::EmptyStatement => {}
                 Kind::NamespaceExportDeclaration => return None,
                 Kind::ExportAssignment if statement.as_export_assignment().is_export_equals() => {
                     return None;
                 }
                 _ => {
-                    let mut draft = self.drafted(declarations, statement, text, &with_type)?;
+                    let mut draft = self.drafted(statement, &with_type)?;
                     for &index in &sharing[index] {
                         draft.words.extend(&names[index]);
                     }
@@ -382,66 +390,49 @@ impl Drafts<'_> {
     }
 
     /// The text of `statement` without what depends on the rest of the file or on where the project is.
-    fn drafted(
-        &self,
-        declarations: &str,
-        statement: P<Node>,
-        text: &str,
-        with_type: &FxHashMap<u32, Vec<usize>>,
-    ) -> Option<Draft> {
+    fn drafted(&self, statement: P<Node>, with_type: &FxHashMap<u32, Vec<usize>>) -> Option<Draft> {
         let mut draft = Draft { text: "\0".to_owned(), ..Default::default() };
         let mut numbers: Vec<u32> = Vec::new();
-        let mut rest = text;
-        while let Some(at) = rest.find("/*") {
-            let (before, mark) = rest.split_at(at);
-            draft.text.push_str(before);
-            draft.add_words(before);
-            if let Some((name, module, after)) = module_mark(mark) {
-                let file = self.program.get_source_file(module)?;
-                let lead = match name.strip_prefix('=') {
-                    Some(name) => Lead::Export(name_of(name)),
-                    None if name.is_empty() => Lead::Any,
-                    None => Lead::Declaration(name_of(name)),
-                };
-                draft.shown.insert((file, lead));
-                draft.text.extend([
-                    "/*",
-                    name,
-                    ":",
-                    &relative_name(self.program, self.root, module),
-                    "*/",
-                ]);
-                rest = after;
-            } else if let Some(number) = mark.strip_prefix(TYPE_MARK).and_then(type_number) {
-                let is_shared = with_type.get(&number).is_some_and(|indices| indices.len() > 1);
-                let position = numbers.iter().position(|&known| known == number);
-                let position = position.unwrap_or_else(|| {
-                    numbers.push(number);
-                    numbers.len() - 1
-                });
-                let _ = write!(draft.text, "/*{position}{is_shared}*/");
-                rest = mark.split_once("*/")?.1;
-            } else {
-                draft.text.push_str("/*");
-                rest = &mark[2..];
+        let Range { mut start, end } = range_of(statement)?;
+        for (range, mark) in self.printed.marks_in(&(start..end)) {
+            draft.add_text(self.printed.text.get(start..range.start)?);
+            start = range.end;
+            match *mark {
+                Mark::Module { name, file } => {
+                    let module = self.program.get_source_file(file)?;
+                    let lead = match name.strip_prefix('=') {
+                        Some(name) => {
+                            lead_to_export(self.program, Some(module), Some(name_of(name)))
+                        }
+                        None if name.is_empty() => Lead::Any,
+                        None => Lead::Declaration(name_of(name)),
+                    };
+                    draft.shown.insert((module, lead));
+                    let file = relative_name(self.program, self.root, file);
+                    write_module_mark(&mut draft.text, name, &file);
+                }
+                Mark::Type(number) => {
+                    let is_shared = with_type.get(&number).is_some_and(|indices| indices.len() > 1);
+                    let position = numbers.iter().position(|&known| known == number);
+                    let position = position.unwrap_or_else(|| {
+                        numbers.push(number);
+                        numbers.len() - 1
+                    });
+                    let _ = write!(draft.text, "/*#{position} {is_shared}*/");
+                }
             }
         }
-        draft.text.push_str(rest);
-        draft.add_words(rest);
-        if text.contains("import(") || text.contains("require(") {
-            self.add_unmarked_modules(declarations, statement, &mut draft)?;
+        draft.add_text(self.printed.text.get(start..end)?);
+        let text = self.text_of(statement)?;
+        if text.contains("import") || text.contains("require") {
+            self.add_unmarked_modules(statement, &mut draft)?;
         }
         Some(draft)
     }
 
     /// The modules of `import name = require()`, and of the import types that were written in the source, which have no
     /// mark.
-    fn add_unmarked_modules(
-        &self,
-        declarations: &str,
-        node: P<Node>,
-        draft: &mut Draft,
-    ) -> Option<()> {
+    fn add_unmarked_modules(&self, node: P<Node>, draft: &mut Draft) -> Option<()> {
         if ast::is_external_module_reference(node) {
             let specifier = node.expression()?.text();
             let target = self.targets.get(specifier)?;
@@ -451,7 +442,8 @@ impl Drafts<'_> {
         if ast::is_import_type_node(node) {
             let import = node.as_import_type_node();
             let argument = import.argument();
-            if !text_of(declarations, argument)?.contains(MODULE_MARK) {
+            let marks = self.printed.marks_in(&range_of(argument)?);
+            if !marks.iter().any(|(_, mark)| matches!(mark, Mark::Module { .. })) {
                 if !ast::is_literal_type_node(argument) {
                     return None;
                 }
@@ -464,7 +456,7 @@ impl Drafts<'_> {
         }
         let mut is_known = true;
         node.for_each_child(&mut |child| {
-            is_known = self.add_unmarked_modules(declarations, child, draft).is_some();
+            is_known = self.add_unmarked_modules(child, draft).is_some();
             !is_known
         });
         is_known.then_some(())
@@ -474,13 +466,13 @@ impl Drafts<'_> {
         relative_name(self.program, self.root, target.file_name)
     }
 
-    fn add_import(&mut self, declarations: &str, statement: P<Node>) -> Option<()> {
+    fn add_import(&mut self, statement: P<Node>) -> Option<()> {
         let import = statement.as_import_declaration();
         let Some(clause) = import.import_clause() else { return Some(()) };
         let specifier = import.module_specifier().text();
         let target = *self.targets.get(specifier)?;
         let module = target.module;
-        let attributes = import.attributes().and_then(|node| text_of(declarations, node));
+        let attributes = import.attributes().and_then(|node| self.text_of(node));
         let clause_data = clause.as_import_clause();
         let from = format!(
             "\0{:?} {specifier}={} {attributes:?}",
@@ -513,9 +505,9 @@ impl Drafts<'_> {
         Some(())
     }
 
-    fn add_export(&mut self, declarations: &str, statement: P<Node>) -> Option<()> {
+    fn add_export(&mut self, statement: P<Node>) -> Option<()> {
         let export = statement.as_export_declaration();
-        let attributes = export.attributes().and_then(|node| text_of(declarations, node));
+        let attributes = export.attributes().and_then(|node| self.text_of(node));
         let target = match export.module_specifier() {
             Some(specifier) => Some((specifier.text(), *self.targets.get(specifier.text())?)),
             None => None,
@@ -570,26 +562,10 @@ pub(super) fn stands_for_all_names(program: &Program, module: P<SourceFile>, nam
             != ModuleKind::ES_NEXT
 }
 
-/// The start of the comment that has a name and the module it comes from.
-pub(super) const MODULE_MARK: &str = "/*module:";
-
-/// The start of the comment that numbers a type, which a later one with the same number repeats.
-const TYPE_MARK: &str = "/*#";
-
-/// The name, the module and what follows if `text` starts with a [`MODULE_MARK`].
-pub(super) fn module_mark(text: &str) -> Option<(&str, &str, &str)> {
-    let (mark, after) = text.strip_prefix(MODULE_MARK)?.split_once("*/")?;
-    let (name, module) = mark.split_once(':')?;
-    Some((name, module, after))
-}
-
-fn type_number(text: &str) -> Option<u32> {
-    text.split_once("*/")?.0.parse().ok()
-}
-
-fn text_of(source: &str, node: P<Node>) -> Option<&str> {
+/// Where `node` is in its text, with the comments before it.
+fn range_of(node: P<Node>) -> Option<Range<usize>> {
     let range = node.loc();
-    source.get(range.source_pos()? as usize..range.source_end()? as usize)
+    Some(range.source_pos()? as usize..range.source_end()? as usize)
 }
 
 /// The names that `statement` declares at the top level of a module. `None` if it is of another kind.
@@ -722,6 +698,23 @@ fn names_of_import(specifier: P<Node>) -> Option<Vec<Name>> {
     (!names.is_empty()).then_some(names)
 }
 
+/// Whether `block`, a namespace or a `declare module`, gives another name to something, which can be of another module: what
+/// is added to that name is added there.
+pub(super) fn has_alias(block: P<Node>) -> bool {
+    block.body().is_some_and(|body| {
+        if ast::is_module_declaration(body) {
+            return has_alias(body);
+        }
+        body.statements().iter().any(|&statement| match statement.kind() {
+            Kind::ImportEqualsDeclaration | Kind::ExportDeclaration | Kind::ExportAssignment => {
+                true
+            }
+            Kind::ModuleDeclaration => has_alias(statement),
+            _ => false,
+        })
+    })
+}
+
 /// Where `module` has the name from that it exports as `exported`: the module specifier, and the name there. `None` stands
 /// for all names.
 pub(super) fn names_from_others(
@@ -757,7 +750,16 @@ pub(super) fn names_from_others(
             _ => {}
         }
     }
-    let is_any = module.is_js() || locals.contains(&None);
+    let is_namespace_with_alias = |&statement: &P<Node>| {
+        ast::is_module_declaration(statement)
+            && statement
+                .name()
+                .is_some_and(|name| is_exported(name.text()) || locals.contains(&text_of(name)))
+            && has_alias(statement)
+    };
+    let is_any = module.is_js()
+        || locals.contains(&None)
+        || module.statements().nodes().iter().any(is_namespace_with_alias);
     let is_local = |name: P<Node>| is_any || locals.contains(&text_of(name));
 
     let mut found = Vec::new();

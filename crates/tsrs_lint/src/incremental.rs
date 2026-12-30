@@ -19,6 +19,7 @@
 mod affected;
 mod cache;
 mod parts;
+mod printed;
 mod shape;
 
 use std::collections::BTreeMap;
@@ -45,7 +46,7 @@ use crate::payload::{ConfiguredRule, Payload};
 use crate::type_matches_specifier::unexpected_package_name;
 use affected::{Affected, affected_files};
 use cache::{Cache, Entry, Frame};
-use parts::{Name, PartHashes, declared_names, names_from_others};
+use parts::{Name, PartHashes, declared_names, has_alias, names_from_others};
 use shape::{module_file, relative_name};
 
 /// Where `--incremental` keeps its files.
@@ -513,9 +514,9 @@ struct ProgramFacts {
     /// The hash of the request, of the configuration files and of the names of the modules that the compiler imports for
     /// the syntax of a file, such as the JSX runtime: with another one, no stored result is used.
     fingerprint: u128,
-    /// The files with an import that leads to no file of the program, and the hash of where those imports lead. The
-    /// references of a file do not show when such an import starts to resolve to a JavaScript file, or stops to. Also the
-    /// files of a package that goes by another name than that of its directory, if a rule option names a package.
+    /// The files with an import that their references can leave out, and the hash of where those imports lead: one that
+    /// leads to no file of the program, or any of a JavaScript file ([`Self::importing_scripts`]). Also the files of a
+    /// package that goes by another name than that of its directory, if a rule option names a package.
     outside: FxHashMap<P<SourceFile>, u64>,
     /// The files that others import.
     imported: FxHashSet<P<SourceFile>>,
@@ -541,6 +542,19 @@ impl ProgramFacts {
             implicit: Vec<P<SourceFile>>,
             reach: Option<Vec<Path>>,
         }
+        let resolve = |file: P<SourceFile>, specifier: P<Node>| {
+            let module = program.get_resolved_module_from_module_specifier(file, specifier)?;
+            module_file(program, module.resolved_file_name)
+        };
+        let augmentations_with_alias: FxHashSet<P<SourceFile>> = program
+            .get_source_files()
+            .iter()
+            .flat_map(|&file| file.module_augmentations().iter().map(move |&name| (file, name)))
+            .filter(|(_, name)| {
+                ast::is_string_literal(*name) && name.parent().is_some_and(has_alias)
+            })
+            .filter_map(|(file, name)| resolve(file, name))
+            .collect();
         let of_file = |&file: &P<SourceFile>| {
             let mut of_file = OfFile::default();
             if names_packages && let Some(name) = unexpected_package_name(program, file.file_name())
@@ -551,10 +565,7 @@ impl ProgramFacts {
                 .module_augmentations()
                 .iter()
                 .filter(|name| ast::is_string_literal(**name))
-                .map(|&name| {
-                    let module = program.get_resolved_module_from_module_specifier(file, name)?;
-                    Some((module_file(program, module.resolved_file_name)?, name.parent()?))
-                })
+                .map(|&name| Some((resolve(file, name)?, name.parent()?)))
                 .collect();
             // `export as namespace` makes a global name.
             let is_global = |node: &P<Node>| node.kind() == Kind::NamespaceExportDeclaration;
@@ -562,7 +573,9 @@ impl ProgramFacts {
                 of_file.reach = Some(Vec::new());
             } else if !augmented.is_empty() {
                 let modules = augmented.into_iter().collect::<Option<_>>();
-                let modules = modules.map(|modules| augmented_files(program, modules));
+                let modules = modules.and_then(|modules| {
+                    augmented_files(program, modules, &augmentations_with_alias)
+                });
                 of_file.reach = Some(modules.unwrap_or_default());
             }
             let Some(modules) = program.get_resolved_modules().get(file.path()) else {
@@ -574,18 +587,20 @@ impl ProgramFacts {
                 .map_or("", |specifier| specifier.text());
             for (specifier, module) in modules {
                 let (name, mode) = (specifier.name(), specifier.mode);
-                if let Some(target) = module_file(program, module.resolved_file_name) {
+                let target = module_file(program, module.resolved_file_name);
+                if target.is_none() || file.is_js() {
+                    let is_outside = target.is_none();
+                    let target = relative_name(program, root, module.resolved_file_name);
+                    let text = format!("{name}\0{mode:?}\0{is_outside}\0{target}");
+                    // A sum, because the map has no order.
+                    of_file.outside = of_file.outside.wrapping_add(xxh3_64(text.as_bytes()));
+                }
+                if let Some(target) = target {
                     // These are not in the references of the file.
                     if name == jsx_runtime || name == helpers {
                         of_file.implicit.push(target);
                     }
                     of_file.imported.push(target);
-                } else {
-                    let target = relative_name(program, root, module.resolved_file_name);
-                    // A sum, because the map has no order.
-                    of_file.outside = of_file
-                        .outside
-                        .wrapping_add(xxh3_64(format!("{name}\0{mode:?}\0{target}").as_bytes()));
                 }
             }
             (file, of_file)
@@ -663,8 +678,13 @@ impl ProgramFacts {
 }
 
 /// The files whose declarations the augmentations add to: the modules that they name, and where those have the names from
-/// that they only export again.
-fn augmented_files(program: &Program, augmentations: Vec<(P<SourceFile>, P<Node>)>) -> Vec<Path> {
+/// that they only export again. `None` if that can be any file: one of the modules is in `with_alias`, those that an
+/// augmentation adds an alias to.
+fn augmented_files(
+    program: &Program,
+    augmentations: Vec<(P<SourceFile>, P<Node>)>,
+    with_alias: &FxHashSet<P<SourceFile>>,
+) -> Option<Vec<Path>> {
     let mut paths: Vec<Path> = Vec::new();
     // `None` stands for all names of the module.
     let mut next: Vec<(P<SourceFile>, Option<Name>)> = Vec::new();
@@ -681,6 +701,9 @@ fn augmented_files(program: &Program, augmentations: Vec<(P<SourceFile>, P<Node>
     }
     let mut seen: FxHashSet<(P<SourceFile>, Option<Name>)> = FxHashSet::default();
     while let Some((module, name)) = next.pop() {
+        if with_alias.contains(&module) {
+            return None;
+        }
         if !seen.insert((module, name)) {
             continue;
         }
@@ -695,7 +718,7 @@ fn augmented_files(program: &Program, augmentations: Vec<(P<SourceFile>, P<Node>
     }
     paths.sort_unstable();
     paths.dedup();
-    paths
+    Some(paths)
 }
 
 /// Whether a [`Shape`] says what other files see of `file`, and not just its text.

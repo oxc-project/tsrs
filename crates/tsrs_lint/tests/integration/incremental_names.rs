@@ -826,3 +826,492 @@ fn a_modifier_that_a_member_cannot_have_is_seen() {
         &[("{ a: 1 }", "{ async a: 1 }", 2), ("{ a: 1 }", "{ readonly a: 1 }", 2)],
     );
 }
+
+/// Makes the edit in `file`, which must change what is reported on `seen_in`, and takes it back.
+fn is_seen_in(project: &Project, seen_in: &str, file: &str, text: &str, (from, to): (&str, &str)) {
+    let first = project.lint();
+    let edited = text.replacen(from, to, 1);
+    assert_ne!(edited, text);
+    project.write(file, &edited);
+    assert_ne!(first.on(seen_in), project.lint().on(seen_in), "{text}");
+    project.write(file, text);
+    assert_eq!(first.text(), project.lint().text(), "{text}, and back");
+}
+
+const ASYNC: (&str, &str) = ("run(): void", "run(): Promise<void>");
+
+#[test]
+fn a_global_declaration_shows_what_another_file_adds_to_a_type() {
+    // (the module with the global declaration, what another file adds to that module)
+    let cases = [
+        (
+            "export interface A { x: number }\ndeclare global { var g: A; }\n",
+            "interface A { run(): void }",
+        ),
+        (
+            "export interface A { x: number }\ntype AliasA = A;\ndeclare global { var g: AliasA; }\n",
+            "interface A { run(): void }",
+        ),
+        (
+            "export default interface A { x: number }\ndeclare global { var g: A; }\n",
+            "export default interface A { run(): void }",
+        ),
+        (
+            "export interface A { x: number }\ninterface B extends A {}\ndeclare global { var g: B; }\n",
+            "interface A { run(): void }",
+        ),
+        (
+            "interface A { x: number }\nexport type { A as B };\ndeclare global { var g: A; }\n",
+            "interface B { run(): void }",
+        ),
+        (
+            "export interface A { x: number }\ndeclare global { type G = A; var g: G; }\n",
+            "interface A { run(): void }",
+        ),
+        (
+            "export class A { x = 1; }\ndeclare global { var g: A; }\n",
+            "interface A { run(): void }",
+        ),
+        (
+            "export namespace N { export interface A { x: number } }\ndeclare global { var g: N.A; }\n",
+            "namespace N { interface A { run(): void } }",
+        ),
+        (
+            "export enum E { a }\ndeclare global { var g: typeof E; }\n",
+            "namespace E { function run(): void }",
+        ),
+    ];
+    for (i, (b, block)) in cases.into_iter().enumerate() {
+        for file in ["src/b.ts", "src/b.d.ts"] {
+            let more = format!("export {{}};\ndeclare module './b' {{ {block} }}\n");
+            let project = Project::new(
+                &format!("global-of-added-{i}"),
+                &["no-floating-promises"],
+                &[
+                    (file, &b.replace("x = 1", "x: number")),
+                    ("src/more.ts", &more),
+                    ("src/uses.ts", "g.run();\nexport {};\n"),
+                ],
+            );
+            is_seen_in(&project, "src/uses.ts", "src/more.ts", &more, ASYNC);
+        }
+    }
+}
+
+/// `src/mid.ts` adds a type of its own to `src/box.ts`, and other files add to that type.
+#[test]
+fn what_is_added_to_a_type_that_is_added_is_followed() {
+    let last = "import './mid';\ndeclare module './mid' { interface Mid { run(): void } }\n";
+    let project = Project::new(
+        "two-augmentations",
+        &["no-floating-promises"],
+        &[
+            ("src/box.ts", "export interface Box { id: number }\n"),
+            (
+                "src/wrap.ts",
+                "import type { Box } from './box';\nexport declare function getBox(): Box;\n",
+            ),
+            ("src/uses.ts", "import { getBox } from './wrap';\ngetBox().mid.run();\n"),
+            (
+                "src/mid.ts",
+                "import './box';\nexport interface Mid { x: number }\ndeclare module './box' { interface Box { mid: Mid } }\n",
+            ),
+            ("src/last.ts", last),
+        ],
+    );
+    is_seen_in(&project, "src/uses.ts", "src/last.ts", last, ASYNC);
+
+    let last = "import './inner';\ndeclare module './inner' { interface Inner { run(): void } }\n";
+    project.write("src/uses.ts", "import { getBox } from './wrap';\ngetBox().mid.inner.run();\n");
+    project.write(
+        "src/inner.ts",
+        "import './mid';\ninterface Inner { y: number }\nexport type { Inner };\ndeclare module './mid' { interface Mid { inner: Inner } }\n",
+    );
+    project.write("src/last.ts", last);
+    is_seen_in(&project, "src/uses.ts", "src/last.ts", last, ASYNC);
+}
+
+/// `Other` is a name of `src/b.ts` in a `declare module './b'`, without an import.
+#[test]
+fn a_block_sees_the_names_of_the_module_that_it_adds_to() {
+    let uses =
+        "import type { Box } from './b';\nexport const run = (box: Box) => { box.other.run(); };\n";
+    let of_c = "import type { C } from './c';\nexport const run = (c: C) => { c.other.run(); };\n";
+    // (the module, what another file adds to it, a file that uses that)
+    let cases = [
+        (
+            "export interface Box { a: 1 }\nexport interface Other { run(): void }\n",
+            "interface Box { other: Other }",
+            uses,
+        ),
+        (
+            "export interface Box { a: 1 }\nexport default interface Other { run(): void }\n",
+            "interface Box { other: Other }",
+            uses,
+        ),
+        (
+            "export interface Box { a: 1 }\nexport declare const it: { run(): void };\n",
+            "interface Box { other: typeof it }",
+            uses,
+        ),
+        // What is added goes on to `src/c.ts`, which the names do not lead to.
+        (
+            "export type { C } from './c';\nexport interface Other { run(): void }\n",
+            "interface C { other: Other }",
+            of_c,
+        ),
+        (
+            "import * as c from './c';\nexport namespace N { export import C = c.C; export interface Other { run(): void } }\n",
+            "namespace N { interface C { other: Other } }",
+            of_c,
+        ),
+    ];
+    for (i, (b, block, uses)) in cases.into_iter().enumerate() {
+        let project = Project::new(
+            &format!("names-in-scope-{i}"),
+            &["no-floating-promises"],
+            &[
+                ("src/b.ts", b),
+                ("src/c.ts", "export interface C { c: 1 }\n"),
+                ("src/more.ts", &format!("import './b';\ndeclare module './b' {{ {block} }}\n")),
+                ("src/uses.ts", uses),
+            ],
+        );
+        is_seen_in(&project, "src/uses.ts", "src/b.ts", b, ASYNC);
+    }
+
+    // The name can also be from a third file.
+    let third = "import './b';\ndeclare module './b' { export interface Other { run(): void } }\n";
+    let project = Project::new(
+        "names-in-scope-of-another",
+        &["no-floating-promises"],
+        &[
+            ("src/b.ts", "export type { C } from './c';\n"),
+            ("src/c.ts", "export interface C { c: 1 }\n"),
+            (
+                "src/more.ts",
+                "import './b';\ndeclare module './b' { interface C { other: Other } }\n",
+            ),
+            ("src/third.ts", third),
+            ("src/uses.ts", of_c),
+        ],
+    );
+    is_seen_in(&project, "src/uses.ts", "src/third.ts", third, ASYNC);
+
+    // The files that import another name are only linted if a name that the block has looks different.
+    reaches(
+        "names-in-scope-only",
+        "no-floating-promises",
+        &[
+            (
+                "src/more.ts",
+                "import './b';\ndeclare module './b' { interface Box { other: Other } }\n",
+            ),
+            ("src/uses.ts", uses),
+            ("src/one.ts", "import { one } from './b';\none();\n"),
+            ("src/two.ts", "import { two } from './b';\ntwo();\n"),
+        ],
+        "export interface Box { a: 1 }\nexport interface Other { run(): void }\nexport const one = () => 1;\nexport const two = () => 1;\n",
+        &[
+            // `more.ts` is one of the two files that declare the interface.
+            ("two = () => 1", "two = async () => 1", 3),
+            // `Box` could be a name for something else, which the block does not add to any more.
+            ("a: 1", "a: 2", 5),
+            (ASYNC.0, ASYNC.1, 5),
+        ],
+    );
+}
+
+/// `src/patch.ts` adds to what `src/b.ts` has under a name, and that is another interface after the edit.
+#[test]
+fn an_augmentation_adds_to_another_module_after_an_edit() {
+    let star = "export * from './m';\nexport * from './c';\n";
+    let own = ("other = 1;\n", "other = 1;\nexport interface C { own: 1 }\n");
+    // (the name in the block, `src/b.ts`, `src/m.ts`, the edited file, the edit)
+    let cases = [
+        ("C", "export * from './c';\nexport const other = 1;\n", "", "src/b.ts", own),
+        (
+            "C",
+            "export * from './m';\n",
+            "export * from './c';\nexport const other = 1;\n",
+            "src/m.ts",
+            own,
+        ),
+        ("C", star, "export const other = 1;\n", "src/m.ts", own),
+        (
+            "D",
+            "import type { C, E } from './c';\nexport type { C as D, E as X };\n",
+            "",
+            "src/b.ts",
+            ("C as D, E as X", "E as D, C as X"),
+        ),
+        (
+            "D",
+            "export type { D } from './m';\n",
+            "export type { C as D, E as X } from './c';\n",
+            "src/m.ts",
+            ("C as D, E as X", "E as D, C as X"),
+        ),
+        (
+            "default",
+            "import type { C, E } from './c';\nexport default C;\nexport type X = E;\n",
+            "",
+            "src/b.ts",
+            ("default C;\nexport type X = E", "default E;\nexport type X = C"),
+        ),
+    ];
+    for (i, (name, b, m, file, edit)) in cases.into_iter().enumerate() {
+        let interface = match name {
+            "default" => "export default interface Any".to_owned(),
+            _ => format!("interface {name}"),
+        };
+        let project = Project::new(
+            &format!("adds-to-another-{i}"),
+            &["no-floating-promises"],
+            &[
+                (
+                    "src/a.ts",
+                    "import type { C } from './c';\nexport const run = (c: C) => { c.run(); };\n",
+                ),
+                ("src/b.ts", b),
+                (
+                    "src/c.ts",
+                    "export interface C { c: number }\nexport interface E { e: number }\n",
+                ),
+                ("src/m.ts", m),
+                (
+                    "src/patch.ts",
+                    &format!(
+                        "import './b';\ndeclare module './b' {{ {interface} {{ run(): Promise<void> }} }}\n"
+                    ),
+                ),
+            ],
+        );
+        let text = if file == "src/b.ts" { b } else { m };
+        is_seen_in(&project, "src/a.ts", file, text, edit);
+    }
+}
+
+/// The references of a script leave out a `require` of a file that has ES exports.
+#[test]
+fn a_require_that_leads_to_another_file_is_seen() {
+    let fine = "export class Thing { run() {} }\nmodule.exports = { Thing };\n";
+    let other = "export class Thing { async run() {} }\nmodule.exports = { Thing };\n";
+    let typed = "export class Thing { async run() {} }\n";
+    let again = "exports.Thing = require('./b').Thing;\n";
+    let uses = "const Thing = require('./b').Thing;\nnew Thing().run();\n";
+    let through = "import { Thing } from './a';\nnew Thing().run();\n";
+    let cases = [
+        ("src/a.js", uses, "src/b/index.js", other),
+        ("src/a.js", uses, "src/b/index.ts", typed),
+        ("src/uses.ts", through, "src/b/index.js", other),
+    ];
+    for (i, (seen_in, text, second, other)) in cases.into_iter().enumerate() {
+        let project = Project::new(
+            &format!("require-{i}"),
+            &["no-floating-promises"],
+            &[
+                ("src/a.js", again),
+                (seen_in, text),
+                ("src/b.js", fine),
+                (second, other),
+                ("src/other.js", "exports.other = 1;\n"),
+            ],
+        );
+        project.write("tsconfig.json", &CONFIG.replace("\"types\"", "\"allowJs\":true,\"types\""));
+        let first = project.lint();
+        // Another file takes its place.
+        project.remove("src/b.js");
+        assert_ne!(project.lint().on(seen_in), first.on(seen_in), "{i}");
+        assert_eq!(project.lint().linted, Some(0), "{i}");
+        // It takes the place of another file.
+        project.write("src/b.js", fine);
+        assert_eq!(project.lint().text(), first.text(), "{i}");
+    }
+}
+
+/// `tsrs_checker::shapetext` numbers the types and names files in comments, which are not the same in each run.
+#[test]
+fn text_that_looks_like_a_comment_of_the_printer_is_compared() {
+    let string = "export const a = \"@\" as const;\nexport const other = 1;\n";
+    let script = "declare const a: \"@\";\n";
+    let tag = "export type Tag = `prefix@suffix`;\nexport declare const a: Tag;\n";
+    let spans = "export type Tag = `${keyof { b: 1 }}@${number}`;\nexport declare const a: Tag;\n";
+    let object = "export const a = { run() {}, tag: \"@\" as const };\nexport const b = a;\n";
+    // (the file, what a file that uses `a` checks it against)
+    let files = [
+        (string, "import { a } from './b';\nexport const x: \"@\" = a;\n"),
+        (script, "export const x: \"@\" = a;\n"),
+        (tag, "import { a } from './b';\nexport const x: `prefix@suffix` = a;\n"),
+        (spans, "import { a } from './b';\nexport const x: `b@${number}` = a;\n"),
+        (object, "import { b } from './b';\nb.run();\nexport const x: \"@\" = b.tag;\n"),
+        (
+            "export enum E { a = \"@\" }\n",
+            "import { E } from './b';\nexport const x: `${E}` = \"@\";\n",
+        ),
+    ];
+    for (i, (b, uses)) in files.into_iter().enumerate() {
+        let project = Project::new(
+            &format!("like-a-mark-{i}"),
+            &["no-floating-promises"],
+            &[("src/b.ts", ""), ("src/uses.ts", "")],
+        );
+        let file = project.directory.join("src/b.ts").to_str().unwrap().replace('\\', "/");
+        let module = format!("/*module:x:{file}*/");
+        let edits = [
+            ("/*#1*/", "/*#2*/"),
+            ("/*#1*/", "/*0false*/"),
+            ("/*#1*/", "/*#0 false*/"),
+            (&*module, "x:src/b.ts"),
+            (&*module, "/*x:src/b.ts*/"),
+            (&*module, "/*module:x:src/b.ts*/"),
+        ];
+        for (from, to) in edits {
+            project.write("src/uses.ts", &uses.replace('@', from));
+            let b = b.replace('@', from);
+            project.write("src/b.ts", &b);
+            is_seen_in(&project, "src/uses.ts", "src/b.ts", &b, (from, to));
+        }
+    }
+
+    // The type can be that of another file.
+    let c = "export const c = \"/*#1*/\" as const;\n";
+    let project = Project::new(
+        "like-a-mark-of-another",
+        &["no-floating-promises"],
+        &[
+            ("src/c.ts", c),
+            ("src/b.ts", "import { c } from './c';\nexport const b = c;\n"),
+            ("src/uses.ts", "import { b } from './b';\nexport const x: \"/*#1*/\" = b;\n"),
+        ],
+    );
+    is_seen_in(&project, "src/uses.ts", "src/c.ts", c, ("/*#1*/", "/*#2*/"));
+}
+
+/// `src/a.ts` imports the interface of `src/c.ts`, which `src/b.ts` has under another name, too.
+#[test]
+fn an_augmentation_goes_through_the_aliases_in_a_namespace() {
+    let import = "import * as c from './c';\n";
+    let in_n = "namespace N { interface C { run(): void } }";
+    let cases = [
+        (format!("{import}export namespace N {{ export import C = c.C; }}\n"), in_n),
+        (
+            format!("{import}export namespace A.B {{ export import C = c.C; }}\n"),
+            "namespace A.B { interface C { run(): void } }",
+        ),
+        (
+            format!(
+                "{import}export namespace N {{ export namespace M {{ export import C = c.C; }} }}\n"
+            ),
+            "namespace N { namespace M { interface C { run(): void } } }",
+        ),
+        (
+            format!(
+                "{import}export class N {{}}\nexport namespace N {{ export import C = c.C; }}\n"
+            ),
+            in_n,
+        ),
+        (
+            format!("{import}namespace N {{ export import C = c.C; }}\nexport {{ N as M }};\n"),
+            "namespace M { interface C { run(): void } }",
+        ),
+        (
+            format!(
+                "{import}namespace I {{ export import C = c.C; }}\nexport namespace N {{ export import C = I.C; }}\n"
+            ),
+            in_n,
+        ),
+        (
+            "import type { C } from './c';\nexport declare namespace N { export { C as D }; }\n"
+                .to_owned(),
+            "namespace N { interface D { run(): void } }",
+        ),
+        (
+            "export { N as M } from './m';\n".to_owned(),
+            "namespace M { interface C { run(): void } }",
+        ),
+    ];
+    for (i, (b, block)) in cases.into_iter().enumerate() {
+        let patch = format!("import './b';\ndeclare module './b' {{ {block} }}\n");
+        let project = Project::new(
+            &format!("alias-in-namespace-{i}"),
+            &["no-floating-promises"],
+            &[
+                (
+                    "src/a.ts",
+                    "import type { C } from './c';\nexport const run = (c: C) => { c.run(); };\n",
+                ),
+                ("src/b.ts", &b),
+                ("src/c.ts", "export interface C { c: number }\n"),
+                (
+                    "src/m.ts",
+                    "import * as c from './c';\nexport namespace N { export import C = c.C; }\n",
+                ),
+                ("src/patch.ts", &patch),
+            ],
+        );
+        is_seen_in(&project, "src/a.ts", "src/patch.ts", &patch, ASYNC);
+        let first = project.lint();
+        project.write("src/patch.ts", "import './b';\ndeclare module './b' {}\n");
+        assert_ne!(first.on("src/a.ts"), project.lint().on("src/a.ts"), "{b}");
+        project.write("src/patch.ts", &patch);
+        assert_eq!(first.text(), project.lint().text(), "{b}");
+    }
+}
+
+/// `src/alias.ts` adds a name for the interface of `src/c.ts` to `src/b.ts`, and `src/patch.ts` adds to that name.
+#[test]
+fn an_augmentation_goes_through_an_alias_that_another_one_adds() {
+    let cases = [
+        ("namespace N { export import C = c.C; }", "namespace N { interface C { run(): void } }"),
+        ("export import C = c.C;", "interface C { run(): void }"),
+    ];
+    for (i, (alias, block)) in cases.into_iter().enumerate() {
+        let alias = format!(
+            "import * as c from './c';\nimport './b';\ndeclare module './b' {{ {alias} }}\n"
+        );
+        let patch = format!("import './b';\ndeclare module './b' {{ {block} }}\n");
+        let project = Project::new(
+            &format!("added-alias-{i}"),
+            &["no-floating-promises"],
+            &[
+                (
+                    "src/a.ts",
+                    "import type { C } from './c';\nexport const run = (c: C) => { c.run(); };\n",
+                ),
+                ("src/alias.ts", &alias),
+                ("src/b.ts", "export namespace N { export const n: number = 1; }\n"),
+                ("src/c.ts", "export interface C { c: number }\n"),
+                ("src/patch.ts", &patch),
+            ],
+        );
+        is_seen_in(&project, "src/a.ts", "src/patch.ts", &patch, ASYNC);
+    }
+}
+
+/// The text of `export default C.B` has only the type of the value, wherever else it says `C.B`.
+#[test]
+fn a_default_export_that_is_a_type_too_is_followed() {
+    let c = "export const B = 1;\nexport interface B { run(): void }\n";
+    let others = [
+        "",
+        "export const label = \"C.B\";\n",
+        "/** @see C.B */\nexport const other = 1;\n",
+        "export declare const other: C.B;\n",
+    ];
+    for (i, other) in others.into_iter().enumerate() {
+        let project = Project::new(
+            &format!("default-type-{i}"),
+            &["no-floating-promises"],
+            &[
+                ("src/c.ts", c),
+                ("src/b.ts", &format!("import * as C from './c';\n{other}export default C.B;\n")),
+                (
+                    "src/uses.ts",
+                    "import type B from './b';\nexport const run = (b: B) => { b.run(); };\n",
+                ),
+            ],
+        );
+        is_seen_in(&project, "src/uses.ts", "src/c.ts", c, ASYNC);
+    }
+}

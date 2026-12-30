@@ -289,10 +289,14 @@ and chunk counts, capacity and resident bytes. Residency covers whole pages insi
 space. A worker's records stay in the report after its thread exits until the graph drops. With plain pointers
 the heap already includes the graphs.
 
-The report also shows the thread arenas'
-capacity, used bytes and the resident bytes below each arena's finger that were never handed out (`mincore`); the
-mimalloc heap's live blocks and the resident bytes of its pages (`mi_heap_visit_blocks`); the checker threads' resident
-stacks; and on Linux `/proc/self/status` and `/proc/self/smaps` summed into the arena reservation, thread stacks, the
+The report also shows the thread arenas' capacity, used bytes and resident unused space.
+Linux reads the present bit in `/proc/self/pagemap` for each whole page, including checker stacks.
+macOS reads the resident count of each VM region from `libproc`. When a chunk spans only part
+of a region, its share is estimated in proportion to its length. The process RSS and footprint
+remain independent OS counters. Unavailable range samples contribute zero.
+
+The mimalloc counters report allocated and committed bytes. Deferred counters can lag worker
+allocations. On Linux the report also sums `/proc/self/status` and `/proc/self/smaps` into the arena reservation, thread stacks, the
 heap and other anonymous memory, and file-backed pages, with a one-line split `arena used + arena unused resident |
 heap live + heap retained (in pages, outside pages) | stacks | file` (`crates/tsrs_core/src/memsplit.rs`,
 notes/mem-linux-residency-32.md). `TSRS_MEM_SPLIT=purge` also has mimalloc purge its freed memory after `check end`

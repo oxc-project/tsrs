@@ -72,7 +72,7 @@ flate2 = "1"
 crumbkit-signal = "0.10.0"
 cardinal-sdk = "0.1.0"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
-libc = "0.2"
+libc = "0.2.192"
 libproc = "0.15.0"
 nix = { version = "0.31.3", features = ["event"] }
 objc2 = "0.6.5"

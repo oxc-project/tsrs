@@ -3,7 +3,6 @@
 # (file, item, kind, safety) still exists; a new site gets a class from its crate and verdict `unknown`.
 crates/tsrs_core/src/arena/records.rs	Initialized::register	block	core-allocator	each entry owns one initialized T until disposal.	keep	A consumed entry owns the original allocation and its matching destructor until teardown.
 crates/tsrs_core/src/arena/records.rs	Writable::into_slice	block	core-allocator	the private constructors select aligned, writable slots	keep	An exclusive owner supplies the initialized byte range of a fresh chunk or the uninitialized slots of a fresh allocation or released region.
-crates/tsrs_core/src/memsplit.rs	resident	block	boundary	mincore only reads the page tables of the range and writes one byte per page into `vec`.	keep	libc call with plain-data arguments
 crates/tsrs_core/src/ptr.rs	ArenaPtr::into_ref	block	core-allocator	every handle borrows a published arena allocation.	keep	a typed allocation keeps the mapping live and follows its one-time publication
 crates/tsrs_core/src/ptr/record.rs	Record::try_payload_with_label	block	core-allocator	records are published only by Block::allocate[_local].	keep	Only the typed allocator can publish a header. An invariant path selects the payload type and the original slab or reservation supplies its provenance.
 crates/tsrs_core/src/reserve.rs	commit	block	core-allocator	`p .. p + len` lies inside the reservation and is not in use.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)

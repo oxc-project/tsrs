@@ -10,6 +10,8 @@
 //! end` and prints the split again. Linux reads `/proc/self/smaps` and `/proc/self/status`; elsewhere
 //! only the arena and heap lines print.
 
+#![forbid(unsafe_code)]
+
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::num::NonZeroUsize;
@@ -238,28 +240,85 @@ pub fn page_size() -> usize {
     })
 }
 
-/// Resident bytes of the whole pages inside `start .. start + len` (`mincore`).
-#[cfg(unix)]
-#[expect(unsafe_code, reason = "samples resident pages through mincore")]
+/// Resident bytes of the whole pages inside a range. macOS supplies totals
+/// per VM region, so coverage of part of a region is a proportional estimate.
+/// Unavailable samples contribute zero.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub fn resident(start: usize, len: usize) -> usize {
     let page = page_size();
-    let s = start.next_multiple_of(page);
-    let e = (start + len) & !(page - 1);
-    if e <= s {
+    let Some(first) = start.checked_next_multiple_of(page) else { return 0 };
+    let Some(end) = start.checked_add(len) else { return 0 };
+    let last = end & !(page - 1);
+    if first >= last {
         return 0;
     }
-    let mut vec = vec![0u8; (e - s) / page];
-    // SAFETY: mincore only reads the page tables of the range and writes one byte per page into `vec`.
-    let rc = unsafe {
-        libc::mincore(std::ptr::without_provenance_mut(s), e - s, vec.as_mut_ptr().cast())
-    };
-    if rc != 0 {
-        return 0;
-    }
-    vec.iter().filter(|&&b| b & 1 != 0).count() * page
+    resident_pages(first, last, page).unwrap_or(0) * page
 }
 
-#[cfg(not(unix))]
+#[cfg(target_os = "linux")]
+fn resident_pages(start: usize, end: usize, page: usize) -> Option<usize> {
+    use std::os::unix::fs::FileExt;
+    // The present bit is available to an unprivileged reader even when
+    // the kernel masks the physical frame number. Do not fault pages in.
+    let map = std::fs::File::open("/proc/self/pagemap").ok()?;
+    let mut data = [0u8; 4096];
+    let mut count = 0;
+    let mut first = start / page;
+    let last = end / page;
+    while first < last {
+        let n = (last - first).min(data.len() / 8);
+        let bytes = &mut data[..n * 8];
+        map.read_exact_at(bytes, first as u64 * 8).ok()?;
+        count += bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .filter(|&&word| u64::from_ne_bytes(word) >> 63 != 0)
+            .count();
+        first += n;
+    }
+    Some(count)
+}
+
+// All fields in libc's proc_regioninfo are fixed-width integers. The kernel
+// writes one record of that exact type for PROC_PIDREGIONINFO.
+#[cfg(target_os = "macos")]
+#[repr(transparent)]
+struct RegionInfo(libc::proc_regioninfo);
+
+#[cfg(target_os = "macos")]
+impl libproc::proc_pid::PIDInfo for RegionInfo {
+    fn flavor() -> libproc::proc_pid::PidInfoFlavor {
+        libproc::proc_pid::PidInfoFlavor::RegionInfo
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn resident_pages(mut start: usize, end: usize, page: usize) -> Option<usize> {
+    let mut count = 0;
+    let pid = std::process::id() as libc::pid_t;
+    while start < end {
+        let RegionInfo(info) = libproc::proc_pid::pidinfo(pid, start as u64).ok()?;
+        let base = info.pri_address as usize;
+        let size = info.pri_size as usize;
+        let limit = base.checked_add(size)?;
+        if limit <= start || size == 0 || !size.is_multiple_of(page) {
+            return None;
+        }
+        let pages = size / page;
+        let present = (info.pri_pages_resident as usize).min(pages);
+        // Attribute partial regions by the difference between the two
+        // cumulative counts. Adjacent slices then sum to the region total.
+        let first = start.saturating_sub(base) / page;
+        let last = end.min(limit).saturating_sub(base) / page;
+        let through = |n: usize| ((n as u128 * present as u128) / pages as u128) as usize;
+        count += through(last) - through(first);
+        start = limit;
+    }
+    Some(count)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn resident(_start: usize, _len: usize) -> usize {
     0
 }
@@ -289,6 +348,10 @@ pub fn report(what: &str) {
         return;
     }
     let mut out = format!("tsrs mem split: {what}\n");
+    #[cfg(target_os = "macos")]
+    out.push_str("  partial VM regions use proportional resident estimates\n");
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    out.push_str("  per-range residency unavailable on this platform\n");
     let mut arenas = ArenaTotals::default();
     for a in ARENAS.lock().unwrap().iter() {
         let r = a.inspect(crate::arena::Arena::residency);
@@ -362,7 +425,7 @@ pub fn report(what: &str) {
     if stack_threads > 0 {
         let _ = writeln!(
             out,
-            "  checker stacks (own mincore): {stack_threads} threads, {} MiB resident",
+            "  checker stacks (resident pages): {stack_threads} threads, {} MiB resident",
             mib(stacks)
         );
     }

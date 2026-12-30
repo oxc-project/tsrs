@@ -24,3 +24,19 @@ fn a_worker_can_sample_its_own_stack() {
     assert!(bytes > 0);
     assert!(bytes.is_multiple_of(memsplit::page_size()));
 }
+
+/// Sampling never reads arena contents and excludes partial pages.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn samples_whole_pages_in_live_ranges() {
+    let page = memsplit::page_size();
+    let bytes = std::hint::black_box(vec![0xa5; 512 * page]);
+    let first = bytes.as_ptr().addr().next_multiple_of(page);
+    assert_eq!(memsplit::resident(first + 1, page), 0);
+    assert_eq!(memsplit::resident(usize::MAX, page), 0);
+    assert_eq!(memsplit::resident(first, usize::MAX), 0);
+    let n = memsplit::resident(first + 1, 511 * page - 1);
+    assert_eq!(n % page, 0);
+    assert!((page..=510 * page).contains(&n), "sampled {n} bytes");
+    std::hint::black_box(bytes);
+}

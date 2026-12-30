@@ -215,6 +215,7 @@ iter_on_single_items = "deny"
 unused_peekable = "deny"
 suspicious_operation_groupings = "deny"
 return_and_then = "deny"
+needless_raw_strings = "deny"
 
 # A `.clone()` that remains is a real copy.
 redundant_clone = "deny"

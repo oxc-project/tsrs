@@ -400,13 +400,13 @@ fn print_node_emit_nodes_decode_like_go() {
     let prefix = "api: invalid request: failed to unmarshal *api.PrintNodeParams: ";
     for (emit_nodes, go) in [
         (
-            r"[]",
+            "[]",
             Some(
                 r#"json: cannot unmarshal JSON array into Go map[int]*api.PrintEmitNode within "/emitNodes""#,
             ),
         ),
         (
-            r"1",
+            "1",
             Some(
                 r#"json: cannot unmarshal JSON number into Go map[int]*api.PrintEmitNode within "/emitNodes""#,
             ),
@@ -566,7 +566,7 @@ fn print_node_emit_nodes_decode_like_go() {
         ),
         "api: client error: invalid synthetic comment kind 0 for node 1"
     );
-    for emit_nodes in [r"null", r#"{"-0":{}}"#, r#"{"-1":{"emitFlags":null}}"#, r#"{"1":null}"#] {
+    for emit_nodes in ["null", r#"{"-0":{}}"#, r#"{"-1":{"emitFlags":null}}"#, r#"{"1":null}"#] {
         let e = crate::common::call_err(
             &s,
             "printNode",

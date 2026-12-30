@@ -1810,7 +1810,7 @@ export declare const __key: unique symbol;
 // getRootOfConditionalType, as probed from the Go server at that commit.
 #[test]
 fn conditional_type_root() {
-    const INDEX: &str = r"
+    const INDEX: &str = "
 export type IsString<T> = T extends string ? true : false;
 export type Unwrap<T> = T extends Promise<infer U> ? U : T;
 export type NonDist<T> = [T] extends [string] ? 1 : 2;
@@ -2223,7 +2223,7 @@ fn literal_nullable_and_boolean_type_getters() {
 fn jsx_private_names_overloads_destructuring_and_ambient_modules() {
     const JSX: &str = "declare namespace JSX {\n    interface IntrinsicElements { div: {}; span: {}; }\n    interface Element {}\n}\n";
     const VIEW: &str = "export const el = <div />;\n";
-    const MAIN: &str = r"export class Cache {
+    const MAIN: &str = "export class Cache {
     #bar = 1;
     getBar(): number {
         return this.#bar;
@@ -2336,7 +2336,7 @@ point;
 
 #[test]
 fn repeated_requests_leave_the_api_checker_arena_as_it_was() {
-    const MAIN: &str = r"export class Cache {
+    const MAIN: &str = "export class Cache {
     #bar = 1;
     getBar(): number {
         return this.#bar;

@@ -47,7 +47,7 @@ struct ParseJsonConfigTestCase {
 const PARSE_CONFIG_FILE_TEXT_TO_JSON_TESTS: &[(&str, &[&str])] = &[
     ("returns empty config for file with only whitespaces", &["", " "]),
     ("returns empty config for file with comments only", &["// Comment", "/* Comment*/"]),
-    ("returns empty config when config is empty object", &[r"{}"]),
+    ("returns empty config when config is empty object", &["{}"]),
     (
         "returns config object without comments",
         &[
@@ -194,7 +194,7 @@ fn parse_json_config_file_tests() -> Vec<ParseJsonConfigTestCase> {
         ParseJsonConfigTestCase {
             title: "ignore dotted files and folders",
             input: vec![TestConfig {
-                json_text: r"{}",
+                json_text: "{}",
                 config_file_name: "tsconfig.json",
                 base_path: "/apath",
                 all_file_list: &[
@@ -228,7 +228,7 @@ fn parse_json_config_file_tests() -> Vec<ParseJsonConfigTestCase> {
         ParseJsonConfigTestCase {
             title: "implicitly exclude common package folders",
             input: vec![TestConfig {
-                json_text: r"{}",
+                json_text: "{}",
                 config_file_name: "tsconfig.json",
                 base_path: "/",
                 all_file_list: &[
@@ -285,7 +285,7 @@ fn parse_json_config_file_tests() -> Vec<ParseJsonConfigTestCase> {
         ParseJsonConfigTestCase {
             title: "generates errors for directory with no .ts files",
             input: vec![TestConfig {
-                json_text: r"{
+                json_text: "{
             }",
                 config_file_name: "/apath/tsconfig.json",
                 base_path: "/apath",
@@ -799,7 +799,7 @@ fn parse_json_config_file_tests() -> Vec<ParseJsonConfigTestCase> {
                     ("/tsconfig-base/types/nestjs-modules.d.ts", "export {}"),
                     (
                         "/tsconfig-base/types/luxon.d.ts",
-                        r"declare module 'luxon' {
+                        "declare module 'luxon' {
   interface TSSettings {
     throwOnInvalid: true
   }
@@ -1490,7 +1490,7 @@ fn line_and_character(diagnostic: P<Diagnostic>) -> (usize, usize) {
 #[test]
 fn test_parse_json_source_file_config_file_content_does_not_duplicate_unquoted_key_diagnostics() {
     let parsed = get_parsed_command_line(
-        r"{
+        "{
   compilerOptions: {
     strict: true
   }
@@ -1515,7 +1515,7 @@ fn test_parse_json_source_file_config_file_content_does_not_duplicate_unquoted_k
 #[test]
 fn test_parse_json_source_file_config_file_content_reports_question_token_diagnostics() {
     let parsed = get_parsed_command_line(
-        r"{
+        "{
   compilerOptions?: {
     strict?: true
   }
@@ -2475,7 +2475,7 @@ fn test_parse_type_acquisition() {
 }"#,
             "tsconfig.json",
         ),
-        ("Convert default tsconfig.json to typeAcquisition ", r"{}", "tsconfig.json"),
+        ("Convert default tsconfig.json to typeAcquisition ", "{}", "tsconfig.json"),
         (
             "Convert tsconfig.json with only enable property to typeAcquisition ",
             r#"{
@@ -2497,7 +2497,7 @@ fn test_parse_type_acquisition() {
 }"#,
             "jsconfig.json",
         ),
-        ("Convert default jsconfig.json to typeAcquisition ", r"{}", "jsconfig.json"),
+        ("Convert default jsconfig.json to typeAcquisition ", "{}", "jsconfig.json"),
         (
             "Convert incorrect format jsconfig.json to typeAcquisition ",
             r#"{

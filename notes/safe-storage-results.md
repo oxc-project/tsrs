@@ -190,3 +190,31 @@ The repeat used six measured default-checker runs with `TSRS_FAST` unset.
 The median peak RSS reduction was 0.65% in fast mode and 0.42% in the
 repeat. Instruction counts changed by less than 0.6% on each project.
 Median elapsed time moved in opposite directions across the two runs.
+
+### Mapped symbols and signature links
+
+Mapped and spread members reuse their symbol IDs. A checked call without a
+type predicate or a never return type stores a flag beside its resolved
+signature. A second handle is needed only for a real effect or decorator
+signature. On 64-bit builds a signature entry shrinks from 16 to 8 bytes.
+
+With `TSRS_FAST` unset, these results compare the type-node and recursion
+cache build above with the same build plus the two link changes. The
+symbol layout was held constant. All 160 invocations in this four-build
+comparison agreed on output and exit status for each project and checker
+count. Concurrent builds limit the precision of the elapsed times.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.59 → 72.74 (+0.21%) | 2762.9 → 2752.4 (-0.38%) | 2248.1 → 2222.8 (-1.13%) |
+| xstate-main | 5.40 → 5.41 (+0.10%) | 293.2 → 292.5 (-0.21%) | 194.7 → 194.0 (-0.36%) |
+| webpack | 9.37 → 9.37 (+0.02%) | 464.5 → 465.0 (+0.10%) | 299.0 → 300.3 (+0.42%) |
+| mikro-orm | 54.10 → 54.07 (-0.05%) | 1901.8 → 1893.1 (-0.46%) | 2965.0 → 2927.9 (-1.25%) |
+| drizzle-orm | 5.53 → 5.35 (-3.32%) | 508.8 → 509.8 (+0.19%) | 428.0 → 416.4 (-2.71%) |
+
+The median differences were +0.02% for instructions, −0.21% for RSS and
+−1.13% for elapsed time. Peak RSS fell in three projects and rose by less
+than 0.2% in two. A separate fast-mode comparison against the earlier
+direct-borrow build included the type-node and recursion changes.
+The combined median RSS reduction was 0.55%, with lower RSS on all five
+projects, and the median instruction difference was +0.02%.

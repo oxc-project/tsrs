@@ -162,14 +162,6 @@ impl<'db, K, V: Default> LinkStore<'db, K, V> {
         LinkId::new(index, false)
     }
 
-    /// The caller is publishing a newly created symbol for the first time.
-    #[inline]
-    #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn insert_new(&mut self, key: P<'db, K>, value: V) {
-        debug_assert!(self.index(Some(key)).is_none());
-        self.create(Some(key), value);
-    }
-
     #[cfg_attr(feature = "site-counts", track_caller)]
     #[inline(never)]
     fn create(&mut self, key: Option<P<'db, K>>, value: V) -> u32 {

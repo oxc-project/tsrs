@@ -3951,7 +3951,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         node: P<'db, Node<'db>>,
     ) -> Option<P<'cx, Signature<'db, 'cx>>> {
         let links = self.signature_links.ensure(node);
-        let mut signature = self.signature_links[links].effects_signature(node).get();
+        let mut signature =
+            self.signature_links[links].effects_signature(node, self.unknown_signature);
         if signature.is_none() {
             // A call expression parented by an expression statement is a potential assertion. Other call
             // expressions are potential type predicate function calls. In order to avoid triggering
@@ -3994,7 +3995,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             {
                 signature = Some(self.unknown_signature);
             }
-            self.signature_links[links].effects_signature(node).set(signature);
+            self.signature_links[links].set_extra_signature(
+                self.db,
+                signature.filter(|&sig| sig != self.unknown_signature),
+            );
         }
         if signature == Some(self.unknown_signature) {
             return None;
@@ -4129,8 +4133,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if symbol.flags().intersects(SymbolFlags::Variable | SymbolFlags::Property) {
             if symbol.check_flags().intersects(CheckFlags::Mapped) {
                 let origin = self
-                    .value_symbol_links
-                    .try_mapped(symbol)
+                    .mapped_symbol_links
+                    .try_get_if_id_assigned(symbol)
                     .and_then(|links| links.synthetic_origin.get());
                 if let Some(origin) = origin
                     && self.get_explicit_type_of_symbol(origin, diagnostic).is_some()

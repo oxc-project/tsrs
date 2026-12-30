@@ -571,8 +571,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             {
                 return vec![left, spread.right_spread.get().unwrap()];
             }
-            if let Some(origin) =
-                self.mapped_symbol_links.try_get(symbol).and_then(|m| m.synthetic_origin.get())
+            if let Some(origin) = self
+                .mapped_symbol_links
+                .try_get_if_id_assigned(symbol)
+                .and_then(|m| m.synthetic_origin.get())
             {
                 return vec![origin];
             }

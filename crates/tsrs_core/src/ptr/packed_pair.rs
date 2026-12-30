@@ -139,3 +139,40 @@ impl<'a, 'b, A, B, C, D> AlignedPair<'a, 'b, A, B, C, D> {
         }
     }
 }
+
+/// One optional pointer and a flag, or a record for a more complex state.
+/// Like `AlignedPair`, both referents must have at least four-byte alignment.
+pub struct FlaggedPointer<'a, T, U>(enum_ptr::Compact<First<'a, 'a, T, T, U>>);
+
+impl<T, U> Copy for FlaggedPointer<'_, T, U> {}
+impl<T, U> Clone for FlaggedPointer<'_, T, U> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T, U> Default for FlaggedPointer<'_, T, U> {
+    fn default() -> Self {
+        Self::direct(None, false)
+    }
+}
+
+impl<'a, T, U> FlaggedPointer<'a, T, U> {
+    #[inline]
+    pub fn direct(value: Option<P<'a, T>>, flag: bool) -> Self {
+        let value = value.map(P::into_ref);
+        Self(if flag { First::Secondary(value) } else { First::Primary(value) }.into())
+    }
+    #[inline]
+    pub fn indirect(value: P<'a, U>) -> Self {
+        Self(First::Indirect(value.into_ref()).into())
+    }
+    #[inline]
+    pub fn unpack(self) -> Result<(Option<P<'a, T>>, bool), P<'a, U>> {
+        match self.0.extract() {
+            First::Primary(p) => Ok((p.map(super::ArenaPtr), false)),
+            First::Secondary(p) => Ok((p.map(super::ArenaPtr), true)),
+            First::Indirect(other) => Err(super::ArenaPtr(other)),
+        }
+    }
+}

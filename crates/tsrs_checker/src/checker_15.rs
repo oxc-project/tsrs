@@ -238,8 +238,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> Option<P<'cx, Signature<'db, 'cx>>> {
         let node = decorator.parent().unwrap();
         let links = self.signature_links.ensure(node);
-        if self.signature_links[links].decorator_signature(node).get().is_none() {
-            self.signature_links[links].decorator_signature(node).set(Some(self.any_signature));
+        if self.signature_links[links].decorator_signature(node).is_none() {
+            self.signature_links[links].set_extra_signature(self.db, Some(self.any_signature));
             match node.kind() {
                 Kind::ClassDeclaration | Kind::ClassExpression => {
                     // For a class decorator, the `target` is the type of the class (e.g. the
@@ -250,7 +250,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     let void_type = self.void_type;
                     let return_type = self.get_union_type(&[target_type, void_type]);
                     let sig = self.new_call_signature(&[], None, &[target_param], return_type);
-                    self.signature_links[links].decorator_signature(node).set(Some(sig));
+                    self.signature_links[links].set_extra_signature(self.db, Some(sig));
                 }
                 Kind::Parameter => 'case: {
                     let parent = node.parent().unwrap();
@@ -293,7 +293,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                         &[target_param, key_param, index_param],
                         void_type,
                     );
-                    self.signature_links[links].decorator_signature(node).set(Some(sig));
+                    self.signature_links[links].set_extra_signature(self.db, Some(sig));
                 }
                 Kind::MethodDeclaration
                 | Kind::GetAccessor
@@ -327,22 +327,22 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                             &[target_param, key_param, descriptor_param],
                             union,
                         );
-                        self.signature_links[links].decorator_signature(node).set(Some(sig));
+                        self.signature_links[links].set_extra_signature(self.db, Some(sig));
                     } else {
                         let void_type = self.void_type;
                         let union = self.get_union_type(&[return_type, void_type]);
                         let sig =
                             self.new_call_signature(&[], None, &[target_param, key_param], union);
-                        self.signature_links[links].decorator_signature(node).set(Some(sig));
+                        self.signature_links[links].set_extra_signature(self.db, Some(sig));
                     }
                 }
                 _ => {}
             }
         }
-        if self.signature_links[links].decorator_signature(node).get() == Some(self.any_signature) {
+        if self.signature_links[links].decorator_signature(node) == Some(self.any_signature) {
             return None;
         }
-        self.signature_links[links].decorator_signature(node).get()
+        self.signature_links[links].decorator_signature(node)
     }
 
     // checker.go:30718
@@ -432,8 +432,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         // `undefined` then the "output type" is the "input type").
         let node = decorator.parent().unwrap();
         let links = self.signature_links.ensure(node);
-        if self.signature_links[links].decorator_signature(node).get().is_none() {
-            self.signature_links[links].decorator_signature(node).set(Some(self.any_signature));
+        if self.signature_links[links].decorator_signature(node).is_none() {
+            self.signature_links[links].set_extra_signature(self.db, Some(self.any_signature));
             match node.kind() {
                 Kind::ClassDeclaration | Kind::ClassExpression => {
                     // Class decorators have a `context` of `ClassDecoratorContext<Class>`, where the `Class` type
@@ -446,7 +446,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                         context_type,
                         target_type,
                     );
-                    self.signature_links[links].decorator_signature(node).set(Some(sig));
+                    self.signature_links[links].set_extra_signature(self.db, Some(sig));
                 }
                 Kind::MethodDeclaration | Kind::GetAccessor | Kind::SetAccessor => 'case: {
                     if !ast::is_class_like(node.parent().unwrap()) {
@@ -496,7 +496,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                         context_type,
                         target_type,
                     );
-                    self.signature_links[links].decorator_signature(node).set(Some(sig));
+                    self.signature_links[links].set_extra_signature(self.db, Some(sig));
                 }
                 Kind::PropertyDeclaration => 'case: {
                     if !ast::is_class_like(node.parent().unwrap()) {
@@ -543,15 +543,15 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                         context_type,
                         return_type,
                     );
-                    self.signature_links[links].decorator_signature(node).set(Some(sig));
+                    self.signature_links[links].set_extra_signature(self.db, Some(sig));
                 }
                 _ => {}
             }
         }
-        if self.signature_links[links].decorator_signature(node).get() == Some(self.any_signature) {
+        if self.signature_links[links].decorator_signature(node) == Some(self.any_signature) {
             return None;
         }
-        self.signature_links[links].decorator_signature(node).get()
+        self.signature_links[links].decorator_signature(node)
     }
 
     // checker.go:30896

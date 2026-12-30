@@ -933,12 +933,70 @@ pub struct SourceFileLinks<'db, 'cx> {
 
 // Signature specific links
 
+// Call and binary expressions usually have no type predicate or never
+// return type. A flag remembers that the check has already run. Only an
+// actual effect or a decorator needs a second signature. These node kinds
+// never overlap.
+type CachedSignature<'db, 'cx> =
+    tsrs_core::ptr::FlaggedPointer<'cx, Signature<'db, 'cx>, SignaturePair<'db, 'cx>>;
+
+struct SignaturePair<'db, 'cx> {
+    db: crate::CheckerDb<'db, 'cx>,
+    resolved: tsrs_core::SharedCell<Option<P<'cx, Signature<'db, 'cx>>>>,
+    extra: tsrs_core::SharedCell<P<'cx, Signature<'db, 'cx>>>,
+}
+
+#[derive(Default)]
+pub struct ResolvedSignature<'db, 'cx>(Cell<CachedSignature<'db, 'cx>>);
+
+impl<'db: 'cx, 'cx> ResolvedSignature<'db, 'cx> {
+    #[inline]
+    pub fn get(&self) -> Option<P<'cx, Signature<'db, 'cx>>> {
+        match self.0.get().unpack() {
+            Ok((resolved, _)) => resolved,
+            Err(pair) => pair.resolved.get(),
+        }
+    }
+
+    #[inline]
+    pub fn set(&self, value: Option<P<'cx, Signature<'db, 'cx>>>) {
+        match self.0.get().unpack() {
+            Ok((_, checked)) => self.0.set(CachedSignature::direct(value, checked)),
+            Err(pair) => pair.resolved.set(value),
+        }
+    }
+
+    #[inline(never)]
+    fn pair(
+        db: crate::CheckerDb<'db, 'cx>,
+        resolved: Option<P<'cx, Signature<'db, 'cx>>>,
+        extra: P<'cx, Signature<'db, 'cx>>,
+    ) -> CachedSignature<'db, 'cx> {
+        CachedSignature::indirect(P::new(
+            &db.data,
+            SignaturePair {
+                db,
+                resolved: tsrs_core::SharedCell::new(resolved),
+                extra: tsrs_core::SharedCell::new(extra),
+            },
+        ))
+    }
+}
+
+impl Clone for ResolvedSignature<'_, '_> {
+    fn clone(&self) -> Self {
+        let cached = self.0.get();
+        let copy = match cached.unpack() {
+            Ok(_) => cached,
+            Err(pair) => Self::pair(pair.db, pair.resolved.get(), pair.extra.get()),
+        };
+        Self(Cell::new(copy))
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct SignatureLinks<'db, 'cx> {
-    pub resolved_signature: Cell<Option<P<'cx, Signature<'db, 'cx>>>>, // Cached signature of signature node or call expression
-    // Go keeps these in separate fields: effects belong to call/binary expressions, while decorator signatures
-    // belong to the decorated declarations. Their node kinds never overlap, so they can share one handle.
-    effects_or_decorator_signature: Cell<Option<P<'cx, Signature<'db, 'cx>>>>,
+    pub resolved_signature: ResolvedSignature<'db, 'cx>,
 }
 
 impl<'db: 'cx, 'cx> SignatureLinks<'db, 'cx> {
@@ -946,33 +1004,46 @@ impl<'db: 'cx, 'cx> SignatureLinks<'db, 'cx> {
     pub(crate) fn effects_signature(
         &self,
         node: P<'db, Node<'db>>,
-    ) -> &Cell<Option<P<'cx, Signature<'db, 'cx>>>> {
+        unknown: P<'cx, Signature<'db, 'cx>>,
+    ) -> Option<P<'cx, Signature<'db, 'cx>>> {
         debug_assert!(ast::is_call_expression(node) || ast::is_binary_expression(node));
-        &self.effects_or_decorator_signature
+        match self.resolved_signature.0.get().unpack() {
+            Ok((_, checked)) => checked.then_some(unknown),
+            Err(pair) => Some(pair.extra.get()),
+        }
     }
 
     #[inline]
     pub(crate) fn decorator_signature(
         &self,
         node: P<'db, Node<'db>>,
-    ) -> &Cell<Option<P<'cx, Signature<'db, 'cx>>>> {
-        // Invalid decorator parents still cache the `any_signature` sentinel before returning no signature.
+    ) -> Option<P<'cx, Signature<'db, 'cx>>> {
+        // Invalid decorator parents still cache the any_signature sentinel.
         debug_assert!(!ast::is_call_expression(node) && !ast::is_binary_expression(node));
-        &self.effects_or_decorator_signature
+        match self.resolved_signature.0.get().unpack() {
+            Ok(_) => None,
+            Err(pair) => Some(pair.extra.get()),
+        }
+    }
+
+    /// None represents a checked expression without an effect.
+    #[inline]
+    pub(crate) fn set_extra_signature(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        extra: Option<P<'cx, Signature<'db, 'cx>>>,
+    ) {
+        let slot = &self.resolved_signature.0;
+        match (slot.get().unpack(), extra) {
+            (Ok((resolved, _)), None) => slot.set(CachedSignature::direct(resolved, true)),
+            (Err(pair), None) => slot.set(CachedSignature::direct(pair.resolved.get(), true)),
+            (Ok((resolved, _)), Some(sig)) => slot.set(ResolvedSignature::pair(db, resolved, sig)),
+            (Err(pair), Some(sig)) => pair.extra.set(sig),
+        }
     }
 }
 
-// Two optional handles fit in one compressed arena slot, rather than rounding three handles up to 16 bytes.
-#[cfg(target_pointer_width = "64")]
-const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(
-        std::mem::size_of::<SignatureLinks>() == if tsrs_core::COMPRESSED_PTRS { 8 } else { 16 }
-    );
-};
-#[cfg(target_pointer_width = "32")]
-const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<SignatureLinks>() == 8);
-};
+const _: () = assert!(size_of::<SignatureLinks>() == size_of::<usize>());
 
 // Note that for types of different kinds, the numeric values of TypeFlags determine the order
 // computed by the CompareTypes function and therefore the order of constituent types in union types.

@@ -102,7 +102,7 @@ version = "0.73.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "787ef8ef523575546b106a58213d6e6b06198a05c2f757258c68a74273670cfa"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "cexpr",
  "clang-sys",
  "proc-macro2",
@@ -112,6 +112,12 @@ dependencies = [
  "shlex",
  "syn 3.0.9",
 ]
+
+[[package]]
+name = "bitflags"
+version = "1.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bef38d45163c2f1dde094a7dfd33ccf595c92905c8f8f4fdc18d06fb1037718a"
 
 [[package]]
 name = "bitflags"
@@ -358,7 +364,7 @@ version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "objc2",
 ]
 
@@ -792,7 +798,7 @@ version = "0.31.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2bc81ce8148d3b4f3274da811f11cdd824ae661ee4ef732cdb229825cf5be7f7"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "cfg-if",
  "cfg_aliases",
  "libc",
@@ -873,7 +879,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "dispatch2",
  "objc2",
 ]
@@ -900,7 +906,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e3e0adef53c21f888deb4fa59fc59f7eb17404926ee8a6f59f5df0fd7f9f3272"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "objc2",
  "objc2-core-foundation",
 ]
@@ -1134,7 +1140,7 @@ version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "errno",
  "libc",
  "linux-raw-sys",
@@ -1347,6 +1353,17 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "syn"
+version = "1.0.109"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72b64191b275b66ffe2469e8af2c1cfe3bafa67b529ead792a6d0160888b4237"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "unicode-ident",
+]
+
+[[package]]
+name = "syn"
 version = "2.0.119"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
@@ -1384,7 +1401,7 @@ version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cca424247104946a59dacd27eaad296223b7feec3d168a6dd04585183091eb0b"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "byteorder",
  "enum-as-inner",
  "libc",
@@ -1581,14 +1598,15 @@ dependencies = [
  "win-authorization-sys",
  "win-pipes-sys",
  "win-security-identifier",
- "windows-sys 0.61.2",
+ "winwrap",
 ]
 
 [[package]]
 name = "tsrs_ast"
 version = "7.1.1"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
+ "hashbrown",
  "memchr",
  "ref-cast",
  "rustc-hash",
@@ -1624,7 +1642,7 @@ dependencies = [
 name = "tsrs_binder"
 version = "7.1.1"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "rustc-hash",
  "tsrs_ast",
  "tsrs_core",
@@ -1637,7 +1655,7 @@ dependencies = [
 name = "tsrs_checker"
 version = "7.1.1"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "hashbrown",
  "ref-cast",
  "rustc-hash",
@@ -1882,7 +1900,7 @@ dependencies = [
 name = "tsrs_incremental"
 version = "7.1.1"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "rayon",
  "rustc-hash",
  "tsrs_ast",
@@ -1938,7 +1956,7 @@ dependencies = [
 name = "tsrs_ls"
 version = "7.1.1"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "indexmap",
  "memchr",
  "rayon",
@@ -1998,7 +2016,7 @@ dependencies = [
 name = "tsrs_module"
 version = "7.1.1"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "hashbrown",
  "rustc-hash",
  "tsrs_ast",
@@ -2024,7 +2042,7 @@ name = "tsrs_parser"
 version = "7.1.1"
 dependencies = [
  "alloc_counter",
- "bitflags",
+ "bitflags 2.13.2",
  "libproc",
  "mimalloc-safe",
  "rustc-hash",
@@ -2039,7 +2057,7 @@ dependencies = [
 name = "tsrs_printer"
 version = "7.1.1"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "rustc-hash",
  "tsrs_ast",
  "tsrs_core",
@@ -2094,7 +2112,7 @@ dependencies = [
 name = "tsrs_scanner"
 version = "7.1.1"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "memchr",
  "rustc-hash",
  "tsrs_ast",
@@ -2116,7 +2134,7 @@ dependencies = [
 name = "tsrs_spanmap"
 version = "7.1.1"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "tsrs_core",
 ]
 
@@ -2160,7 +2178,7 @@ dependencies = [
 name = "tsrs_transformers"
 version = "7.1.1"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "rustc-hash",
  "tsrs_ast",
  "tsrs_binder",
@@ -2191,7 +2209,7 @@ dependencies = [
 name = "tsrs_vfs"
 version = "7.1.1"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "rayon",
  "rustc-hash",
  "rustix",
@@ -2344,7 +2362,7 @@ version = "0.258.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fe9269dd817e0e7021bf534ccd9761bc2d64778b6708e41228b8439d75eaa0b1"
 dependencies = [
- "bitflags",
+ "bitflags 2.13.2",
  "hashbrown",
  "indexmap",
  "semver",
@@ -2617,6 +2635,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "winwrap"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "595923bd2ecaaa9523f0e36b0d1612768297402a0292d2e3801798be380ad305"
+dependencies = [
+ "bitflags 1.3.2",
+ "winapi",
+ "winwrap-derive",
+]
+
+[[package]]
+name = "winwrap-derive"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aceb6c102df2fb6826a5a441e88c9eaff9bb487251b004474eca0b24d2ac84ac"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 1.0.109",
+]
+
+[[package]]
 name = "wit-bindgen"
 version = "0.61.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2674,7 +2714,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0fca88950af0c1f42bc77e17315e48798b8d68340171b6d204f62bc19a878a6"
 dependencies = [
  "anyhow",
- "bitflags",
+ "bitflags 2.13.2",
  "indexmap",
  "log",
  "serde",

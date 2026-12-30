@@ -57,3 +57,36 @@ fn private_pipe_accepts_current_user_with_one_protected_ace() {
     assert_eq!(&response, b"pong");
     server.join().expect("server thread");
 }
+
+#[test]
+fn closing_a_pipe_wakes_its_reader_with_the_client_still_connected() {
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let listener =
+        PipeListener::bind_private(&format!("tsrs-cancel-{}", std::process::id())).unwrap();
+    let client = OpenOptions::new().read(true).write(true).open(listener.path()).unwrap();
+    let mut stream = listener.accept().unwrap();
+    let close = stream.closer.take().unwrap();
+    let (ready, started) = mpsc::sync_channel(0);
+    let (done, result) = mpsc::channel();
+    let reader = std::thread::spawn(move || {
+        ready.send(()).unwrap();
+        let read = stream.reader.read(&mut [0u8; 1]);
+        let _ = done.send(read);
+    });
+    started.recv().unwrap();
+    // No data or peer shutdown is available to finish the read.
+    assert!(matches!(
+        result.recv_timeout(Duration::from_millis(40)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    ));
+    let closer = std::thread::spawn(close);
+    let read = result
+        .recv_timeout(Duration::from_secs(5))
+        .expect("local cancellation must wake a blocked reader");
+    assert!(matches!(read, Ok(0) | Err(_)));
+    closer.join().unwrap();
+    reader.join().unwrap();
+    drop(client);
+}

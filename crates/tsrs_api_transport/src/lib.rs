@@ -1,4 +1,4 @@
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 
 //! Transport for the tsgo-compatible programmatic API (`tsrs --api [--async]`).
 //!

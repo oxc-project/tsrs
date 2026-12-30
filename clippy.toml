@@ -37,4 +37,6 @@ disallowed-macros = [
 
 # The ouroboros and zerocopy derives still parse Rust with syn 2.
 # The other proc macros use syn 3. Neither version ships in the binaries.
-allowed-duplicate-crates = ["syn"]
+# Windows pipe cancellation needs winwrap's bitflags 1 and syn 1.
+# The compiler uses bitflags 2. Keep other duplicate dependencies denied.
+allowed-duplicate-crates = ["syn", "bitflags"]

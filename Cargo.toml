@@ -94,7 +94,7 @@ whichdisk = { version = "0.7.0", default-features = false }
 win-authorization-sys = "0.1.0"
 win-pipes-sys = "0.1.1"
 win-security-identifier = "0.2.0"
-windows-sys = { version = "0.61.2", features = ["Win32_System_IO"] }
+winwrap = "0.1.1"
 wit-bindgen = { version = "0.61.1", default-features = false, features = ["macros", "std", "realloc"] }
 xxhash-rust = { version = "0.8", features = ["xxh3", "const_xxh3"] }
 tsrs_core = { version = "7.1.1", path = "crates/tsrs_core" }

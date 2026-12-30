@@ -27,7 +27,7 @@ serde_json.workspace = true
 win-authorization-sys.workspace = true
 win-pipes-sys.workspace = true
 win-security-identifier.workspace = true
-windows-sys.workspace = true
+winwrap.workspace = true
 
 [lib]
 test = false

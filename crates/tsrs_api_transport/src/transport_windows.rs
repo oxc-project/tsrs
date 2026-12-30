@@ -2,9 +2,9 @@
 
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::mem::ManuallyDrop;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use std::ptr;
 use std::sync::{Arc, Mutex};
 
 use win_authorization_sys::{SecurityAttributes, SecurityCaptureError, SecurityDescriptor};
@@ -13,7 +13,10 @@ use win_pipes_sys::{
     disconnect_named_pipe,
 };
 use win_security_identifier::{GetCurrentSid, SecurityIdentifier};
-use windows_sys::Win32::System::IO::CancelIoEx;
+use winwrap::{
+    handle::{Handle, PipeHandle},
+    um::ioapiset::cancel_io_ex,
+};
 
 /// A protected DACL with exactly one access-control entry for the
 /// current process user. No inherited grant can expose the API pipe.
@@ -59,7 +62,6 @@ impl PipeListener {
         &self.path
     }
 
-    #[expect(unsafe_code, reason = "cancels blocking I/O on the owned pipe")]
     pub fn accept(&self) -> io::Result<super::Stream> {
         let pipe = self
             .pipe
@@ -77,11 +79,11 @@ impl PipeListener {
             reader: Box::new(SharedPipe(Arc::clone(&shared))),
             writer: Box::new(SharedPipe(shared)),
             closer: Some(Box::new(move || {
-                // SAFETY: `closer` keeps the same server handle used for reads alive. Cancelling
-                // pending I/O then disconnecting wakes a reader during asynchronous shutdown.
-                unsafe {
-                    CancelIoEx(closer.as_raw_handle(), ptr::null());
-                }
+                // Cancel pending I/O on the original file object before disconnecting.
+                // The File owns the handle throughout. The temporary view must never
+                // close it, even if cancellation fails.
+                let view = ManuallyDrop::new(PipeHandle::new(closer.as_raw_handle().cast()));
+                let _ = cancel_io_ex(&*view, None);
                 let _ = disconnect_named_pipe(closer.as_ref());
             })),
         })

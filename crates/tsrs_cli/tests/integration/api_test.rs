@@ -31,7 +31,7 @@ fn api_flags() {
     assert!(f.is_async && !f.case_sensitive);
     assert_eq!(f.cwd, "/x");
     assert_eq!(f.callbacks, vec!["readFile", "fileExists"]);
-    assert!(parse_api_flags(&["--nope".into()]).is_err());
+    assert!(parse_api_flags(&["--nope".into()]).is_none());
 }
 
 #[test]

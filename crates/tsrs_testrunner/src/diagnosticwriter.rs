@@ -16,7 +16,7 @@ pub struct FileLike {
 
 impl FileLike {
     pub fn new(file_name: String, text: String) -> Rc<FileLike> {
-        let line_map = compute_ecma_line_starts(&text);
+        let line_map = tsrs_core::compute_ecma_line_starts(&text);
         Rc::new(FileLike { file_name, text, line_map })
     }
 }
@@ -138,46 +138,6 @@ pub(crate) fn compare_diagnostics(d1: &Diag, d2: &Diag) -> Ordering {
         return c;
     }
     compare_related_info(&d1.related, &d2.related)
-}
-
-#[expect(
-    clippy::naive_bytecount,
-    reason = "a specialized search is a performance change that requires measurements"
-)]
-pub(crate) fn compute_ecma_line_starts(text: &str) -> Vec<u32> {
-    let bytes = text.as_bytes();
-    let mut result = Vec::with_capacity(bytes.iter().filter(|&&b| b == b'\n').count() + 1);
-    let mut pos = 0usize;
-    let mut line_start = 0usize;
-    while pos < bytes.len() {
-        let b = bytes[pos];
-        if b < 0x80 {
-            pos += 1;
-            match b {
-                b'\r' => {
-                    if pos < bytes.len() && bytes[pos] == b'\n' {
-                        pos += 1;
-                    }
-                    result.push(u32::try_from(line_start).expect("source position exceeds u32"));
-                    line_start = pos;
-                }
-                b'\n' => {
-                    result.push(u32::try_from(line_start).expect("source position exceeds u32"));
-                    line_start = pos;
-                }
-                _ => {}
-            }
-        } else {
-            let ch = text[pos..].chars().next().unwrap();
-            pos += ch.len_utf8();
-            if ch == '\u{2028}' || ch == '\u{2029}' {
-                result.push(u32::try_from(line_start).expect("source position exceeds u32"));
-                line_start = pos;
-            }
-        }
-    }
-    result.push(u32::try_from(line_start).expect("source position exceeds u32"));
-    result
 }
 
 fn utf16_len(s: &str) -> u32 {

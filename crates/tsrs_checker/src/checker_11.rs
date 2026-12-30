@@ -2707,10 +2707,6 @@ impl Checker {
     /// over `R` and `Target` has reliable variances (or a direct required property of that type
     /// parameter). Skipped constituents are guaranteed to fail assignability and evaluate to `never`.
     #[inline(never)]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "mirrors get_conditional_type_instantiation_ex's local state"
-    )]
     fn try_distribute_conditional_by_ref_arg(
         &mut self,
         root: P<ConditionalRoot>,

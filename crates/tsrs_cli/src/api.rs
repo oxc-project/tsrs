@@ -27,11 +27,7 @@ pub struct ApiFlags {
 }
 
 /// Go `parseAPIFlags`.
-#[expect(
-    clippy::result_unit_err,
-    reason = "Public for the integration tests; the caller only needs to know parsing failed."
-)]
-pub fn parse_api_flags(args: &[String]) -> Result<ApiFlags, ()> {
+pub fn parse_api_flags(args: &[String]) -> Option<ApiFlags> {
     let mut flags = FlagSet::new("api");
     flags.string("cwd", "current working directory");
     flags.string(
@@ -46,13 +42,11 @@ pub fn parse_api_flags(args: &[String]) -> Result<ApiFlags, ()> {
         "collect per-request server processing time, folded into the client's timing snapshot",
     );
     flags.bool("runExternalCode", "allow projects to execute configured external plugins");
-    flags.parse(args)?;
+    flags.parse(args).ok()?;
     // Go defaults: cwd = getCurrentDirectory(), useCaseSensitiveFileNames = the OS filesystem's sensitivity.
     let cwd = match flags.string_value("cwd") {
         c if !c.is_empty() => c,
-        _ => crate::platform::get_current_directory()
-            .map(|d| d.replace('\\', "/"))
-            .map_err(|_| ())?,
+        _ => crate::platform::get_current_directory().map(|d| d.replace('\\', "/")).ok()?,
     };
     let case_flag_given = args.iter().any(|a| {
         let a = a.trim_start_matches('-');
@@ -64,7 +58,7 @@ pub fn parse_api_flags(args: &[String]) -> Result<ApiFlags, ()> {
         osvfs::fs().use_case_sensitive_file_names()
     };
     let callbacks = flags.string_value("callbacks");
-    Ok(ApiFlags {
+    Some(ApiFlags {
         cwd,
         pipe_path: flags.string_value("pipe"),
         callbacks: if callbacks.is_empty() {
@@ -96,7 +90,7 @@ pub fn new_api_session(flags: &ApiFlags) -> Result<(Arc<Session>, Arc<CallbackFs
 
 /// `tsrs --api` (Go `runAPI` + `StdioServer.Run`). stdout carries only protocol bytes.
 pub fn run_api(ctx: &Context, args: &[String]) -> i32 {
-    let Ok(mut flags) = parse_api_flags(args) else {
+    let Some(mut flags) = parse_api_flags(args) else {
         return 2;
     };
     let system = sys::new_system();

@@ -3,15 +3,17 @@
 #![cfg(windows)]
 
 use std::io::{BufRead, BufReader};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 struct Watch {
     child: Child,
     lines: Receiver<String>,
-    // The watch's own decisions (TS_WATCH_DEBUG), for failure messages.
+    // Everything the watch printed, with its own decisions (TS_WATCH_DEBUG), for failure messages. The watch's stdout is
+    // flushed with each status line only, so the last decisions can be missing.
     log: Vec<String>,
 }
 
@@ -23,7 +25,7 @@ impl Watch {
             .env("TS_WATCH_DEBUG", "1")
             .current_dir(dir)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::inherit())
             .spawn()
             .unwrap();
         let (tx, lines) = channel();
@@ -44,13 +46,20 @@ impl Watch {
     fn next_cycle(&mut self) -> Vec<String> {
         let mut errors = Vec::new();
         loop {
-            let line = self
-                .lines
-                .recv_timeout(Duration::from_secs(20))
-                .unwrap_or_else(|_| panic!("no cycle; watch log:\n{}", self.log.join("\n")));
-            if line.starts_with("[watch] ") {
-                self.log.push(line);
-            } else if line.contains("Watching for file changes") {
+            let line = match self.lines.recv_timeout(Duration::from_secs(20)) {
+                Ok(line) => line,
+                Err(err) => {
+                    let what = match err {
+                        RecvTimeoutError::Timeout => "no cycle within 20 s".to_string(),
+                        RecvTimeoutError::Disconnected => {
+                            format!("the watch ended ({:?})", self.child.wait())
+                        }
+                    };
+                    panic!("{what}; watch log:\n{}", self.log.join("\n"));
+                }
+            };
+            self.log.push(line.clone());
+            if line.contains("Watching for file changes") {
                 errors.sort();
                 return errors;
             } else if line.contains("error TS") {
@@ -85,9 +94,7 @@ impl Watch {
     // Skips cycles that repeat a result, and lets the debounce's quiet period pass.
     fn drain(&mut self) {
         while let Ok(line) = self.lines.recv_timeout(Duration::from_millis(700)) {
-            if line.starts_with("[watch] ") {
-                self.log.push(line);
-            }
+            self.log.push(line);
         }
     }
 }
@@ -115,8 +122,13 @@ fn fresh(dir: &Path) -> Vec<String> {
     errors
 }
 
+// Not under an 8.3 name, which the temporary directory has in CI: the watches of such a project report the real path, and
+// `--watch` misses a new file then (tsgo too). `new_files_are_seen_through` tests those paths.
 fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
-    let root = std::env::temp_dir().join(format!("tsrs-watch-{}-{name}", std::process::id()));
+    let temp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let temp = temp.to_str().unwrap();
+    let root = Path::new(temp.strip_prefix(r"\\?\").unwrap_or(temp))
+        .join(format!("tsrs-watch-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     // The project's parent is watched too: it must not be the shared temporary directory.
     let dir = root.join("project");
@@ -202,6 +214,12 @@ fn changes_are_seen_by_build_watch() {
     changes_are_seen(&["-b", ".", "--watch"]);
 }
 
+fn make_junction(link: &Path, target: &Path) {
+    let output =
+        Command::new("cmd").args(["/c", "mklink", "/J"]).args([link, target]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+}
+
 fn edits_through_a_junction(args: &[&str]) {
     // src/shared is a junction to a directory outside the project; edits made through either path are seen.
     let mode = args[0].trim_start_matches('-');
@@ -213,12 +231,7 @@ fn edits_through_a_junction(args: &[&str]) {
             ("src/a.ts", "import { s } from './shared/s';\nexport const a: number = s;\n"),
         ],
     );
-    let output = Command::new("cmd")
-        .args(["/c", "mklink", "/J"])
-        .args([dir.join("src").join("shared"), shared.clone()])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    make_junction(&dir.join("src").join("shared"), &shared);
     let mut watch = Watch::start(&dir, args);
     watch.drain();
 
@@ -241,6 +254,55 @@ fn edits_through_a_junction_by_watch() {
 #[test]
 fn edits_through_a_junction_by_build_watch() {
     edits_through_a_junction(&["-b", ".", "--watch"]);
+}
+
+// `dir` is another path of the project than its real one. The events of a new directory's files have the real path. Only
+// `-b --watch`: `--watch` misses such a file, as in tsgo.
+fn new_files_are_seen_through(dir: &Path) {
+    let mut watch = Watch::start(dir, &["-b", ".", "--watch"]);
+    watch.drain();
+    let sub = dir.join("src/sub");
+    // The file is written after the cycle that the directory starts, or (the delays) while it runs.
+    for delay in [None, Some(20), Some(40), Some(80)] {
+        std::fs::create_dir(&sub).unwrap();
+        match delay {
+            None => watch.drain(),
+            Some(delay) => std::thread::sleep(Duration::from_millis(delay)),
+        }
+        std::fs::write(sub.join("c.ts"), "export const c: number = 'x';\n").unwrap();
+        watch.settles_like_a_fresh_build(dir, 1);
+        std::fs::remove_dir_all(&sub).unwrap();
+        watch.settles_like_a_fresh_build(dir, 0);
+    }
+}
+
+#[test]
+fn new_files_are_seen_through_a_junction_by_build_watch() {
+    let dir =
+        project("alias", &[("tsconfig.json", TSCONFIG), ("src/a.ts", "export const a = 1;\n")]);
+    let link = dir.with_file_name("link");
+    make_junction(&link, &dir);
+    new_files_are_seen_through(&link);
+    // The junction itself, not what it points to.
+    std::fs::remove_dir(&link).unwrap();
+    remove_project(&dir);
+}
+
+#[test]
+fn new_files_are_seen_through_a_short_name_by_build_watch() {
+    let dir = project(
+        "short-name",
+        &[("tsconfig.json", TSCONFIG), ("src/a.ts", "export const a = 1;\n")],
+    );
+    // The same path if the drive has no 8.3 names.
+    let output = Command::new("cmd")
+        .raw_arg(format!("/c for %I in (\"{}\") do @echo %~sI", dir.display()))
+        .output()
+        .unwrap();
+    let short = PathBuf::from(String::from_utf8(output.stdout).unwrap().trim());
+    assert!(short.is_dir(), "{short:?}");
+    new_files_are_seen_through(&short);
+    remove_project(&dir);
 }
 
 #[test]

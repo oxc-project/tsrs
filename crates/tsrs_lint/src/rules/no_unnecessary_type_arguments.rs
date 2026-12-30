@@ -6,7 +6,7 @@ use tsrs_checker::{CheckMode, ObjectFlags, SignatureKind, Type};
 use tsrs_core::{P, goslices};
 
 use crate::protocol::{Fix, Range, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 
 pub struct NoUnnecessaryTypeArguments;
 
@@ -27,7 +27,7 @@ fn is_in_type_context<'db>(node: P<'db, Node<'db>>) -> bool {
 }
 
 fn type_parameters_from_type<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     name: P<'db, Node<'db>>,
 ) -> &'db [P<'db, Node<'db>>] {
@@ -79,7 +79,7 @@ fn type_parameters_from_type<'db>(
 }
 
 fn type_parameters_from_call<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
 ) -> &'db [P<'db, Node<'db>>] {
     let signature = context.checker.get_resolved_signature(node, None, CheckMode::Normal);
@@ -96,7 +96,7 @@ fn type_parameters_from_call<'db>(
 }
 
 fn references_type_parameter<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     symbols: &FxHashSet<P<'db, Symbol<'db>>>,
 ) -> bool {
@@ -112,7 +112,7 @@ fn references_type_parameter<'db>(
 }
 
 fn constructor_arguments_can_infer<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     parameters: &[P<'db, Node<'db>>],
 ) -> bool {
@@ -145,10 +145,10 @@ fn constructor_arguments_can_infer<'db>(
     })
 }
 
-fn type_for_comparison<'db>(
-    context: &mut RuleContext<'db, '_>,
-    ty: P<'db, Type<'db, 'db>>,
-) -> (P<'db, Type<'db, 'db>>, &'db [P<'db, Type<'db, 'db>>]) {
+fn type_for_comparison<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ty: P<'cx, Type<'db, 'cx>>,
+) -> (P<'cx, Type<'db, 'cx>>, &'cx [P<'cx, Type<'db, 'cx>>]) {
     if ty.object_flags().intersects(ObjectFlags::Reference) {
         (ty.target().expect("reference type target"), context.checker.get_type_arguments(ty))
     } else {
@@ -157,7 +157,7 @@ fn type_for_comparison<'db>(
 }
 
 fn check_arguments<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     arguments: Option<P<'db, NodeList<'db>>>,
     parameters: &[P<'db, Node<'db>>],
@@ -220,7 +220,7 @@ fn check_arguments<'db>(
     );
 }
 
-impl<'db> Rule<'db> for NoUnnecessaryTypeArguments {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnnecessaryTypeArguments {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -239,7 +239,7 @@ impl<'db> Rule<'db> for NoUnnecessaryTypeArguments {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         let (arguments, parameters) = match listener {
             Listener::Enter(Kind::ExpressionWithTypeArguments) => {

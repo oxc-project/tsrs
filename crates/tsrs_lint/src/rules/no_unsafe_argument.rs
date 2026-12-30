@@ -5,25 +5,25 @@ use tsrs_checker::{CheckMode, ElementFlags, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils;
 
 pub struct NoUnsafeArgument;
 
-enum RestType<'db> {
-    Single(Option<P<'db, Type<'db, 'db>>>),
-    Tuple { index: usize, arguments: &'db [P<'db, Type<'db, 'db>>] },
+enum RestType<'db, 'cx> {
+    Single(Option<P<'cx, Type<'db, 'cx>>>),
+    Tuple { index: usize, arguments: &'cx [P<'cx, Type<'db, 'cx>>] },
 }
 
-struct FunctionSignature<'db> {
+struct FunctionSignature<'db, 'cx> {
     consumed_arguments: bool,
     parameter_index: usize,
-    parameter_types: Vec<Option<P<'db, Type<'db, 'db>>>>,
-    rest_type: Option<RestType<'db>>,
+    parameter_types: Vec<Option<P<'cx, Type<'db, 'cx>>>>,
+    rest_type: Option<RestType<'db, 'cx>>,
 }
 
-impl<'db> FunctionSignature<'db> {
-    fn new(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> Self {
+impl<'db, 'cx> FunctionSignature<'db, 'cx> {
+    fn new(context: &mut ScopedRuleContext<'db, 'cx, '_>, node: P<'db, Node<'db>>) -> Self {
         let signature = context.checker.get_resolved_signature(node, None, CheckMode::Normal);
         let mut parameter_types = Vec::new();
         let mut rest_type = None;
@@ -50,7 +50,7 @@ impl<'db> FunctionSignature<'db> {
         Self { consumed_arguments: false, parameter_index: 0, parameter_types, rest_type }
     }
 
-    fn next_parameter_type(&mut self) -> Option<P<'db, Type<'db, 'db>>> {
+    fn next_parameter_type(&mut self) -> Option<P<'cx, Type<'db, 'cx>>> {
         let index = self.parameter_index;
         self.parameter_index += 1;
         if index >= self.parameter_types.len() || self.consumed_arguments {
@@ -68,7 +68,10 @@ impl<'db> FunctionSignature<'db> {
     }
 }
 
-fn describe_type<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db, 'db>>) -> String {
+fn describe_type<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ty: P<'cx, Type<'db, 'cx>>,
+) -> String {
     if utils::is_intrinsic_error_type(ty) {
         "error typed".into()
     } else {
@@ -76,9 +79,9 @@ fn describe_type<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db, '
     }
 }
 
-fn describe_spread_type<'db>(
-    context: &mut RuleContext<'db, '_>,
-    ty: P<'db, Type<'db, 'db>>,
+fn describe_spread_type<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ty: P<'cx, Type<'db, 'cx>>,
 ) -> String {
     if context.checker.is_array_type(ty)
         && utils::is_intrinsic_error_type(context.checker.get_type_arguments(ty)[0])
@@ -125,7 +128,7 @@ impl MessageId {
 }
 
 fn check_arguments<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     arguments: &[P<'db, Node<'db>>],
     callee: P<'db, Node<'db>>,
     node: P<'db, Node<'db>>,
@@ -213,7 +216,7 @@ fn check_arguments<'db>(
     }
 }
 
-impl<'db> Rule<'db> for NoUnsafeArgument {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnsafeArgument {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -226,7 +229,7 @@ impl<'db> Rule<'db> for NoUnsafeArgument {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         match listener {
             Listener::Enter(Kind::CallExpression | Kind::NewExpression) => {

@@ -5,7 +5,7 @@ use tsrs_checker::TypeFlags;
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Diagnostic, Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils::{
     is_start_of_expression_statement_needing_parentheses, is_thenable_type, union_type_parts,
 };
@@ -31,7 +31,7 @@ impl NoMeaninglessVoidOperator {
 }
 
 fn remove_void_keyword<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     argument: P<'db, Node<'db>>,
 ) -> Vec<Fix> {
@@ -93,7 +93,7 @@ fn remove_void_keyword<'db>(
 }
 
 fn previous_statement_lacks_semicolon<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     statement: P<'db, Node<'db>>,
 ) -> bool {
     let Some(parent) = statement.parent().filter(|parent| parent.can_have_statements()) else {
@@ -109,12 +109,17 @@ fn previous_statement_lacks_semicolon<'db>(
     }
 }
 
-impl<'db> Rule<'db> for NoMeaninglessVoidOperator {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoMeaninglessVoidOperator {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::VoidExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let argument = node.as_void_expression().expression();
         let inner = ast::skip_outer_expressions(
             argument,

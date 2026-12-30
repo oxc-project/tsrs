@@ -146,41 +146,49 @@ pub fn require_implemented(name: &str) -> Result<(), String> {
 pub fn create_rule<'db>(
     config: &crate::payload::ConfiguredRule,
 ) -> Result<Box<dyn crate::rule::Rule<'db> + 'db>, String> {
+    create_scoped_rule(config)
+}
+
+type ActiveRule<'db, 'cx> = dyn crate::rule::Rule<'db, tsrs_checker::Checker<'db, 'cx>> + 'cx;
+
+pub(crate) fn create_scoped_rule<'db: 'cx, 'cx>(
+    config: &crate::payload::ConfiguredRule,
+) -> Result<Box<ActiveRule<'db, 'cx>>, String> {
     match config.name.as_str() {
         "await-thenable" => crate::rules::await_thenable::AwaitThenable::new(&config.options)
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "consistent-return" => {
             crate::rules::consistent_return::ConsistentReturn::new(&config.options)
-                .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>)
+                .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>)
         }
         "consistent-type-exports" => {
             crate::rules::consistent_type_exports::ConsistentTypeExports::new(&config.options)
-                .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>)
+                .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>)
         }
         "dot-notation" => crate::rules::dot_notation::DotNotation::new(&config.options)
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "no-array-delete" => Ok(Box::new(crate::rules::no_array_delete::NoArrayDelete)),
         "no-base-to-string" => {
             crate::rules::no_base_to_string::NoBaseToString::new(&config.options)
-                .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>)
+                .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>)
         }
         "no-confusing-void-expression" => {
             crate::rules::no_confusing_void_expression::NoConfusingVoidExpression::new(
                 &config.options,
             )
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>)
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>)
         }
         "no-deprecated" => crate::rules::no_deprecated::NoDeprecated::new(&config.options)
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "no-duplicate-type-constituents" => {
             crate::rules::no_duplicate_type_constituents::NoDuplicateTypeConstituents::new(
                 &config.options,
             )
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>)
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>)
         }
         "no-floating-promises" => {
             crate::rules::no_floating_promises::NoFloatingPromises::new(&config.options)
-                .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>)
+                .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>)
         }
         "no-for-in-array" => Ok(Box::new(crate::rules::no_for_in_array::NoForInArray)),
         "no-generated-empty-object-type" => Ok(Box::new(crate::rules::no_generated_empty_object_type::NoGeneratedEmptyObjectType)),
@@ -189,28 +197,28 @@ pub fn create_rule<'db>(
             crate::rules::no_meaningless_void_operator::NoMeaninglessVoidOperator::new(
                 &config.options,
             )
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>)
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>)
         }
         "no-misused-promises" => {
             crate::rules::no_misused_promises::NoMisusedPromises::new(&config.options)
-                .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>)
+                .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>)
         }
         "no-misused-spread" => {
             crate::rules::no_misused_spread::NoMisusedSpread::new(&config.options)
-                .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>)
+                .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>)
         }
         "no-mixed-enums" => Ok(Box::new(crate::rules::no_mixed_enums::NoMixedEnums)),
         "no-redundant-type-constituents" => Ok(Box::new(
             crate::rules::no_redundant_type_constituents::NoRedundantTypeConstituents,
         )),
-        "no-unnecessary-boolean-literal-compare" => crate::rules::no_unnecessary_boolean_literal_compare::NoUnnecessaryBooleanLiteralCompare::new(&config.options).map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
-        "no-unnecessary-condition" => crate::rules::no_unnecessary_condition::NoUnnecessaryCondition::new(&config.options).map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+        "no-unnecessary-boolean-literal-compare" => crate::rules::no_unnecessary_boolean_literal_compare::NoUnnecessaryBooleanLiteralCompare::new(&config.options).map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
+        "no-unnecessary-condition" => crate::rules::no_unnecessary_condition::NoUnnecessaryCondition::new(&config.options).map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "no-unnecessary-qualifier" => Ok(Box::new(crate::rules::no_unnecessary_qualifier::NoUnnecessaryQualifier::default())),
         "no-unnecessary-template-expression" => Ok(Box::new(crate::rules::no_unnecessary_template_expression::NoUnnecessaryTemplateExpression)),
         "no-unnecessary-type-conversion" => Ok(Box::new(crate::rules::no_unnecessary_type_conversion::NoUnnecessaryTypeConversion)),
         "no-unnecessary-type-arguments" => Ok(Box::new(crate::rules::no_unnecessary_type_arguments::NoUnnecessaryTypeArguments)),
         "no-unnecessary-type-parameters" => Ok(Box::new(crate::rules::no_unnecessary_type_parameters::NoUnnecessaryTypeParameters)),
-        "no-unnecessary-type-assertion" => crate::rules::no_unnecessary_type_assertion::NoUnnecessaryTypeAssertion::new(&config.options).map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+        "no-unnecessary-type-assertion" => crate::rules::no_unnecessary_type_assertion::NoUnnecessaryTypeAssertion::new(&config.options).map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "no-useless-default-assignment" => Ok(Box::new(crate::rules::no_useless_default_assignment::NoUselessDefaultAssignment)),
         "no-unsafe-argument" => Ok(Box::new(crate::rules::no_unsafe_argument::NoUnsafeArgument)),
         "no-unsafe-assignment" => Ok(Box::new(crate::rules::no_unsafe_assignment::NoUnsafeAssignment)),
@@ -226,35 +234,35 @@ pub fn create_rule<'db>(
         "no-unsafe-unary-minus" => Ok(Box::new(crate::rules::no_unsafe_unary_minus::NoUnsafeUnaryMinus)),
         "non-nullable-type-assertion-style" => Ok(Box::new(crate::rules::non_nullable_type_assertion_style::NonNullableTypeAssertionStyle)),
         "only-throw-error" => crate::rules::only_throw_error::OnlyThrowError::new(&config.options)
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "prefer-find" => Ok(Box::new(crate::rules::prefer_find::PreferFind)),
         "prefer-includes" => Ok(Box::new(crate::rules::prefer_includes::PreferIncludes)),
-        "prefer-optional-chain" => crate::rules::prefer_optional_chain::PreferOptionalChain::new(&config.options).map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
-        "prefer-nullish-coalescing" => crate::rules::prefer_nullish_coalescing::PreferNullishCoalescing::new(&config.options).map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+        "prefer-optional-chain" => crate::rules::prefer_optional_chain::PreferOptionalChain::new(&config.options).map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
+        "prefer-nullish-coalescing" => crate::rules::prefer_nullish_coalescing::PreferNullishCoalescing::new(&config.options).map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "prefer-promise-reject-errors" => crate::rules::prefer_promise_reject_errors::PreferPromiseRejectErrors::new(&config.options)
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "prefer-readonly-parameter-types" => crate::rules::prefer_readonly_parameter_types::PreferReadonlyParameterTypes::new(&config.options)
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "prefer-regexp-exec" => Ok(Box::new(crate::rules::prefer_regexp_exec::PreferRegexpExec)),
-        "prefer-readonly" => crate::rules::prefer_readonly::PreferReadonly::new(&config.options).map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+        "prefer-readonly" => crate::rules::prefer_readonly::PreferReadonly::new(&config.options).map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "prefer-reduce-type-parameter" => Ok(Box::new(crate::rules::prefer_reduce_type_parameter::PreferReduceTypeParameter)),
         "prefer-return-this-type" => Ok(Box::new(crate::rules::prefer_return_this_type::PreferReturnThisType)),
-        "prefer-string-starts-ends-with" => crate::rules::prefer_string_starts_ends_with::PreferStringStartsEndsWith::new(&config.options).map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+        "prefer-string-starts-ends-with" => crate::rules::prefer_string_starts_ends_with::PreferStringStartsEndsWith::new(&config.options).map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "promise-function-async" => crate::rules::promise_function_async::PromiseFunctionAsync::new(&config.options)
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "related-getter-setter-pairs" => Ok(Box::new(crate::rules::related_getter_setter_pairs::RelatedGetterSetterPairs)),
-        "require-array-sort-compare" => crate::rules::require_array_sort_compare::RequireArraySortCompare::new(&config.options).map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+        "require-array-sort-compare" => crate::rules::require_array_sort_compare::RequireArraySortCompare::new(&config.options).map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "require-await" => Ok(Box::new(crate::rules::require_await::RequireAwait::default())),
-        "restrict-plus-operands" => crate::rules::restrict_plus_operands::RestrictPlusOperands::new(&config.options).map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+        "restrict-plus-operands" => crate::rules::restrict_plus_operands::RestrictPlusOperands::new(&config.options).map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "restrict-template-expressions" => crate::rules::restrict_template_expressions::RestrictTemplateExpressions::new(&config.options)
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "return-await" => crate::rules::return_await::ReturnAwait::new(&config.options)
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
-        "strict-boolean-expressions" => crate::rules::strict_boolean_expressions::StrictBooleanExpressions::new(&config.options).map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
-        "strict-void-return" => crate::rules::strict_void_return::StrictVoidReturn::new(&config.options).map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
-        "switch-exhaustiveness-check" => crate::rules::switch_exhaustiveness_check::SwitchExhaustivenessCheck::new(&config.options).map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
+        "strict-boolean-expressions" => crate::rules::strict_boolean_expressions::StrictBooleanExpressions::new(&config.options).map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
+        "strict-void-return" => crate::rules::strict_void_return::StrictVoidReturn::new(&config.options).map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
+        "switch-exhaustiveness-check" => crate::rules::switch_exhaustiveness_check::SwitchExhaustivenessCheck::new(&config.options).map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "unbound-method" => crate::rules::unbound_method::UnboundMethod::new(&config.options)
-            .map(|rule| Box::new(rule) as Box<dyn crate::rule::Rule<'db> + 'db>),
+            .map(|rule| Box::new(rule) as Box<ActiveRule<'db, 'cx>>),
         "use-unknown-in-catch-callback-variable" => Ok(Box::new(crate::rules::use_unknown_in_catch_callback_variable::UseUnknownInCatchCallbackVariable)),
         name => {
             require_implemented(name)?;

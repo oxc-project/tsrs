@@ -3,7 +3,7 @@ use tsrs_checker::{Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Diagnostic, LabeledRange, Range, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils;
 
 fn build_bigint_and_number_diagnostic(
@@ -136,11 +136,11 @@ impl RestrictPlusOperands {
         })
     }
 
-    fn check_invalid_plus_operand<'db>(
+    fn check_invalid_plus_operand<'db, 'cx>(
         &self,
-        base_type: P<'db, Type<'db, 'db>>,
-        other_type: P<'db, Type<'db, 'db>>,
-        context: &mut RuleContext<'db, '_>,
+        base_type: P<'cx, Type<'db, 'cx>>,
+        other_type: P<'cx, Type<'db, 'cx>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) -> (TypeFlags, Option<String>) {
         let mut found_invalid = false;
         let mut flags = TypeFlags::None;
@@ -169,7 +169,7 @@ impl RestrictPlusOperands {
     fn check_plus_operands<'db>(
         &self,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
     ) {
         let expression = node.as_binary_expression();
         let left_type = utils::get_constrained_type_at_location(context.checker, expression.left);
@@ -240,12 +240,17 @@ impl RestrictPlusOperands {
     }
 }
 
-impl<'db> Rule<'db> for RestrictPlusOperands {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for RestrictPlusOperands {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::BinaryExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let operator = node.as_binary_expression().operator_token.kind();
         if operator == Kind::PlusToken
             || (!self.skip_compound_assignments && operator == Kind::PlusEqualsToken)

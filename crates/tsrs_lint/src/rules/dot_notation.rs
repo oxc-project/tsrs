@@ -9,7 +9,7 @@ use tsrs_core::P;
 use tsrs_core::json::Value;
 
 use crate::protocol::{Fix, Range, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 
 const ES3_KEYWORDS: &[&str] = &[
     "abstract",
@@ -136,7 +136,7 @@ fn needs_space_after_identifier(text: &str, end: u32) -> bool {
             .is_some_and(|rune| tsrs_scanner::is_identifier_part(u32::from(rune)))
 }
 
-fn token_range(context: &RuleContext<'_, '_>, pos: u32) -> Range {
+fn token_range(context: &ScopedRuleContext<'_, '_, '_>, pos: u32) -> Range {
     let range = tsrs_scanner::get_range_of_token_at_position(context.source_file, pos);
     Range { pos: range.source_pos().unwrap(), end: range.source_end().unwrap() }
 }
@@ -363,7 +363,7 @@ impl DotNotation {
     fn report_computed_property<'db>(
         &self,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
     ) {
         let element = node.as_element_access_expression();
         let property = ast::skip_parentheses(element.argument_expression);
@@ -414,7 +414,7 @@ impl DotNotation {
     fn report_dot_keyword_access<'db>(
         &self,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
     ) {
         if self.allow_keywords {
             return;
@@ -451,7 +451,7 @@ impl DotNotation {
     fn should_skip_for_type_aware_allowances<'db>(
         &self,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
     ) -> bool {
         let index_access = self.allow_index_signature_property_access
             || context.program.options().no_property_access_from_index_signature.is_true();
@@ -525,7 +525,7 @@ impl DotNotation {
     }
 }
 
-impl<'db> Rule<'db> for DotNotation {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for DotNotation {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -537,7 +537,7 @@ impl<'db> Rule<'db> for DotNotation {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         match listener {
             Listener::Exit(_) => {

@@ -6,7 +6,7 @@ use tsrs_checker::{ContextFlags, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils;
 
 pub struct NoUnsafeAssignment;
@@ -28,7 +28,7 @@ enum MessageId {
 }
 
 impl MessageId {
-    fn message<'db>(self, sender: P<'db, Type<'db, 'db>>) -> RuleMessage {
+    fn message<'cx>(self, sender: P<'cx, Type<'_, 'cx>>) -> RuleMessage {
         let sender = if utils::is_intrinsic_error_type(sender) { "error typed" } else { "any" };
         let (id, description) = match self {
             Self::AnyAssignment => {
@@ -63,9 +63,9 @@ impl MessageId {
     }
 }
 
-fn type_text<'db>(
-    context: &mut RuleContext<'db, '_>,
-    ty: P<'db, Type<'db, 'db>>,
+fn type_text<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ty: P<'cx, Type<'db, 'cx>>,
 ) -> Option<String> {
     if utils::is_intrinsic_error_type(ty) {
         Some("error".into())
@@ -74,10 +74,10 @@ fn type_text<'db>(
     }
 }
 
-fn assignment_message<'db>(
-    context: &mut RuleContext<'db, '_>,
-    sender: P<'db, Type<'db, 'db>>,
-    receiver: P<'db, Type<'db, 'db>>,
+fn assignment_message<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    sender: P<'cx, Type<'db, 'cx>>,
+    receiver: P<'cx, Type<'db, 'cx>>,
     inferred: bool,
     mut message: RuleMessage,
 ) -> Option<RuleMessage> {
@@ -101,10 +101,10 @@ fn assignment_message<'db>(
     Some(message)
 }
 
-fn report_destructure<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn report_destructure<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     receiver: P<'db, Node<'db>>,
-    sender: P<'db, Type<'db, 'db>>,
+    sender: P<'cx, Type<'db, 'cx>>,
     array: bool,
 ) {
     let Some(source) = type_text(context, sender) else {
@@ -150,15 +150,18 @@ fn skip_sender_check<'db>(node: P<'db, Node<'db>>, comparison: Comparison) -> bo
     }
 }
 
-fn any_array<'db>(context: &mut RuleContext<'db, '_>, ty: P<'db, Type<'db, 'db>>) -> bool {
+fn any_array<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ty: P<'cx, Type<'db, 'cx>>,
+) -> bool {
     context.checker.is_array_type(ty)
         && context.checker.get_type_arguments(ty)[0].flags().intersects(TypeFlags::Any)
 }
 
-fn check_nested_pattern<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn check_nested_pattern<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     receiver: P<'db, Node<'db>>,
-    sender: P<'db, Type<'db, 'db>>,
+    sender: P<'cx, Type<'db, 'cx>>,
     sender_node: P<'db, Node<'db>>,
 ) -> bool {
     if sender.flags().intersects(TypeFlags::Any) {
@@ -176,11 +179,11 @@ fn check_nested_pattern<'db>(
     }
 }
 
-fn check_object_property<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn check_object_property<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     key: P<'db, Node<'db>>,
     value: P<'db, Node<'db>>,
-    properties: &FxHashMap<&'db str, P<'db, Type<'db, 'db>>>,
+    properties: &FxHashMap<&'db str, P<'cx, Type<'db, 'cx>>>,
     sender_node: P<'db, Node<'db>>,
 ) -> bool {
     let name = if key.kind() == Kind::ComputedPropertyName {
@@ -198,10 +201,10 @@ fn check_object_property<'db>(
     check_nested_pattern(context, value, sender, sender_node)
 }
 
-fn check_object_destructure<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn check_object_destructure<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     receiver: P<'db, Node<'db>>,
-    sender: P<'db, Type<'db, 'db>>,
+    sender: P<'cx, Type<'db, 'cx>>,
     sender_node: P<'db, Node<'db>>,
 ) -> bool {
     let properties: FxHashMap<_, _> = context
@@ -260,10 +263,10 @@ fn check_object_destructure<'db>(
     reported
 }
 
-fn check_array_destructure<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn check_array_destructure<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     receiver: P<'db, Node<'db>>,
-    sender: P<'db, Type<'db, 'db>>,
+    sender: P<'cx, Type<'db, 'cx>>,
     sender_node: P<'db, Node<'db>>,
 ) -> bool {
     if any_array(context, sender) {
@@ -300,13 +303,13 @@ fn check_array_destructure<'db>(
     reported
 }
 
-fn receiver_type<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn receiver_type<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     receiver: P<'db, Node<'db>>,
     sender_node: P<'db, Node<'db>>,
-    sender: P<'db, Type<'db, 'db>>,
+    sender: P<'cx, Type<'db, 'cx>>,
     comparison: Comparison,
-) -> P<'db, Type<'db, 'db>> {
+) -> P<'cx, Type<'db, 'cx>> {
     if comparison == Comparison::Contextual {
         if (receiver.parent().is_none_or(|parent| parent.kind() != Kind::JsxAttribute)
             || !sender.flags().intersects(TypeFlags::Any))
@@ -322,7 +325,7 @@ fn receiver_type<'db>(
 }
 
 fn check_assignment<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     receiver: P<'db, Node<'db>>,
     sender_node: P<'db, Node<'db>>,
     reporting_node: P<'db, Node<'db>>,
@@ -415,7 +418,7 @@ fn check_assignment<'db>(
 }
 
 fn check_destructure<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     receiver: P<'db, Node<'db>>,
     sender_node: P<'db, Node<'db>>,
     array: bool,
@@ -436,7 +439,7 @@ fn check_destructure<'db>(
 }
 
 fn check_full_assignment<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     receiver: Option<P<'db, Node<'db>>>,
     sender: Option<P<'db, Node<'db>>>,
     reporting: P<'db, Node<'db>>,
@@ -452,7 +455,7 @@ fn check_full_assignment<'db>(
     }
 }
 
-impl<'db> Rule<'db> for NoUnsafeAssignment {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnsafeAssignment {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -473,7 +476,7 @@ impl<'db> Rule<'db> for NoUnsafeAssignment {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         match listener {
             Listener::Enter(Kind::PropertyDeclaration) => {

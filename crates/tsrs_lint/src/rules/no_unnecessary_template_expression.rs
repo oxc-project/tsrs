@@ -5,7 +5,7 @@ use tsrs_checker::{Type, TypeFlags};
 use tsrs_core::{P, jsnum};
 
 use crate::protocol::{Diagnostic, Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, replace_node, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, replace_node, trim_node_range};
 use crate::utils::{self, union_type_parts};
 
 pub struct NoUnnecessaryTemplateExpression;
@@ -26,7 +26,7 @@ fn suggest_remove_message() -> RuleMessage {
     }
 }
 
-fn is_underlying_type_string<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
+fn is_underlying_type_string<'cx>(t: P<'cx, Type<'_, 'cx>>) -> bool {
     union_type_parts(&t).iter().all(|&part| {
         let parts = if part.flags().intersects(TypeFlags::Intersection) {
             part.types()
@@ -74,7 +74,10 @@ fn escape_template_raw_text(text: &str) -> String {
     String::from_utf8(result).expect("inserting ASCII escapes preserves UTF-8")
 }
 
-fn node_text<'db, 'a>(context: &'a RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> &'a str {
+fn node_text<'db, 'a>(
+    context: &'a ScopedRuleContext<'db, '_, '_>,
+    node: P<'db, Node<'db>>,
+) -> &'a str {
     let range = trim_node_range(context.source_file, node);
     &context.source_file.text()[range.pos as usize..range.end as usize]
 }
@@ -101,7 +104,11 @@ fn remove(range: Range) -> Fix {
     Fix { range, text: String::new() }
 }
 
-fn report_with_fixes(context: &mut RuleContext<'_, '_>, range: Range, fixes: Option<Vec<Fix>>) {
+fn report_with_fixes(
+    context: &mut ScopedRuleContext<'_, '_, '_>,
+    range: Range,
+    fixes: Option<Vec<Fix>>,
+) {
     let fixes = if context.options.fix {
         let Some(fixes) = fixes else {
             // Pinned headless output drops diagnostics whose fix text cannot be encoded as UTF-8.
@@ -119,8 +126,8 @@ fn report_with_fixes(context: &mut RuleContext<'_, '_>, range: Range, fixes: Opt
     });
 }
 
-fn report_single_interpolation<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn report_single_interpolation<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     template: P<'db, Node<'db>>,
     expression: P<'db, Node<'db>>,
     literal: P<'db, Node<'db>>,
@@ -130,7 +137,7 @@ fn report_single_interpolation<'db>(
         pos: expression.pos().expect_source("parsed lint node") - 2,
         end: literal.pos().expect_source("parsed lint node") + 1,
     };
-    let build_fixes = |context: &RuleContext<'db, '_>| {
+    let build_fixes = |context: &ScopedRuleContext<'db, 'cx, '_>| {
         let mut text = node_text(context, expression).to_string();
         let needs_parentheses = template.parent().is_some_and(|parent| {
             let parent_is_nullish_coalescing = parent.kind() == Kind::BinaryExpression
@@ -177,7 +184,7 @@ fn report_single_interpolation<'db>(
 }
 
 fn is_unnecessary_value_interpolation<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     expression: P<'db, Node<'db>>,
     prev_quasi_end: u32,
     literal: P<'db, Node<'db>>,
@@ -207,7 +214,7 @@ fn is_unnecessary_value_interpolation<'db>(
 }
 
 fn build_literal_replacement_text<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     literal: P<'db, Node<'db>>,
     next_is_curly: bool,
 ) -> (Option<String>, bool, bool) {
@@ -236,7 +243,7 @@ fn build_literal_replacement_text<'db>(
 }
 
 fn is_trivial_interpolation<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     spans: &[P<'db, Node<'db>>],
     head: P<'db, Node<'db>>,
     literal: P<'db, Node<'db>>,
@@ -247,7 +254,7 @@ fn is_trivial_interpolation<'db>(
         && !has_comments_in_interpolation(context, expression, literal)
 }
 
-fn is_enum_member_type<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
+fn is_enum_member_type<'cx>(t: P<'cx, Type<'_, 'cx>>) -> bool {
     utils::type_recurser(t, &mut |part| {
         part.symbol()
             .and_then(|symbol| symbol.value_declaration())
@@ -256,7 +263,7 @@ fn is_enum_member_type<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
 }
 
 fn check_template_spans<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     spans: &[P<'db, Node<'db>>],
     head: P<'db, Node<'db>>,
 ) {
@@ -328,12 +335,17 @@ fn check_template_spans<'db>(
     }
 }
 
-impl<'db> Rule<'db> for NoUnnecessaryTemplateExpression {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnnecessaryTemplateExpression {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::TemplateExpression | Kind::TemplateLiteralType))
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let (spans, head) = if node.kind() == Kind::TemplateExpression {
             if node.parent().is_some_and(|parent| parent.kind() == Kind::TaggedTemplateExpression) {
                 return;

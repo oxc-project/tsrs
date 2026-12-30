@@ -5,7 +5,7 @@ use tsrs_checker::{LiteralValue, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::{Diagnostic, Fix, LabeledRange, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, replace_node, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, replace_node, trim_node_range};
 use crate::utils::{self, union_type_parts};
 
 pub struct NoUnnecessaryTypeConversion;
@@ -212,7 +212,7 @@ fn needs_trailing_space(source_text: &str, end: u32, replacement: &str) -> bool 
         && tsrs_scanner::is_identifier_part(u32::from(next_char))
 }
 
-fn does_underlying_type_match_flag<'db>(t: P<'db, Type<'db, 'db>>, flag: TypeFlags) -> bool {
+fn does_underlying_type_match_flag<'cx>(t: P<'cx, Type<'_, 'cx>>, flag: TypeFlags) -> bool {
     union_type_parts(&t).iter().all(|part| part.flags().intersects(flag))
 }
 
@@ -225,7 +225,7 @@ fn is_empty_string_literal<'db>(node: P<'db, Node<'db>>) -> bool {
     clippy::float_cmp,
     reason = "Go tests integer literals by comparing the parsed value with math.Trunc(value)."
 )]
-fn is_all_number_literal_integers<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
+fn is_all_number_literal_integers<'cx>(t: P<'cx, Type<'_, 'cx>>) -> bool {
     let parts = union_type_parts(&t);
     !parts.is_empty()
         && parts.iter().all(|part| {
@@ -270,13 +270,13 @@ fn is_weak_precedence_parent<'db>(node: P<'db, Node<'db>>) -> bool {
     }
 }
 
-fn get_node_text<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> String {
+fn get_node_text<'db>(context: &ScopedRuleContext<'db, '_, '_>, node: P<'db, Node<'db>>) -> String {
     let range = trim_node_range(context.source_file, node);
     context.source_file.text()[range.pos as usize..range.end as usize].into()
 }
 
 fn build_wrapping_fix<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     inner: &[P<'db, Node<'db>>],
     primitive: Option<&str>,
@@ -335,7 +335,7 @@ fn build_wrapping_fix<'db>(
 }
 
 fn build_suggestions<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     primitive: &str,
     inner: &[P<'db, Node<'db>>],
@@ -352,11 +352,11 @@ fn build_suggestions<'db>(
     ]
 }
 
-fn report_conversion<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn report_conversion<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     conversion: Range,
     expression: Range,
-    t: P<'db, Type<'db, 'db>>,
+    t: P<'cx, Type<'db, 'cx>>,
     suggestions: Vec<Suggestion>,
 ) {
     let text = context.checker.type_to_string_exported(t);
@@ -377,11 +377,11 @@ fn report_conversion<'db>(
     });
 }
 
-fn report_with_suggestions<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn report_with_suggestions<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     node: P<'db, Node<'db>>,
     inner: P<'db, Node<'db>>,
-    t: P<'db, Type<'db, 'db>>,
+    t: P<'cx, Type<'db, 'cx>>,
     conversion: Range,
     primitive: &str,
 ) {
@@ -399,7 +399,7 @@ fn report_with_suggestions<'db>(
     );
 }
 
-fn report_binary_plus<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
+fn report_binary_plus<'db>(context: &mut ScopedRuleContext<'db, '_, '_>, node: P<'db, Node<'db>>) {
     let binary = node.as_binary_expression();
     let left = ast::skip_parentheses(binary.left);
     let right = ast::skip_parentheses(binary.right());
@@ -438,7 +438,7 @@ fn report_binary_plus<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node
     }
 }
 
-fn report_plus_equals<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
+fn report_plus_equals<'db>(context: &mut ScopedRuleContext<'db, '_, '_>, node: P<'db, Node<'db>>) {
     let binary = node.as_binary_expression();
     if !is_empty_string_literal(binary.right()) || binary.left.kind() != Kind::Identifier {
         return;
@@ -485,7 +485,7 @@ fn report_plus_equals<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node
 }
 
 fn report_builtin_conversion_call<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
 ) {
     let call = node.as_call_expression();
@@ -530,7 +530,10 @@ fn report_builtin_conversion_call<'db>(
     );
 }
 
-fn report_string_to_string_call<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
+fn report_string_to_string_call<'db>(
+    context: &mut ScopedRuleContext<'db, '_, '_>,
+    node: P<'db, Node<'db>>,
+) {
     let call = node.as_call_expression();
     if call.expression.kind() != Kind::PropertyAccessExpression
         || !call.arguments().nodes().is_empty()
@@ -564,7 +567,7 @@ fn report_string_to_string_call<'db>(context: &mut RuleContext<'db, '_>, node: P
     );
 }
 
-fn report_unary_plus<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
+fn report_unary_plus<'db>(context: &mut ScopedRuleContext<'db, '_, '_>, node: P<'db, Node<'db>>) {
     let unary = node.as_prefix_unary_expression();
     if unary.operator != Kind::PlusToken {
         return;
@@ -587,7 +590,7 @@ fn report_unary_plus<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<
 }
 
 fn report_double_unary<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     operator: Kind,
     primitive: &str,
@@ -626,7 +629,7 @@ fn report_double_unary<'db>(
     );
 }
 
-impl<'db> Rule<'db> for NoUnnecessaryTypeConversion {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnnecessaryTypeConversion {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -636,7 +639,12 @@ impl<'db> Rule<'db> for NoUnnecessaryTypeConversion {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         match node.kind() {
             Kind::BinaryExpression => match node.as_binary_expression().operator_token.kind() {
                 Kind::PlusToken => report_binary_plus(context, node),

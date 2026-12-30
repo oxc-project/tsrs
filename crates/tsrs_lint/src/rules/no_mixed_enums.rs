@@ -5,7 +5,7 @@ use tsrs_checker::TypeFlags;
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum AllowedType {
@@ -15,7 +15,7 @@ enum AllowedType {
 }
 
 fn get_member_type<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
 ) -> AllowedType {
     let Some(initializer) = node.as_enum_member().initializer() else {
@@ -36,7 +36,7 @@ fn get_member_type<'db>(
 }
 
 fn get_desired_type_for_definition<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
 ) -> AllowedType {
     let earlier_member = context
@@ -57,12 +57,17 @@ fn get_desired_type_for_definition<'db>(
 
 pub struct NoMixedEnums;
 
-impl<'db> Rule<'db> for NoMixedEnums {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoMixedEnums {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::EnumDeclaration)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         if node.members().is_empty() {
             return;
         }

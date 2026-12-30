@@ -5,7 +5,7 @@ use tsrs_checker::SignatureKind;
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils::is_builtin_symbol_like;
 
 const GLOBAL_CANDIDATES: [&str; 3] = ["global", "globalThis", "window"];
@@ -37,7 +37,10 @@ fn get_callee_name<'db>(node: P<'db, Node<'db>>) -> &'db str {
     ""
 }
 
-fn is_function_type<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
+fn is_function_type<'db>(
+    context: &mut ScopedRuleContext<'db, '_, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let t = context.checker.get_type_at_location(node);
     if t.symbol().is_some_and(|symbol| {
         symbol.flags().intersects(SymbolFlags::Function | SymbolFlags::Method)
@@ -57,7 +60,7 @@ fn is_bind<'db>(mut node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::Identifier && node.text() == "bind"
 }
 
-fn is_function<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
+fn is_function<'db>(context: &mut ScopedRuleContext<'db, '_, '_>, node: P<'db, Node<'db>>) -> bool {
     if ast::is_function_like(node) {
         return true;
     }
@@ -70,12 +73,17 @@ fn is_function<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>)
     is_function_type(context, node)
 }
 
-impl<'db> Rule<'db> for NoImpliedEval {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoImpliedEval {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::CallExpression | Kind::NewExpression))
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let callee = node.expression().unwrap();
         let name = get_callee_name(callee);
         if name.is_empty() {

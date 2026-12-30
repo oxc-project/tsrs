@@ -3,7 +3,7 @@ use tsrs_core::P;
 use tsrs_scanner::{self as scanner, SkipTriviaOptions};
 
 use crate::protocol::{Diagnostic, Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils::{
     get_function_head_loc, get_well_known_symbol_property_of_type, is_thenable_type, type_recurser,
 };
@@ -192,7 +192,11 @@ impl<'db> RequireAwait {
         }));
     }
 
-    fn exit_function(&mut self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn exit_function<'cx>(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let scope = self.current_scope.take().expect("function scope");
         let is_async = scope.function_flags.intersects(FunctionFlags::Async);
         let is_gen = scope.function_flags.intersects(FunctionFlags::Generator);
@@ -229,7 +233,11 @@ impl<'db> RequireAwait {
         }
     }
 
-    fn on_arrow_function(&mut self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn on_arrow_function<'cx>(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         self.enter_function(node);
         if !self.current_scope.as_ref().unwrap().function_flags.intersects(FunctionFlags::Async) {
             return;
@@ -244,7 +252,11 @@ impl<'db> RequireAwait {
         }
     }
 
-    fn on_yield_expression(&mut self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn on_yield_expression<'cx>(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let Some(scope) = &mut self.current_scope else {
             return;
         };
@@ -273,7 +285,11 @@ impl<'db> RequireAwait {
         }
     }
 
-    fn on_return_statement(&mut self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn on_return_statement<'cx>(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let Some(scope) = &self.current_scope else {
             return;
         };
@@ -289,7 +305,7 @@ impl<'db> RequireAwait {
     }
 }
 
-impl<'db> Rule<'db> for RequireAwait {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for RequireAwait {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -322,7 +338,7 @@ impl<'db> Rule<'db> for RequireAwait {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         match listener {
             Listener::Exit(_) => self.exit_function(node, context),

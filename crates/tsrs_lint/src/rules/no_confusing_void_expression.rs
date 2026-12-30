@@ -5,7 +5,7 @@ use tsrs_checker::{ContextFlags, TypeFlags};
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Diagnostic, Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils::{
     collect_all_call_signatures, get_constrained_type_at_location, union_type_parts,
 };
@@ -74,7 +74,11 @@ impl MessageId {
     }
 }
 
-fn insert_before<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>, text: &str) -> Fix {
+fn insert_before<'db>(
+    context: &ScopedRuleContext<'db, '_, '_>,
+    node: P<'db, Node<'db>>,
+    text: &str,
+) -> Fix {
     let pos = trim_node_range(context.source_file, node).pos;
     Fix { range: Range { pos, end: pos }, text: text.into() }
 }
@@ -84,12 +88,12 @@ fn insert_after<'db>(node: P<'db, Node<'db>>, text: &str) -> Fix {
     Fix { range: Range { pos: end, end }, text: text.into() }
 }
 
-fn can_fix<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
+fn can_fix<'db>(context: &mut ScopedRuleContext<'db, '_, '_>, node: P<'db, Node<'db>>) -> bool {
     get_constrained_type_at_location(context.checker, node).flags().intersects(TypeFlags::VoidLike)
 }
 
 fn is_void_returning_function<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
 ) -> bool {
     if let Some(annotation) = node.type_node() {
@@ -119,7 +123,7 @@ fn is_final_return<'db>(node: P<'db, Node<'db>>) -> bool {
         && block.as_block().statements.nodes().last() == Some(&node)
 }
 
-fn return_fix<'db>(context: &RuleContext<'db, '_>, statement: P<'db, Node<'db>>) -> Fix {
+fn return_fix<'db>(context: &ScopedRuleContext<'db, '_, '_>, statement: P<'db, Node<'db>>) -> Fix {
     let expression = statement.as_return_statement().expression().unwrap();
     let token = tsrs_scanner::scan_token_at_position(
         context.source_file,
@@ -193,7 +197,11 @@ impl NoConfusingVoidExpression {
         }
     }
 
-    fn check_expression<'db>(&self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn check_expression<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
+    ) {
         let Some(ancestor) = self.find_invalid_ancestor(node) else {
             return;
         };
@@ -292,7 +300,7 @@ impl NoConfusingVoidExpression {
     }
 }
 
-impl<'db> Rule<'db> for NoConfusingVoidExpression {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoConfusingVoidExpression {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -302,7 +310,12 @@ impl<'db> Rule<'db> for NoConfusingVoidExpression {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         self.check_expression(node, context);
     }
 }

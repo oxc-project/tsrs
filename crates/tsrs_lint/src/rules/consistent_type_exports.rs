@@ -8,7 +8,7 @@ use tsrs_core::P;
 use tsrs_core::json::Value;
 
 use crate::protocol::{Diagnostic, Fix, LabeledRange, Range, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 
 fn build_type_over_value_message() -> RuleMessage {
     RuleMessage {
@@ -48,7 +48,7 @@ struct AnalyzedNamedExport<'db> {
 }
 
 fn is_symbol_type_based<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     mut symbol: Option<P<'db, Symbol<'db>>>,
 ) -> (bool, bool) {
     let mut visited = FxHashSet::default();
@@ -175,7 +175,10 @@ impl ConsistentTypeExports {
         Ok(Self { fix_mixed_exports_with_inline_type_specifier: inline })
     }
 
-    fn check_star_export<'db>(node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn check_star_export<'db>(
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
+    ) {
         let declaration = node.as_export_declaration();
         // After a parse error, the specifier can be any expression (`export * from foo;`).
         let Some(module) =
@@ -247,7 +250,7 @@ impl ConsistentTypeExports {
 
     fn analyze_named_export<'db>(
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
     ) -> Option<AnalyzedNamedExport<'db>> {
         let declaration = node.as_export_declaration();
         let clause = declaration.export_clause?;
@@ -291,7 +294,7 @@ impl ConsistentTypeExports {
     fn check_named_export<'db>(
         &self,
         report: AnalyzedNamedExport<'db>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
     ) {
         if report.type_based_nodes.is_empty() {
             return;
@@ -371,12 +374,17 @@ impl ConsistentTypeExports {
     }
 }
 
-impl<'db> Rule<'db> for ConsistentTypeExports {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for ConsistentTypeExports {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::ExportDeclaration)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let clause = node.as_export_declaration().export_clause;
         if clause.is_none_or(|clause| clause.kind() == Kind::NamespaceExport) {
             Self::check_star_export(node, context);

@@ -3,7 +3,7 @@ use tsrs_core::P;
 use tsrs_core::json::Value;
 
 use crate::protocol::{Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils::{self, TypeAwaitable};
 
 #[derive(Clone, Copy)]
@@ -157,7 +157,7 @@ impl<'db> ReturnAwait<'db> {
         false
     }
 
-    fn test(&self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn test(&self, node: P<'db, Node<'db>>, context: &mut ScopedRuleContext<'db, '_, '_>) {
         let is_await = node.kind() == Kind::AwaitExpression;
         let child = if is_await { node.expression().unwrap() } else { node };
         let t = context.checker.get_type_at_location(child);
@@ -195,10 +195,10 @@ impl<'db> ReturnAwait<'db> {
         }
     }
 
-    fn test_each_possibly_returned_node(
+    fn test_each_possibly_returned_node<'cx>(
         &self,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         let node = ast::skip_parentheses(node);
         if node.kind() == Kind::ConditionalExpression {
@@ -258,7 +258,10 @@ fn affects_explicit_error_handling<'db>(mut node: P<'db, Node<'db>>) -> bool {
     }
 }
 
-fn remove_await_fix<'db>(node: P<'db, Node<'db>>, context: &RuleContext<'db, '_>) -> Vec<Fix> {
+fn remove_await_fix<'db>(
+    node: P<'db, Node<'db>>,
+    context: &ScopedRuleContext<'db, '_, '_>,
+) -> Vec<Fix> {
     let range = utils::get_await_token_removal_range(
         context.source_file,
         node.pos().expect_source("parsed await expression"),
@@ -283,7 +286,10 @@ fn remove_await_fix<'db>(node: P<'db, Node<'db>>, context: &RuleContext<'db, '_>
     fixes
 }
 
-fn insert_await_fix<'db>(node: P<'db, Node<'db>>, context: &RuleContext<'db, '_>) -> Vec<Fix> {
+fn insert_await_fix<'db>(
+    node: P<'db, Node<'db>>,
+    context: &ScopedRuleContext<'db, '_, '_>,
+) -> Vec<Fix> {
     let range = trim_node_range(context.source_file, node);
     let is_high_precedence = ast::get_expression_precedence(node)
         > ast::get_operator_precedence(
@@ -301,7 +307,7 @@ fn insert_await_fix<'db>(node: P<'db, Node<'db>>, context: &RuleContext<'db, '_>
     fixes
 }
 
-impl<'db> Rule<'db> for ReturnAwait<'db> {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for ReturnAwait<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         match listener {
             Listener::Enter(Kind::ReturnStatement) => true,
@@ -323,7 +329,7 @@ impl<'db> Rule<'db> for ReturnAwait<'db> {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         match listener {
             Listener::Enter(Kind::ReturnStatement) => {

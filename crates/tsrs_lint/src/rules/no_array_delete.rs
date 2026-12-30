@@ -5,14 +5,14 @@ use tsrs_checker::{Checker, LiteralValue, SignatureKind, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::{Diagnostic, Fix, LabeledRange, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils;
 
 pub struct NoArrayDelete;
 
-fn is_underlying_type_array<'db>(
-    checker: &mut Checker<'db, 'db>,
-    ty: P<'db, Type<'db, 'db>>,
+fn is_underlying_type_array<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    ty: P<'cx, Type<'db, 'cx>>,
 ) -> bool {
     if ty.flags().intersects(TypeFlags::Union) {
         ty.types().iter().all(|&member| is_underlying_type_array(checker, member))
@@ -47,7 +47,7 @@ fn is_all_digits(s: &str) -> bool {
     s.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-fn can_be_array_index_key<'db>(ty: P<'db, Type<'db, 'db>>) -> bool {
+fn can_be_array_index_key<'cx>(ty: P<'cx, Type<'_, 'cx>>) -> bool {
     let flags = ty.flags();
 
     if flags.intersects(TypeFlags::Union) {
@@ -107,9 +107,9 @@ fn can_be_array_index_key<'db>(ty: P<'db, Type<'db, 'db>>) -> bool {
     )
 }
 
-fn has_callable_splice<'db>(
-    checker: &mut Checker<'db, 'db>,
-    ty: P<'db, Type<'db, 'db>>,
+fn has_callable_splice<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    ty: P<'cx, Type<'db, 'cx>>,
     location: P<'db, Node<'db>>,
 ) -> bool {
     let Some(splice_prop) = checker.get_property_of_type(ty, "splice") else {
@@ -126,7 +126,10 @@ fn has_callable_splice<'db>(
 /// such as `(` or `[` that continues the previous statement across a newline.
 /// Only insert a separator between sibling statements; inserting one inside an
 /// unbraced if/loop body would turn that body into an empty statement.
-fn needs_preceding_semicolon<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
+fn needs_preceding_semicolon<'db>(
+    context: &ScopedRuleContext<'db, '_, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let start = trim_node_range(context.source_file, node).pos;
     let mut current = Some(node);
     while let Some(statement) = current {
@@ -219,13 +222,13 @@ fn needs_line_break_parentheses<'db>(
     false
 }
 
-fn token_range(context: &RuleContext<'_, '_>, pos: u32) -> Range {
+fn token_range(context: &ScopedRuleContext<'_, '_, '_>, pos: u32) -> Range {
     let range = tsrs_scanner::get_range_of_token_at_position(context.source_file, pos);
     Range { pos: range.source_pos().unwrap(), end: range.source_end().unwrap() }
 }
 
 fn use_splice_fixes<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     element: &ast::ElementAccessExpression<'db>,
     delete_range: Range,
@@ -325,12 +328,17 @@ fn use_splice_fixes<'db>(
     fixes
 }
 
-impl<'db> Rule<'db> for NoArrayDelete {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoArrayDelete {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::DeleteExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let deleted = ast::skip_parentheses(node.as_delete_expression().expression());
         if deleted.kind() != Kind::ElementAccessExpression {
             return;

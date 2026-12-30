@@ -4,7 +4,7 @@ use tsrs_checker::{Checker, Type};
 use tsrs_core::P;
 
 use crate::protocol::{Fix, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext, replace_node, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, replace_node, trim_node_range};
 use crate::utils::{
     get_constant_variable_initializer, get_type_name, is_strong_precedence_node, union_type_parts,
 };
@@ -58,7 +58,7 @@ fn is_weak_precedence_parent<'db>(node: P<'db, Node<'db>>) -> bool {
 }
 
 fn build_wrapping_fix<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     inner_nodes: [P<'db, Node<'db>>; 2],
     wrap: impl FnOnce(&str, &str) -> String,
@@ -123,7 +123,7 @@ fn definitely_does_not_contain_global_flag<'db>(node: P<'db, Node<'db>>) -> bool
 }
 
 fn get_static_argument_value<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
     visited: &mut FxHashSet<P<'db, Symbol<'db>>>,
 ) -> StaticArgumentValue<'db> {
@@ -188,9 +188,9 @@ fn get_static_argument_value<'db>(
     StaticArgumentValue::Unknown
 }
 
-fn collect_argument_types<'db>(
-    checker: &mut Checker<'db, 'db>,
-    types: &[P<'db, Type<'db, 'db>>],
+fn collect_argument_types<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    types: &[P<'cx, Type<'db, 'cx>>],
 ) -> u8 {
     let mut result = 0;
     for &ty in types {
@@ -204,7 +204,7 @@ fn collect_argument_types<'db>(
 }
 
 fn report_with_fix<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     report_node: P<'db, Node<'db>>,
     call_node: P<'db, Node<'db>>,
     object_node: P<'db, Node<'db>>,
@@ -224,12 +224,17 @@ fn report_with_fix<'db>(
     });
 }
 
-impl<'db> Rule<'db> for PreferRegexpExec {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for PreferRegexpExec {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::CallExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         if node.arguments().len() != 1 {
             return;
         }

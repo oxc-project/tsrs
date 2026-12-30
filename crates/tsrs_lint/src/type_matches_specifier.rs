@@ -213,8 +213,8 @@ fn get_types_package_name(package: &str) -> String {
     package.into()
 }
 
-fn type_matches_specifier<'db>(
-    t: P<'db, Type<'db, 'db>>,
+fn type_matches_specifier<'db, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
     specifier: &TypeOrValueSpecifier,
     program: &Program<'db>,
 ) -> bool {
@@ -229,12 +229,12 @@ fn type_matches_specifier<'db>(
     specifier.matches_source(source_symbol.map_or(&[], |symbol| symbol.declarations()), program)
 }
 
-pub fn type_matches_some_specifier<'db>(
-    t: P<'db, Type<'db, 'db>>,
+pub fn type_matches_some_specifier<'db, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
     specifiers: &[TypeOrValueSpecifier],
     program: &Program<'db>,
 ) -> bool {
-    let matches = |t: P<'db, Type<'db, 'db>>| {
+    let matches = |t: P<'cx, Type<'db, 'cx>>| {
         if t.flags().intersects(TypeFlags::Intrinsic)
             && t.as_intrinsic_type().intrinsic_name() == "error"
         {
@@ -270,7 +270,7 @@ pub fn value_matches_some_specifier<'db>(
     node: P<'db, Node<'db>>,
     specifiers: &[TypeOrValueSpecifier],
     program: &Program<'db>,
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
 ) -> bool {
     let name = static_name(node);
     if name.is_empty() {

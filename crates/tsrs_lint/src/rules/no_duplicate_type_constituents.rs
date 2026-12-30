@@ -6,7 +6,7 @@ use tsrs_checker::{Type, TypeFlags};
 use tsrs_core::{P, TextRange, json::Value};
 
 use crate::protocol::{Diagnostic, Fix, LabeledRange, Range, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 
 pub struct NoDuplicateTypeConstituents {
     ignore_intersections: bool,
@@ -79,7 +79,7 @@ fn unwrap_single_constituent<'db>(mut node: P<'db, Node<'db>>) -> P<'db, Node<'d
 }
 
 fn fixes<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     constituent: P<'db, Node<'db>>,
     inner: P<'db, Node<'db>>,
     inner_range: Range,
@@ -191,7 +191,7 @@ fn fixes<'db>(
 }
 
 fn report<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     with_fix: bool,
     kind: UnionOrIntersection,
     message: RuleMessage,
@@ -302,7 +302,7 @@ fn is_same_ast_node<'db>(a: P<'db, Node<'db>>, b: P<'db, Node<'db>>) -> bool {
 }
 
 fn report_duplicate<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     with_fix: bool,
     kind: UnionOrIntersection,
     constituent: P<'db, Node<'db>>,
@@ -337,7 +337,7 @@ fn unwrap_nested_constituents<'db>(
 }
 
 fn has_non_undefined_constituent<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
 ) -> bool {
     let node = ast::skip_type_parentheses(node);
@@ -353,13 +353,13 @@ fn has_non_undefined_constituent<'db>(
     !t.flags().intersects(TypeFlags::Undefined)
 }
 
-fn check_duplicate_recursively<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn check_duplicate_recursively<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     with_fix: bool,
     kind: UnionOrIntersection,
     constituent: P<'db, Node<'db>>,
     unique_constituents: &mut Vec<P<'db, Node<'db>>>,
-    cached_types: &mut FxHashMap<P<'db, Type<'db, 'db>>, P<'db, Node<'db>>>,
+    cached_types: &mut FxHashMap<P<'cx, Type<'db, 'cx>>, P<'db, Node<'db>>>,
     optional_parameter: bool,
 ) -> bool {
     if let Some(&previous) =
@@ -438,13 +438,18 @@ impl NoDuplicateTypeConstituents {
     }
 }
 
-impl<'db> Rule<'db> for NoDuplicateTypeConstituents {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoDuplicateTypeConstituents {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::IntersectionType) && !self.ignore_intersections
             || listener == Listener::Enter(Kind::UnionType) && !self.ignore_unions
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         if unwinded_parent_type(node, node.kind()).is_some() {
             return;
         }

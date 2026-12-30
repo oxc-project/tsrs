@@ -2,7 +2,7 @@ use tsrs_ast::{self as ast, Kind, Node};
 use tsrs_core::P;
 
 use crate::protocol::{Fix, Range, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils::{get_constrained_type_at_location, type_recurser};
 
 pub struct PreferReduceTypeParameter;
@@ -17,12 +17,17 @@ fn build_prefer_type_parameter_message() -> RuleMessage {
     }
 }
 
-impl<'db> Rule<'db> for PreferReduceTypeParameter {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for PreferReduceTypeParameter {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::CallExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let expr = node.as_call_expression();
         let Some(&second_arg) = expr.arguments().nodes().get(1) else {
             return;

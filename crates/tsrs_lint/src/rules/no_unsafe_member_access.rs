@@ -6,7 +6,7 @@ use tsrs_checker::{Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub struct NoUnsafeMemberAccess<'db> {
     state_cache: FxHashMap<P<'db, Node<'db>>, State>,
 }
 
-fn data_type<'db>(ty: P<'db, Type<'db, 'db>>) -> &'static str {
+fn data_type<'cx>(ty: P<'cx, Type<'_, 'cx>>) -> &'static str {
     if utils::is_intrinsic_error_type(ty) { "`error` typed" } else { "`any`" }
 }
 
@@ -45,10 +45,10 @@ impl<'db> NoUnsafeMemberAccess<'db> {
         Ok(Self { allow_optional_chaining, state_cache: FxHashMap::default() })
     }
 
-    fn check_member_expression(
+    fn check_member_expression<'cx>(
         &mut self,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) -> State {
         if self.allow_optional_chaining && node.question_dot_token().is_some() {
             self.state_cache.insert(node, State::Chained);
@@ -124,7 +124,7 @@ impl<'db> NoUnsafeMemberAccess<'db> {
     }
 }
 
-impl<'db> Rule<'db> for NoUnsafeMemberAccess<'db> {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnsafeMemberAccess<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -135,7 +135,7 @@ impl<'db> Rule<'db> for NoUnsafeMemberAccess<'db> {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         self.check_member_expression(node, context);
         match listener {

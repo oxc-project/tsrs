@@ -7,7 +7,7 @@ use tsrs_checker::{Checker, ContextFlags, ObjectFlags, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils::{self, intersection_type_parts};
 
 fn build_non_instance_message(type_name: &str) -> RuleMessage {
@@ -30,11 +30,11 @@ fn build_object_literal_message(type_name: &str) -> RuleMessage {
     }
 }
 
-fn is_type_reference<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
+fn is_type_reference<'cx>(t: P<'cx, Type<'_, 'cx>>) -> bool {
     t.flags().intersects(TypeFlags::Object) && t.object_flags().intersects(ObjectFlags::Reference)
 }
 
-fn get_class_target<'db>(t: P<'db, Type<'db, 'db>>) -> Option<P<'db, Type<'db, 'db>>> {
+fn get_class_target<'db, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> Option<P<'cx, Type<'db, 'cx>>> {
     if !t.flags().intersects(TypeFlags::Object) {
         return None;
     }
@@ -42,10 +42,10 @@ fn get_class_target<'db>(t: P<'db, Type<'db, 'db>>) -> Option<P<'db, Type<'db, '
     target.object_flags().intersects(ObjectFlags::Class).then_some(target)
 }
 
-fn get_nominal_class<'db>(
-    checker: &mut Checker<'db, 'db>,
-    t: P<'db, Type<'db, 'db>>,
-) -> Option<P<'db, Type<'db, 'db>>> {
+fn get_nominal_class<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     let mut found = None;
     utils::matches_type_or_base_type(checker, t, &mut |_, candidate| {
         if get_class_target(candidate).is_some() {
@@ -56,10 +56,10 @@ fn get_nominal_class<'db>(
     found
 }
 
-fn resolve_constraint<'db>(
-    checker: &mut Checker<'db, 'db>,
-    t: P<'db, Type<'db, 'db>>,
-) -> Option<P<'db, Type<'db, 'db>>> {
+fn resolve_constraint<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     if t.flags().intersects(TypeFlags::Instantiable) {
         checker.get_base_constraint_of_type(t)
     } else {
@@ -67,10 +67,10 @@ fn resolve_constraint<'db>(
     }
 }
 
-fn contains_class<'db>(
-    checker: &mut Checker<'db, 'db>,
-    t: P<'db, Type<'db, 'db>>,
-    seen: &mut FxHashSet<P<'db, Type<'db, 'db>>>,
+fn contains_class<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
+    seen: &mut FxHashSet<P<'cx, Type<'db, 'cx>>>,
 ) -> bool {
     if !seen.insert(t) {
         return false;
@@ -98,14 +98,14 @@ fn contains_class<'db>(
         .any(|index_info| contains_class(checker, index_info.value_type(), seen))
 }
 
-fn has_class<'db>(checker: &mut Checker<'db, 'db>, t: P<'db, Type<'db, 'db>>) -> bool {
+fn has_class<'db, 'cx>(checker: &mut Checker<'db, 'cx>, t: P<'cx, Type<'db, 'cx>>) -> bool {
     contains_class(checker, t, &mut FxHashSet::default())
 }
 
-fn is_instance_of<'db>(
-    checker: &mut Checker<'db, 'db>,
-    source: P<'db, Type<'db, 'db>>,
-    class_type: P<'db, Type<'db, 'db>>,
+fn is_instance_of<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    source: P<'cx, Type<'db, 'cx>>,
+    class_type: P<'cx, Type<'db, 'cx>>,
 ) -> bool {
     let class_target = get_class_target(class_type);
     intersection_type_parts(&source).iter().any(|&part| {
@@ -118,28 +118,28 @@ fn is_instance_of<'db>(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct ClassInstanceComparison<'db> {
-    source: P<'db, Type<'db, 'db>>,
-    target: P<'db, Type<'db, 'db>>,
+struct ClassInstanceComparison<'db, 'cx> {
+    source: P<'cx, Type<'db, 'cx>>,
+    target: P<'cx, Type<'db, 'cx>>,
     shallow: bool,
 }
 
-fn find_violation<'db>(
-    checker: &mut Checker<'db, 'db>,
-    source: P<'db, Type<'db, 'db>>,
-    target: P<'db, Type<'db, 'db>>,
+fn find_violation<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    source: P<'cx, Type<'db, 'cx>>,
+    target: P<'cx, Type<'db, 'cx>>,
     shallow: bool,
-) -> Option<P<'db, Type<'db, 'db>>> {
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     find_violation_worker(checker, source, target, shallow, &mut FxHashSet::default())
 }
 
-fn find_violation_worker<'db>(
-    checker: &mut Checker<'db, 'db>,
-    source: P<'db, Type<'db, 'db>>,
-    target: P<'db, Type<'db, 'db>>,
+fn find_violation_worker<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    source: P<'cx, Type<'db, 'cx>>,
+    target: P<'cx, Type<'db, 'cx>>,
     shallow: bool,
-    active: &mut FxHashSet<ClassInstanceComparison<'db>>,
-) -> Option<P<'db, Type<'db, 'db>>> {
+    active: &mut FxHashSet<ClassInstanceComparison<'db, 'cx>>,
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     let resolved_source = resolve_constraint(checker, source);
     let resolved_target = resolve_constraint(checker, target);
     let (Some(resolved_source), Some(resolved_target)) = (resolved_source, resolved_target) else {
@@ -164,11 +164,11 @@ fn find_violation_worker<'db>(
     violation
 }
 
-fn find_active_violation<'db>(
-    checker: &mut Checker<'db, 'db>,
-    comparison: ClassInstanceComparison<'db>,
-    active: &mut FxHashSet<ClassInstanceComparison<'db>>,
-) -> Option<P<'db, Type<'db, 'db>>> {
+fn find_active_violation<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    comparison: ClassInstanceComparison<'db, 'cx>,
+    active: &mut FxHashSet<ClassInstanceComparison<'db, 'cx>>,
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     let ClassInstanceComparison { source: resolved_source, target: resolved_target, shallow } =
         comparison;
 
@@ -279,7 +279,7 @@ fn is_skipped_site<'db>(node: P<'db, Node<'db>>) -> bool {
     }
 }
 
-fn check_site<'db>(node: Option<P<'db, Node<'db>>>, context: &mut RuleContext<'db, '_>) {
+fn check_site<'db>(node: Option<P<'db, Node<'db>>>, context: &mut ScopedRuleContext<'db, '_, '_>) {
     let Some(node) = node else {
         return;
     };
@@ -310,7 +310,10 @@ fn check_site<'db>(node: Option<P<'db, Node<'db>>>, context: &mut RuleContext<'d
     }
 }
 
-fn check_arguments<'db>(arguments: &[P<'db, Node<'db>>], context: &mut RuleContext<'db, '_>) {
+fn check_arguments<'db>(
+    arguments: &[P<'db, Node<'db>>],
+    context: &mut ScopedRuleContext<'db, '_, '_>,
+) {
     for &argument in arguments {
         if !ast::is_spread_element(argument) {
             check_site(Some(argument), context);
@@ -320,7 +323,7 @@ fn check_arguments<'db>(arguments: &[P<'db, Node<'db>>], context: &mut RuleConte
 
 pub struct NoUnsafeClassInstanceAssignment;
 
-impl<'db> Rule<'db> for NoUnsafeClassInstanceAssignment {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnsafeClassInstanceAssignment {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -347,7 +350,12 @@ impl<'db> Rule<'db> for NoUnsafeClassInstanceAssignment {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         match node.kind() {
             Kind::ArrayLiteralExpression => {
                 if ast::is_assignment_target(node) {

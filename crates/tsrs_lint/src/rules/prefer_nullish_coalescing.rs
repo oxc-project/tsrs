@@ -8,7 +8,7 @@ use tsrs_checker::{Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, replace_node, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, replace_node, trim_node_range};
 use crate::utils::{intersection_type_parts, is_strong_precedence_node, union_type_parts};
 
 #[derive(Clone, Copy)]
@@ -204,7 +204,7 @@ fn is_conditional_test<'db>(node: P<'db, Node<'db>>) -> bool {
 }
 
 fn is_boolean_constructor_context<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
 ) -> bool {
     let Some(parent) = node.parent() else {
@@ -301,7 +301,7 @@ impl PreferNullishCoalescing {
         })
     }
 
-    fn is_type_eligible_for_prefer_nullish<'db>(&self, t: P<'db, Type<'db, 'db>>) -> bool {
+    fn is_type_eligible_for_prefer_nullish<'cx>(&self, t: P<'cx, Type<'_, 'cx>>) -> bool {
         let is_any_or_unknown = t.flags().intersects(TypeFlags::Any | TypeFlags::Unknown);
         let nullable = is_any_or_unknown
             || union_type_parts(&t).iter().any(|part| part.flags().intersects(TypeFlags::Nullable));
@@ -323,7 +323,7 @@ impl PreferNullishCoalescing {
 
     fn is_truthiness_check_eligible_for_prefer_nullish<'db>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         node: P<'db, Node<'db>>,
         test_node: P<'db, Node<'db>>,
     ) -> bool {
@@ -345,7 +345,7 @@ impl PreferNullishCoalescing {
     }
 
     fn should_skip_due_to_partial_nullish_check<'db>(
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         has_null_check: bool,
         has_undefined_check: bool,
         operator: NullishCheckOperator,
@@ -376,9 +376,9 @@ impl PreferNullishCoalescing {
         has_undefined_check && has_null_type || has_null_check && has_undefined_type
     }
 
-    fn check_and_fix_with_prefer_nullish_over_or<'db>(
+    fn check_and_fix_with_prefer_nullish_over_or<'db, 'cx>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         node: P<'db, Node<'db>>,
         description: &str,
         equals: &str,
@@ -453,7 +453,7 @@ impl PreferNullishCoalescing {
 
     fn check_conditional_expression<'db>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         node: P<'db, Node<'db>>,
     ) {
         if self.ignore_ternary_tests {
@@ -547,7 +547,11 @@ impl PreferNullishCoalescing {
         );
     }
 
-    fn check_if_statement<'db>(&self, context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
+    fn check_if_statement<'db>(
+        &self,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
+        node: P<'db, Node<'db>>,
+    ) {
         if self.ignore_if_statements {
             return;
         }
@@ -800,13 +804,13 @@ fn get_branch_nodes<'db>(
     }
 }
 
-fn node_text<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> &'db str {
+fn node_text<'db>(context: &ScopedRuleContext<'db, '_, '_>, node: P<'db, Node<'db>>) -> &'db str {
     &context.source_file.text()[node.pos().expect_source("parsed lint node") as usize
         ..node.end().expect_source("parsed lint node") as usize]
 }
 
-impl<'db> Rule<'db> for PreferNullishCoalescing {
-    fn initialize(&mut self, context: &mut RuleContext<'db, '_>) {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for PreferNullishCoalescing {
+    fn initialize(&mut self, context: &mut ScopedRuleContext<'db, 'cx, '_>) {
         let options = context.program.options();
         if !options.get_strict_option_value(options.strict_null_checks) {
             context.report_range(Range { pos: 0, end: 0 }, MessageId::NoStrictNullCheck.message());
@@ -822,7 +826,12 @@ impl<'db> Rule<'db> for PreferNullishCoalescing {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         match node.kind() {
             Kind::BinaryExpression => match node.as_binary_expression().operator_token.kind() {
                 Kind::BarBarToken => {

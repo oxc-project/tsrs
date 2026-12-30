@@ -5,7 +5,7 @@ use tsrs_checker::{Checker, Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Fix, Range, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext, replace_node, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, replace_node, trim_node_range};
 use crate::utils;
 
 pub struct NoUnnecessaryBooleanLiteralCompare {
@@ -72,9 +72,9 @@ enum BooleanTypeKind {
 /// Reports whether `t` (expanding unions and resolving constrained type
 /// parameters) contains only boolean types, only boolean and nullish types, or
 /// other types.
-fn classify_boolean_type<'db>(
-    checker: &mut Checker<'db, 'db>,
-    t: P<'db, Type<'db, 'db>>,
+fn classify_boolean_type<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
 ) -> BooleanTypeKind {
     let mut has_boolean = false;
     let mut has_nullish = false;
@@ -288,8 +288,8 @@ fn ensure_trailing_token_separation<'db>(
     replacement
 }
 
-fn get_boolean_comparison<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn get_boolean_comparison<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     node: P<'db, Node<'db>>,
 ) -> Option<BooleanComparison<'db>> {
     let binary = node.as_binary_expression();
@@ -345,7 +345,7 @@ fn is_conditional_test<'db>(mut node: P<'db, Node<'db>>) -> bool {
 }
 
 fn comparison_fixes<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     comparison: &BooleanComparison<'db>,
 ) -> Vec<Fix> {
@@ -480,8 +480,8 @@ impl NoUnnecessaryBooleanLiteralCompare {
     }
 }
 
-impl<'db> Rule<'db> for NoUnnecessaryBooleanLiteralCompare {
-    fn initialize(&mut self, context: &mut RuleContext<'db, '_>) {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnnecessaryBooleanLiteralCompare {
+    fn initialize(&mut self, context: &mut ScopedRuleContext<'db, 'cx, '_>) {
         let options = context.program.options();
         if !options.get_strict_option_value(options.strict_null_checks) {
             context.report_range(Range { pos: 0, end: 0 }, MessageId::NoStrictNullCheck.message());
@@ -492,7 +492,12 @@ impl<'db> Rule<'db> for NoUnnecessaryBooleanLiteralCompare {
         listener == Listener::Enter(Kind::BinaryExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let Some(comparison) = get_boolean_comparison(context, node) else {
             return;
         };

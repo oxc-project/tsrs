@@ -4,7 +4,7 @@ use tsrs_checker::{LiteralValue, Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 
 fn message(suggestion: bool) -> RuleMessage {
     RuleMessage {
@@ -421,8 +421,8 @@ impl ChainPart {
     }
 }
 #[derive(Clone, Default)]
-struct TypeInfo<'db> {
-    parts: Vec<P<'db, Type<'db, 'db>>>,
+struct TypeInfo<'db, 'cx> {
+    parts: Vec<P<'cx, Type<'db, 'cx>>>,
     has_null: bool,
     has_undefined: bool,
     has_void: bool,
@@ -437,7 +437,7 @@ struct TypeInfo<'db> {
     has_number_like: bool,
     has_string_like: bool,
 }
-impl TypeInfo<'_> {
+impl TypeInfo<'_, '_> {
     fn is_nullish(&self) -> bool {
         self.has_null || self.has_undefined || self.has_any || self.has_unknown
     }
@@ -465,18 +465,18 @@ struct Options {
     require_nullish: bool,
 }
 #[derive(Default)]
-struct State<'db> {
+struct State<'db, 'cx> {
     seen_ranges: FxHashSet<(u32, u32)>,
-    type_cache: FxHashMap<P<'db, Node<'db>>, TypeInfo<'db>>,
+    type_cache: FxHashMap<P<'db, Node<'db>>, TypeInfo<'db, 'cx>>,
     flatten_cache: FxHashMap<P<'db, Node<'db>>, Vec<ChainPart>>,
     call_sig_cache: FxHashMap<P<'db, Node<'db>>, Vec<(String, String)>>,
     optional_chain_cache: FxHashMap<P<'db, Node<'db>>, bool>,
 }
-pub struct PreferOptionalChain<'db> {
+pub struct PreferOptionalChain<'db, 'cx> {
     opts: Options,
-    state: State<'db>,
+    state: State<'db, 'cx>,
 }
-impl PreferOptionalChain<'_> {
+impl PreferOptionalChain<'_, '_> {
     pub fn new(options: &Value) -> Result<Self, String> {
         let object = match options {
             Value::Null => None,
@@ -506,11 +506,16 @@ impl PreferOptionalChain<'_> {
         })
     }
 }
-impl<'db> Rule<'db> for PreferOptionalChain<'db> {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for PreferOptionalChain<'db, 'cx> {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::BinaryExpression)
     }
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, ctx: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        ctx: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let operator = node.as_binary_expression().operator_token.kind();
         if matches!(
             operator,
@@ -521,12 +526,12 @@ impl<'db> Rule<'db> for PreferOptionalChain<'db> {
         }
     }
 }
-struct ChainProcessor<'db, 'a, 'b> {
-    ctx: &'a mut RuleContext<'db, 'b>,
+struct ChainProcessor<'db, 'cx, 'a, 'b> {
+    ctx: &'a mut ScopedRuleContext<'db, 'cx, 'b>,
     opts: &'a Options,
-    state: &'a mut State<'db>,
+    state: &'a mut State<'db, 'cx>,
 }
-impl<'db> ChainProcessor<'db, '_, '_> {
+impl<'db, 'cx> ChainProcessor<'db, 'cx, '_, '_> {
     fn get_node_range(&self, node: P<'db, Node<'db>>) -> Range {
         trim_node_range(self.ctx.source_file, node)
     }
@@ -537,7 +542,7 @@ impl<'db> ChainProcessor<'db, '_, '_> {
         let r = self.get_node_range(node);
         self.source(r.pos, r.end)
     }
-    fn get_type_info(&mut self, node: P<'db, Node<'db>>) -> TypeInfo<'db> {
+    fn get_type_info(&mut self, node: P<'db, Node<'db>>) -> TypeInfo<'db, 'cx> {
         if let Some(info) = self.state.type_cache.get(&node) {
             return info.clone();
         }
@@ -565,7 +570,7 @@ impl<'db> ChainProcessor<'db, '_, '_> {
     }
     fn extract_call_signatures(&mut self, node: P<'db, Node<'db>>) -> Vec<(String, String)> {
         fn visit<'db>(
-            p: &ChainProcessor<'db, '_, '_>,
+            p: &ChainProcessor<'db, '_, '_, '_>,
             n: P<'db, Node<'db>>,
             out: &mut Vec<(String, String)>,
         ) {
@@ -842,7 +847,7 @@ impl<'db> ChainProcessor<'db, '_, '_> {
     }
     fn flatten_for_fix(&mut self, node: P<'db, Node<'db>>) -> Vec<ChainPart> {
         fn visit<'db>(
-            p: &ChainProcessor<'db, '_, '_>,
+            p: &ChainProcessor<'db, '_, '_, '_>,
             n: P<'db, Node<'db>>,
             parent_non_null: bool,
             parts: &mut Vec<ChainPart>,

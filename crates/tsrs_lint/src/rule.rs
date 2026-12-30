@@ -18,16 +18,20 @@ pub enum Listener {
     ExpressionExit(Kind),
 }
 
-pub struct RuleContext<'db, 'a> {
+// A file visit borrows a checker for as long as its rule instances live.
+// The default keeps the public contract for program-lifetime checkers.
+pub struct RuleContext<'db, 'a, C = Checker<'db, 'db>> {
     pub source_file: P<'db, SourceFile<'db>>,
     pub program: &'a Program<'db>,
-    pub checker: &'a mut Checker<'db, 'db>,
+    pub checker: &'a mut C,
     pub rule_name: &'a str,
     pub options: Options,
     pub diagnostics: &'a mut Vec<Diagnostic>,
 }
 
-impl<'db> RuleContext<'db, '_> {
+pub(crate) type ScopedRuleContext<'db, 'cx, 'a> = RuleContext<'db, 'a, Checker<'db, 'cx>>;
+
+impl<'db, C> RuleContext<'db, '_, C> {
     pub fn report_range(&mut self, range: Range, message: RuleMessage) {
         self.report_diagnostic(Diagnostic { range: Some(range), message, ..Default::default() });
     }
@@ -73,8 +77,8 @@ impl<'db> RuleContext<'db, '_> {
     }
 }
 
-pub trait Rule<'db> {
-    fn initialize(&mut self, _context: &mut RuleContext<'db, '_>) {}
+pub trait Rule<'db, C = Checker<'db, 'db>> {
+    fn initialize(&mut self, _context: &mut RuleContext<'db, '_, C>) {}
 
     /// Listener membership must remain stable after initialization for this file.
     fn listens_to(&self, listener: Listener) -> bool;
@@ -82,7 +86,7 @@ pub trait Rule<'db> {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut RuleContext<'db, '_, C>,
     );
 }
 

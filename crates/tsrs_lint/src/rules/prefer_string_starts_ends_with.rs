@@ -5,7 +5,7 @@ use tsrs_core::{P, json::Value};
 
 use crate::go_quote;
 use crate::protocol::{Fix, Range, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils;
 
 pub struct PreferStringStartsEndsWith {
@@ -100,7 +100,7 @@ fn static_number<'db>(node: P<'db, Node<'db>>) -> Option<f64> {
 }
 
 fn resolve_constant<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     mut node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Node<'db>>> {
     let mut seen = FxHashSet::default();
@@ -116,16 +116,13 @@ fn resolve_constant<'db>(
     }
 }
 
-fn static_string<'db>(
-    checker: &mut Checker<'db, 'db>,
-    node: P<'db, Node<'db>>,
-) -> Option<&'db str> {
+fn static_string<'db>(checker: &mut Checker<'db, '_>, node: P<'db, Node<'db>>) -> Option<&'db str> {
     let node = resolve_constant(checker, node)?;
     matches!(node.kind(), Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral)
         .then(|| node.text())
 }
 
-fn get_nullish_kind<'db>(checker: &mut Checker<'db, 'db>, node: P<'db, Node<'db>>) -> NullishKind {
+fn get_nullish_kind<'db>(checker: &mut Checker<'db, '_>, node: P<'db, Node<'db>>) -> NullishKind {
     let Some(node) = resolve_constant(checker, node) else {
         return NullishKind::Unknown;
     };
@@ -197,7 +194,7 @@ fn parse_reg_exp_text(pattern: &str) -> Option<String> {
 }
 
 fn parse_reg_exp<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Option<ParsedRegExp> {
     let node = resolve_constant(checker, node)?;
@@ -239,12 +236,12 @@ fn fix(pos: u32, end: u32, text: impl Into<String>) -> Fix {
     Fix { range: Range { pos, end }, text: text.into() }
 }
 
-struct Helpers<'db, 'a> {
+struct Helpers<'db, 'cx, 'a> {
     file: P<'db, SourceFile<'db>>,
-    checker: &'a mut Checker<'db, 'db>,
+    checker: &'a mut Checker<'db, 'cx>,
 }
 
-impl<'db> Helpers<'db, '_> {
+impl<'db> Helpers<'db, '_, '_> {
     fn normalized_node_text(&self, node: P<'db, Node<'db>>) -> String {
         let range = trim_node_range(self.file, ast::skip_parentheses(node));
         self.file.text()[range.pos as usize..range.end as usize]
@@ -660,12 +657,17 @@ impl PreferStringStartsEndsWith {
     }
 }
 
-impl<'db> Rule<'db> for PreferStringStartsEndsWith {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for PreferStringStartsEndsWith {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::BinaryExpression | Kind::CallExpression))
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let mut helpers = Helpers { file: context.source_file, checker: context.checker };
         let result = match node.kind() {
             Kind::BinaryExpression => {

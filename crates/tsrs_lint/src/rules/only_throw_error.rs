@@ -3,7 +3,7 @@ use tsrs_checker::TypeFlags;
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::type_matches_specifier::{TypeOrValueSpecifier, type_matches_some_specifier};
 use crate::utils;
 
@@ -30,7 +30,10 @@ impl MessageId {
     }
 }
 
-fn is_rethrown_error<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> bool {
+fn is_rethrown_error<'db>(
+    context: &mut ScopedRuleContext<'db, '_, '_>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     if node.kind() != Kind::Identifier {
         return false;
     }
@@ -110,12 +113,17 @@ impl OnlyThrowError {
     }
 }
 
-impl<'db> Rule<'db> for OnlyThrowError {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for OnlyThrowError {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::ThrowStatement)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let expression = node.expression().expect("throw expression");
         let t = context.checker.get_type_at_location(expression);
         if type_matches_some_specifier(t, &self.allow, context.program) {

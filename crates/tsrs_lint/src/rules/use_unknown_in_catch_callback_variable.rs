@@ -3,7 +3,7 @@ use tsrs_checker::{SignatureKind, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::{Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, replace_node, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, replace_node, trim_node_range};
 use crate::utils::{is_thenable_type, union_type_parts};
 
 fn build_use_unknown_message_base(method: &str) -> String {
@@ -71,9 +71,9 @@ fn build_use_unknown_object_destructuring_pattern_message(method: &str) -> RuleM
     }
 }
 
-fn is_flaggable_handler_type<'db>(
-    context: &mut RuleContext<'db, '_>,
-    t: P<'db, Type<'db, 'db>>,
+fn is_flaggable_handler_type<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    t: P<'cx, Type<'db, 'cx>>,
 ) -> bool {
     for &part in union_type_parts(&t) {
         for &signature in context.checker.get_signatures_of_type(part, SignatureKind::Call) {
@@ -99,7 +99,7 @@ fn is_flaggable_handler_type<'db>(
 }
 
 fn collect_flagged_nodes<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
 ) -> Vec<P<'db, Node<'db>>> {
     let node = ast::skip_parentheses(node);
@@ -139,12 +139,17 @@ fn insert_after<'db>(node: P<'db, Node<'db>>, text: &str) -> Fix {
 
 pub struct UseUnknownInCatchCallbackVariable;
 
-impl<'db> Rule<'db> for UseUnknownInCatchCallbackVariable {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for UseUnknownInCatchCallbackVariable {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::CallExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let expression = node.as_call_expression();
         let callee = expression.expression;
         if !ast::is_access_expression(callee) {

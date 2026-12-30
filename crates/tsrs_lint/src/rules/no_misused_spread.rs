@@ -5,7 +5,7 @@ use tsrs_checker::{ObjectFlags, SignatureKind, Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::type_matches_specifier::{TypeOrValueSpecifier, type_matches_some_specifier};
 use crate::utils::{self, type_recurser, union_type_parts};
 
@@ -81,11 +81,14 @@ impl MessageId {
     }
 }
 
-fn is_string<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
+fn is_string<'cx>(t: P<'cx, Type<'_, 'cx>>) -> bool {
     type_recurser(t, &mut |t| t.flags().intersects(TypeFlags::StringLike))
 }
 
-fn is_map<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db, 'db>>) -> bool {
+fn is_map<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    t: P<'cx, Type<'db, 'cx>>,
+) -> bool {
     type_recurser(t, &mut |t| {
         utils::is_builtin_symbol_like(
             context.program,
@@ -96,13 +99,20 @@ fn is_map<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db, 'db>>) ->
     })
 }
 
-fn is_iterable_map<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db, 'db>>) -> bool {
+fn is_iterable_map<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    t: P<'cx, Type<'db, 'cx>>,
+) -> bool {
     type_recurser(t, &mut |t| {
         utils::is_builtin_symbol_like(context.program, context.checker, t, &["Map", "ReadonlyMap"])
     })
 }
 
-fn insert_before<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>, text: &str) -> Fix {
+fn insert_before<'db>(
+    context: &ScopedRuleContext<'db, '_, '_>,
+    node: P<'db, Node<'db>>,
+    text: &str,
+) -> Fix {
     let pos = trim_node_range(context.source_file, node).pos;
     Fix { text: text.into(), range: Range { pos, end: pos } }
 }
@@ -112,7 +122,10 @@ fn insert_after<'db>(node: P<'db, Node<'db>>, text: &str) -> Fix {
     Fix { text: text.into(), range: Range { pos: end, end } }
 }
 
-fn insert_await<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> Vec<Fix> {
+fn insert_await<'db>(
+    context: &ScopedRuleContext<'db, '_, '_>,
+    node: P<'db, Node<'db>>,
+) -> Vec<Fix> {
     let await_precedence = ast::get_operator_precedence(
         Kind::AwaitExpression,
         Kind::Unknown,
@@ -125,7 +138,7 @@ fn insert_await<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) ->
     }
 }
 
-fn token_range<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> Range {
+fn token_range<'db>(context: &ScopedRuleContext<'db, '_, '_>, node: P<'db, Node<'db>>) -> Range {
     let range = tsrs_scanner::get_range_of_token_at_position(
         context.source_file,
         node.pos().expect_source("parsed lint node"),
@@ -133,11 +146,11 @@ fn token_range<'db>(context: &RuleContext<'db, '_>, node: P<'db, Node<'db>>) -> 
     Range { pos: range.source_pos().unwrap(), end: range.source_end().unwrap() }
 }
 
-fn map_suggestions<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn map_suggestions<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     node: P<'db, Node<'db>>,
     argument: P<'db, Node<'db>>,
-    t: P<'db, Type<'db, 'db>>,
+    t: P<'cx, Type<'db, 'cx>>,
 ) -> Vec<Suggestion> {
     if union_type_parts(&t).iter().any(|&part| !is_iterable_map(context, part)) {
         return Vec::new();
@@ -165,7 +178,10 @@ fn map_suggestions<'db>(
     vec![Suggestion { message: MessageId::ReplaceMapSpreadInObject.message(), fixes }]
 }
 
-fn is_class_instance<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db, 'db>>) -> bool {
+fn is_class_instance<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    t: P<'cx, Type<'db, 'cx>>,
+) -> bool {
     type_recurser(t, &mut |t| {
         if !context.checker.get_signatures_of_type(t, SignatureKind::Construct).is_empty() {
             return false;
@@ -186,7 +202,7 @@ fn is_class_instance<'db>(context: &mut RuleContext<'db, '_>, t: P<'db, Type<'db
     })
 }
 
-fn is_class_declaration<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
+fn is_class_declaration<'cx>(t: P<'cx, Type<'_, 'cx>>) -> bool {
     type_recurser(t, &mut |t| {
         if t.flags().intersects(TypeFlags::Object)
             && t.object_flags().intersects(ObjectFlags::InstantiationExpressionType)
@@ -218,7 +234,7 @@ impl NoMisusedSpread {
 
     fn check_array_or_call_spread<'db>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         node: P<'db, Node<'db>>,
     ) {
         let t = utils::get_constrained_type_at_location(
@@ -232,7 +248,7 @@ impl NoMisusedSpread {
 
     fn check_object_spread<'db>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         node: P<'db, Node<'db>>,
         argument: P<'db, Node<'db>>,
     ) {
@@ -296,7 +312,7 @@ impl NoMisusedSpread {
     }
 }
 
-impl<'db> Rule<'db> for NoMisusedSpread {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoMisusedSpread {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -305,7 +321,12 @@ impl<'db> Rule<'db> for NoMisusedSpread {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         match node.kind() {
             Kind::ArrayLiteralExpression => {
                 for &element in node.elements() {

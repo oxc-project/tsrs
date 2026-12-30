@@ -3,7 +3,7 @@ use tsrs_checker::TypeFlags;
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext, replace_node};
+use crate::rule::{Listener, Rule, ScopedRuleContext, replace_node};
 
 fn build_use_this_type_message() -> RuleMessage {
     RuleMessage {
@@ -34,7 +34,7 @@ fn try_get_name_in_type_node<'db>(
 }
 
 fn check_function<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     function: P<'db, Node<'db>>,
     original_class: P<'db, Node<'db>>,
 ) {
@@ -100,12 +100,17 @@ fn check_function<'db>(
 
 pub struct PreferReturnThisType;
 
-impl<'db> Rule<'db> for PreferReturnThisType {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for PreferReturnThisType {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::PropertyDeclaration | Kind::MethodDeclaration))
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let Some(parent) = node.parent().filter(|&parent| ast::is_class_like(parent)) else {
             return;
         };

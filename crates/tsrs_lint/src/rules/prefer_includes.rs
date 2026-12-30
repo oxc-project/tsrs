@@ -5,7 +5,7 @@ use tsrs_checker::Checker;
 use tsrs_core::P;
 
 use crate::protocol::{Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils::{
     get_constant_variable_initializer, get_constrained_type_at_location, get_type_name,
     quote_single_string_literal,
@@ -165,7 +165,7 @@ fn extract_reg_exp_constructor_pattern<'db>(node: P<'db, Node<'db>>) -> &'db str
 }
 
 fn resolve_regex_pattern<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Cow<'db, [u8]> {
     let pattern = extract_regex_literal_pattern(node);
@@ -209,7 +209,7 @@ fn has_same_parameters<'db>(decl_a: P<'db, Node<'db>>, decl_b: P<'db, Node<'db>>
 }
 
 fn index_of_has_compatible_includes<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     symbol: P<'db, Symbol<'db>>,
 ) -> bool {
     if symbol.declarations().is_empty() {
@@ -273,7 +273,7 @@ fn is_negative_check<'db>(node: P<'db, Node<'db>>) -> bool {
 }
 
 impl PreferIncludes {
-    fn check_call<'db>(node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn check_call<'db>(node: P<'db, Node<'db>>, context: &mut ScopedRuleContext<'db, '_, '_>) {
         let expression = node.as_call_expression().expression;
         if expression.kind() != Kind::PropertyAccessExpression {
             return;
@@ -335,7 +335,7 @@ impl PreferIncludes {
         });
     }
 
-    fn check_binary<'db>(node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn check_binary<'db>(node: P<'db, Node<'db>>, context: &mut ScopedRuleContext<'db, '_, '_>) {
         let binary = node.as_binary_expression();
         let left = binary.left;
         if left.kind() != Kind::CallExpression {
@@ -394,12 +394,17 @@ impl PreferIncludes {
     }
 }
 
-impl<'db> Rule<'db> for PreferIncludes {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for PreferIncludes {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::CallExpression | Kind::BinaryExpression))
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         match node.kind() {
             Kind::CallExpression => Self::check_call(node, context),
             Kind::BinaryExpression => Self::check_binary(node, context),

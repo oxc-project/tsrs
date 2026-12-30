@@ -1177,7 +1177,7 @@ fn run_program<'db>(
     let errors: Mutex<Vec<String>> = Mutex::new(Vec::new());
     let pool_timings: Mutex<BTreeMap<String, (u64, u64)>> = Mutex::new(BTreeMap::new());
     let for_each_file = |visit: &FileVisitor<'db, '_>| -> Result<(), String> {
-        let pooled = program.for_each_checker_group(
+        let pooled = program.for_each_checker_query(
             &Context::default(),
             &lint_files,
             |checker, index, file| {
@@ -1547,8 +1547,8 @@ fn run_program<'db>(
     Ok(())
 }
 
-type FileVisitor<'db, 'a> = dyn Fn(
-        &mut tsrs_checker::PooledChecker<'db, 'db>,
+type FileVisitor<'db, 'a> = dyn for<'cx> Fn(
+        &mut tsrs_checker::PooledChecker<'db, 'cx>,
         usize,
         P<'db, SourceFile<'db>>,
         &mut Vec<u8>,
@@ -1570,7 +1570,7 @@ fn lint_file<'db>(
     file: P<'db, SourceFile<'db>>,
     configured: &[ConfiguredRule],
     options: Options,
-    checker: &mut tsrs_checker::Checker<'db, 'db>,
+    checker: &mut tsrs_checker::Checker<'db, '_>,
     timings: &mut BTreeMap<String, (u64, u64)>,
 ) -> Result<Vec<Diagnostic>, String> {
     checker.remember_types_at_locations(share_types_between_rules());
@@ -1591,7 +1591,7 @@ fn run_rules(
     let mut rules = Vec::with_capacity(configured.len());
     for config in configured {
         let start = options.debug_timings.then(Instant::now);
-        let mut rule = crate::registry::create_rule(config)?;
+        let mut rule = crate::registry::create_scoped_rule(config)?;
         rule.initialize(&mut RuleContext {
             source_file: file,
             program,

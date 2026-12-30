@@ -6,7 +6,7 @@ use tsrs_checker::{ObjectFlags, Signature, SignatureKind, Type, TypeFlags};
 use tsrs_core::{P, goslices};
 
 use crate::protocol::{Diagnostic, Fix, LabeledRange, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, replace_node, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, replace_node, trim_node_range};
 use crate::utils;
 
 pub struct NoUnnecessaryTypeParameters;
@@ -20,7 +20,7 @@ fn source_end<'db>(node: P<'db, Node<'db>>) -> u32 {
 }
 
 fn collect_references<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     symbol: P<'db, Symbol<'db>>,
     name: P<'db, Node<'db>>,
@@ -67,7 +67,7 @@ fn start_of_body<'db>(node: P<'db, Node<'db>>) -> u32 {
 }
 
 fn repeated_in_ast<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     parameter: P<'db, Node<'db>>,
     references: &[P<'db, Node<'db>>],
     body_start: u32,
@@ -121,7 +121,7 @@ fn repeated_in_ast<'db>(
 }
 
 fn removal_range<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     parameters: &[P<'db, Node<'db>>],
     target: P<'db, Node<'db>>,
 ) -> Range {
@@ -165,18 +165,18 @@ fn removal_range<'db>(
     Range { pos: start, end: source_end(target) }
 }
 
-struct UsageCounts<'db, 'a> {
+struct UsageCounts<'db, 'cx, 'a> {
     counts: &'a mut FxHashMap<P<'db, Symbol<'db>>, u32>,
     targets: &'a FxHashSet<P<'db, Symbol<'db>>>,
     remaining: usize,
     from_class: bool,
-    type_usages: FxHashMap<P<'db, Type<'db, 'db>>, u32>,
+    type_usages: FxHashMap<P<'cx, Type<'db, 'cx>>, u32>,
     visited_constraints: FxHashSet<P<'db, Node<'db>>>,
     visited_default: bool,
     function_like_type: bool,
 }
 
-impl<'db> UsageCounts<'db, '_> {
+impl<'db, 'cx> UsageCounts<'db, 'cx, '_> {
     fn increment_identifier(&mut self, symbol: P<'db, Symbol<'db>>, multiple: bool) {
         if self.remaining == 0 || !self.targets.contains(&symbol) {
             return;
@@ -193,8 +193,8 @@ impl<'db> UsageCounts<'db, '_> {
 
     fn visit_types(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
-        types: &[P<'db, Type<'db, 'db>>],
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+        types: &[P<'cx, Type<'db, 'cx>>],
         multiple: bool,
     ) {
         for &ty in types {
@@ -207,7 +207,7 @@ impl<'db> UsageCounts<'db, '_> {
 
     fn visit_symbols(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         symbols: &[P<'db, Symbol<'db>>],
         multiple: bool,
     ) {
@@ -222,8 +222,8 @@ impl<'db> UsageCounts<'db, '_> {
 
     fn visit_signature(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
-        signature: P<'db, Signature<'db, 'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+        signature: P<'cx, Signature<'db, 'cx>>,
     ) {
         if self.remaining == 0 {
             return;
@@ -251,8 +251,8 @@ impl<'db> UsageCounts<'db, '_> {
 
     fn visit_type(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
-        ty: Option<P<'db, Type<'db, 'db>>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+        ty: Option<P<'cx, Type<'db, 'cx>>>,
         multiple: bool,
         return_type: bool,
     ) {
@@ -378,7 +378,7 @@ impl<'db> UsageCounts<'db, '_> {
 }
 
 fn collect_usage_counts<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     counts: &mut FxHashMap<P<'db, Symbol<'db>>, u32>,
     targets: &FxHashSet<P<'db, Symbol<'db>>>,
@@ -408,7 +408,7 @@ fn collect_usage_counts<'db>(
 }
 
 fn count_usages<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     targets: &FxHashSet<P<'db, Symbol<'db>>>,
 ) -> FxHashMap<P<'db, Symbol<'db>>, u32> {
@@ -453,7 +453,11 @@ struct Candidate<'db> {
     references: Vec<P<'db, Node<'db>>>,
 }
 
-fn check_node<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>, descriptor: &str) {
+fn check_node<'db>(
+    context: &mut ScopedRuleContext<'db, '_, '_>,
+    node: P<'db, Node<'db>>,
+    descriptor: &str,
+) {
     let parameters = node.type_parameters();
     if parameters.is_empty() {
         return;
@@ -568,7 +572,7 @@ fn check_node<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>, 
     }
 }
 
-impl<'db> Rule<'db> for NoUnnecessaryTypeParameters {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnnecessaryTypeParameters {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -591,7 +595,7 @@ impl<'db> Rule<'db> for NoUnnecessaryTypeParameters {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         let descriptor = match listener {
             Listener::Enter(Kind::ClassDeclaration | Kind::ClassExpression) => "class",

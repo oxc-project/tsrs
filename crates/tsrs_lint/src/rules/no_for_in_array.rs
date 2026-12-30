@@ -5,17 +5,22 @@ use tsrs_checker::TypeFlags;
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils::{get_constrained_type_at_location, get_for_statement_head_loc, type_recurser};
 
 pub struct NoForInArray;
 
-impl<'db> Rule<'db> for NoForInArray {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoForInArray {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::ForInStatement)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let t = get_constrained_type_at_location(
             context.checker,
             node.as_for_in_or_of_statement().expression,

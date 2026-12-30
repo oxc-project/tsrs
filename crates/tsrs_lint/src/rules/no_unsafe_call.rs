@@ -5,7 +5,7 @@ use tsrs_checker::{SignatureKind, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils;
 
 pub struct NoUnsafeCall;
@@ -45,7 +45,7 @@ impl MessageId {
 }
 
 fn check_call<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     reporting_node: P<'db, Node<'db>>,
     mut id: MessageId,
@@ -88,7 +88,7 @@ fn check_call<'db>(
     }
 }
 
-impl<'db> Rule<'db> for NoUnsafeCall {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnsafeCall {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -101,7 +101,7 @@ impl<'db> Rule<'db> for NoUnsafeCall {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         match listener {
             Listener::Enter(Kind::CallExpression) => {

@@ -3,12 +3,15 @@ use tsrs_checker::{Checker, ObjectFlags, SignatureKind, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils::{intersection_type_parts, union_type_parts};
 
 pub struct NoGeneratedEmptyObjectType;
 
-fn is_empty_object_part<'db>(t: P<'db, Type<'db, 'db>>, checker: &mut Checker<'db, 'db>) -> bool {
+fn is_empty_object_part<'db, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
+    checker: &mut Checker<'db, 'cx>,
+) -> bool {
     if !t.flags().intersects(TypeFlags::Object) {
         return false;
     }
@@ -31,7 +34,10 @@ fn is_empty_object_part<'db>(t: P<'db, Type<'db, 'db>>, checker: &mut Checker<'d
         && checker.is_type_assignable_to(checker.string_type, t)
 }
 
-fn is_empty_object_type<'db>(t: P<'db, Type<'db, 'db>>, checker: &mut Checker<'db, 'db>) -> bool {
+fn is_empty_object_type<'db, 'cx>(
+    t: P<'cx, Type<'db, 'cx>>,
+    checker: &mut Checker<'db, 'cx>,
+) -> bool {
     intersection_type_parts(&t).iter().all(|&part| is_empty_object_part(part, checker))
 }
 
@@ -46,7 +52,7 @@ fn is_inside_intersection<'db>(node: P<'db, Node<'db>>) -> bool {
     false
 }
 
-fn check_node<'db>(node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+fn check_node<'db>(node: P<'db, Node<'db>>, context: &mut ScopedRuleContext<'db, '_, '_>) {
     let ty = context.checker.get_type_at_location(node);
     for &part in union_type_parts(&ty) {
         if is_empty_object_type(part, context.checker) {
@@ -60,12 +66,17 @@ fn check_node<'db>(node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) 
     }
 }
 
-impl<'db> Rule<'db> for NoGeneratedEmptyObjectType {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoGeneratedEmptyObjectType {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::IntersectionType | Kind::TypeReference))
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         if node.kind() == Kind::TypeReference
             && (node.as_type_reference_node().type_arguments().is_none()
                 // Newer typescript-go parses type heritage clauses (`interface ... extends` and

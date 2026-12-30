@@ -3,8 +3,8 @@ use tsrs_checker::{ContextFlags, SignatureKind, Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
-use crate::utils::{get_heritage_clauses, union_type_parts, visit_function_type_parts};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
+use crate::utils::{get_heritage_clauses, union_type_parts};
 
 pub struct StrictVoidReturn {
     allowed_return_type_flags: TypeFlags,
@@ -35,9 +35,9 @@ impl MessageId {
     }
 }
 
-fn is_void_returning_function_type<'db>(
-    context: &mut RuleContext<'db, '_>,
-    t: P<'db, Type<'db, 'db>>,
+fn is_void_returning_function_type<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    t: P<'cx, Type<'db, 'cx>>,
 ) -> bool {
     let mut return_types = Vec::new();
     for &part in union_type_parts(&t) {
@@ -53,7 +53,7 @@ fn is_void_returning_function_type<'db>(
         })
 }
 
-fn is_nullish_or_any<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
+fn is_nullish_or_any<'cx>(t: P<'cx, Type<'_, 'cx>>) -> bool {
     t.flags().intersects(
         TypeFlags::VoidLike
             | TypeFlags::Undefined
@@ -64,7 +64,7 @@ fn is_nullish_or_any<'db>(t: P<'db, Type<'db, 'db>>) -> bool {
 }
 
 fn get_member_name<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     name: Option<P<'db, Node<'db>>>,
 ) -> String {
     let Some(name) = name else {
@@ -95,10 +95,10 @@ fn get_member_name<'db>(
     }
 }
 
-fn get_base_member_types<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn get_base_member_types<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     member: P<'db, Node<'db>>,
-) -> Vec<P<'db, Type<'db, 'db>>> {
+) -> Vec<P<'cx, Type<'db, 'cx>>> {
     let Some(clauses) = member.parent().and_then(get_heritage_clauses) else {
         return Vec::new();
     };
@@ -146,7 +146,7 @@ impl StrictVoidReturn {
         Ok(Self { allowed_return_type_flags })
     }
 
-    fn is_allowed_type<'db>(&self, t: P<'db, Type<'db, 'db>>) -> bool {
+    fn is_allowed_type<'cx>(&self, t: P<'cx, Type<'_, 'cx>>) -> bool {
         union_type_parts(&t)
             .iter()
             .all(|part| part.flags().intersects(self.allowed_return_type_flags))
@@ -154,7 +154,7 @@ impl StrictVoidReturn {
 
     fn report_if_non_void_function<'db>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         function: P<'db, Node<'db>>,
     ) {
         let actual_type = context.checker.get_type_at_location(function);
@@ -197,7 +197,7 @@ impl StrictVoidReturn {
 
     fn visit_returns<'db>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         node: P<'db, Node<'db>>,
         function: P<'db, Node<'db>>,
     ) {
@@ -220,7 +220,7 @@ impl StrictVoidReturn {
 
     fn check_expression_node<'db>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         if let Some(expected) = context.checker.get_contextual_type(node, ContextFlags::None)
@@ -234,7 +234,7 @@ impl StrictVoidReturn {
 
     fn check_function_call_node<'db>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         call: P<'db, Node<'db>>,
     ) {
         let callee = call.expression().expect("call expression");
@@ -291,7 +291,7 @@ impl StrictVoidReturn {
 
     fn check_object_method_node<'db>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         method: P<'db, Node<'db>>,
     ) {
         if method.name().is_some_and(|name| name.kind() == Kind::ComputedPropertyName) {
@@ -321,7 +321,7 @@ impl StrictVoidReturn {
 
     fn check_class_method_node<'db>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         method: P<'db, Node<'db>>,
     ) {
         if method.body().is_none() {
@@ -337,7 +337,7 @@ impl StrictVoidReturn {
 
     fn check_class_property_node<'db>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         property: P<'db, Node<'db>>,
     ) {
         for base in get_base_member_types(context, property) {
@@ -354,7 +354,7 @@ impl StrictVoidReturn {
     }
 }
 
-impl<'db> Rule<'db> for StrictVoidReturn {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for StrictVoidReturn {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -375,7 +375,12 @@ impl<'db> Rule<'db> for StrictVoidReturn {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         match node.kind() {
             Kind::ArrayLiteralExpression => {
                 for &element in node.elements() {

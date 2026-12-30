@@ -7,7 +7,7 @@ use tsrs_checker::{
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Range, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils;
 
 #[derive(Clone, Copy)]
@@ -141,8 +141,8 @@ impl StrictBooleanExpressions<'_> {
     }
 }
 
-impl<'db> Rule<'db> for StrictBooleanExpressions<'db> {
-    fn initialize(&mut self, context: &mut RuleContext<'db, '_>) {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for StrictBooleanExpressions<'db> {
+    fn initialize(&mut self, context: &mut ScopedRuleContext<'db, 'cx, '_>) {
         let options = context.program.options();
         if !options.get_strict_option_value(options.strict_null_checks) {
             context.report_range(Range { pos: 0, end: 0 }, MessageId::NoStrictNullCheck.message());
@@ -165,7 +165,12 @@ impl<'db> Rule<'db> for StrictBooleanExpressions<'db> {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         match node.kind() {
             Kind::IfStatement | Kind::WhileStatement | Kind::DoStatement => {
                 traverse_node(
@@ -258,7 +263,7 @@ impl<'db> Rule<'db> for StrictBooleanExpressions<'db> {
 }
 
 fn find_truthiness_asserted_argument<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Node<'db>>> {
     let call = node.as_call_expression();
@@ -286,9 +291,9 @@ fn find_truthiness_asserted_argument<'db>(
     None
 }
 
-fn find_truthiness_asserted_argument_in_union_signatures<'db>(
-    checker: &mut Checker<'db, 'db>,
-    union_types: &[P<'db, Type<'db, 'db>>],
+fn find_truthiness_asserted_argument_in_union_signatures<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    union_types: &[P<'cx, Type<'db, 'cx>>],
     arguments: &[P<'db, Node<'db>>],
 ) -> Option<P<'db, Node<'db>>> {
     for &t in union_types {
@@ -304,8 +309,8 @@ fn find_truthiness_asserted_argument_in_union_signatures<'db>(
     None
 }
 
-fn find_truthiness_asserted_argument_in_predicate<'db>(
-    predicate: Option<P<'db, TypePredicate<'db, 'db>>>,
+fn find_truthiness_asserted_argument_in_predicate<'db, 'cx>(
+    predicate: Option<P<'cx, TypePredicate<'db, 'cx>>>,
     arguments: &[P<'db, Node<'db>>],
 ) -> Option<P<'db, Node<'db>>> {
     let predicate = predicate?;
@@ -316,7 +321,7 @@ fn find_truthiness_asserted_argument_in_predicate<'db>(
 }
 
 fn check_node<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     options: StrictBooleanExpressionsOptions,
 ) {
@@ -325,7 +330,7 @@ fn check_node<'db>(
 }
 
 fn traverse_logical_expression<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     options: StrictBooleanExpressionsOptions,
     traversed: &mut FxHashSet<P<'db, Node<'db>>>,
@@ -337,7 +342,7 @@ fn traverse_logical_expression<'db>(
 }
 
 fn traverse_node<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     options: StrictBooleanExpressionsOptions,
     traversed: &mut FxHashSet<P<'db, Node<'db>>>,
@@ -386,7 +391,7 @@ struct TypeInfo {
     is_enum: bool,
 }
 
-fn analyze_type_parts<'db>(types: &[P<'db, Type<'db, 'db>>]) -> TypeInfo {
+fn analyze_type_parts<'cx>(types: &[P<'cx, Type<'_, 'cx>>]) -> TypeInfo {
     let mut info = TypeInfo::default();
     let mut variants = Vec::new();
     let mut met_not_truthy = false;
@@ -420,7 +425,7 @@ fn analyze_type_parts<'db>(types: &[P<'db, Type<'db, 'db>>]) -> TypeInfo {
     info
 }
 
-fn analyze_type_part<'db>(t: P<'db, Type<'db, 'db>>) -> TypeInfo {
+fn analyze_type_part<'cx>(t: P<'cx, Type<'_, 'cx>>) -> TypeInfo {
     let mut info = TypeInfo::default();
     let flags = t.flags();
     // A primitive intersected with an object type, such as a branded primitive
@@ -493,10 +498,10 @@ fn analyze_type_part<'db>(t: P<'db, Type<'db, 'db>>) -> TypeInfo {
     info
 }
 
-fn check_condition<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn check_condition<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     node: P<'db, Node<'db>>,
-    types: &[P<'db, Type<'db, 'db>>],
+    types: &[P<'cx, Type<'db, 'cx>>],
     options: StrictBooleanExpressionsOptions,
 ) {
     let info = analyze_type_parts(types);

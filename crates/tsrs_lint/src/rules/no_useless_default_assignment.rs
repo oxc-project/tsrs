@@ -5,7 +5,7 @@ use tsrs_checker::{ElementFlags, SignatureKind, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::{Diagnostic, Fix, LabeledRange, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils;
 
 pub struct NoUselessDefaultAssignment;
@@ -38,7 +38,7 @@ impl MessageId {
     }
 }
 
-fn can_be_undefined<'db>(ty: P<'db, Type<'db, 'db>>) -> bool {
+fn can_be_undefined<'cx>(ty: P<'cx, Type<'_, 'cx>>) -> bool {
     ty.flags().intersects(TypeFlags::Any | TypeFlags::Unknown)
         || utils::union_type_parts(&ty)
             .iter()
@@ -59,11 +59,11 @@ fn property_name<'db>(mut node: P<'db, Node<'db>>) -> Option<&'db str> {
     }
 }
 
-fn array_element_type<'db>(
-    context: &mut RuleContext<'db, '_>,
-    ty: P<'db, Type<'db, 'db>>,
+fn array_element_type<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ty: P<'cx, Type<'db, 'cx>>,
     index: usize,
-) -> Option<P<'db, Type<'db, 'db>>> {
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     if ty.is_tuple_type()
         && let Some(&argument) = context.checker.get_type_arguments(ty).get(index)
     {
@@ -88,10 +88,10 @@ fn property_in_all_branches<'db>(expression: P<'db, Node<'db>>, name: &str) -> b
     }
 }
 
-fn binding_element_type<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn binding_element_type<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     element: P<'db, Node<'db>>,
-) -> Option<P<'db, Type<'db, 'db>>> {
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     if element.kind() != Kind::BindingElement {
         return None;
     }
@@ -120,10 +120,10 @@ fn binding_element_type<'db>(
     }
 }
 
-fn pattern_source_type<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn pattern_source_type<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     pattern: P<'db, Node<'db>>,
-) -> Option<P<'db, Type<'db, 'db>>> {
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     let parent = pattern.parent()?;
     match parent.kind() {
         Kind::VariableDeclaration if parent.initializer().is_some() => {
@@ -177,7 +177,7 @@ fn remove_default<'db>(node: P<'db, Node<'db>>) -> Fix {
     }
 }
 
-fn simple_type<'db>(ty: P<'db, Type<'db, 'db>>) -> bool {
+fn simple_type<'cx>(ty: P<'cx, Type<'_, 'cx>>) -> bool {
     !ty.flags().intersects(TypeFlags::Union | TypeFlags::Intersection)
         && (ty.flags().intersects(
             TypeFlags::StringLike
@@ -188,11 +188,11 @@ fn simple_type<'db>(ty: P<'db, Type<'db, 'db>>) -> bool {
         ) || ty.symbol().is_some_and(|symbol| !symbol.name().is_empty()))
 }
 
-fn report_default<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn report_default<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     node: P<'db, Node<'db>>,
     assignment: &str,
-    ty: P<'db, Type<'db, 'db>>,
+    ty: P<'cx, Type<'db, 'cx>>,
 ) {
     let Some(initializer) = node.initializer() else {
         return;
@@ -229,7 +229,7 @@ fn report_default<'db>(
 }
 
 fn report_undefined<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     assignment: &str,
     optional: bool,
@@ -263,7 +263,10 @@ fn report_undefined<'db>(
     );
 }
 
-fn check_function_parameter<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
+fn check_function_parameter<'db>(
+    context: &mut ScopedRuleContext<'db, '_, '_>,
+    node: P<'db, Node<'db>>,
+) {
     let Some(parent) = node
         .parent()
         .filter(|parent| matches!(parent.kind(), Kind::ArrowFunction | Kind::FunctionExpression))
@@ -304,7 +307,7 @@ fn check_function_parameter<'db>(context: &mut RuleContext<'db, '_>, node: P<'db
     }
 }
 
-fn check_assignment<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
+fn check_assignment<'db>(context: &mut ScopedRuleContext<'db, '_, '_>, node: P<'db, Node<'db>>) {
     let Some(initializer) = node.initializer() else {
         return;
     };
@@ -378,8 +381,8 @@ fn check_assignment<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'
     }
 }
 
-impl<'db> Rule<'db> for NoUselessDefaultAssignment {
-    fn initialize(&mut self, context: &mut RuleContext<'db, '_>) {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUselessDefaultAssignment {
+    fn initialize(&mut self, context: &mut ScopedRuleContext<'db, 'cx, '_>) {
         let options = context.program.options();
         if !options.get_strict_option_value(options.strict_null_checks) {
             context.report_range(
@@ -397,7 +400,12 @@ impl<'db> Rule<'db> for NoUselessDefaultAssignment {
                 )
         )
     }
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         check_assignment(context, node);
     }
 }

@@ -9,7 +9,7 @@ use tsrs_checker::{
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils::{self, intersection_type_parts, union_type_parts};
 
 const MAXIMUM_TYPE_COMPARISON_DEPTH: u32 = 5;
@@ -62,23 +62,23 @@ impl MessageId {
 
 /// Go `enumTypeChecker` plus the rule's `checked` set; a rule instance lives for one file.
 #[derive(Default)]
-pub struct NoUnsafeEnumAssignment<'db> {
-    generic_types: FxHashMap<P<'db, Type<'db, 'db>>, bool>,
-    mismatches: FxHashMap<(P<'db, Type<'db, 'db>>, P<'db, Type<'db, 'db>>), bool>,
+pub struct NoUnsafeEnumAssignment<'db, 'cx> {
+    generic_types: FxHashMap<P<'cx, Type<'db, 'cx>>, bool>,
+    mismatches: FxHashMap<(P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>), bool>,
     checked: FxHashSet<P<'db, Node<'db>>>,
 }
 
-fn constraint<'db>(
-    checker: &mut Checker<'db, 'db>,
-    t: P<'db, Type<'db, 'db>>,
-) -> P<'db, Type<'db, 'db>> {
+fn constraint<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
+) -> P<'cx, Type<'db, 'cx>> {
     checker.get_base_constraint_of_type(t).unwrap_or(t)
 }
 
-fn type_arguments<'db>(
-    checker: &mut Checker<'db, 'db>,
-    t: P<'db, Type<'db, 'db>>,
-) -> &'db [P<'db, Type<'db, 'db>>] {
+fn type_arguments<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
+) -> &'cx [P<'cx, Type<'db, 'cx>>] {
     if t.flags().intersects(TypeFlags::Object)
         && t.object_flags().intersects(ObjectFlags::Reference)
     {
@@ -88,16 +88,16 @@ fn type_arguments<'db>(
     }
 }
 
-fn primitive_like<'db>(t: P<'db, Type<'db, 'db>>, flags: TypeFlags) -> bool {
+fn primitive_like<'cx>(t: P<'cx, Type<'_, 'cx>>, flags: TypeFlags) -> bool {
     union_type_parts(&t)
         .iter()
         .all(|part| intersection_type_parts(part).iter().any(|part| part.flags().intersects(flags)))
 }
 
-fn direct_mismatch<'db>(
-    checker: &mut Checker<'db, 'db>,
-    sender: P<'db, Type<'db, 'db>>,
-    receiver: P<'db, Type<'db, 'db>>,
+fn direct_mismatch<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    sender: P<'cx, Type<'db, 'cx>>,
+    receiver: P<'cx, Type<'db, 'cx>>,
 ) -> bool {
     let receiver_enums = utils::get_enum_types(checker, receiver);
     let mut non_enums = Vec::new();
@@ -134,13 +134,13 @@ fn direct_mismatch<'db>(
 }
 
 /// The quoted enum names reachable from `types`, sorted and joined by ", ".
-fn describe<'db>(checker: &mut Checker<'db, 'db>, types: &[P<'db, Type<'db, 'db>>]) -> String {
-    fn visit<'db>(
-        checker: &mut Checker<'db, 'db>,
-        t: P<'db, Type<'db, 'db>>,
+fn describe<'db, 'cx>(checker: &mut Checker<'db, 'cx>, types: &[P<'cx, Type<'db, 'cx>>]) -> String {
+    fn visit<'db, 'cx>(
+        checker: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
         depth: u32,
         names: &mut FxHashSet<String>,
-        visited: &mut FxHashMap<P<'db, Type<'db, 'db>>, u32>,
+        visited: &mut FxHashMap<P<'cx, Type<'db, 'cx>>, u32>,
     ) {
         if depth > MAXIMUM_TYPE_COMPARISON_DEPTH {
             return;
@@ -174,10 +174,10 @@ fn describe<'db>(checker: &mut Checker<'db, 'db>, types: &[P<'db, Type<'db, 'db>
     names.join(", ")
 }
 
-fn mapped_key_constraint_types<'db>(
-    checker: &mut Checker<'db, 'db>,
+fn mapped_key_constraint_types<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
     declaration: P<'db, Node<'db>>,
-) -> Vec<P<'db, Type<'db, 'db>>> {
+) -> Vec<P<'cx, Type<'db, 'cx>>> {
     if !matches!(
         declaration.kind(),
         Kind::GetAccessor
@@ -238,16 +238,16 @@ fn mapped_key_constraint_types<'db>(
 }
 
 /// Go `functionSignature`.
-struct FunctionSignature<'db> {
-    parameters: Vec<P<'db, Type<'db, 'db>>>,
-    rest: Vec<P<'db, Type<'db, 'db>>>,
+struct FunctionSignature<'db, 'cx> {
+    parameters: Vec<P<'cx, Type<'db, 'cx>>>,
+    rest: Vec<P<'cx, Type<'db, 'cx>>>,
     rest_index: usize,
     index: usize,
     consumed: bool,
 }
 
-impl<'db> FunctionSignature<'db> {
-    fn new(checker: &mut Checker<'db, 'db>, node: P<'db, Node<'db>>) -> Self {
+impl<'db, 'cx> FunctionSignature<'db, 'cx> {
+    fn new(checker: &mut Checker<'db, 'cx>, node: P<'db, Node<'db>>) -> Self {
         let signature = checker.get_resolved_signature(node, None, CheckMode::Normal);
         let mut result = Self {
             parameters: Vec::new(),
@@ -281,7 +281,7 @@ impl<'db> FunctionSignature<'db> {
         result
     }
 
-    fn next(&mut self) -> Option<P<'db, Type<'db, 'db>>> {
+    fn next(&mut self) -> Option<P<'cx, Type<'db, 'cx>>> {
         let index = self.index;
         self.index += 1;
         if index < self.parameters.len() && !self.consumed {
@@ -297,11 +297,11 @@ impl<'db> FunctionSignature<'db> {
     }
 }
 
-fn report<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn report<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     node: P<'db, Node<'db>>,
     id: MessageId,
-    types: &[P<'db, Type<'db, 'db>>],
+    types: &[P<'cx, Type<'db, 'cx>>],
 ) {
     let names = describe(context.checker, types);
     let node = ast::skip_parentheses(node);
@@ -313,7 +313,7 @@ fn report<'db>(
 }
 
 fn check_mutation<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     target: P<'db, Node<'db>>,
     reporting: P<'db, Node<'db>>,
 ) {
@@ -335,7 +335,7 @@ fn parent_function<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     None
 }
 
-fn literal_member_name<'db>(t: P<'db, Type<'db, 'db>>) -> Option<String> {
+fn literal_member_name<'cx>(t: P<'cx, Type<'_, 'cx>>) -> Option<String> {
     match t.as_literal_type().value()? {
         LiteralValue::String(value) => Some(value.to_string()),
         LiteralValue::Number(value) => Some(value.to_string()),
@@ -343,8 +343,8 @@ fn literal_member_name<'db>(t: P<'db, Type<'db, 'db>>) -> Option<String> {
     }
 }
 
-impl<'db> NoUnsafeEnumAssignment<'db> {
-    fn is_generic(&mut self, checker: &mut Checker<'db, 'db>, t: P<'db, Type<'db, 'db>>) -> bool {
+impl<'db, 'cx> NoUnsafeEnumAssignment<'db, 'cx> {
+    fn is_generic(&mut self, checker: &mut Checker<'db, 'cx>, t: P<'cx, Type<'db, 'cx>>) -> bool {
         if let Some(&generic) = self.generic_types.get(&t) {
             return generic;
         }
@@ -368,9 +368,9 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     fn mismatch(
         &mut self,
-        checker: &mut Checker<'db, 'db>,
-        sender: P<'db, Type<'db, 'db>>,
-        receiver: P<'db, Type<'db, 'db>>,
+        checker: &mut Checker<'db, 'cx>,
+        sender: P<'cx, Type<'db, 'cx>>,
+        receiver: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         if let Some(&mismatch) = self.mismatches.get(&(sender, receiver)) {
             return mismatch;
@@ -383,10 +383,10 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     fn deep_mismatch(
         &mut self,
-        checker: &mut Checker<'db, 'db>,
-        sender: P<'db, Type<'db, 'db>>,
-        receiver: P<'db, Type<'db, 'db>>,
-        visited: &mut FxHashMap<(P<'db, Type<'db, 'db>>, P<'db, Type<'db, 'db>>, bool), u32>,
+        checker: &mut Checker<'db, 'cx>,
+        sender: P<'cx, Type<'db, 'cx>>,
+        receiver: P<'cx, Type<'db, 'cx>>,
+        visited: &mut FxHashMap<(P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>, bool), u32>,
         depth: u32,
         within_generic_members: bool,
     ) -> bool {
@@ -528,12 +528,12 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     /// `(a & b)`, `(a | b)`, `(a ^ b)` and `~a` whose operands are all safe for `receiver`.
     fn safe_bitwise(
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
-        receiver: P<'db, Type<'db, 'db>>,
+        receiver: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         let node = ast::skip_parentheses(node);
-        let safe_operand = |checker: &mut Checker<'db, 'db>, operand: P<'db, Node<'db>>| {
+        let safe_operand = |checker: &mut Checker<'db, 'cx>, operand: P<'db, Node<'db>>| {
             Self::safe_bitwise(checker, operand, receiver) || {
                 let operand_type = checker.get_type_at_location(operand);
                 !direct_mismatch(checker, operand_type, receiver)
@@ -558,10 +558,10 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     fn unsafe_assignment(
         &mut self,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, 'cx>,
         sender_node: P<'db, Node<'db>>,
-        receiver: P<'db, Type<'db, 'db>>,
-        sender: Option<P<'db, Type<'db, 'db>>>,
+        receiver: P<'cx, Type<'db, 'cx>>,
+        sender: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> bool {
         let sender = sender.unwrap_or_else(|| checker.get_type_at_location(sender_node));
         self.mismatch(checker, sender, receiver)
@@ -570,12 +570,12 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     fn check_assignment(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
-        receiver: P<'db, Type<'db, 'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+        receiver: P<'cx, Type<'db, 'cx>>,
         sender: P<'db, Node<'db>>,
         reporting: P<'db, Node<'db>>,
         id: MessageId,
-        sender_type: Option<P<'db, Type<'db, 'db>>>,
+        sender_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) {
         let sender = ast::skip_parentheses(sender);
         if matches!(sender.kind(), Kind::ArrayLiteralExpression | Kind::ObjectLiteralExpression)
@@ -589,7 +589,7 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     fn check_arguments(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         node: P<'db, Node<'db>>,
         arguments: &[P<'db, Node<'db>>],
         tagged: bool,
@@ -641,7 +641,7 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     fn check_return(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         sender: P<'db, Node<'db>>,
         reporting: P<'db, Node<'db>>,
     ) {
@@ -669,7 +669,7 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     fn check_contextual(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         receiver_node: P<'db, Node<'db>>,
         sender: P<'db, Node<'db>>,
         reporting: P<'db, Node<'db>>,
@@ -690,7 +690,7 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     fn check_property_declaration(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         node: P<'db, Node<'db>>,
     ) {
         let Some(initializer) = node.initializer() else {
@@ -743,7 +743,7 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
 
     fn check_element_access(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         node: P<'db, Node<'db>>,
     ) {
         let expression = node.as_element_access_expression();
@@ -771,7 +771,7 @@ impl<'db> NoUnsafeEnumAssignment<'db> {
     }
 }
 
-impl<'db> Rule<'db> for NoUnsafeEnumAssignment<'db> {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnsafeEnumAssignment<'db, 'cx> {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -804,7 +804,7 @@ impl<'db> Rule<'db> for NoUnsafeEnumAssignment<'db> {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         match listener {
             Listener::ExpressionEnter(Kind::ArrayLiteralExpression) => {

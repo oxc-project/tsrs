@@ -5,16 +5,16 @@ use tsrs_checker::{Signature, SignatureKind, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils::{self, DiscriminatedAnyType};
 
 pub struct NoUnsafeReturn;
 
-fn report<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn report<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     reporting_node: P<'db, Node<'db>>,
-    returned_type: P<'db, Type<'db, 'db>>,
-    signatures: &[P<'db, Signature<'db, 'db>>],
+    returned_type: P<'cx, Type<'db, 'cx>>,
+    signatures: &[P<'cx, Signature<'db, 'cx>>],
     expects_type: bool,
     mut message: RuleMessage,
 ) {
@@ -60,7 +60,7 @@ fn report<'db>(
 }
 
 fn check_return<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     return_node: P<'db, Node<'db>>,
     reporting_node: P<'db, Node<'db>>,
 ) {
@@ -213,7 +213,7 @@ fn check_return<'db>(
     }
 }
 
-impl<'db> Rule<'db> for NoUnsafeReturn {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnsafeReturn {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::ArrowFunction | Kind::ReturnStatement))
     }
@@ -221,7 +221,7 @@ impl<'db> Rule<'db> for NoUnsafeReturn {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         match listener {
             Listener::Enter(Kind::ArrowFunction) => {

@@ -4,7 +4,7 @@ use tsrs_checker::{Checker, LiteralValue, ObjectFlags, Type, TypeFlags};
 use tsrs_core::{P, collections::OrderedMap, json::Value};
 
 use crate::protocol::{Diagnostic, Fix, Range, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TypeToClassRelation {
@@ -14,8 +14,8 @@ enum TypeToClassRelation {
     None,
 }
 
-struct ClassScope<'db> {
-    class_type: P<'db, Type<'db, 'db>>,
+struct ClassScope<'db, 'cx> {
+    class_type: P<'cx, Type<'db, 'cx>>,
     only_inline_lambdas: bool,
     constructor_scope_depth: Option<usize>,
     member_variable_modifications: FxHashSet<String>,
@@ -26,9 +26,9 @@ struct ClassScope<'db> {
     deferred_reports: Vec<Diagnostic>,
 }
 
-impl<'db> ClassScope<'db> {
+impl<'db, 'cx> ClassScope<'db, 'cx> {
     fn new(
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, 'cx>,
         class_node: P<'db, Node<'db>>,
         only_inline_lambdas: bool,
     ) -> Self {
@@ -89,7 +89,7 @@ impl<'db> ClassScope<'db> {
     fn add_variable_modification(
         &mut self,
         node: P<'db, Node<'db>>,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, 'cx>,
     ) {
         let access = node.as_property_access_expression();
         self.add_variable_modification_by_name(access.expression, access.name().text(), checker);
@@ -99,7 +99,7 @@ impl<'db> ClassScope<'db> {
         &mut self,
         receiver: P<'db, Node<'db>>,
         name: &str,
-        checker: &mut Checker<'db, 'db>,
+        checker: &mut Checker<'db, 'cx>,
     ) {
         let modifier_type = checker.get_type_at_location(receiver);
         let relation = self.get_type_to_class_relation(modifier_type, checker);
@@ -152,8 +152,8 @@ impl<'db> ClassScope<'db> {
 
     fn get_type_to_class_relation(
         &self,
-        t: P<'db, Type<'db, 'db>>,
-        checker: &mut Checker<'db, 'db>,
+        t: P<'cx, Type<'db, 'cx>>,
+        checker: &mut Checker<'db, 'cx>,
     ) -> TypeToClassRelation {
         if t.flags().intersects(TypeFlags::Intersection) {
             let mut result = TypeToClassRelation::None;
@@ -195,10 +195,10 @@ impl<'db> ClassScope<'db> {
     }
 }
 
-fn type_is_or_has_base_type<'db>(
-    checker: &mut Checker<'db, 'db>,
-    t: P<'db, Type<'db, 'db>>,
-    base_type: P<'db, Type<'db, 'db>>,
+fn type_is_or_has_base_type<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    t: P<'cx, Type<'db, 'cx>>,
+    base_type: P<'cx, Type<'db, 'cx>>,
 ) -> bool {
     let Some(base_symbol) = base_type.symbol() else {
         return false;
@@ -247,11 +247,11 @@ fn is_destructuring_assignment<'db>(node: P<'db, Node<'db>>) -> bool {
     false
 }
 
-fn get_type_annotation_for_violating_node<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn get_type_annotation_for_violating_node<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     node: P<'db, Node<'db>>,
-    violating_type: P<'db, Type<'db, 'db>>,
-    initializer_type: P<'db, Type<'db, 'db>>,
+    violating_type: P<'cx, Type<'db, 'cx>>,
+    initializer_type: P<'cx, Type<'db, 'cx>>,
 ) -> String {
     let annotation = context.checker.type_to_string_exported(violating_type);
     if annotation.is_empty() || !initializer_type.flags().intersects(TypeFlags::EnumLiteral) {
@@ -276,12 +276,12 @@ fn get_type_annotation_for_violating_node<'db>(
     annotation
 }
 
-pub struct PreferReadonly<'db> {
+pub struct PreferReadonly<'db, 'cx> {
     only_inline_lambdas: bool,
-    class_scope_stack: Vec<ClassScope<'db>>,
+    class_scope_stack: Vec<ClassScope<'db, 'cx>>,
 }
 
-impl<'db> PreferReadonly<'db> {
+impl<'db, 'cx> PreferReadonly<'db, 'cx> {
     pub fn new(options: &Value) -> Result<Self, String> {
         let object = match options {
             Value::Null => None,
@@ -297,8 +297,8 @@ impl<'db> PreferReadonly<'db> {
     }
 
     fn build_reports(
-        scope: &ClassScope<'db>,
-        context: &mut RuleContext<'db, '_>,
+        scope: &ClassScope<'db, 'cx>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) -> Vec<Diagnostic> {
         let mut reports = Vec::new();
         for node in scope.finalize_unmodified_private_non_readonlys() {
@@ -358,7 +358,7 @@ impl<'db> PreferReadonly<'db> {
         reports
     }
 
-    fn flush_finalized_scope(&mut self, context: &mut RuleContext<'db, '_>) {
+    fn flush_finalized_scope(&mut self, context: &mut ScopedRuleContext<'db, 'cx, '_>) {
         let Some(scope) = self.class_scope_stack.pop() else {
             return;
         };
@@ -377,10 +377,10 @@ impl<'db> PreferReadonly<'db> {
     }
 }
 
-fn handle_property_access_expression<'db>(
+fn handle_property_access_expression<'db, 'cx>(
     node: P<'db, Node<'db>>,
-    scope: &mut ClassScope<'db>,
-    checker: &mut Checker<'db, 'db>,
+    scope: &mut ClassScope<'db, 'cx>,
+    checker: &mut Checker<'db, 'cx>,
 ) {
     let Some(parent) = node.parent() else { return };
     if parent.kind() == Kind::BinaryExpression {
@@ -413,10 +413,10 @@ fn handle_property_access_expression<'db>(
     }
 }
 
-fn handle_element_access_expression<'db>(
+fn handle_element_access_expression<'db, 'cx>(
     node: P<'db, Node<'db>>,
-    scope: &mut ClassScope<'db>,
-    checker: &mut Checker<'db, 'db>,
+    scope: &mut ClassScope<'db, 'cx>,
+    checker: &mut Checker<'db, 'cx>,
 ) {
     let Some(parent) = node.parent() else {
         return;
@@ -440,7 +440,7 @@ fn handle_element_access_expression<'db>(
     scope.add_variable_modification_by_name(access.expression, &name, checker);
 }
 
-impl<'db> Rule<'db> for PreferReadonly<'db> {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for PreferReadonly<'db, 'cx> {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -474,7 +474,7 @@ impl<'db> Rule<'db> for PreferReadonly<'db> {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         match listener {
             Listener::Enter(Kind::ClassDeclaration | Kind::ClassExpression) => {

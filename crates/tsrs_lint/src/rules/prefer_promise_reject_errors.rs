@@ -3,7 +3,7 @@ use tsrs_checker::TypeFlags;
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::type_matches_specifier::{TypeOrValueSpecifier, type_matches_some_specifier};
 use crate::utils;
 
@@ -49,7 +49,11 @@ impl PreferPromiseRejectErrors {
         })
     }
 
-    fn check_reject_call<'db>(&self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn check_reject_call<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
+    ) {
         if let Some(&argument) = node.as_call_expression().arguments().nodes().first() {
             let t = context.checker.get_type_at_location(argument);
             if type_matches_some_specifier(t, &self.allow, context.program) {
@@ -73,7 +77,7 @@ impl PreferPromiseRejectErrors {
     }
 
     fn type_at_location_is_like_promise<'db>(
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         let t = context.checker.get_type_at_location(node);
@@ -82,12 +86,17 @@ impl PreferPromiseRejectErrors {
     }
 }
 
-impl<'db> Rule<'db> for PreferPromiseRejectErrors {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for PreferPromiseRejectErrors {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::CallExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let callee = ast::skip_parentheses(node.as_call_expression().expression);
         if ast::is_access_expression(callee) {
             let (method_name, _) = context.checker.get_accessed_property_name(callee);

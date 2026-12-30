@@ -5,7 +5,7 @@ use tsrs_ast::{Kind, Node, Symbol, SymbolFlags};
 use tsrs_core::P;
 
 use crate::protocol::{Fix, Range, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 
 #[derive(Default)]
 pub struct NoUnnecessaryQualifier<'db> {
@@ -24,9 +24,9 @@ fn is_entity_name_expression<'db>(node: P<'db, Node<'db>>) -> bool {
 }
 
 impl<'db> NoUnnecessaryQualifier<'db> {
-    fn symbol_is_namespace_in_scope(
+    fn symbol_is_namespace_in_scope<'cx>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         symbol: P<'db, Symbol<'db>>,
     ) -> bool {
         // `export var x; export { x }` merges into one symbol whose alias target is itself, and two
@@ -47,9 +47,9 @@ impl<'db> NoUnnecessaryQualifier<'db> {
         }
     }
 
-    fn qualifier_is_unnecessary(
+    fn qualifier_is_unnecessary<'cx>(
         &self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         qualifier: P<'db, Node<'db>>,
         name: P<'db, Node<'db>>,
     ) -> bool {
@@ -76,9 +76,9 @@ impl<'db> NoUnnecessaryQualifier<'db> {
             .is_some_and(|symbol| accessed == context.checker.get_export_symbol_of_symbol(symbol))
     }
 
-    fn visit_namespace_access(
+    fn visit_namespace_access<'cx>(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         node: P<'db, Node<'db>>,
         qualifier: P<'db, Node<'db>>,
         name: P<'db, Node<'db>>,
@@ -113,7 +113,7 @@ impl<'db> NoUnnecessaryQualifier<'db> {
     }
 }
 
-impl<'db> Rule<'db> for NoUnnecessaryQualifier<'db> {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnnecessaryQualifier<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -135,7 +135,7 @@ impl<'db> Rule<'db> for NoUnnecessaryQualifier<'db> {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         match listener {
             Listener::Enter(Kind::EnumDeclaration) => self.namespaces_in_scope.push(node),

@@ -8,7 +8,7 @@ use tsrs_checker::{LiteralValue, Type, TypeFlags};
 use tsrs_core::{LanguageVariant, P, jsnum};
 
 use crate::protocol::{Diagnostic, LabeledRange, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, replace_node, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, replace_node, trim_node_range};
 use crate::utils;
 
 pub struct NoUnsafeEnumComparison;
@@ -122,7 +122,7 @@ fn member_suffix<'db>(member: P<'db, Node<'db>>) -> String {
 }
 
 fn symbol_matches_enum<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     symbol: P<'db, Symbol<'db>>,
     enum_symbol: P<'db, Symbol<'db>>,
 ) -> bool {
@@ -137,10 +137,10 @@ fn symbol_matches_enum<'db>(
     false
 }
 
-fn qualifier_from_type<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn qualifier_from_type<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     at: P<'db, Node<'db>>,
-    enum_type: P<'db, Type<'db, 'db>>,
+    enum_type: P<'cx, Type<'db, 'cx>>,
     declaration: P<'db, Node<'db>>,
 ) -> String {
     let qualifier = context.checker.type_to_string_exported(enum_type);
@@ -167,7 +167,7 @@ fn qualifier_from_type<'db>(
 }
 
 fn symbol_matches_declaration<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     symbol: Option<P<'db, Symbol<'db>>>,
     declaration: P<'db, Node<'db>>,
 ) -> bool {
@@ -184,7 +184,7 @@ fn symbol_matches_declaration<'db>(
 }
 
 fn qualifier_from_access<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     declaration: P<'db, Node<'db>>,
 ) -> String {
@@ -216,11 +216,11 @@ fn qualifier_from_access<'db>(
     context.source_file.text()[range.pos as usize..range.end as usize].into()
 }
 
-fn enum_key<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn enum_key<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     at: P<'db, Node<'db>>,
     enum_side: P<'db, Node<'db>>,
-    literals: &[P<'db, Type<'db, 'db>>],
+    literals: &[P<'cx, Type<'db, 'cx>>],
     value: &StaticValue,
 ) -> String {
     for &literal in literals {
@@ -256,11 +256,11 @@ fn enum_key<'db>(
     String::new()
 }
 
-fn suggestions<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn suggestions<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     node: P<'db, Node<'db>>,
-    left: P<'db, Type<'db, 'db>>,
-    right: P<'db, Type<'db, 'db>>,
+    left: P<'cx, Type<'db, 'cx>>,
+    right: P<'cx, Type<'db, 'cx>>,
 ) -> Vec<Suggestion> {
     let binary = node.as_binary_expression();
     for (value_node, enum_node, enum_type) in
@@ -284,7 +284,7 @@ fn suggestions<'db>(
     Vec::new()
 }
 
-fn primitive_like<'db>(ty: P<'db, Type<'db, 'db>>, flags: TypeFlags) -> bool {
+fn primitive_like<'cx>(ty: P<'cx, Type<'_, 'cx>>, flags: TypeFlags) -> bool {
     utils::union_type_parts(&ty).iter().all(|part| {
         if part.flags().intersects(TypeFlags::Intersection) {
             part.types().iter().any(|part| part.flags().intersects(flags))
@@ -294,7 +294,7 @@ fn primitive_like<'db>(ty: P<'db, Type<'db, 'db>>, flags: TypeFlags) -> bool {
     })
 }
 
-fn violates<'db>(left: &[P<'db, Type<'db, 'db>>], right: P<'db, Type<'db, 'db>>) -> bool {
+fn violates<'db, 'cx>(left: &[P<'cx, Type<'db, 'cx>>], right: P<'cx, Type<'db, 'cx>>) -> bool {
     let number = primitive_like(right, TypeFlags::Number | TypeFlags::NumberLike);
     let string = primitive_like(right, TypeFlags::String | TypeFlags::StringLike);
     if !number && !string {
@@ -306,10 +306,10 @@ fn violates<'db>(left: &[P<'db, Type<'db, 'db>>], right: P<'db, Type<'db, 'db>>)
     })
 }
 
-fn mismatched<'db>(
-    context: &mut RuleContext<'db, '_>,
-    left: P<'db, Type<'db, 'db>>,
-    right: P<'db, Type<'db, 'db>>,
+fn mismatched<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    left: P<'cx, Type<'db, 'cx>>,
+    right: P<'cx, Type<'db, 'cx>>,
 ) -> bool {
     let left_enums = utils::get_enum_types(context.checker, left);
     let right_enums: FxHashSet<_> =
@@ -327,13 +327,13 @@ fn mismatched<'db>(
     violates(left_parts, right) || violates(right_parts, left)
 }
 
-fn report_comparison<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn report_comparison<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     node: P<'db, Node<'db>>,
     left: P<'db, Node<'db>>,
     right: P<'db, Node<'db>>,
-    left_type: P<'db, Type<'db, 'db>>,
-    right_type: P<'db, Type<'db, 'db>>,
+    left_type: P<'cx, Type<'db, 'cx>>,
+    right_type: P<'cx, Type<'db, 'cx>>,
     case: bool,
 ) {
     let (id, description, help, left_label, right_label) = if case {
@@ -380,7 +380,7 @@ fn report_comparison<'db>(
     context.report_diagnostic(diagnostic);
 }
 
-impl<'db> Rule<'db> for NoUnsafeEnumComparison {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnsafeEnumComparison {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::BinaryExpression | Kind::CaseClause))
     }
@@ -388,7 +388,7 @@ impl<'db> Rule<'db> for NoUnsafeEnumComparison {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         let (left, right, case) = match listener {
             Listener::Enter(Kind::BinaryExpression) => {

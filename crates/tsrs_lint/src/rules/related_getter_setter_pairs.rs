@@ -3,7 +3,7 @@ use tsrs_ast::{Kind, Node};
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils;
 
 fn build_mismatch_message() -> RuleMessage {
@@ -17,7 +17,7 @@ fn build_mismatch_message() -> RuleMessage {
 fn check_accessors_pair<'db>(
     getter: P<'db, Node<'db>>,
     setter: P<'db, Node<'db>>,
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
 ) {
     let get_type = context.checker.get_type_at_location(getter);
     let set_type = context.checker.get_type_at_location(setter.parameters()[0]);
@@ -28,7 +28,7 @@ fn check_accessors_pair<'db>(
 
 pub struct RelatedGetterSetterPairs;
 
-impl<'db> Rule<'db> for RelatedGetterSetterPairs {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for RelatedGetterSetterPairs {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -41,7 +41,12 @@ impl<'db> Rule<'db> for RelatedGetterSetterPairs {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let mut get_accessors = FxHashMap::default();
         let mut set_accessors = FxHashMap::default();
         for &member in node.members() {

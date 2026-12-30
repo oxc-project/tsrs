@@ -8,7 +8,7 @@ use tsrs_core::P;
 use tsrs_core::json::Value;
 
 use crate::protocol::{Range, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils::{is_thenable_type, union_type_parts};
 
 #[derive(Clone, Copy)]
@@ -135,11 +135,11 @@ fn get_implicit_return_range<'db>(
     token_range(source_file, pos)
 }
 
-fn is_promise_void<'db>(
-    checker: &mut Checker<'db, 'db>,
+fn is_promise_void<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
     node: P<'db, Node<'db>>,
-    t: P<'db, Type<'db, 'db>>,
-    visited: &mut FxHashSet<P<'db, Type<'db, 'db>>>,
+    t: P<'cx, Type<'db, 'cx>>,
+    visited: &mut FxHashSet<P<'cx, Type<'db, 'cx>>>,
 ) -> bool {
     if !visited.insert(t) {
         return false;
@@ -160,7 +160,7 @@ fn is_promise_void<'db>(
 }
 
 fn is_return_void_or_thenable_void<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
 ) -> bool {
     let t = context.checker.get_type_at_location(node);
@@ -179,7 +179,7 @@ fn is_return_void_or_thenable_void<'db>(
 }
 
 fn get_has_return_value<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     treat_undefined_as_unspecified: bool,
 ) -> bool {
@@ -199,7 +199,7 @@ fn get_has_return_value<'db>(
 }
 
 fn report_mismatched_return_statement<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     state: &FunctionState<'db>,
 ) {
@@ -231,7 +231,11 @@ impl<'db> ConsistentReturn<'db> {
         Ok(Self { treat_undefined_as_unspecified, current_function: None })
     }
 
-    fn enter_function(&mut self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn enter_function<'cx>(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         self.current_function = Some(Box::new(FunctionState {
             node,
             upper: self.current_function.take(),
@@ -243,7 +247,7 @@ impl<'db> ConsistentReturn<'db> {
         }));
     }
 
-    fn exit_function(&mut self, context: &mut RuleContext<'db, '_>) {
+    fn exit_function(&mut self, context: &mut ScopedRuleContext<'db, '_, '_>) {
         if let Some(state) = self.current_function.take() {
             if state.has_return_value
                 && state.node.flags().intersects(NodeFlags::HasImplicitReturn)
@@ -260,7 +264,11 @@ impl<'db> ConsistentReturn<'db> {
         }
     }
 
-    fn on_return_statement(&mut self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn on_return_statement<'cx>(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let Some(current) = &mut self.current_function else {
             return;
         };
@@ -285,7 +293,7 @@ impl<'db> ConsistentReturn<'db> {
     }
 }
 
-impl<'db> Rule<'db> for ConsistentReturn<'db> {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for ConsistentReturn<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -314,7 +322,7 @@ impl<'db> Rule<'db> for ConsistentReturn<'db> {
         &mut self,
         listener: Listener,
         node: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
         match listener {
             Listener::Enter(Kind::ReturnStatement) => self.on_return_statement(node, context),

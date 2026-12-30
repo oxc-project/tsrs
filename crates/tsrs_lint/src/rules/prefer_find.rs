@@ -4,7 +4,7 @@ use tsrs_checker::{Checker, Type, TypeFlags, is_tuple_type_exported};
 use tsrs_core::{P, jsnum};
 
 use crate::protocol::{Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, replace_node, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, replace_node, trim_node_range};
 use crate::utils;
 
 pub struct PreferFind;
@@ -147,7 +147,7 @@ fn get_const_initializer<'db>(symbol: P<'db, Symbol<'db>>) -> Option<P<'db, Node
 }
 
 fn get_static_value<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
     visited: &mut FxHashSet<P<'db, Symbol<'db>>>,
 ) -> Option<StaticValue<'db>> {
@@ -162,7 +162,7 @@ fn get_static_value<'db>(
         Kind::TrueKeyword => return Some(StaticValue::Boolean(true)),
         Kind::FalseKeyword => return Some(StaticValue::Boolean(false)),
         Kind::NullKeyword => return Some(StaticValue::Null),
-        Kind::BigIntLiteral => return parse_big_int_literal(checker.db, node.text()),
+        Kind::BigIntLiteral => return parse_big_int_literal(checker.db.config, node.text()),
         Kind::Identifier => {
             match node.text() {
                 "undefined" => return Some(StaticValue::Undefined),
@@ -223,7 +223,7 @@ fn get_static_value<'db>(
 }
 
 fn is_static_member_access_of_value<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
     value: &str,
 ) -> bool {
@@ -238,7 +238,7 @@ fn is_static_member_access_of_value<'db>(
     }
 }
 
-fn is_arrayish<'db>(checker: &Checker<'db, 'db>, t: P<'db, Type<'db, 'db>>) -> bool {
+fn is_arrayish<'db, 'cx>(checker: &Checker<'db, 'cx>, t: P<'cx, Type<'db, 'cx>>) -> bool {
     let mut is_at_least_one_arrayish_component = false;
     for &union_part in utils::union_type_parts(&t) {
         if union_part.flags().intersects(TypeFlags::Null | TypeFlags::Undefined) {
@@ -261,7 +261,7 @@ fn is_arrayish<'db>(checker: &Checker<'db, 'db>, t: P<'db, Type<'db, 'db>>) -> b
 }
 
 fn parse_array_filter_expressions<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     expression: P<'db, Node<'db>>,
 ) -> Vec<FilterExpressionData<'db>> {
     let node = ast::skip_parentheses(expression);
@@ -310,7 +310,7 @@ fn parse_array_filter_expressions<'db>(
 }
 
 fn get_object_if_array_at_zero_expression<'db>(
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> Option<P<'db, Node<'db>>> {
     let call = node.as_call_expression();
@@ -327,7 +327,7 @@ fn get_object_if_array_at_zero_expression<'db>(
     if is_treated_as_zero_by_array_at(&value) { callee.expression() } else { None }
 }
 
-fn is_member_access_of_zero<'db>(checker: &mut Checker<'db, 'db>, node: P<'db, Node<'db>>) -> bool {
+fn is_member_access_of_zero<'db>(checker: &mut Checker<'db, '_>, node: P<'db, Node<'db>>) -> bool {
     let access = node.as_element_access_expression();
     if access.question_dot_token().is_some() {
         return false;
@@ -337,7 +337,7 @@ fn is_member_access_of_zero<'db>(checker: &mut Checker<'db, 'db>, node: P<'db, N
 }
 
 fn find_array_element_access_start<'db>(
-    context: &RuleContext<'db, '_>,
+    context: &ScopedRuleContext<'db, '_, '_>,
     array_node: P<'db, Node<'db>>,
     whole_expression: P<'db, Node<'db>>,
 ) -> Option<u32> {
@@ -382,7 +382,7 @@ fn find_array_element_access_start<'db>(
 }
 
 fn report_prefer_find<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     array_node: P<'db, Node<'db>>,
     filter_expressions: &[FilterExpressionData<'db>],
@@ -426,12 +426,17 @@ fn report_prefer_find<'db>(
     );
 }
 
-impl<'db> Rule<'db> for PreferFind {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for PreferFind {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::CallExpression | Kind::ElementAccessExpression))
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let object = if node.kind() == Kind::CallExpression {
             get_object_if_array_at_zero_expression(context.checker, node)
         } else if is_member_access_of_zero(context.checker, node) {

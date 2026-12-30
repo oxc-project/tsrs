@@ -4,7 +4,7 @@ use tsrs_checker::{Checker, ObjectFlags, SignatureKind, Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 
 pub struct PromiseFunctionAsync {
     allow_any: bool,
@@ -79,10 +79,10 @@ impl PromiseFunctionAsync {
         })
     }
 
-    fn contains_all_types_by_name<'db>(
+    fn contains_all_types_by_name<'db, 'cx>(
         &self,
-        checker: &mut Checker<'db, 'db>,
-        mut t: P<'db, Type<'db, 'db>>,
+        checker: &mut Checker<'db, 'cx>,
+        mut t: P<'cx, Type<'db, 'cx>>,
         match_any_instead: bool,
     ) -> bool {
         if t.flags().intersects(TypeFlags::AnyOrUnknown) {
@@ -122,7 +122,11 @@ impl PromiseFunctionAsync {
                 .all(|&base| self.contains_all_types_by_name(checker, base, match_any_instead))
     }
 
-    fn validate_node<'db>(&self, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn validate_node<'db>(
+        &self,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
+    ) {
         if node.modifiers().is_some_and(|modifiers| {
             modifiers.list.nodes().iter().any(|modifier| modifier.kind() == Kind::AsyncKeyword)
         }) || node.body().is_none()
@@ -202,7 +206,7 @@ impl PromiseFunctionAsync {
     }
 }
 
-impl<'db> Rule<'db> for PromiseFunctionAsync {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for PromiseFunctionAsync {
     fn listens_to(&self, listener: Listener) -> bool {
         match listener {
             Listener::Enter(Kind::ArrowFunction) => self.check_arrow_functions,
@@ -215,7 +219,12 @@ impl<'db> Rule<'db> for PromiseFunctionAsync {
         }
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         if node.kind() == Kind::MethodDeclaration
             && node.modifiers().is_some_and(|modifiers| {
                 modifiers

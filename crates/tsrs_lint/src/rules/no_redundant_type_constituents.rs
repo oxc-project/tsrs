@@ -6,39 +6,28 @@ use tsrs_core::collections::OrderedMap;
 use tsrs_core::{P, jsnum};
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
-use crate::utils::{json_stringify_string, union_type_parts};
-
-fn is_node_inside_return_type(mut node: P<Node>) -> bool {
-    let mut parent = node.parent().expect("union type parent");
-    while ast::is_parenthesized_type_node(parent) {
-        node = parent;
-        parent = node.parent().expect("parenthesized type parent");
-    }
-    ast::is_function_like(parent)
-        && !ast::is_index_signature_declaration(parent)
-        && parent.type_node() == Some(node)
-}
+use crate::rule::{Listener, Rule, ScopedRuleContext};
+use crate::utils::union_type_parts;
 
 #[derive(Clone, Copy)]
-enum PartSource<'db> {
+enum PartSource<'db, 'cx> {
     Node(P<'db, Node<'db>>),
-    Type(P<'db, Type<'db, 'db>>),
+    Type(P<'cx, Type<'db, 'cx>>),
 }
 
 #[derive(Clone, Copy)]
-struct TypeFlagsWithNodeOrType<'db> {
+struct TypeFlagsWithNodeOrType<'db, 'cx> {
     flags: TypeFlags,
-    source: PartSource<'db>,
+    source: PartSource<'db, 'cx>,
 }
 
-struct SeenUnionPart<'db> {
-    flags: Vec<TypeFlagsWithNodeOrType<'db>>,
+struct SeenUnionPart<'db, 'cx> {
+    flags: Vec<TypeFlagsWithNodeOrType<'db, 'cx>>,
     type_node: P<'db, Node<'db>>,
 }
 
-impl<'db> TypeFlagsWithNodeOrType<'db> {
-    fn to_string(self, context: &mut RuleContext<'db, '_>) -> String {
+impl<'db, 'cx> TypeFlagsWithNodeOrType<'db, 'cx> {
+    fn to_string(self, context: &mut ScopedRuleContext<'db, 'cx, '_>) -> String {
         match self.source {
             PartSource::Node(node) => {
                 let text = match node.kind() {
@@ -125,10 +114,10 @@ impl MessageId {
     }
 }
 
-fn get_type_node_type_part_flags<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn get_type_node_type_part_flags<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     node: P<'db, Node<'db>>,
-) -> Vec<TypeFlagsWithNodeOrType<'db>> {
+) -> Vec<TypeFlagsWithNodeOrType<'db, 'cx>> {
     let node = ast::skip_parentheses(node);
     let mut flags = match node.kind() {
         Kind::AnyKeyword => TypeFlags::Any,
@@ -183,9 +172,9 @@ fn get_type_node_type_part_flags<'db>(
         .collect()
 }
 
-fn check_bottom_and_top_types<'db>(
-    context: &mut RuleContext<'db, '_>,
-    type_part: TypeFlagsWithNodeOrType<'db>,
+fn check_bottom_and_top_types<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    type_part: TypeFlagsWithNodeOrType<'db, 'cx>,
     type_node: P<'db, Node<'db>>,
     container: P<'db, Node<'db>>,
 ) -> bool {
@@ -244,15 +233,18 @@ fn literal_index(flags: TypeFlags) -> Option<usize> {
     }
 }
 
-fn literals_string<'db>(
-    context: &mut RuleContext<'db, '_>,
-    literals: &[TypeFlagsWithNodeOrType<'db>],
+fn literals_string<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    literals: &[TypeFlagsWithNodeOrType<'db, 'cx>],
 ) -> String {
     literals.iter().map(|&t| t.to_string(context)).collect::<Vec<_>>().join(" | ")
 }
 
-fn check_intersection<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
-    let mut seen_literal_types: [Vec<TypeFlagsWithNodeOrType<'db>>; 4] =
+fn check_intersection<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    node: P<'db, Node<'db>>,
+) {
+    let mut seen_literal_types: [Vec<TypeFlagsWithNodeOrType<'db, 'cx>>; 4] =
         std::array::from_fn(|_| Vec::new());
     let mut seen_primitive_types: [Vec<P<'db, Node<'db>>>; 4] = std::array::from_fn(|_| Vec::new());
     let mut seen_union_types = Vec::new();
@@ -314,9 +306,11 @@ fn check_intersection<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node
     }
 }
 
-fn check_union<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
-    let mut overridden_nodes: [OrderedMap<P<'db, Node<'db>>, Vec<TypeFlagsWithNodeOrType<'db>>>;
-        4] = std::array::from_fn(|_| OrderedMap::default());
+fn check_union<'db, 'cx>(context: &mut ScopedRuleContext<'db, 'cx, '_>, node: P<'db, Node<'db>>) {
+    let mut overridden_nodes: [OrderedMap<
+        P<'db, Node<'db>>,
+        Vec<TypeFlagsWithNodeOrType<'db, 'cx>>,
+    >; 4] = std::array::from_fn(|_| OrderedMap::default());
     let mut seen_primitive_type_flags = TypeFlags::None;
     for &type_node in node.as_union_type_node().types().nodes() {
         let type_node = ast::skip_type_parentheses(type_node);
@@ -360,12 +354,17 @@ fn check_union<'db>(context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>)
 
 pub struct NoRedundantTypeConstituents;
 
-impl<'db> Rule<'db> for NoRedundantTypeConstituents {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoRedundantTypeConstituents {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::IntersectionType | Kind::UnionType))
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         if node.kind() == Kind::IntersectionType {
             check_intersection(context, node);
         } else {

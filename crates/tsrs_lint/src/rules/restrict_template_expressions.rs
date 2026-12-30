@@ -4,7 +4,7 @@ use tsrs_checker::{Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Diagnostic, LabeledRange, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::type_matches_specifier::{TypeOrValueSpecifier, type_matches_some_specifier};
 use crate::utils;
 
@@ -66,11 +66,11 @@ impl RestrictTemplateExpressions {
         })
     }
 
-    fn is_type_allowed<'db>(
+    fn is_type_allowed<'db, 'cx>(
         &self,
-        context: &mut RuleContext<'db, '_>,
-        inner_type: P<'db, Type<'db, 'db>>,
-        active_arrays: &mut FxHashSet<P<'db, Type<'db, 'db>>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+        inner_type: P<'cx, Type<'db, 'cx>>,
+        active_arrays: &mut FxHashSet<P<'cx, Type<'db, 'cx>>>,
     ) -> bool {
         utils::union_type_parts(&inner_type).iter().all(|t| {
             utils::intersection_type_parts(t).iter().any(|&t| {
@@ -101,12 +101,17 @@ impl RestrictTemplateExpressions {
     }
 }
 
-impl<'db> Rule<'db> for RestrictTemplateExpressions {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for RestrictTemplateExpressions {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::TemplateExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         if node.parent().is_some_and(|parent| parent.kind() == Kind::TaggedTemplateExpression) {
             return;
         }

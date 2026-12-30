@@ -10,7 +10,7 @@ use tsrs_checker::{CheckMode, ContextFlags, LiteralValue, ObjectFlags, Type, Typ
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::type_matches_specifier::{
     TypeOrValueSpecifier, symbol_matches_specifier_name_and_source, type_matches_some_specifier,
     value_matches_some_specifier,
@@ -36,9 +36,9 @@ struct Deprecations<'db> {
 }
 
 impl<'db> Deprecations<'db> {
-    fn symbol(
+    fn symbol<'cx>(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         symbol: P<'db, Symbol<'db>>,
     ) -> Deprecation {
         if let Some(info) = self.symbols.get(&symbol) {
@@ -50,9 +50,9 @@ impl<'db> Deprecations<'db> {
         info
     }
 
-    fn accessor(
+    fn accessor<'cx>(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         symbol: P<'db, Symbol<'db>>,
         kind: Kind,
     ) -> Deprecation {
@@ -73,9 +73,9 @@ impl<'db> Deprecations<'db> {
 
     /// Ports the tag lookup of TypeScript's `findBaseOfDeclaration`. Returns `None` when no base
     /// type has a member that `declaration` can inherit tags from.
-    fn base(
+    fn base<'cx>(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         declaration: P<'db, Node<'db>>,
         seen: &mut Vec<P<'db, Symbol<'db>>>,
     ) -> Option<Deprecation> {
@@ -132,9 +132,9 @@ impl<'db> Deprecations<'db> {
     /// without `JSDoc` tags, or with `@inheritDoc`, also inherit the tags of the member they
     /// override or implement. `has_tags` reports whether any tag was found, which decides whether
     /// accessors fall back to the tags of the whole property.
-    fn declarations(
+    fn declarations<'cx>(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         declarations: &[P<'db, Node<'db>>],
     ) -> Deprecation {
         let mut own = Deprecation::default();
@@ -207,7 +207,7 @@ fn jsdoc_deprecation_from_node<'db>(mut node: P<'db, Node<'db>>) -> String {
 }
 
 fn jsdoc_deprecation<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     deprecations: &mut Deprecations<'db>,
     symbol: Option<P<'db, Symbol<'db>>>,
 ) -> Option<String> {
@@ -216,7 +216,7 @@ fn jsdoc_deprecation<'db>(
 }
 
 fn search_aliases<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     deprecations: &mut Deprecations<'db>,
     symbol: Option<P<'db, Symbol<'db>>>,
     check_target: bool,
@@ -281,7 +281,7 @@ fn get_call_like_node<'db>(mut node: P<'db, Node<'db>>) -> Option<P<'db, Node<'d
 }
 
 fn call_like_deprecation_for_symbol<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     deprecations: &mut Deprecations<'db>,
     node: P<'db, Node<'db>>,
     symbol: Option<P<'db, Symbol<'db>>>,
@@ -317,12 +317,12 @@ fn call_like_deprecation_for_symbol<'db>(
     }
 }
 
-fn constituent_deprecation<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn constituent_deprecation<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     deprecations: &mut Deprecations<'db>,
-    constituents: &[P<'db, Type<'db, 'db>>],
+    constituents: &[P<'cx, Type<'db, 'cx>>],
     name: &str,
-) -> Option<(P<'db, Type<'db, 'db>>, P<'db, Symbol<'db>>, String)> {
+) -> Option<(P<'cx, Type<'db, 'cx>>, P<'db, Symbol<'db>>, String)> {
     constituents.iter().find_map(|&constituent| {
         let property = context.checker.get_property_of_type(constituent, name)?;
         search_aliases(context, deprecations, Some(property), true)
@@ -331,7 +331,7 @@ fn constituent_deprecation<'db>(
 }
 
 fn jsx_attribute_deprecation<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     deprecations: &mut Deprecations<'db>,
     element: P<'db, Node<'db>>,
     name: &str,
@@ -346,7 +346,7 @@ fn jsx_attribute_deprecation<'db>(
         .map(|(_, _, reason)| reason)
 }
 
-fn literal_name<'db>(t: P<'db, Type<'db, 'db>>) -> Option<Cow<'db, str>> {
+fn literal_name<'db, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> Option<Cow<'db, str>> {
     match t.as_literal_type().value()? {
         LiteralValue::String(text) => Some(Cow::Borrowed(text)),
         LiteralValue::Number(value) => Some(Cow::Owned(value.to_string())),
@@ -356,7 +356,7 @@ fn literal_name<'db>(t: P<'db, Type<'db, 'db>>) -> Option<Cow<'db, str>> {
 }
 
 fn object_literal_property_name<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     mut name: P<'db, Node<'db>>,
 ) -> Option<Cow<'db, str>> {
     if name.kind() == Kind::ComputedPropertyName {
@@ -384,10 +384,10 @@ fn object_literal_property_name<'db>(
     .then(|| Cow::Borrowed(name.text()))
 }
 
-fn binding_pattern_source_type<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn binding_pattern_source_type<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     mut current: Option<P<'db, Node<'db>>>,
-) -> Option<P<'db, Type<'db, 'db>>> {
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     while let Some(node) = current {
         match node.kind() {
             Kind::VariableDeclaration => {
@@ -431,11 +431,11 @@ fn binding_pattern_source_type<'db>(
     None
 }
 
-fn shorthand_property_deprecation<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn shorthand_property_deprecation<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     deprecations: &mut Deprecations<'db>,
     node: P<'db, Node<'db>>,
-    source: P<'db, Type<'db, 'db>>,
+    source: P<'cx, Type<'db, 'cx>>,
     name: &str,
 ) -> Option<String> {
     let property = context.checker.get_property_of_type(source, name);
@@ -452,7 +452,7 @@ fn shorthand_property_deprecation<'db>(
 }
 
 fn deprecation_reason<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     deprecations: &mut Deprecations<'db>,
     node: P<'db, Node<'db>>,
 ) -> Option<String> {
@@ -561,7 +561,7 @@ fn is_inside_import<'db>(mut current: Option<P<'db, Node<'db>>>) -> bool {
 }
 
 fn report<'db>(
-    context: &mut RuleContext<'db, '_>,
+    context: &mut ScopedRuleContext<'db, '_, '_>,
     node: P<'db, Node<'db>>,
     name: &str,
     reason: &str,
@@ -591,7 +591,11 @@ impl<'db> NoDeprecated<'db> {
         Ok(Self { allow, deprecations: Deprecations::default() })
     }
 
-    fn check_identifier(&mut self, context: &mut RuleContext<'db, '_>, node: P<'db, Node<'db>>) {
+    fn check_identifier<'cx>(
+        &mut self,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+        node: P<'db, Node<'db>>,
+    ) {
         if is_declaration(node) || is_inside_import(Some(node)) {
             return;
         }
@@ -610,9 +614,9 @@ impl<'db> NoDeprecated<'db> {
         report(context, node, name, &reason);
     }
 
-    fn check_object_literal_property(
+    fn check_object_literal_property<'cx>(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         node: P<'db, Node<'db>>,
     ) {
         let Some(parent) =
@@ -666,9 +670,9 @@ impl<'db> NoDeprecated<'db> {
         report(context, name_node, if name.is_empty() { "\"\"" } else { &name }, &reason);
     }
 
-    fn check_element_access(
+    fn check_element_access<'cx>(
         &mut self,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
         node: P<'db, Node<'db>>,
     ) {
         let element = node.as_element_access_expression();
@@ -754,7 +758,7 @@ impl<'db> NoDeprecated<'db> {
     }
 }
 
-impl<'db> Rule<'db> for NoDeprecated<'db> {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoDeprecated<'db> {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -772,7 +776,12 @@ impl<'db> Rule<'db> for NoDeprecated<'db> {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         match node.kind() {
             Kind::Identifier => {
                 let Some(parent) = node.parent() else {

@@ -4,7 +4,7 @@ use tsrs_checker::{Checker, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::{Fix, Range, RuleMessage, Suggestion};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils::union_type_parts;
 
 pub struct NonNullableTypeAssertionStyle;
@@ -18,15 +18,18 @@ fn build_prefer_non_null_assertion_message() -> RuleMessage {
     }
 }
 
-fn get_types_if_not_loose<'db>(
-    checker: &mut Checker<'db, 'db>,
+fn get_types_if_not_loose<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
     node: P<'db, Node<'db>>,
-) -> Option<P<'db, Type<'db, 'db>>> {
+) -> Option<P<'cx, Type<'db, 'cx>>> {
     let t = checker.get_type_at_location(node);
     if t.flags().intersects(TypeFlags::Any | TypeFlags::Unknown) { None } else { Some(t) }
 }
 
-fn could_be_nullable<'db>(checker: &mut Checker<'db, 'db>, mut t: P<'db, Type<'db, 'db>>) -> bool {
+fn could_be_nullable<'db, 'cx>(
+    checker: &mut Checker<'db, 'cx>,
+    mut t: P<'cx, Type<'db, 'cx>>,
+) -> bool {
     if t.flags().intersects(TypeFlags::TypeParameter) {
         let Some(constraint) = checker.get_base_constraint_of_type(t) else {
             return true;
@@ -36,12 +39,17 @@ fn could_be_nullable<'db>(checker: &mut Checker<'db, 'db>, mut t: P<'db, Type<'d
     union_type_parts(&t).iter().any(|part| part.flags().intersects(TypeFlags::Nullable))
 }
 
-impl<'db> Rule<'db> for NonNullableTypeAssertionStyle {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NonNullableTypeAssertionStyle {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::AsExpression | Kind::TypeAssertionExpression))
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         if ast::is_const_assertion(node) || ast::is_in_js_file(node) {
             return;
         }

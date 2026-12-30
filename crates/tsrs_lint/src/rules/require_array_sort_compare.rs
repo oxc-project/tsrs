@@ -3,7 +3,7 @@ use tsrs_checker::TypeFlags;
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils::{get_constrained_type_at_location, get_type_name, union_type_parts};
 
 fn build_require_compare_message() -> RuleMessage {
@@ -39,12 +39,17 @@ impl RequireArraySortCompare {
     }
 }
 
-impl<'db> Rule<'db> for RequireArraySortCompare {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for RequireArraySortCompare {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::CallExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let expression = node.as_call_expression();
         if !expression.arguments.nodes().is_empty() {
             return;

@@ -5,12 +5,12 @@ use tsrs_checker::{ObjectFlags, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils;
 
 pub struct NoUnsafeTypeAssertion;
 
-fn any_type_name<'db>(ty: P<'db, Type<'db, 'db>>) -> &'static str {
+fn any_type_name<'cx>(ty: P<'cx, Type<'_, 'cx>>) -> &'static str {
     if utils::is_intrinsic_error_type(ty) { "error typed" } else { "`any`" }
 }
 
@@ -71,15 +71,15 @@ impl MessageId {
     }
 }
 
-fn report<'db>(
-    context: &mut RuleContext<'db, '_>,
+fn report<'db, 'cx>(
+    context: &mut ScopedRuleContext<'db, 'cx, '_>,
     node: P<'db, Node<'db>>,
-    original: P<'db, Type<'db, 'db>>,
-    asserted: P<'db, Type<'db, 'db>>,
+    original: P<'cx, Type<'db, 'cx>>,
+    asserted: P<'cx, Type<'db, 'cx>>,
     id: MessageId,
     ty: &str,
 ) {
-    let render = |checker: &mut tsrs_checker::Checker<'db, 'db>, ty| {
+    let render = |checker: &mut tsrs_checker::Checker<'db, 'cx>, ty| {
         if utils::is_intrinsic_error_type(ty) {
             Some("error".into())
         } else {
@@ -100,11 +100,16 @@ fn report<'db>(
     context.report_node(node, message);
 }
 
-impl<'db> Rule<'db> for NoUnsafeTypeAssertion {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnsafeTypeAssertion {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::AsExpression | Kind::TypeAssertionExpression))
     }
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let expression = node.expression().unwrap();
         let annotation = node.type_node().unwrap();
         if annotation.flags().intersects(NodeFlags::Reparsed) {

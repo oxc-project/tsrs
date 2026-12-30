@@ -5,7 +5,7 @@ use tsrs_checker::TypeFlags;
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, ScopedRuleContext};
 use crate::utils;
 
 fn build_unary_minus_message(ty: &str) -> RuleMessage {
@@ -20,12 +20,17 @@ fn build_unary_minus_message(ty: &str) -> RuleMessage {
 
 pub struct NoUnsafeUnaryMinus;
 
-impl<'db> Rule<'db> for NoUnsafeUnaryMinus {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnsafeUnaryMinus {
     fn listens_to(&self, listener: Listener) -> bool {
         listener == Listener::Enter(Kind::PrefixUnaryExpression)
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         let expression = node.as_prefix_unary_expression();
         if expression.operator != Kind::MinusToken {
             return;

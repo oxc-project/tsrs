@@ -3,7 +3,7 @@ use tsrs_checker::Type;
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Diagnostic, LabeledRange, RuleMessage};
-use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
+use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils::{is_any_builtin_symbol_like, is_builtin_symbol_like, type_recurser};
 
 const BASE_MESSAGE: &str =
@@ -225,10 +225,10 @@ impl UnboundMethod {
         Ok(Self { ignore_static })
     }
 
-    fn is_spec_bound_builtin_method<'db>(
-        object_type: P<'db, Type<'db, 'db>>,
+    fn is_spec_bound_builtin_method<'db, 'cx>(
+        object_type: P<'cx, Type<'db, 'cx>>,
         property: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) -> bool {
         if !ast::is_identifier(property) || property.text() != "compare" {
             return false;
@@ -252,7 +252,7 @@ impl UnboundMethod {
     fn is_natively_bound<'db>(
         object: P<'db, Node<'db>>,
         property: P<'db, Node<'db>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
     ) -> bool {
         if ast::is_identifier(object)
             && ast::is_identifier(property)
@@ -284,7 +284,7 @@ impl UnboundMethod {
         node: P<'db, Node<'db>>,
         dangerous_reference: P<'db, Node<'db>>,
         symbol: Option<P<'db, Symbol<'db>>>,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
     ) -> bool {
         let Some(symbol) = symbol else {
             return false;
@@ -313,7 +313,7 @@ impl UnboundMethod {
         init_node: Option<P<'db, Node<'db>>>,
         property_name: P<'db, Node<'db>>,
         parent_is_assignment_pattern_like: bool,
-        context: &mut RuleContext<'db, '_>,
+        context: &mut ScopedRuleContext<'db, '_, '_>,
     ) {
         if ast::is_computed_property_name(property_name) {
             return;
@@ -340,7 +340,7 @@ impl UnboundMethod {
     }
 }
 
-impl<'db> Rule<'db> for UnboundMethod {
+impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for UnboundMethod {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(
             listener,
@@ -349,7 +349,12 @@ impl<'db> Rule<'db> for UnboundMethod {
         )
     }
 
-    fn visit(&mut self, _: Listener, node: P<'db, Node<'db>>, context: &mut RuleContext<'db, '_>) {
+    fn visit(
+        &mut self,
+        _: Listener,
+        node: P<'db, Node<'db>>,
+        context: &mut ScopedRuleContext<'db, 'cx, '_>,
+    ) {
         match node.kind() {
             Kind::PropertyAccessExpression => {
                 if is_safe_use(node)

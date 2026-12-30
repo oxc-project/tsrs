@@ -90,6 +90,30 @@ fn a_worker_returns_the_whole_rounded_chunk() {
     assert_eq!(next.as_ptr().addr(), start + reused.size());
 }
 
+// Mimalloc can disable huge pages for the entire process before main.
+// Change the process policy only in a fresh child.
+#[cfg(all(target_os = "linux", not(miri)))]
+#[test]
+fn arena_startup_respects_the_huge_page_override() {
+    use rustix::thread::{disable_transparent_huge_pages, transparent_huge_pages_are_disabled};
+
+    let name = "reserve_test::arena_startup_respects_the_huge_page_override";
+    if !crate::isolated::in_child(name) {
+        crate::isolated::in_child_with_env(name, &[("MIMALLOC_ALLOW_THP", "0")]);
+        return;
+    }
+    // Older kernels and some sandboxes cannot change this policy.
+    if disable_transparent_huge_pages(true).is_err() {
+        return;
+    }
+    assert!(transparent_huge_pages_are_disabled().unwrap());
+    tsrs_core::allocator::init_mimalloc();
+    assert_eq!(
+        transparent_huge_pages_are_disabled().unwrap(),
+        std::env::var_os("MIMALLOC_ALLOW_THP").is_some()
+    );
+}
+
 /// After `advise_huge_slabs` (lint runs), slab-sized chunks are advised for transparent huge pages like large
 /// thread-arena chunks: their mapping carries `hg` in /proc/self/smaps.
 #[test]

@@ -1,7 +1,10 @@
 //! Startup and heap huge-page policy shared by the binaries that use mimalloc as their global allocator.
 
+#![forbid(unsafe_code)]
+
+/// Restores transparent huge pages for the arena after mimalloc's startup constructor disables them.
+/// Call at the start of each mimalloc binary's `main`, before spawning worker threads.
 #[cfg(all(target_os = "linux", not(miri)))]
-#[expect(unsafe_code, reason = "restores Linux huge page policy through prctl")]
 pub fn init_mimalloc() {
     // mimalloc-safe's `no_thp` feature sets `allow_thp = 0`, which disables THP for the whole process in
     // `_mi_prim_mem_init`. Keep that allocator option to avoid huge-page amplification on its heap, but
@@ -10,6 +13,8 @@ pub fn init_mimalloc() {
     if std::env::var_os("MIMALLOC_ALLOW_THP").is_some() {
         return;
     }
+    // A kernel that does not support this setting can still run the compiler.
+    let _ = rustix::thread::disable_transparent_huge_pages(false);
 }
 
 /// Restarts a lint run once with `MIMALLOC_ALLOW_THP=1` so that mimalloc's heap gets transparent huge pages too.

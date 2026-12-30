@@ -89,7 +89,6 @@ fn memory_used_bytes() -> u64 {
 fn memory_used_bytes() -> u64 {
     let pid = std::process::id().to_string();
     let mut ps = std::process::Command::new("ps");
-    tsrs_core::sigmask::restore_in_child(&mut ps);
     ps.args(["-o", "rss=", "-p", &pid])
         .output()
         .ok()

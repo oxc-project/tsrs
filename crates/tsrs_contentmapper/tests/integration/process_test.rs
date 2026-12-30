@@ -237,27 +237,3 @@ fn test_host_close_does_not_wait_for_mapper_descendants() {
         "closing the host waited {elapsed:?} for a mapper descendant"
     );
 }
-
-// sys.go:75 exec.Command: Go's runtime starts a mapper with the signal mask the process started with. The command
-// line blocks SIGINT and SIGTERM in every thread so one thread can take them (tsrs_cli signals.rs); a mapper started by
-// any thread must still be ended by SIGTERM.
-#[cfg(unix)]
-#[test]
-fn test_spawned_process_gets_the_startup_signal_mask() {
-    use std::io::Read as _;
-
-    // As the command line does, for this thread: block SIGTERM, recording that the process blocked it.
-    use nix::sys::signal::{SigSet, SigmaskHow, Signal};
-    let mut set = SigSet::empty();
-    set.add(Signal::SIGTERM);
-    let old = set.thread_swap_mask(SigmaskHow::SIG_BLOCK).unwrap();
-    tsrs_core::sigmask::blocked_by_process(&[Signal::SIGTERM as i32]);
-    let command: Vec<String> =
-        ["sh", "-c", "kill -TERM $$; echo survived"].map(str::to_string).to_vec();
-    let mut rwc = spawn_process(&command, "", None).unwrap();
-    let mut out = String::new();
-    rwc.reader.read_to_string(&mut out).unwrap();
-    let _ = rwc.closer.close();
-    old.thread_set_mask().unwrap();
-    assert_eq!(out, "", "the child ran with SIGTERM blocked");
-}

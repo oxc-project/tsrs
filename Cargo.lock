@@ -301,6 +301,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
+name = "crumbkit-signal"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "efd0b68168877c7cbb801f44178d6d588d058d6535c854fa7d47619a59993869"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1570,6 +1579,7 @@ dependencies = [
 name = "tsrs_cli"
 version = "7.1.1"
 dependencies = [
+ "crumbkit-signal",
  "libc",
  "libproc",
  "mimalloc-safe",
@@ -1620,7 +1630,6 @@ dependencies = [
 name = "tsrs_contentmapper"
 version = "7.1.1"
 dependencies = [
- "nix",
  "rustc-hash",
  "tsrs_ast",
  "tsrs_core",

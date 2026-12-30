@@ -12,6 +12,7 @@
 
 #![cfg(unix)]
 
+use nix::sys::signal::{SigSet, Signal, kill};
 use std::fs::File;
 use std::io::{Read as _, Write as _};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -31,6 +32,7 @@ use tsrs_vfs::{Entries, FS, FileInfo};
 const HELPER_MODE: &str = "TSRS_SIGNALS_HELPER";
 // The command line of an `active` helper, separated by spaces.
 const HELPER_ARGS: &str = "TSRS_SIGNALS_HELPER_ARGS";
+const LAUNCH: &str = "TSRS_SIGNALS_LAUNCH";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -49,9 +51,19 @@ fn signals_helper() {
     let Ok(mode) = std::env::var(HELPER_MODE) else {
         return;
     };
-    // The parent started this process with SIGINT and SIGTERM blocked, so every thread the test harness started has
-    // them blocked too, as `notify_interrupts` needs.
+    if let Ok(action) = std::env::var(LAUNCH) {
+        launch(&mode, &std::env::var(HELPER_ARGS).unwrap(), action == "ignore");
+    }
+    let mask = SigSet::thread_get_mask().unwrap();
     signals::notify_interrupts();
+    let current = SigSet::thread_get_mask().unwrap();
+    for signal in [Signal::SIGINT, Signal::SIGTERM] {
+        assert_eq!(mask.contains(signal), current.contains(signal));
+    }
+    if mode == "mapper" {
+        check_mapper_mask();
+        return;
+    }
     let status = if mode == "active" {
         let args: Vec<String> =
             std::env::var(HELPER_ARGS).unwrap().split_whitespace().map(str::to_string).collect();
@@ -247,7 +259,7 @@ fn terminate(name: &str, args: &str, kind: Kind, ignore_interrupt: bool, sig: i3
     )
     .unwrap();
     let output = project.join("output.txt");
-    let command = if kind == Kind::Active { helper("active", args) } else { tsrs(args) };
+    let command = helper(if kind == Kind::Active { "active" } else { "cli" }, args);
     let (mut child, mut stdin) = spawn(command, project, &output, ignore_interrupt);
 
     match kind {
@@ -369,10 +381,55 @@ fn cleanup(name: &str, second: Option<i32>, ignore_interrupt: bool) {
     assert_eq!(text.contains("cleanup complete"), second.is_none(), "{text}");
 }
 
-fn tsrs(args: &str) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_tsrs"));
-    command.args(args.split_whitespace());
-    command
+// sys.go:75 exec.Command: a mapper started from the command inherits the
+// startup mask. Exercise the actual listener in its own process.
+#[test]
+fn test_spawned_process_gets_the_startup_signal_mask() {
+    let output = helper("mapper", "").env(LAUNCH, "default").output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed;"));
+}
+
+fn check_mapper_mask() {
+    let command: Vec<String> =
+        ["sh", "-c", "kill -TERM $$; echo survived"].map(str::to_string).to_vec();
+    let mut rwc = tsrs_contentmapper::spawn_process(&command, "", None).unwrap();
+    let mut out = String::new();
+    rwc.reader.read_to_string(&mut out).unwrap();
+    let _ = rwc.closer.close();
+    assert_eq!(out, "", "the child ran with SIGTERM blocked");
+}
+
+// Set dispositions and masks only in a separate process. A caught signal
+// resets to its default action on exec, even if the parent shell ignored it.
+fn launch(mode: &str, args: &str, ignore_interrupt: bool) -> ! {
+    let _handlers = signal_hook::iterator::Signals::new([libc::SIGINT, libc::SIGTERM]).unwrap();
+    let mut mask = SigSet::empty();
+    mask.add(Signal::SIGINT);
+    mask.add(Signal::SIGTERM);
+    if matches!(mode, "cli" | "mapper") {
+        mask.thread_unblock().unwrap();
+    } else {
+        // Check that both interrupts still reach the listener when every
+        // thread in the new test harness inherits them blocked.
+        mask.thread_block().unwrap();
+    }
+    let mut command = if mode == "cli" {
+        let mut tsrs = Command::new(env!("CARGO_BIN_EXE_tsrs"));
+        tsrs.args(args.split_whitespace());
+        tsrs
+    } else {
+        helper(mode, args)
+    };
+    if ignore_interrupt {
+        let mut shell = Command::new("sh");
+        shell
+            .args(["-c", r#"trap '' INT; exec "$@""#, "sh"])
+            .arg(command.get_program())
+            .args(command.get_args());
+        command = shell;
+    }
+    panic!("failed to exec helper: {}", command.env_remove(LAUNCH).exec());
 }
 
 // This test binary, running only `signals_helper`.
@@ -388,17 +445,6 @@ fn helper(mode: &str, args: &str) -> Command {
         ])
         .env(HELPER_MODE, mode)
         .env(HELPER_ARGS, args);
-    // SAFETY: sigemptyset, sigaddset and sigprocmask only change the child's own signal mask, between fork and exec.
-    unsafe {
-        command.pre_exec(|| {
-            let mut set: libc::sigset_t = std::mem::zeroed();
-            libc::sigemptyset(&raw mut set);
-            libc::sigaddset(&raw mut set, libc::SIGINT);
-            libc::sigaddset(&raw mut set, libc::SIGTERM);
-            libc::sigprocmask(libc::SIG_BLOCK, &raw const set, std::ptr::null_mut());
-            Ok(())
-        });
-    }
     command
 }
 
@@ -410,24 +456,13 @@ fn spawn(
 ) -> (Child, ChildStdin) {
     let out = File::create(output).unwrap();
     command.current_dir(dir).stdin(Stdio::piped()).stdout(out.try_clone().unwrap()).stderr(out);
-    // SAFETY: signal only changes the child's dispositions of SIGINT and SIGTERM, between fork and exec.
-    unsafe {
-        command.pre_exec(move || {
-            libc::signal(
-                libc::SIGINT,
-                if ignore_interrupt { libc::SIG_IGN } else { libc::SIG_DFL },
-            );
-            libc::signal(libc::SIGTERM, libc::SIG_DFL);
-            Ok(())
-        });
-    }
+    command.env(LAUNCH, if ignore_interrupt { "ignore" } else { "default" });
     let mut child = command.spawn().unwrap();
     let stdin = child.stdin.take().unwrap();
     (child, stdin)
 }
 
 fn signal(child: &Child, sig: i32) {
-    use nix::sys::signal::{Signal, kill};
     use nix::unistd::Pid;
     kill(Pid::from_raw(child.id() as i32), Signal::try_from(sig).unwrap()).unwrap();
 }

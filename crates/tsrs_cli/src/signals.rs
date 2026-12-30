@@ -2,10 +2,11 @@
 // ExitWithSignal: every command runs under a context that the first SIGINT or SIGTERM cancels; the process then waits
 // for the command's cleanup and ends with that signal. A second signal ends it at once.
 //
-// The signals are blocked in every thread and taken by one thread with sigwait, so the main thread handles them as
-// ordinary code rather than in a signal handler. On Windows a console control handler takes them, as Go's runtime
-// does: Ctrl+C and Ctrl+Break are SIGINT; closing the console, logging off and shutting down are SIGTERM. The process
-// then exits with status 1 after the command's cleanup (osutil signal_other.go).
+// On Unix, signal-hook wakes a listener through a pipe. Only the listener needs to unblock signals inherited
+// blocked from the shell. The command and its children keep the startup signal mask.
+// On Windows a console control handler takes the events, as Go's runtime does. Ctrl+C and Ctrl+Break are SIGINT.
+// Closing the console, logging off and shutting down are SIGTERM. The process exits with status 1 after cleanup
+// (osutil signal_other.go).
 
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
@@ -35,45 +36,29 @@ fn lock() -> std::sync::MutexGuard<'static, State> {
 
 /// Go `notifySignals(signals, syscall.SIGINT, syscall.SIGTERM)`: starts catching SIGINT and SIGTERM.
 ///
-/// Call it before the process starts any other thread: threads inherit the signal mask, and a thread that does not
-/// block the signals would take them with their default action. Child processes inherit it too; the spawns restore
-/// the mask the process started with (`tsrs_core::sigmask`), as Go's do.
-#[cfg_attr(
-    any(unix, windows),
-    expect(unsafe_code, reason = "registers OS signal and console handlers")
-)]
+/// Install the handlers before starting the command. An exec resets caught signals to their default actions.
+#[cfg_attr(windows, expect(unsafe_code, reason = "registers a Windows console handler"))]
 pub fn notify_interrupts() {
     #[cfg(unix)]
     {
-        use nix::sys::signal::{SigSet, SigmaskHow, Signal};
+        use nix::sys::signal::{SigSet, Signal};
+        use signal_hook::iterator::Signals;
 
-        let watched = [Signal::SIGINT, Signal::SIGTERM];
-        let mut set = SigSet::empty();
-        for signal in watched {
-            set.add(signal);
-        }
-        let old = set.thread_swap_mask(SigmaskHow::SIG_BLOCK).expect("failed to block interrupts");
-        for signal in watched {
-            // Go's Notify also catches signals ignored by the launching shell.
-            // An ignored signal would be discarded before sigwait could see it.
-            // SAFETY: startup runs before other threads. Both signals are
-            // blocked and SIG_DFL installs no callback.
-            let previous = unsafe { libc::signal(signal as i32, libc::SIG_DFL) };
-            assert_ne!(previous, libc::SIG_ERR, "failed to reset {signal}");
-            if signal == Signal::SIGINT && previous == libc::SIG_IGN {
-                // Relaxed is enough. Startup writes this once before spawning any readers.
-                SIGINT_IGNORED.store(true, std::sync::atomic::Ordering::Relaxed);
-            }
-            if !old.contains(signal) {
-                tsrs_core::sigmask::blocked_by_process(&[signal as i32]);
-            }
-        }
+        // Go restores SIGINT's inherited disposition after cleanup. Read it before
+        // installing the listener, even when the shell ignored the signal.
+        // Relaxed suffices because this is initialized before starting any readers.
+        SIGINT_IGNORED
+            .store(crumbkit_signal::is_ignored(libc::SIGINT), std::sync::atomic::Ordering::Relaxed);
+        let mut interrupts =
+            Signals::new([libc::SIGINT, libc::SIGTERM]).expect("failed to register interrupts");
         std::thread::Builder::new()
             .name("signals".to_string())
             .spawn(move || {
-                loop {
-                    let Ok(signal) = set.wait() else { continue };
-                    let signal = signal as i32;
+                let mut watched = SigSet::empty();
+                watched.add(Signal::SIGINT);
+                watched.add(Signal::SIGTERM);
+                watched.thread_unblock().expect("failed to unblock interrupts");
+                for signal in interrupts.forever() {
                     if received(signal) {
                         continue;
                     }
@@ -193,7 +178,7 @@ pub fn run_with_signals(
 pub fn exit_with_signal(sig: i32) -> ! {
     // A shell that ignored SIGINT expects an ordinary exit with status
     // 128 + SIGINT. Otherwise restore the default and raise it on this
-    // thread, so the sigwait thread cannot consume it a second time.
+    // thread, so the listener cannot consume it a second time.
     let ignored = sig == libc::SIGINT && SIGINT_IGNORED.load(std::sync::atomic::Ordering::Relaxed);
     if !ignored && let Err(err) = signal_hook::low_level::emulate_default_handler(sig) {
         eprintln!("Cannot re-raise signal {}: {err}", signal_name(sig));

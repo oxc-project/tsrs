@@ -15,7 +15,6 @@ pub fn get_current_directory() -> std::io::Result<String> {
 pub fn get_npm_install() -> tsrs_lsp::NpmInstallFunc {
     Arc::new(|cwd: &str, args: &[String]| {
         let mut npm = std::process::Command::new("npm");
-        tsrs_core::sigmask::restore_in_child(&mut npm);
         let output = npm.args(args).current_dir(cwd).stderr(std::process::Stdio::piped()).output();
         match output {
             Ok(output) if output.status.success() => Ok(output.stdout),

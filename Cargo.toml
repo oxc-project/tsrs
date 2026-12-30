@@ -66,6 +66,7 @@ icu_normalizer = { version = "=2.3.0", default-features = false, features = ["co
 unicode-normalization = "=0.1.25"
 filedescriptor = "0.8.3"
 flate2 = "1"
+crumbkit-signal = "0.10.0"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
 interprocess = "2.4.11"
 libc = "0.2"

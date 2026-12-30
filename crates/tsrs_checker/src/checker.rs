@@ -362,14 +362,14 @@ pub(crate) struct InferenceContextRare<'db, 'cx> {
 
 impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
     pub(crate) fn new(
-        db: tsrs_ast::Db<'db>,
+        db: crate::CheckerDb<'db, 'cx>,
         inferences: &'cx [P<'cx, InferenceInfo<'db, 'cx>>],
         signature: Option<P<'cx, Signature<'db, 'cx>>>,
         flags: InferenceFlags,
         compare_types: TypeComparison<'db, 'cx>,
     ) -> InferenceContext<'db, 'cx> {
         InferenceContext {
-            inferences: PSliceCell::new(db, inferences),
+            inferences: PSliceCell::new(&db.data, inferences),
             signature: tsrs_core::SharedCell::new(signature),
             flags: tsrs_core::SharedCell::new(flags),
             compare_types: Some(compare_types),
@@ -540,7 +540,7 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
         type_parameters: &'cx [P<'cx, Type<'db, 'cx>>],
     ) {
         if !type_parameters.is_empty() || self.rare.get().is_some() {
-            self.rare_for_write(db).inferred_type_parameters.set(db, type_parameters);
+            self.rare_for_write(db).inferred_type_parameters.set(&db.data, type_parameters);
         }
     }
     pub(crate) fn has_intra_expression_inference_sites(&self) -> bool {
@@ -599,7 +599,7 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
             if let Some(r) = return_mapper {
                 InferenceContext::recycle_held_mapper(pool, r);
             }
-            rare.inferred_type_parameters.set(db, &[]);
+            rare.inferred_type_parameters.set(&db.data, &[]);
             rare.intra_expression_inference_sites.borrow_mut().clear();
         }
         // A context may borrow its enclosing call's non-fixing mapper.

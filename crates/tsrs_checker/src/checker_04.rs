@@ -2327,7 +2327,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     // store it back.
                     let mut merged = context.inferences.get().to_vec();
                     Self::merge_inferences(&mut merged, &inferences);
-                    context.inferences.set(self.db, alloc_vec(&self.db.data, merged));
+                    context.inferences.set(&self.db.data, alloc_vec(&self.db.data, merged));
                     let mut inferred_type_parameters = context.inferred_type_parameters().to_vec();
                     inferred_type_parameters.extend_from_slice(&unique_type_parameters);
                     context.set_inferred_type_parameters(

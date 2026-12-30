@@ -845,7 +845,7 @@ impl<'db: 'cx, 'cx> TypeNodeLinks<'db, 'cx> {
                 } else {
                     self.outer_type_parameters.set(Some(P::new(
                         &db.data,
-                        OuterTypeParameters { db, list: ThinSliceCell::new(db, types) },
+                        OuterTypeParameters { db, list: ThinSliceCell::new(&db.data, types) },
                     )));
                 }
             }
@@ -1282,7 +1282,7 @@ impl<'db: 'cx, 'cx, 'a> AliasArg<'db, 'cx, 'a> {
                     TypeAlias {
                         symbol: p.symbol,
                         type_arguments: ThinSliceCell::new(
-                            db,
+                            &db.data,
                             alloc_slice(&db.data, &p.type_arguments),
                         ),
                     },
@@ -2724,7 +2724,7 @@ impl<'db: 'cx, 'cx> TypeReference<'db, 'cx> {
                 ..Default::default()
             },
             resolved_type_arguments: OvOptionThinSliceCell::new(
-                db,
+                &db.data,
                 Some(alloc_slice(&db.data, arguments)),
             ),
             ..Default::default()
@@ -2795,7 +2795,7 @@ impl<'db: 'cx, 'cx> LazyState<'db, 'cx> {
                 std::iter::repeat_with(OvCell::default).take(self.layout.members.len()).collect();
             let slots = <MemberSlot<'db> as crate::storage::CheckerRecord<'db, 'cx>>::writer(db)
                 .alloc_slice_clone(&empty);
-            self.slots.set(db, Some(slots));
+            self.slots.set(&db.data, Some(slots));
             slots
         })
     }
@@ -3940,7 +3940,7 @@ impl<'db: 'cx, 'cx> Signature<'db, 'cx> {
         types: Option<&'cx [P<'cx, Type<'db, 'cx>>]>,
     ) {
         if types.is_some() || self.rare.tail().is_some() {
-            self.rare_for_write(db).type_parameters.set(db, types);
+            self.rare_for_write(db).type_parameters.set(&db.data, types);
         }
     }
     #[inline]

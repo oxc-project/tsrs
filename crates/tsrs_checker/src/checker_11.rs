@@ -1264,12 +1264,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 if d.resolved_type_arguments.get().is_none() {
                     let instantiated = self.instantiate_types(&type_arguments, d.mapper.get());
                     d.resolved_type_arguments
-                        .set(self.db, Some(alloc_vec(&self.db.data, instantiated)));
+                        .set(&self.db.data, Some(alloc_vec(&self.db.data, instantiated)));
                 }
             } else {
                 if d.resolved_type_arguments.get().is_none() {
                     d.resolved_type_arguments.set(
-                        self.db,
+                        &self.db.data,
                         Some(alloc_vec(
                             &self.db.data,
                             vec![self.error_type; n.type_parameters().len()],
@@ -3867,7 +3867,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             TypeAlias {
                 symbol: alias.symbol(),
                 type_arguments: ThinSliceCell::new(
-                    self.db,
+                    &self.db.data,
                     alloc_vec(&self.db.data, type_arguments),
                 ),
             },

@@ -159,7 +159,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 TypeAlias {
                     symbol: Some(symbol),
                     type_arguments: ThinSliceCell::new(
-                        self.db,
+                        &self.db.data,
                         alloc_vec(&self.db.data, alias_type_arguments),
                     ),
                 },
@@ -232,7 +232,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     TypeAlias {
                         symbol: new_alias_symbol,
                         type_arguments: ThinSliceCell::new(
-                            self.db,
+                            &self.db.data,
                             alloc_vec(&self.db.data, alias_type_arguments),
                         ),
                     },
@@ -380,7 +380,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 TypeAlias {
                     symbol,
                     type_arguments: ThinSliceCell::new(
-                        self.db,
+                        &self.db.data,
                         alloc_vec(&self.db.data, type_arguments),
                     ),
                 },
@@ -2322,9 +2322,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         this_type.as_type_parameter().is_this_type.set(true);
         this_type.as_type_parameter().constraint.set(Some(t));
         type_parameters.push(this_type);
-        d.all_type_parameters.set(self.db, alloc_vec(&self.db.data, type_parameters));
+        d.all_type_parameters.set(&self.db.data, alloc_vec(&self.db.data, type_parameters));
         d.target.set(Some(t));
-        d.resolved_type_arguments.set(self.db, Some(d.type_parameters()));
+        d.resolved_type_arguments.set(&self.db.data, Some(d.type_parameters()));
         d.instantiations.make(self.db);
         d.instantiations.add(self.db, t);
         d.declared_members_resolved.set(true);
@@ -2933,7 +2933,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 && mapper.is_some()
             {
                 let type_arguments = self.instantiate_types(a.type_arguments.get(), mapper);
-                a.type_arguments.set(self.db, alloc_vec(&self.db.data, type_arguments));
+                a.type_arguments.set(&self.db.data, alloc_vec(&self.db.data, type_arguments));
             }
         }
         let t =
@@ -2959,7 +2959,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         t.as_type_reference().target.set(source.as_type_reference().target.get());
         t.as_type_reference()
             .resolved_type_arguments
-            .set(self.db, source.as_type_reference().resolved_type_arguments.get());
+            .set(&self.db.data, source.as_type_reference().resolved_type_arguments.get());
         t
     }
 

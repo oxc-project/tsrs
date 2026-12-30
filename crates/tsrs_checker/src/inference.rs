@@ -2352,7 +2352,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let n = P::new(
             &db.data,
             InferenceContext::new(
-                db.config,
+                db,
                 tsrs_core::alloc_slice(&db.data, inferences),
                 signature,
                 flags,

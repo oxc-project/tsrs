@@ -442,6 +442,37 @@ fn link_store_owns_and_drops_records_after_growth_and_fork() {
 }
 
 #[test]
+fn long_type_parameter_lists_keep_their_descriptors_with_the_checker() {
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let files = config.files.local();
+    let before = files.used_bytes();
+    for _ in 0..2 {
+        let db = &tsrs_checker::CheckerStorage::new(&config);
+        let t =
+            Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+        let limit = usize::from(u16::MAX);
+        let types = db.local_records().alloc_slice(&vec![t; limit + 1]);
+        for len in [0, 1, limit, limit + 1] {
+            let params = &types[..len];
+            let links = TypeNodeLinks::default();
+            let signature = db.record(Signature::default());
+            links.set_outer_type_parameters(db, Some(params));
+            signature.set_type_parameters(db, Some(params));
+            assert_eq!(links.outer_type_parameters(), Some(params));
+            assert_eq!(signature.type_parameters_option(), Some(params));
+
+            let fork = links.clone();
+            links.set_outer_type_parameters(db, None);
+            signature.set_type_parameters(db, None);
+            assert!(links.outer_type_parameters().is_none());
+            assert!(signature.type_parameters_option().is_none());
+            assert_eq!(fork.outer_type_parameters(), Some(params));
+        }
+        assert_eq!(files.used_bytes(), before);
+    }
+}
+
+#[test]
 fn forked_type_links_do_not_share_a_mutable_outer_parameter_list() {
     let config_storage = tsrs_tsoptions::ConfigStorage::new();
     let db = &tsrs_checker::CheckerStorage::new(&config_storage);

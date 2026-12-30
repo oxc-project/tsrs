@@ -530,7 +530,7 @@ impl<'db: 'cx, 'cx> ConditionalMapper<'db, 'cx> {
         values[..targets.len()].copy_from_slice(targets);
         if let Some(IdleMapper(m)) = IdleMapper::take(pool, CONDITIONAL_ARRAY) {
             let MapperValue::ConditionalArray { slots, .. } = m.0 else { unreachable!() };
-            slots.sources.set(db, sources);
+            slots.sources.set(&db.data, sources);
             for (slot, value) in slots.targets.iter().zip(values) {
                 slot.set(value);
             }
@@ -543,7 +543,7 @@ impl<'db: 'cx, 'cx> ConditionalMapper<'db, 'cx> {
                 slots: P::new(
                     &db.data,
                     ConditionalSlots {
-                        sources: tsrs_core::ThinSliceCell::new(db, sources),
+                        sources: tsrs_core::ThinSliceCell::new(&db.data, sources),
                         targets: values.map(SharedCell::new),
                     },
                 ),

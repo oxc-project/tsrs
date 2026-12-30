@@ -409,9 +409,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 this_type.as_type_parameter().is_this_type.set(true);
                 this_type.as_type_parameter().constraint.set(Some(t));
                 type_parameters.push(this_type);
-                d.all_type_parameters.set(self.db, alloc_vec(&self.db.data, type_parameters));
+                d.all_type_parameters.set(&self.db.data, alloc_vec(&self.db.data, type_parameters));
                 d.outer_type_parameter_count.set(outer_type_parameter_count);
-                d.resolved_type_arguments.set(self.db, Some(d.type_parameters()));
+                d.resolved_type_arguments.set(&self.db.data, Some(d.type_parameters()));
                 d.instantiations.make(self.db);
                 d.instantiations.add(self.db, t);
                 d.target.set(Some(t));
@@ -2122,7 +2122,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             } else if t.flags().intersects(TypeFlags::Union) {
                 let union_context = context.unwrap_or_else(|| {
                     let context = self.db.record(WideningContext::default());
-                    context.siblings.set(self.db, Some(t.types()));
+                    context.siblings.set(&self.db.data, Some(t.types()));
                     context
                 });
                 let widened_types: Vec<P<'cx, Type<'db, 'cx>>> = t
@@ -2320,7 +2320,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     })
                     .flatten(),
             );
-            context.siblings.set(self.db, Some(alloc_vec(&self.db.data, siblings)));
+            context.siblings.set(&self.db.data, Some(alloc_vec(&self.db.data, siblings)));
         }
         context.siblings.get().unwrap().to_vec()
     }

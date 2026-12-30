@@ -186,6 +186,7 @@ tsrs-only variables that change behavior:
 | `TSRS_LAZY_MEMBERS` | off; on in fast mode | Same as `--lazyMembers` / `--noLazyMembers`; explicit CLI flags win |
 | `TSRS_LAZY_DTS` | off; on in eligible fast-mode compilations | `1` enables lazy declaration member parsing; `0` / `off` disables it even in fast mode. Requires skipped declaration checking; unavailable in watch, LSP and API modes |
 | `TSRS_LIB_PATH` | unset | Directory to load the default libs from |
+| `TSRS_FAST_HEAP_HUGE_PAGES` | on | `0` keeps the `>= 4 KiB` heap blocks of a one-shot `--fast` compilation in mimalloc on 4 KiB pages instead of the shared huge-page pool (64-bit Linux, glibc) |
 | `TSRS_LINT_HUGE_PAGES` | on | `0` keeps `tsrs --lint` / `tsrs-lint` region slabs and mimalloc heap on 4 KiB pages, as in the compiler, and skips the restart that sets `MIMALLOC_ALLOW_THP=1` (Linux) |
 | `TSRS_LINT_RUN_EXTERNAL_CODE` | off | Only `1` gives `tsrs --lint` / `tsrs-lint` `--runExternalCode`, so tsconfig `contentMappers` run under oxlint |
 | `TSRS_LINT_TYPE_MEMO` | on | `0` makes every lint rule compute the types it asks for again |

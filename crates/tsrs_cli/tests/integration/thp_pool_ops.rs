@@ -37,7 +37,7 @@ impl Rng {
 /// The sizes a sequence draws.
 #[derive(Clone, Copy)]
 enum Sizes {
-    /// From 1 byte to 4 MiB, most under 128 KiB: mimalloc's sizes, the per-thread caches and every pool path.
+    /// From 1 byte to 4 MiB, most under 128 KiB: mimalloc's sizes and every pool path.
     Mixed,
     /// 16 to 40 pages, so that a few free-list buckets hold every free block.
     Narrow,

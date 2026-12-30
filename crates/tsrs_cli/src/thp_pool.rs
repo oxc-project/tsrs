@@ -333,7 +333,9 @@ impl Heap {
     ///
     /// # Safety
     /// The heap is mapped and `(idx, old_pages)` is a block it handed out that is still allocated.
+    /// `new_pages` is not 0.
     unsafe fn resize_in_place(&mut self, idx: usize, old_pages: usize, new_pages: usize) -> bool {
+        debug_assert_ne!(new_pages, 0);
         debug_assert_eq!(self.tag(idx), old_pages as u32);
         debug_assert_eq!(self.tag(idx + old_pages - 1), old_pages as u32);
         if new_pages < old_pages {
@@ -409,7 +411,7 @@ impl Pool {
 
     #[inline]
     fn heap(&self) -> std::sync::MutexGuard<'_, Heap> {
-        // Nothing panics while holding it; a poisoned lock still guards consistent lists.
+        // Only a failed debug assertion panics while holding it, so a release build never poisons the lock.
         self.heap.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
@@ -461,13 +463,8 @@ impl Pool {
     ///
     /// # Safety
     /// `ptr` is a live block of this pool, from `alloc` or resized by this function, whose size then had the same
-    /// number of pages as `old_size`.
-    pub unsafe fn try_realloc_in_place(
-        &self,
-        ptr: *mut u8,
-        old_size: usize,
-        new_size: usize,
-    ) -> bool {
+    /// number of pages as `old_size`. `new_size` is not 0.
+    unsafe fn try_realloc_in_place(&self, ptr: *mut u8, old_size: usize, new_size: usize) -> bool {
         let old_pages = old_size.div_ceil(PAGE);
         let Some(new_pages) = new_size.checked_add(PAGE - 1).map(|n| n / PAGE) else {
             return false;
@@ -478,6 +475,7 @@ impl Pool {
         // Relaxed: the `alloc` that returned `ptr` stored the base before that, so this thread sees it.
         let idx = (ptr.addr() - self.base.load(Ordering::Relaxed)) >> 12;
         // SAFETY: the caller's contract: `ptr` starts a live block of `old_pages` pages in the pool's mapping.
+        // `new_size` is not 0, so neither is `new_pages`.
         unsafe { self.heap().resize_in_place(idx, old_pages, new_pages) }
     }
 
@@ -560,7 +558,7 @@ impl Pool {
             && new_size >= POOL_MIN
             && layout.align() <= PAGE
             // SAFETY: `ptr` lies in the pool, so the caller's contract makes it a live block that `alloc_large` or
-            // `realloc_large` sized to `layout.size()`.
+            // `realloc_large` sized to `layout.size()`; `new_size` is at least `POOL_MIN`.
             && unsafe { self.try_realloc_in_place(ptr, layout.size(), new_size) }
         {
             return ptr;

@@ -192,6 +192,17 @@ on the same checker share synthesized JSX imports and accessible chains during
 one transform. A nested transform has its own maps. Declaration visibility and
 alias marks stay with the checker.
 
+The built-in pool lends a `PooledChecker<'db, 'cx>` to a single-file
+declaration diagnostic query through `with_pooled_checker`. The callback
+must work for any `'cx`. An active worker keeps its checker. A retired
+worker creates one for the query. The program caches only diagnostics
+that borrow the file graph, so cache hits can skip the pool.
+
+Keep the emit host inside the transform. The printer borrows the program
+and receives completed syntax and the emit context. For a declaration
+map, `DeclarationMapSource` holds the original file and line offsets.
+The file graph owns the text and span map.
+
 The caller serializes access in place of Go's `checkerMu`. Where Go has both
 exported and internal methods, Rust adds `_exported` to the public method,
 as in `is_declaration_visible_exported`. Symbol tracker callbacks use internal

@@ -90,6 +90,12 @@ Choose the lifetime by what needs to read the result.
   `P<'cx, Type<'db, 'cx>>`. Retained checkers use the same lifetime for
   both. A diagnostic batch can use a shorter `'cx`. Return file diagnostics
   from that batch and keep all semantic handles inside it.
+- Use `ScopedNodeVisitor<'db, 'v>` when the visitor captures a borrow
+  that ends before the returned tree is read. In an emit transform,
+  pass `ScopedTransformOptions<'db, 'cx>` and a
+  `ScopedResolver<'db, 'cx>`. A pending print can keep nodes, line maps
+  and the emit context. Finish all resolver callbacks before returning
+  the checker. See [emit resolver ownership](CHECKER.md#node-builder).
 - The owner determines when a record is released. Entering a scratch
   region or dropping a loader region cannot shorten a graph borrow.
   [The migration notes](../notes/safe-storage-migration.md) track memory

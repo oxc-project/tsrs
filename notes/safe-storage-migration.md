@@ -1,5 +1,70 @@
 # Safe storage migration
 
+## Releasing checker borrows after a transform
+
+A visitor can capture a resolver for one query and return a tree that
+belongs to the file graph. `ScopedNodeVisitor<'db, 'v>` expresses those
+two borrows separately. JavaScript transforms and declaration visitors
+now take a resolver with the checker's lifetime. The existing
+`NodeVisitor`, `Transformer`, `TransformOptions` and `Resolver` aliases
+use the file lifetime for both borrows.
+
+Only the transform needs the emit host. The printer borrows the program
+and works from completed trees. A declaration map keeps a file and line
+offsets. This lets a caller give back a checker before printing.
+An integration case drops both the visitor and its captured string
+before inspecting the replacement identifier.
+
+For a single file, a declaration diagnostic query now borrows the
+checker in its pool slot. Previously, such a query could switch a live
+worker to program storage and lose the worker's caches. A query after
+retirement runs in a temporary checker. Both paths return diagnostics
+owned by the file graph. A cache hit needs no checker.
+
+The previous implementation changed the checker ID on the first query
+in `declaration_diagnostic_survives_its_private_checker`. The new one
+keeps that ID, uses no program checker records, and returns the same
+diagnostics on a canceled cache hit. The test reads TS4094 and its
+source after dropping the program. The compiler, incremental and checker
+suites passed 358 cases. The pinned Go compiler reported TS4094 at the
+same position. A separate comparison covered 718 variants with no
+differences in the available baselines for errors, types, symbols,
+JavaScript, maps or source map traces.
+
+### Checker directory experiments
+
+The first two variants replaced boxed groups of 128 IDs with a
+directory of 32-bit indices into a vector of groups. Sequential IDs
+could use their offset directly. One variant built the slot index on
+the first gap. The other kept up to eight keys inline before allocating
+the index. Both reduced memory on most projects. The extra lookups cost
+instructions on nine and ten projects respectively.
+
+The other variants packed small inline records into pages of 63 groups
+of 32. The directory covered either 1,024 or 512 IDs per block.
+Neither produced a consistent memory saving. All four were discarded.
+
+The table shows percentage changes in single-checker instructions,
+default peak RSS and default elapsed time, in that order, against
+`bc42a3357`. Each pair ran interleaved with that baseline and
+`9cb24ea7c20d` on the M3 Max using unstripped releases with full
+debug symbols. Each mode had one warmup followed by two single-checker
+or four default runs. Output and exit status matched in all 640 runs.
+
+| Project | Index on gap | Eight keys | 1,024 IDs | 512 IDs |
+| --- | ---: | ---: | ---: | ---: |
+| vscode | +1.16% / −0.49% / +0.03% | +2.45% / −0.71% / +1.74% | −0.22% / +0.04% / +0.53% | −0.20% / −0.16% / −1.04% |
+| xstate-main | +1.90% / −0.04% / −0.35% | +2.53% / −0.01% / +0.17% | +1.95% / −0.13% / +0.26% | +0.25% / −0.12% / +0.25% |
+| webpack | +0.45% / −0.48% / −0.12% | +1.99% / −1.01% / −0.37% | +0.45% / +0.21% / −2.59% | +0.42% / +1.16% / −1.56% |
+| Compiler | +0.21% / +0.09% / +5.68% | +1.65% / −0.33% / +4.64% | +0.67% / −0.01% / +0.81% | +0.68% / −0.14% / −0.90% |
+| Compiler-Unions | −0.00% / −0.32% / −1.73% | +0.24% / −0.26% / −0.93% | +0.59% / +0.51% / −0.86% | +0.41% / +0.19% / −1.08% |
+| supabase-studio | +3.21% / −0.51% / −1.00% | +3.52% / −0.76% / +2.58% | +0.22% / +0.01% / +1.72% | +1.64% / +0.40% / −1.26% |
+| mikro-orm | +0.47% / −0.42% / −4.94% | +1.13% / −2.37% / −2.76% | +0.14% / −0.05% / −2.38% | +0.56% / +0.74% / +0.07% |
+| drizzle-orm | +0.60% / −2.39% / +0.38% | +1.22% / −0.83% / +4.03% | +1.67% / −0.10% / −1.31% | +0.07% / −0.20% / +0.02% |
+| date-fns | +0.24% / −0.70% / +1.88% | +0.52% / −1.24% / +3.30% | +0.03% / −0.48% / −3.38% | −0.16% / −0.45% / +0.16% |
+| sentry | +0.32% / −0.78% / −1.57% | +0.61% / −0.94% / −2.30% | −0.80% / +0.50% / +0.24% | −1.55% / +0.11% / +1.51% |
+| **Median** | +0.46% / −0.49% / −0.24% | +1.43% / −0.79% / +0.95% | +0.33% / +0.00% / −0.31% | +0.33% / −0.01% / −0.44% |
+
 ## Restoring Linux page advice on the command graph
 
 The one-shot CLI used to request transparent huge pages for large

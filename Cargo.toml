@@ -63,8 +63,13 @@ unicode-id-start = "=1.1.2"
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 unicode-normalization = "=0.1.25"
 flate2 = "1"
+dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
 libc = "0.2"
 nix = { version = "0.31.3", features = ["event"] }
+objc2 = "0.6.5"
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFString"] }
+objc2-core-services = { version = "0.3.2", default-features = false, features = ["std", "FSEvents", "dispatch2"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSLocale", "objc2-core-foundation"] }
 regex = "1"
 # use-libc-auxv: by default rustix reads the auxiliary vector from the kernel, which panics without PR_GET_AUXV and /proc,
 # and crashes under Valgrind, whose vDSO address it dereferences.
@@ -74,9 +79,11 @@ serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
 signal-hook = { version = "0.4.7", default-features = false }
 similar = "3"
+sysctl = "0.7.1"
 tar = { version = "0.4", default-features = false }
 tz-rs = "0.7.3"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
+whichdisk = { version = "0.7.0", default-features = false }
 windows-sys = { version = "0.61.2", features = [
     "Wdk_Storage_FileSystem",
     "Win32_Foundation",

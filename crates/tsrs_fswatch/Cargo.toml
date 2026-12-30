@@ -18,7 +18,7 @@ workspace = true
 [dependencies]
 rustc-hash.workspace = true
 tsrs_core.workspace = true
-# Native constants, pathconf and sysctl (Go: golang.org/x/sys/unix).
+# Native constants (Go: golang.org/x/sys/unix).
 libc.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -27,6 +27,15 @@ rustix = { workspace = true, features = ["pipe"] }
 [target.'cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd", target_os = "dragonfly"))'.dependencies]
 nix.workspace = true
 rustix = { workspace = true, features = ["pipe", "process"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2.workspace = true
+objc2.workspace = true
+objc2-core-foundation.workspace = true
+objc2-core-services.workspace = true
+objc2-foundation.workspace = true
+sysctl.workspace = true
+whichdisk.workspace = true
 
 [lib]
 test = false

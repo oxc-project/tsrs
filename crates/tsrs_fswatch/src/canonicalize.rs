@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // canonicalize_darwin.go and canonicalize_other.go (selected by `cfg` like Go's build tags).
 
 use crate::pathcompare::BytePathComparer;
@@ -27,8 +29,14 @@ impl PlatformWatcher {
         if self.name != "fsevents" && self.name != "kqueue" {
             return Ok(BytePathComparer::default());
         }
-        let c = path_comparer_for_path(dir)?;
-        Ok(c.comparer)
+        // The volume lookup can exhaust the descriptor limit before
+        // kqueue opens its first vnode. Report both failures alike.
+        match path_comparer_for_path(dir) {
+            Err(err) if self.name == "kqueue" && crate::kqueue::is_out_of_descriptors(&err) => {
+                Err(crate::kqueue::err_out_of_descriptors(dir, &err))
+            }
+            result => result.map(|c| c.comparer),
+        }
     }
 }
 
@@ -36,19 +44,19 @@ impl PlatformWatcher {
 // canonicalize_darwin.go:27
 // path_comparer_for_path queries an existing path's volume. Errors are returned to
 // the caller; a failed query must not silently enable or disable native folding.
-#[expect(unsafe_code, reason = "asks pathconf about volume case sensitivity")]
 fn path_comparer_for_path(path: &str) -> Result<PathComparer, Error> {
-    // _PC_CASE_SENSITIVE from sys/unistd.h. Query the watched volume rather
-    // than assuming every volume mounted on macOS is case-insensitive.
-    const PC_CASE_SENSITIVE: libc::c_int = 11;
-    let cpath = std::ffi::CString::new(path).map_err(|_| Error::from_errno(libc::EINVAL))?;
-    // SAFETY: `cpath` is a valid NUL-terminated string for the duration of the call.
-    let sensitive = unsafe { libc::pathconf(cpath.as_ptr(), PC_CASE_SENSITIVE) };
-    if sensitive < 0 {
-        let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-        return Err(Error::path_error("pathconf", path, errno));
+    if path.contains('\0') {
+        return Err(Error::from_errno(libc::EINVAL));
     }
-    Ok(PathComparer { comparer: BytePathComparer { ignore_case: sensitive == 0 } })
+    // Read this volume's case sensitivity. An unknown capability must not
+    // silently change how a watch matches paths.
+    let volume = whichdisk::resolve(path).map_err(|err| {
+        Error::path_error("pathconf", path, err.raw_os_error().unwrap_or(libc::EIO))
+    })?;
+    let sensitive = volume
+        .case_sensitive()
+        .ok_or_else(|| Error::path_error("pathconf", path, libc::ENOTSUP))?;
+    Ok(PathComparer { comparer: BytePathComparer { ignore_case: !sensitive } })
 }
 
 #[cfg(not(target_os = "macos"))]

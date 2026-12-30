@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // kqueue.go: kqueue backend (macOS, FreeBSD, OpenBSD, NetBSD, DragonFlyBSD)
 //
 // Uses the kernel's kqueue/kevent mechanism to watch individual files and
@@ -57,21 +59,12 @@ fn open_for_events(path: &str) -> Result<OwnedFd, Error> {
 }
 
 #[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "reads the per-process descriptor limit from Darwin")]
 fn max_files_per_process() -> Option<u64> {
-    let mut max_files: libc::c_int = 0;
-    let mut len = std::mem::size_of_val(&max_files);
-    // SAFETY: the name is NUL-terminated and len is the size of the live max_files output.
-    let result = unsafe {
-        libc::sysctlbyname(
-            c"kern.maxfilesperproc".as_ptr(),
-            (&raw mut max_files).cast(),
-            &raw mut len,
-            std::ptr::null_mut(),
-            0,
-        )
+    use sysctl::{Ctl, CtlValue, Sysctl as _};
+    let CtlValue::Int(n) = Ctl::new("kern.maxfilesperproc").ok()?.value().ok()? else {
+        return None;
     };
-    (result == 0 && max_files > 0).then_some(max_files as u64)
+    (n > 0).then_some(n as u64)
 }
 
 // tsrs-only: kqueue needs a descriptor per watched file and directory, and macOS starts a process with a soft limit of
@@ -99,11 +92,11 @@ fn raise_open_file_limit() {
 }
 
 // tsrs-only: out of descriptors. Go skips a file it cannot open, which here would stop watching it without a word.
-fn is_out_of_descriptors(err: &Error) -> bool {
+pub(crate) fn is_out_of_descriptors(err: &Error) -> bool {
     err.is_errno(libc::EMFILE) || err.is_errno(libc::ENFILE)
 }
 
-fn err_out_of_descriptors(path: &str, err: &Error) -> Error {
+pub(crate) fn err_out_of_descriptors(path: &str, err: &Error) -> Error {
     Error::wrap(
         format!(
             "fswatch: kqueue: cannot watch {path}: {err} (each watched file needs a descriptor; raise the limit with `ulimit -n`)"

@@ -11,7 +11,6 @@ pub mod event;
 #[cfg(target_os = "macos")]
 pub mod fsevents_darwin;
 #[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "owns the CoreServices stream and callback")]
 pub mod fsevents_darwin_ffi;
 #[cfg(target_os = "linux")]
 pub mod inotify_linux;

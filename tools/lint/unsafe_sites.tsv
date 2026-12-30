@@ -45,30 +45,12 @@ crates/tsrs_core/src/reserve.rs	decommit	block	core-allocator	there are no live 
 crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	a fresh anonymous mapping with no access at a hint; nothing else refers to it.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	the mapping just made, unused.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/sigmask.rs	restore_in_child	block	boundary	between fork and exec the closure calls only sigemptyset, sigaddset and sigprocmask, which are	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/canonicalize.rs	path_comparer_for_path	block	boundary	`cpath` is a valid NUL-terminated string for the duration of the call.	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	(file)	extern	boundary	#2	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	(file)	extern	boundary	#3	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	(file)	extern	boundary	#4	keep	Native callback ABI and framework declarations
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	CFRef::drop	block	boundary	`CFRef` is only constructed from a non-NULL object returned by a CF "Create"/"Copy" function,	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	FsEventStream::drop	block	boundary	the stream was started and has a single owner. The	keep	Unique owner stops and invalidates delivery, drains its own queue, then releases the stream
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	FsEventsCallbackPayload::events	block	boundary	both constructors supply one CFString per flag and ID	keep	The CFArray and both event slices have one entry per event and the same lifetime
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	StreamCallback::drop	block	boundary	one successful dispatch_queue_create, including on stream setup errors.	keep	The last Arc releases one successful dispatch_queue_create
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	StreamCallback::wait_dispatch_queue	block	boundary	the stream drains its own live queue outside of delivery.	keep	Only the stream owner drains its serial queue, outside the callback
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	cf_array_create	block	boundary	`ptrs` holds `ptrs.len()` valid CF objects for the duration of the call.	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	cf_string_create	block	boundary	`cstr` is NUL-terminated and outlives the call; NULL allocator = default.	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	cf_string_create_mutable_copy	block	boundary	`src` is a valid CFString (callers pass objects they own or borrow for the call).	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	cf_string_normalize	block	boundary	`mut_str` is a CFMutableString created by `cf_string_create_mutable_copy`.	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	cf_string_to_go	block	boundary	`src` is a valid CFString for the duration of these calls; `buf` has `buf_size` bytes.	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	create_and_start_stream	block	boundary	`ctx` is copied by FSEventStreamCreate; `paths_to_watch` is a valid CFArray of CFStrings; `info`	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	create_and_start_stream	block	boundary	`stream` was just created; `cb.queue` is a live serial queue.	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	fold_native_path	block	boundary	`mut_` is a CFMutableString; NULL locale = canonical folding.	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	fs_events_callback_c	block	boundary	the creator or stream holds the Arc until delivery stops	keep	Stream holds its Arc through queue drain. FSEvents lends both slices for the callback
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	fs_events_callback_c	extern	boundary		keep	Stream holds its Arc through queue drain. FSEvents lends both slices for the callback
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	fs_events_get_current_event_id	block	boundary	no arguments, no preconditions.	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	new_stream_callback	block	boundary	NULL = DISPATCH_QUEUE_SERIAL; the returned attribute is a static libdispatch object (not released).	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	new_stream_callback	block	boundary	`label` is NUL-terminated; `attr` is a serial queue attribute.	keep	OS, FFI or allocator call
-crates/tsrs_fswatch/src/kqueue.rs	max_files_per_process	block	boundary	the name is NUL-terminated and len is the size of the live max_files output.	keep	OS, FFI or allocator call
+crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	FsEventStream::drop	block	boundary	the stream was started and has a single owner. Stop	keep	CoreServices event stream ABI
+crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	create_and_start_stream	block	boundary	CoreServices copies ctx and receives a CFArray of CFStrings.	keep	CoreServices event stream ABI
+crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	create_and_start_stream	block	boundary	this is a freshly created stream and the queue is live.	keep	CoreServices event stream ABI
+crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	fs_events_callback_c	block	boundary	setup or the stream retains the Arc until delivery stops and	keep	CoreServices event stream ABI
+crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	fs_events_callback_c	extern	boundary	borrows the CoreServices batch for synchronous delivery	keep	CoreServices event stream ABI
+crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	fs_events_get_current_event_id	block	boundary	no arguments or preconditions.	keep	CoreServices event stream ABI
 crates/tsrs_vfs/src/osvfs/os.rs	is_reserved_name	block	boundary	`p` is a NUL-terminated UTF-16 string that outlives the call, which only reads it.	keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/host.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/host.rs	call	block	boundary	the host reads `arg.len()` bytes at `arg.as_ptr()` during the call and keeps no reference to them.	keep	OS, FFI or allocator call

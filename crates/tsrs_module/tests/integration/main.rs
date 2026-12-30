@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 mod cache_test;
 mod oracle_test;
 mod packagejson {

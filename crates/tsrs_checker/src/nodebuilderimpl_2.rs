@@ -601,7 +601,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
                                 current_type_node,
                                 None,
                             );
-                            sig.set_loc(e.loc());
+                            sig.set_loc(self.f.db, e.loc());
                             return Some(sig);
                         }
                         bailed = true;

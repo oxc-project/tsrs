@@ -203,11 +203,11 @@ fn deep_clone_reparse_copies_subtree_and_sets_parents() {
 
     let f = NodeFactory::fresh(db);
     let left = f.new_identifier("a");
-    left.set_loc(TextRange::new(0, 1));
+    left.set_loc(db, TextRange::new(0, 1));
     let right = f.new_identifier("b");
-    right.set_loc(TextRange::new(2, 3));
+    right.set_loc(db, TextRange::new(2, 3));
     let name = f.new_qualified_name(left, right);
-    name.set_loc(TextRange::new(0, 3));
+    name.set_loc(db, TextRange::new(0, 3));
 
     let clone = f.deep_clone_reparse(Some(name)).unwrap();
     assert_ne!(clone, name);

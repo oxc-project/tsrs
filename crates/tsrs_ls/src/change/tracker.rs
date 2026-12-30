@@ -551,7 +551,7 @@ impl<'db> Tracker<'db> {
     ) {
         let pos = astnav::get_start_of_node(before, source_file, false);
         let token = self.new_token(modifier);
-        token.set_loc(TextRange::new(pos, pos));
+        token.set_loc(self.node_factory.db, TextRange::new(pos, pos));
         token.set_parent(before.parent());
         self.insert_node_at(
             source_file,
@@ -671,7 +671,7 @@ impl<'db> Tracker<'db> {
             // if not - insert semicolon to preserve the code from changing the meaning due to ASI
             let end_pos = after_end;
             let semicolon = self.new_token(Kind::SemicolonToken);
-            semicolon.set_loc(TextRange::new(after_end, after_end));
+            semicolon.set_loc(self.node_factory.db, TextRange::new(after_end, after_end));
             semicolon.set_parent(after.parent());
             self.replace_range(
                 source_file,
@@ -803,10 +803,14 @@ impl<'db> Tracker<'db> {
             // insert separator immediately following the 'after' node to preserve comments in trailing trivia
             let separator_token = self.new_token(separator);
             let separator_string = scanner::token_to_string(separator);
-            separator_token.set_loc(TextRange::new(
-                end,
-                end + u32::try_from(separator_string.len()).expect("separator length exceeds u32"),
-            ));
+            separator_token.set_loc(
+                self.node_factory.db,
+                TextRange::new(
+                    end,
+                    end + u32::try_from(separator_string.len())
+                        .expect("separator length exceeds u32"),
+                ),
+            );
             separator_token.set_parent(after.parent());
             let end_pos = end;
             self.replace_range(

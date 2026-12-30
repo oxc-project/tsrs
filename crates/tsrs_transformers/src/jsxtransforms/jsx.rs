@@ -806,7 +806,7 @@ impl<'db: 'cx, 'cx> JSXTransformer<'db, 'cx> {
                 alloc_str(self.base.factory().db, &decode_entities(node.text())),
                 token_flags,
             );
-            res.set_loc(node.loc());
+            res.set_loc(self.factory().db, node.loc());
             // Preserve the original quote style (single vs double quotes)
             res.as_string_literal().literal_like_node_base.token_flags.set(token_flags);
             return res;
@@ -917,7 +917,7 @@ impl<'db: 'cx, 'cx> JSXTransformer<'db, 'cx> {
             f.new_node_list(args),
             NodeFlags::None,
         );
-        element.set_loc(location);
+        element.set_loc(self.factory().db, location);
 
         if self.in_jsx_child.get() {
             self.emit_context().add_emit_flags(element, EmitFlags::StartOnNewLine);
@@ -1087,7 +1087,7 @@ impl<'db: 'cx, 'cx> JSXTransformer<'db, 'cx> {
 
         let result =
             f.new_call_expression(callee, None, None, f.new_node_list(args), NodeFlags::None);
-        result.set_loc(location);
+        result.set_loc(self.factory().db, location);
 
         if self.in_jsx_child.get() {
             self.emit_context().add_emit_flags(result, EmitFlags::StartOnNewLine);
@@ -1127,7 +1127,7 @@ impl<'db: 'cx, 'cx> JSXTransformer<'db, 'cx> {
 
         let result =
             f.new_call_expression(callee, None, None, f.new_node_list(args), NodeFlags::None);
-        result.set_loc(location);
+        result.set_loc(self.factory().db, location);
 
         if self.in_jsx_child.get() {
             self.emit_context().add_emit_flags(result, EmitFlags::StartOnNewLine);

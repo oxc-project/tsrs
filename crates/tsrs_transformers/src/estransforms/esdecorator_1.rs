@@ -1445,7 +1445,7 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
             // Use the original try block's range even though the statements may differ due to
             // injected initializer statements. This preserves source map fidelity for the enclosing
             // try statement.
-            new_try_block.set_loc(try_block_node.loc());
+            new_try_block.set_loc(self.base.factory().db, try_block_node.loc());
 
             let catch_clause =
                 ts.catch_clause.and_then(|c| self.base.visitor().visit_node(Some(c)));
@@ -1512,7 +1512,7 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
 
                 let b = f.new_block(f.new_node_list(stmts), true);
                 self.base.emit_context().set_original(b, ctor_body);
-                b.set_loc(ctor_body.loc());
+                b.set_loc(self.base.factory().db, ctor_body.loc());
                 body = Some(b);
             }
         }

@@ -2308,7 +2308,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> Option<P<'db, Node<'db>>> {
         let result = tsrs_parser::parse_isolated_entity_name(db.config, name);
         if let Some(result) = result {
-            mark_as_synthetic(result);
+            mark_as_synthetic(&db.config.files, result);
         }
         result
     }
@@ -2320,9 +2320,9 @@ fn pragma_factory_argument(pragma: &Pragma) -> &str {
 }
 
 // jsx.go:1443
-pub fn mark_as_synthetic<'db>(node: P<'db, Node<'db>>) -> bool {
-    node.set_loc(TextRange::synthetic());
-    node.for_each_child(&mut |child| mark_as_synthetic(child));
+pub fn mark_as_synthetic<'db>(db: tsrs_ast::Db<'db>, node: P<'db, Node<'db>>) -> bool {
+    node.set_loc(db, TextRange::synthetic());
+    node.for_each_child(&mut |child| mark_as_synthetic(db, child));
     false
 }
 

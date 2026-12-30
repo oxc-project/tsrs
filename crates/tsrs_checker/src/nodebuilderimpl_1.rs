@@ -2070,7 +2070,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
         {
             let original = range_;
             range_ = range_.clone_node(&self.f); // if `range` is synthesized or originates in another file, copy it so it definitely has synthetic positions
-            range_.set_loc(TextRange::synthetic());
+            range_.set_loc(self.f.db, TextRange::synthetic());
             if let Some(id_to_symbol) = &self.id_to_symbol {
                 let mut map = id_to_symbol.borrow_mut();
                 if let Some(&symbol) = map.get(&original) {
@@ -2098,10 +2098,10 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
         if enclosing_file.is_some()
             && enclosing_file == get_source_file_of_node(self.e.most_original(Some(location)))
         {
-            range_.set_loc(location.loc());
+            range_.set_loc(self.f.db, location.loc());
             return range_;
         }
-        range_.set_loc(TextRange::synthetic());
+        range_.set_loc(self.f.db, TextRange::synthetic());
         range_
     }
 

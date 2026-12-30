@@ -1124,7 +1124,7 @@ impl<'db> Parser<'db> {
             let operator_token = self.factory.new_token(Kind::CommaToken);
             let invalid_pos =
                 invalid_element.pos().expect_source("parsed nodes have source positions");
-            operator_token.set_loc(TextRange::new(invalid_pos, invalid_pos));
+            operator_token.set_loc(self.factory.db, TextRange::new(invalid_pos, invalid_pos));
             self.parse_error_at(
                 scanner::skip_trivia(self.source_text, top_bad_pos),
                 invalid_element.end().expect_source("parsed nodes have source positions"),
@@ -2842,7 +2842,7 @@ impl<'db> Parser<'db> {
         pos: u32,
         end: u32,
     ) -> P<'db, Node<'db>> {
-        node.set_loc(TextRange::new(pos, end));
+        node.set_loc(self.factory.db, TextRange::new(pos, end));
         let flags = self.take_node_flags();
         if !flags.is_empty() {
             node.set_flags(node.flags() | flags);

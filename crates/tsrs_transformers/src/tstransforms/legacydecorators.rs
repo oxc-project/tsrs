@@ -174,7 +174,7 @@ impl<'db: 'cx, 'cx> LegacyDecoratorsTransformer<'db, 'cx> {
             // we need to emit the comments for the original range.
             self.emit_context().set_comment_range(updated, node.loc());
             let new_loc = move_range_past_modifiers(node);
-            updated.set_loc(new_loc);
+            updated.set_loc(self.factory().db, new_loc);
             self.emit_context().set_source_map_range(updated, new_loc);
             self.emit_context()
                 .set_emit_flags(updated.name().unwrap(), EmitFlags::NoTrailingSourceMap);
@@ -559,7 +559,7 @@ impl<'db: 'cx, 'cx> LegacyDecoratorsTransformer<'db, 'cx> {
             f.new_class_expression(modifiers, expr_name, None, heritage_clauses, members.unwrap());
 
         self.emit_context().set_original(class_expression, node);
-        class_expression.set_loc(location);
+        class_expression.set_loc(self.factory().db, location);
 
         //  let ${name} = ${classExpression} where name is either declaredName if the class doesn't contain self-reference
         //                                         or decoratedClassAlias if the class contain self-reference.
@@ -576,7 +576,7 @@ impl<'db: 'cx, 'cx> LegacyDecoratorsTransformer<'db, 'cx> {
             f.new_variable_declaration_list(f.new_node_list(vec![var_decl]), NodeFlags::Let);
         let var_statement = f.new_variable_statement(None, var_decl_list);
         self.emit_context().set_original(var_statement, node);
-        var_statement.set_loc(location);
+        var_statement.set_loc(self.factory().db, location);
         self.emit_context().set_comment_range(var_statement, node.loc());
 
         let mut statements: Vec<P<'db, Node<'db>>> = vec![var_statement];

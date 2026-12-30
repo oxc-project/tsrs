@@ -4303,491 +4303,1466 @@ pub enum NodeDataTag {
 #[doc(hidden)]
 #[repr(u8)]
 pub enum NodeLinks<'db> {
-    Token(NodeInfo, tsrs_core::ptr::record::Field<'db, Token>),
-    Identifier(NodeInfo, tsrs_core::ptr::record::Field<'db, Identifier<'db>>),
-    PrivateIdentifier(NodeInfo, tsrs_core::ptr::record::Field<'db, PrivateIdentifier<'db>>),
-    QualifiedName(NodeInfo, tsrs_core::ptr::record::Field<'db, QualifiedName<'db>>),
-    ComputedPropertyName(NodeInfo, tsrs_core::ptr::record::Field<'db, ComputedPropertyName<'db>>),
-    Decorator(NodeInfo, tsrs_core::ptr::record::Field<'db, Decorator<'db>>),
-    EmptyStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, EmptyStatement<'db>>),
-    IfStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, IfStatement<'db>>),
-    DoStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, DoStatement<'db>>),
-    WhileStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, WhileStatement<'db>>),
-    ForStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, ForStatement<'db>>),
-    ForInOrOfStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, ForInOrOfStatement<'db>>),
-    BreakStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, BreakStatement<'db>>),
-    ContinueStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, ContinueStatement<'db>>),
-    ReturnStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, ReturnStatement<'db>>),
-    WithStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, WithStatement<'db>>),
-    SwitchStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, SwitchStatement<'db>>),
-    CaseBlock(NodeInfo, tsrs_core::ptr::record::Field<'db, CaseBlock<'db>>),
-    CaseClause(NodeInfo, tsrs_core::ptr::record::Field<'db, CaseClause<'db>>),
-    DefaultClause(NodeInfo, tsrs_core::ptr::record::Field<'db, DefaultClause<'db>>),
-    ThrowStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, ThrowStatement<'db>>),
-    TryStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, TryStatement<'db>>),
-    CatchClause(NodeInfo, tsrs_core::ptr::record::Field<'db, CatchClause<'db>>),
-    DebuggerStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, DebuggerStatement<'db>>),
-    LabeledStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, LabeledStatement<'db>>),
-    ExpressionStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, ExpressionStatement<'db>>),
-    Block(NodeInfo, tsrs_core::ptr::record::Field<'db, Block<'db>>),
-    VariableStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, VariableStatement<'db>>),
-    VariableDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, VariableDeclaration<'db>>),
+    Token(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, Token>,
+    ),
+    Identifier(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, Identifier<'db>),
+    PrivateIdentifier(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, PrivateIdentifier<'db>>,
+    ),
+    QualifiedName(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, QualifiedName<'db>>,
+    ),
+    ComputedPropertyName(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        ComputedPropertyName<'db>,
+    ),
+    Decorator(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, Decorator<'db>),
+    EmptyStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, EmptyStatement<'db>>,
+    ),
+    IfStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, IfStatement<'db>>,
+    ),
+    DoStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, DoStatement<'db>>,
+    ),
+    WhileStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, WhileStatement<'db>>,
+    ),
+    ForStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ForStatement<'db>>,
+    ),
+    ForInOrOfStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ForInOrOfStatement<'db>>,
+    ),
+    BreakStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, BreakStatement<'db>>,
+    ),
+    ContinueStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ContinueStatement<'db>>,
+    ),
+    ReturnStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ReturnStatement<'db>>,
+    ),
+    WithStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, WithStatement<'db>>,
+    ),
+    SwitchStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, SwitchStatement<'db>>,
+    ),
+    CaseBlock(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, CaseBlock<'db>>,
+    ),
+    CaseClause(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, CaseClause<'db>>,
+    ),
+    DefaultClause(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, DefaultClause<'db>>,
+    ),
+    ThrowStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ThrowStatement<'db>>,
+    ),
+    TryStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TryStatement<'db>>,
+    ),
+    CatchClause(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, CatchClause<'db>>,
+    ),
+    DebuggerStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, DebuggerStatement<'db>>,
+    ),
+    LabeledStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, LabeledStatement<'db>>,
+    ),
+    ExpressionStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ExpressionStatement<'db>>,
+    ),
+    Block(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, Block<'db>>,
+    ),
+    VariableStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, VariableStatement<'db>>,
+    ),
+    VariableDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, VariableDeclaration<'db>>,
+    ),
     VariableDeclarationList(
-        NodeInfo,
-        tsrs_core::ptr::record::Field<'db, VariableDeclarationList<'db>>,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        VariableDeclarationList<'db>,
     ),
-    BindingPattern(NodeInfo, tsrs_core::ptr::record::Field<'db, BindingPattern<'db>>),
-    ParameterDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, ParameterDeclaration<'db>>),
-    BindingElement(NodeInfo, tsrs_core::ptr::record::Field<'db, BindingElement<'db>>),
-    MissingDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, MissingDeclaration<'db>>),
-    FunctionDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, FunctionDeclaration<'db>>),
-    ClassDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, ClassDeclaration<'db>>),
-    ClassExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, ClassExpression<'db>>),
-    HeritageClause(NodeInfo, tsrs_core::ptr::record::Field<'db, HeritageClause<'db>>),
-    InterfaceDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, InterfaceDeclaration<'db>>),
-    TypeAliasDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, TypeAliasDeclaration<'db>>),
-    EnumMember(NodeInfo, tsrs_core::ptr::record::Field<'db, EnumMember<'db>>),
-    EnumDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, EnumDeclaration<'db>>),
-    ModuleBlock(NodeInfo, tsrs_core::ptr::record::Field<'db, ModuleBlock<'db>>),
-    NotEmittedStatement(NodeInfo, tsrs_core::ptr::record::Field<'db, NotEmittedStatement<'db>>),
-    NotEmittedTypeElement(NodeInfo, tsrs_core::ptr::record::Field<'db, NotEmittedTypeElement<'db>>),
-    ImportDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, ImportDeclaration<'db>>),
+    BindingPattern(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, BindingPattern<'db>),
+    ParameterDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ParameterDeclaration<'db>>,
+    ),
+    BindingElement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, BindingElement<'db>>,
+    ),
+    MissingDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, MissingDeclaration<'db>>,
+    ),
+    FunctionDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, FunctionDeclaration<'db>>,
+    ),
+    ClassDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ClassDeclaration<'db>>,
+    ),
+    ClassExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ClassExpression<'db>>,
+    ),
+    HeritageClause(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, HeritageClause<'db>>,
+    ),
+    InterfaceDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, InterfaceDeclaration<'db>>,
+    ),
+    TypeAliasDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TypeAliasDeclaration<'db>>,
+    ),
+    EnumMember(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, EnumMember<'db>>,
+    ),
+    EnumDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, EnumDeclaration<'db>>,
+    ),
+    ModuleBlock(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ModuleBlock<'db>>,
+    ),
+    NotEmittedStatement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, NotEmittedStatement<'db>>,
+    ),
+    NotEmittedTypeElement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, NotEmittedTypeElement<'db>>,
+    ),
+    ImportDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ImportDeclaration<'db>>,
+    ),
     ExternalModuleReference(
-        NodeInfo,
-        tsrs_core::ptr::record::Field<'db, ExternalModuleReference<'db>>,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        ExternalModuleReference<'db>,
     ),
-    NamespaceImport(NodeInfo, tsrs_core::ptr::record::Field<'db, NamespaceImport<'db>>),
-    NamedImports(NodeInfo, tsrs_core::ptr::record::Field<'db, NamedImports<'db>>),
-    ExportAssignment(NodeInfo, tsrs_core::ptr::record::Field<'db, ExportAssignment<'db>>),
+    NamespaceImport(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, NamespaceImport<'db>>,
+    ),
+    NamedImports(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, NamedImports<'db>),
+    ExportAssignment(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ExportAssignment<'db>>,
+    ),
     NamespaceExportDeclaration(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, NamespaceExportDeclaration<'db>>,
     ),
-    NamespaceExport(NodeInfo, tsrs_core::ptr::record::Field<'db, NamespaceExport<'db>>),
-    NamedExports(NodeInfo, tsrs_core::ptr::record::Field<'db, NamedExports<'db>>),
-    ExportSpecifier(NodeInfo, tsrs_core::ptr::record::Field<'db, ExportSpecifier<'db>>),
+    NamespaceExport(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, NamespaceExport<'db>>,
+    ),
+    NamedExports(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, NamedExports<'db>),
+    ExportSpecifier(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ExportSpecifier<'db>>,
+    ),
     CallSignatureDeclaration(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, CallSignatureDeclaration<'db>>,
     ),
     ConstructSignatureDeclaration(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, ConstructSignatureDeclaration<'db>>,
     ),
     ConstructorDeclaration(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, ConstructorDeclaration<'db>>,
     ),
     GetAccessorDeclaration(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, GetAccessorDeclaration<'db>>,
     ),
     SetAccessorDeclaration(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, SetAccessorDeclaration<'db>>,
     ),
     IndexSignatureDeclaration(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, IndexSignatureDeclaration<'db>>,
     ),
     MethodSignatureDeclaration(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, MethodSignatureDeclaration<'db>>,
     ),
-    MethodDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, MethodDeclaration<'db>>),
+    MethodDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, MethodDeclaration<'db>>,
+    ),
     PropertySignatureDeclaration(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, PropertySignatureDeclaration<'db>>,
     ),
-    PropertyDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, PropertyDeclaration<'db>>),
-    SemicolonClassElement(NodeInfo, tsrs_core::ptr::record::Field<'db, SemicolonClassElement<'db>>),
+    PropertyDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, PropertyDeclaration<'db>>,
+    ),
+    SemicolonClassElement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, SemicolonClassElement<'db>>,
+    ),
     ClassStaticBlockDeclaration(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, ClassStaticBlockDeclaration<'db>>,
     ),
-    OmittedExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, OmittedExpression>),
-    KeywordExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, KeywordExpression<'db>>),
-    StringLiteral(NodeInfo, tsrs_core::ptr::record::Field<'db, StringLiteral<'db>>),
-    NumericLiteral(NodeInfo, tsrs_core::ptr::record::Field<'db, NumericLiteral<'db>>),
-    BigIntLiteral(NodeInfo, tsrs_core::ptr::record::Field<'db, BigIntLiteral<'db>>),
+    OmittedExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, OmittedExpression>,
+    ),
+    KeywordExpression(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, KeywordExpression<'db>),
+    StringLiteral(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, StringLiteral<'db>>,
+    ),
+    NumericLiteral(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, NumericLiteral<'db>>,
+    ),
+    BigIntLiteral(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, BigIntLiteral<'db>>,
+    ),
     RegularExpressionLiteral(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, RegularExpressionLiteral<'db>>,
     ),
     NoSubstitutionTemplateLiteral(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, NoSubstitutionTemplateLiteral<'db>>,
     ),
-    BinaryExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, BinaryExpression<'db>>),
-    PrefixUnaryExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, PrefixUnaryExpression<'db>>),
+    BinaryExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, BinaryExpression<'db>>,
+    ),
+    PrefixUnaryExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, PrefixUnaryExpression<'db>>,
+    ),
     PostfixUnaryExpression(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, PostfixUnaryExpression<'db>>,
     ),
-    YieldExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, YieldExpression<'db>>),
-    ArrowFunction(NodeInfo, tsrs_core::ptr::record::Field<'db, ArrowFunction<'db>>),
-    FunctionExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, FunctionExpression<'db>>),
-    AsExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, AsExpression<'db>>),
-    SatisfiesExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, SatisfiesExpression<'db>>),
-    ConditionalExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, ConditionalExpression<'db>>),
+    YieldExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, YieldExpression<'db>>,
+    ),
+    ArrowFunction(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ArrowFunction<'db>>,
+    ),
+    FunctionExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, FunctionExpression<'db>>,
+    ),
+    AsExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, AsExpression<'db>>,
+    ),
+    SatisfiesExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, SatisfiesExpression<'db>>,
+    ),
+    ConditionalExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ConditionalExpression<'db>>,
+    ),
     PropertyAccessExpression(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, PropertyAccessExpression<'db>>,
     ),
     ElementAccessExpression(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, ElementAccessExpression<'db>>,
     ),
-    CallExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, CallExpression<'db>>),
-    NewExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, NewExpression<'db>>),
-    MetaProperty(NodeInfo, tsrs_core::ptr::record::Field<'db, MetaProperty<'db>>),
-    NonNullExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, NonNullExpression<'db>>),
-    SpreadElement(NodeInfo, tsrs_core::ptr::record::Field<'db, SpreadElement<'db>>),
-    TemplateExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, TemplateExpression<'db>>),
-    TemplateSpan(NodeInfo, tsrs_core::ptr::record::Field<'db, TemplateSpan<'db>>),
+    CallExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, CallExpression<'db>>,
+    ),
+    NewExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, NewExpression<'db>>,
+    ),
+    MetaProperty(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, MetaProperty<'db>>,
+    ),
+    NonNullExpression(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, NonNullExpression<'db>),
+    SpreadElement(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, SpreadElement<'db>),
+    TemplateExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TemplateExpression<'db>>,
+    ),
+    TemplateSpan(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TemplateSpan<'db>>,
+    ),
     TaggedTemplateExpression(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, TaggedTemplateExpression<'db>>,
     ),
     ParenthesizedExpression(
-        NodeInfo,
-        tsrs_core::ptr::record::Field<'db, ParenthesizedExpression<'db>>,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        ParenthesizedExpression<'db>,
     ),
     ArrayLiteralExpression(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, ArrayLiteralExpression<'db>>,
     ),
     ObjectLiteralExpression(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, ObjectLiteralExpression<'db>>,
     ),
-    SpreadAssignment(NodeInfo, tsrs_core::ptr::record::Field<'db, SpreadAssignment<'db>>),
-    PropertyAssignment(NodeInfo, tsrs_core::ptr::record::Field<'db, PropertyAssignment<'db>>),
+    SpreadAssignment(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, SpreadAssignment<'db>>,
+    ),
+    PropertyAssignment(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, PropertyAssignment<'db>>,
+    ),
     ShorthandPropertyAssignment(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, ShorthandPropertyAssignment<'db>>,
     ),
-    DeleteExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, DeleteExpression<'db>>),
-    TypeOfExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, TypeOfExpression<'db>>),
-    VoidExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, VoidExpression<'db>>),
-    AwaitExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, AwaitExpression<'db>>),
-    TypeAssertion(NodeInfo, tsrs_core::ptr::record::Field<'db, TypeAssertion<'db>>),
-    KeywordTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, KeywordTypeNode>),
-    UnionTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, UnionTypeNode<'db>>),
-    IntersectionTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, IntersectionTypeNode<'db>>),
-    ConditionalTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, ConditionalTypeNode<'db>>),
-    TypeOperatorNode(NodeInfo, tsrs_core::ptr::record::Field<'db, TypeOperatorNode<'db>>),
-    InferTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, InferTypeNode<'db>>),
-    ArrayTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, ArrayTypeNode<'db>>),
-    IndexedAccessTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, IndexedAccessTypeNode<'db>>),
-    TypeReferenceNode(NodeInfo, tsrs_core::ptr::record::Field<'db, TypeReferenceNode<'db>>),
+    DeleteExpression(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, DeleteExpression<'db>),
+    TypeOfExpression(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, TypeOfExpression<'db>),
+    VoidExpression(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, VoidExpression<'db>),
+    AwaitExpression(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, AwaitExpression<'db>),
+    TypeAssertion(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TypeAssertion<'db>>,
+    ),
+    KeywordTypeNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, KeywordTypeNode>,
+    ),
+    UnionTypeNode(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, UnionTypeNode<'db>),
+    IntersectionTypeNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        IntersectionTypeNode<'db>,
+    ),
+    ConditionalTypeNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ConditionalTypeNode<'db>>,
+    ),
+    TypeOperatorNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TypeOperatorNode<'db>>,
+    ),
+    InferTypeNode(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, InferTypeNode<'db>),
+    ArrayTypeNode(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, ArrayTypeNode<'db>),
+    IndexedAccessTypeNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, IndexedAccessTypeNode<'db>>,
+    ),
+    TypeReferenceNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TypeReferenceNode<'db>>,
+    ),
     ExpressionWithTypeArguments(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, ExpressionWithTypeArguments<'db>>,
     ),
-    LiteralTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, LiteralTypeNode<'db>>),
-    ThisTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, ThisTypeNode>),
-    TypePredicateNode(NodeInfo, tsrs_core::ptr::record::Field<'db, TypePredicateNode<'db>>),
-    ImportAttribute(NodeInfo, tsrs_core::ptr::record::Field<'db, ImportAttribute<'db>>),
-    ImportAttributes(NodeInfo, tsrs_core::ptr::record::Field<'db, ImportAttributes<'db>>),
-    TypeQueryNode(NodeInfo, tsrs_core::ptr::record::Field<'db, TypeQueryNode<'db>>),
-    MappedTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, MappedTypeNode<'db>>),
-    TypeLiteralNode(NodeInfo, tsrs_core::ptr::record::Field<'db, TypeLiteralNode<'db>>),
-    TupleTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, TupleTypeNode<'db>>),
-    NamedTupleMember(NodeInfo, tsrs_core::ptr::record::Field<'db, NamedTupleMember<'db>>),
-    OptionalTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, OptionalTypeNode<'db>>),
-    RestTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, RestTypeNode<'db>>),
-    ParenthesizedTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, ParenthesizedTypeNode<'db>>),
-    FunctionTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, FunctionTypeNode<'db>>),
-    ConstructorTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, ConstructorTypeNode<'db>>),
-    TemplateHead(NodeInfo, tsrs_core::ptr::record::Field<'db, TemplateHead<'db>>),
-    TemplateMiddle(NodeInfo, tsrs_core::ptr::record::Field<'db, TemplateMiddle<'db>>),
-    TemplateTail(NodeInfo, tsrs_core::ptr::record::Field<'db, TemplateTail<'db>>),
+    LiteralTypeNode(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, LiteralTypeNode<'db>),
+    ThisTypeNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ThisTypeNode>,
+    ),
+    TypePredicateNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TypePredicateNode<'db>>,
+    ),
+    ImportAttribute(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ImportAttribute<'db>>,
+    ),
+    ImportAttributes(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ImportAttributes<'db>>,
+    ),
+    TypeQueryNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TypeQueryNode<'db>>,
+    ),
+    MappedTypeNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, MappedTypeNode<'db>>,
+    ),
+    TypeLiteralNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TypeLiteralNode<'db>>,
+    ),
+    TupleTypeNode(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, TupleTypeNode<'db>),
+    NamedTupleMember(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, NamedTupleMember<'db>>,
+    ),
+    OptionalTypeNode(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, OptionalTypeNode<'db>),
+    RestTypeNode(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, RestTypeNode<'db>),
+    ParenthesizedTypeNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        ParenthesizedTypeNode<'db>,
+    ),
+    FunctionTypeNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, FunctionTypeNode<'db>>,
+    ),
+    ConstructorTypeNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ConstructorTypeNode<'db>>,
+    ),
+    TemplateHead(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TemplateHead<'db>>,
+    ),
+    TemplateMiddle(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TemplateMiddle<'db>>,
+    ),
+    TemplateTail(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, TemplateTail<'db>>,
+    ),
     TemplateLiteralTypeNode(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, TemplateLiteralTypeNode<'db>>,
     ),
     TemplateLiteralTypeSpan(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, TemplateLiteralTypeSpan<'db>>,
     ),
-    SyntheticExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, SyntheticExpression<'db>>),
+    SyntheticExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, SyntheticExpression<'db>>,
+    ),
     PartiallyEmittedExpression(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, PartiallyEmittedExpression<'db>>,
     ),
-    JsxElement(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxElement<'db>>),
-    JsxAttributes(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxAttributes<'db>>),
-    JsxNamespacedName(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxNamespacedName<'db>>),
-    JsxOpeningElement(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxOpeningElement<'db>>),
-    JsxSelfClosingElement(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxSelfClosingElement<'db>>),
-    JsxFragment(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxFragment<'db>>),
-    JsxOpeningFragment(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxOpeningFragment>),
-    JsxClosingFragment(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxClosingFragment>),
-    JsxAttribute(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxAttribute<'db>>),
-    JsxSpreadAttribute(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxSpreadAttribute<'db>>),
-    JsxClosingElement(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxClosingElement<'db>>),
-    JsxExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxExpression<'db>>),
-    JsxText(NodeInfo, tsrs_core::ptr::record::Field<'db, JsxText<'db>>),
-    SyntaxList(NodeInfo, tsrs_core::ptr::record::Field<'db, SyntaxList<'db>>),
-    JSDoc(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDoc<'db>>),
-    JSDocTypeExpression(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocTypeExpression<'db>>),
-    JSDocNonNullableType(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocNonNullableType<'db>>),
-    JSDocNullableType(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocNullableType<'db>>),
-    JSDocAllType(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocAllType>),
-    JSDocVariadicType(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocVariadicType<'db>>),
-    JSDocOptionalType(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocOptionalType<'db>>),
-    JSDocTypeTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocTypeTag<'db>>),
-    JSDocUnknownTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocUnknownTag<'db>>),
-    JSDocTemplateTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocTemplateTag<'db>>),
-    JSDocReturnTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocReturnTag<'db>>),
-    JSDocPublicTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocPublicTag<'db>>),
-    JSDocPrivateTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocPrivateTag<'db>>),
-    JSDocProtectedTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocProtectedTag<'db>>),
-    JSDocReadonlyTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocReadonlyTag<'db>>),
-    JSDocOverrideTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocOverrideTag<'db>>),
-    JSDocDeprecatedTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocDeprecatedTag<'db>>),
-    JSDocSeeTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocSeeTag<'db>>),
-    JSDocImplementsTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocImplementsTag<'db>>),
-    JSDocAugmentsTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocAugmentsTag<'db>>),
-    JSDocSatisfiesTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocSatisfiesTag<'db>>),
-    JSDocThrowsTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocThrowsTag<'db>>),
-    JSDocThisTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocThisTag<'db>>),
-    JSDocImportTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocImportTag<'db>>),
-    JSDocCallbackTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocCallbackTag<'db>>),
-    JSDocOverloadTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocOverloadTag<'db>>),
-    JSDocTypedefTag(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocTypedefTag<'db>>),
-    JSDocSignature(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocSignature<'db>>),
-    JSDocNameReference(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocNameReference<'db>>),
-    SourceFile(NodeInfo, tsrs_core::ptr::record::Field<'db, SourceFile<'db>>),
-    ModuleDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, ModuleDeclaration<'db>>),
+    JsxElement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxElement<'db>>,
+    ),
+    JsxAttributes(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxAttributes<'db>>,
+    ),
+    JsxNamespacedName(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxNamespacedName<'db>>,
+    ),
+    JsxOpeningElement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxOpeningElement<'db>>,
+    ),
+    JsxSelfClosingElement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxSelfClosingElement<'db>>,
+    ),
+    JsxFragment(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxFragment<'db>>,
+    ),
+    JsxOpeningFragment(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxOpeningFragment>,
+    ),
+    JsxClosingFragment(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxClosingFragment>,
+    ),
+    JsxAttribute(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxAttribute<'db>>,
+    ),
+    JsxSpreadAttribute(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxSpreadAttribute<'db>>,
+    ),
+    JsxClosingElement(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxClosingElement<'db>>,
+    ),
+    JsxExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxExpression<'db>>,
+    ),
+    JsxText(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JsxText<'db>>,
+    ),
+    SyntaxList(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, SyntaxList<'db>>,
+    ),
+    JSDoc(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDoc<'db>>,
+    ),
+    JSDocTypeExpression(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        JSDocTypeExpression<'db>,
+    ),
+    JSDocNonNullableType(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        JSDocNonNullableType<'db>,
+    ),
+    JSDocNullableType(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, JSDocNullableType<'db>),
+    JSDocAllType(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocAllType>,
+    ),
+    JSDocVariadicType(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocVariadicType<'db>>,
+    ),
+    JSDocOptionalType(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, JSDocOptionalType<'db>),
+    JSDocTypeTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocTypeTag<'db>>,
+    ),
+    JSDocUnknownTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocUnknownTag<'db>>,
+    ),
+    JSDocTemplateTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocTemplateTag<'db>>,
+    ),
+    JSDocReturnTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocReturnTag<'db>>,
+    ),
+    JSDocPublicTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocPublicTag<'db>>,
+    ),
+    JSDocPrivateTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocPrivateTag<'db>>,
+    ),
+    JSDocProtectedTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocProtectedTag<'db>>,
+    ),
+    JSDocReadonlyTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocReadonlyTag<'db>>,
+    ),
+    JSDocOverrideTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocOverrideTag<'db>>,
+    ),
+    JSDocDeprecatedTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocDeprecatedTag<'db>>,
+    ),
+    JSDocSeeTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocSeeTag<'db>>,
+    ),
+    JSDocImplementsTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocImplementsTag<'db>>,
+    ),
+    JSDocAugmentsTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocAugmentsTag<'db>>,
+    ),
+    JSDocSatisfiesTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocSatisfiesTag<'db>>,
+    ),
+    JSDocThrowsTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocThrowsTag<'db>>,
+    ),
+    JSDocThisTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocThisTag<'db>>,
+    ),
+    JSDocImportTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocImportTag<'db>>,
+    ),
+    JSDocCallbackTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocCallbackTag<'db>>,
+    ),
+    JSDocOverloadTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocOverloadTag<'db>>,
+    ),
+    JSDocTypedefTag(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocTypedefTag<'db>>,
+    ),
+    JSDocSignature(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocSignature<'db>>,
+    ),
+    JSDocNameReference(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, JSDocNameReference<'db>),
+    SourceFile(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, SourceFile<'db>>,
+    ),
+    ModuleDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ModuleDeclaration<'db>>,
+    ),
     ImportEqualsDeclaration(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, ImportEqualsDeclaration<'db>>,
     ),
-    ExportDeclaration(NodeInfo, tsrs_core::ptr::record::Field<'db, ExportDeclaration<'db>>),
-    ImportTypeNode(NodeInfo, tsrs_core::ptr::record::Field<'db, ImportTypeNode<'db>>),
-    ImportClause(NodeInfo, tsrs_core::ptr::record::Field<'db, ImportClause<'db>>),
-    ImportSpecifier(NodeInfo, tsrs_core::ptr::record::Field<'db, ImportSpecifier<'db>>),
-    JSDocText(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocText<'db>>),
-    JSDocLink(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocLink<'db>>),
-    JSDocLinkPlain(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocLinkPlain<'db>>),
-    JSDocLinkCode(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocLinkCode<'db>>),
+    ExportDeclaration(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ExportDeclaration<'db>>,
+    ),
+    ImportTypeNode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ImportTypeNode<'db>>,
+    ),
+    ImportClause(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ImportClause<'db>>,
+    ),
+    ImportSpecifier(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, ImportSpecifier<'db>>,
+    ),
+    JSDocText(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocText<'db>>,
+    ),
+    JSDocLink(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocLink<'db>>,
+    ),
+    JSDocLinkPlain(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocLinkPlain<'db>>,
+    ),
+    JSDocLinkCode(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocLinkCode<'db>>,
+    ),
     TypeParameterDeclaration(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, TypeParameterDeclaration<'db>>,
     ),
     SyntheticReferenceExpression(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, SyntheticReferenceExpression<'db>>,
     ),
-    JSDocTypeLiteral(NodeInfo, tsrs_core::ptr::record::Field<'db, JSDocTypeLiteral<'db>>),
+    JSDocTypeLiteral(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, JSDocTypeLiteral<'db>>,
+    ),
     JSDocParameterOrPropertyTag(
-        NodeInfo,
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
         tsrs_core::ptr::record::Field<'db, JSDocParameterOrPropertyTag<'db>>,
     ),
-    FlowSwitchClauseData(NodeInfo, tsrs_core::ptr::record::Field<'db, FlowSwitchClauseData<'db>>),
-    FlowReduceLabelData(NodeInfo, tsrs_core::ptr::record::Field<'db, FlowReduceLabelData<'db>>),
+    FlowSwitchClauseData(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, FlowSwitchClauseData<'db>>,
+    ),
+    FlowReduceLabelData(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::record::Field<'db, FlowReduceLabelData<'db>>,
+    ),
 }
-impl AsRef<NodeInfo> for NodeLinks<'_> {
+impl NodeLinks<'_> {
     #[inline]
-    fn as_ref(&self) -> &NodeInfo {
+    pub(crate) fn info(&self) -> (&OwnedCell<u8>, Kind, &std::sync::atomic::AtomicU32) {
         match self {
-            Self::Token(info, _)
-            | Self::Identifier(info, _)
-            | Self::PrivateIdentifier(info, _)
-            | Self::QualifiedName(info, _)
-            | Self::ComputedPropertyName(info, _)
-            | Self::Decorator(info, _)
-            | Self::EmptyStatement(info, _)
-            | Self::IfStatement(info, _)
-            | Self::DoStatement(info, _)
-            | Self::WhileStatement(info, _)
-            | Self::ForStatement(info, _)
-            | Self::ForInOrOfStatement(info, _)
-            | Self::BreakStatement(info, _)
-            | Self::ContinueStatement(info, _)
-            | Self::ReturnStatement(info, _)
-            | Self::WithStatement(info, _)
-            | Self::SwitchStatement(info, _)
-            | Self::CaseBlock(info, _)
-            | Self::CaseClause(info, _)
-            | Self::DefaultClause(info, _)
-            | Self::ThrowStatement(info, _)
-            | Self::TryStatement(info, _)
-            | Self::CatchClause(info, _)
-            | Self::DebuggerStatement(info, _)
-            | Self::LabeledStatement(info, _)
-            | Self::ExpressionStatement(info, _)
-            | Self::Block(info, _)
-            | Self::VariableStatement(info, _)
-            | Self::VariableDeclaration(info, _)
-            | Self::VariableDeclarationList(info, _)
-            | Self::BindingPattern(info, _)
-            | Self::ParameterDeclaration(info, _)
-            | Self::BindingElement(info, _)
-            | Self::MissingDeclaration(info, _)
-            | Self::FunctionDeclaration(info, _)
-            | Self::ClassDeclaration(info, _)
-            | Self::ClassExpression(info, _)
-            | Self::HeritageClause(info, _)
-            | Self::InterfaceDeclaration(info, _)
-            | Self::TypeAliasDeclaration(info, _)
-            | Self::EnumMember(info, _)
-            | Self::EnumDeclaration(info, _)
-            | Self::ModuleBlock(info, _)
-            | Self::NotEmittedStatement(info, _)
-            | Self::NotEmittedTypeElement(info, _)
-            | Self::ImportDeclaration(info, _)
-            | Self::ExternalModuleReference(info, _)
-            | Self::NamespaceImport(info, _)
-            | Self::NamedImports(info, _)
-            | Self::ExportAssignment(info, _)
-            | Self::NamespaceExportDeclaration(info, _)
-            | Self::NamespaceExport(info, _)
-            | Self::NamedExports(info, _)
-            | Self::ExportSpecifier(info, _)
-            | Self::CallSignatureDeclaration(info, _)
-            | Self::ConstructSignatureDeclaration(info, _)
-            | Self::ConstructorDeclaration(info, _)
-            | Self::GetAccessorDeclaration(info, _)
-            | Self::SetAccessorDeclaration(info, _)
-            | Self::IndexSignatureDeclaration(info, _)
-            | Self::MethodSignatureDeclaration(info, _)
-            | Self::MethodDeclaration(info, _)
-            | Self::PropertySignatureDeclaration(info, _)
-            | Self::PropertyDeclaration(info, _)
-            | Self::SemicolonClassElement(info, _)
-            | Self::ClassStaticBlockDeclaration(info, _)
-            | Self::OmittedExpression(info, _)
-            | Self::KeywordExpression(info, _)
-            | Self::StringLiteral(info, _)
-            | Self::NumericLiteral(info, _)
-            | Self::BigIntLiteral(info, _)
-            | Self::RegularExpressionLiteral(info, _)
-            | Self::NoSubstitutionTemplateLiteral(info, _)
-            | Self::BinaryExpression(info, _)
-            | Self::PrefixUnaryExpression(info, _)
-            | Self::PostfixUnaryExpression(info, _)
-            | Self::YieldExpression(info, _)
-            | Self::ArrowFunction(info, _)
-            | Self::FunctionExpression(info, _)
-            | Self::AsExpression(info, _)
-            | Self::SatisfiesExpression(info, _)
-            | Self::ConditionalExpression(info, _)
-            | Self::PropertyAccessExpression(info, _)
-            | Self::ElementAccessExpression(info, _)
-            | Self::CallExpression(info, _)
-            | Self::NewExpression(info, _)
-            | Self::MetaProperty(info, _)
-            | Self::NonNullExpression(info, _)
-            | Self::SpreadElement(info, _)
-            | Self::TemplateExpression(info, _)
-            | Self::TemplateSpan(info, _)
-            | Self::TaggedTemplateExpression(info, _)
-            | Self::ParenthesizedExpression(info, _)
-            | Self::ArrayLiteralExpression(info, _)
-            | Self::ObjectLiteralExpression(info, _)
-            | Self::SpreadAssignment(info, _)
-            | Self::PropertyAssignment(info, _)
-            | Self::ShorthandPropertyAssignment(info, _)
-            | Self::DeleteExpression(info, _)
-            | Self::TypeOfExpression(info, _)
-            | Self::VoidExpression(info, _)
-            | Self::AwaitExpression(info, _)
-            | Self::TypeAssertion(info, _)
-            | Self::KeywordTypeNode(info, _)
-            | Self::UnionTypeNode(info, _)
-            | Self::IntersectionTypeNode(info, _)
-            | Self::ConditionalTypeNode(info, _)
-            | Self::TypeOperatorNode(info, _)
-            | Self::InferTypeNode(info, _)
-            | Self::ArrayTypeNode(info, _)
-            | Self::IndexedAccessTypeNode(info, _)
-            | Self::TypeReferenceNode(info, _)
-            | Self::ExpressionWithTypeArguments(info, _)
-            | Self::LiteralTypeNode(info, _)
-            | Self::ThisTypeNode(info, _)
-            | Self::TypePredicateNode(info, _)
-            | Self::ImportAttribute(info, _)
-            | Self::ImportAttributes(info, _)
-            | Self::TypeQueryNode(info, _)
-            | Self::MappedTypeNode(info, _)
-            | Self::TypeLiteralNode(info, _)
-            | Self::TupleTypeNode(info, _)
-            | Self::NamedTupleMember(info, _)
-            | Self::OptionalTypeNode(info, _)
-            | Self::RestTypeNode(info, _)
-            | Self::ParenthesizedTypeNode(info, _)
-            | Self::FunctionTypeNode(info, _)
-            | Self::ConstructorTypeNode(info, _)
-            | Self::TemplateHead(info, _)
-            | Self::TemplateMiddle(info, _)
-            | Self::TemplateTail(info, _)
-            | Self::TemplateLiteralTypeNode(info, _)
-            | Self::TemplateLiteralTypeSpan(info, _)
-            | Self::SyntheticExpression(info, _)
-            | Self::PartiallyEmittedExpression(info, _)
-            | Self::JsxElement(info, _)
-            | Self::JsxAttributes(info, _)
-            | Self::JsxNamespacedName(info, _)
-            | Self::JsxOpeningElement(info, _)
-            | Self::JsxSelfClosingElement(info, _)
-            | Self::JsxFragment(info, _)
-            | Self::JsxOpeningFragment(info, _)
-            | Self::JsxClosingFragment(info, _)
-            | Self::JsxAttribute(info, _)
-            | Self::JsxSpreadAttribute(info, _)
-            | Self::JsxClosingElement(info, _)
-            | Self::JsxExpression(info, _)
-            | Self::JsxText(info, _)
-            | Self::SyntaxList(info, _)
-            | Self::JSDoc(info, _)
-            | Self::JSDocTypeExpression(info, _)
-            | Self::JSDocNonNullableType(info, _)
-            | Self::JSDocNullableType(info, _)
-            | Self::JSDocAllType(info, _)
-            | Self::JSDocVariadicType(info, _)
-            | Self::JSDocOptionalType(info, _)
-            | Self::JSDocTypeTag(info, _)
-            | Self::JSDocUnknownTag(info, _)
-            | Self::JSDocTemplateTag(info, _)
-            | Self::JSDocReturnTag(info, _)
-            | Self::JSDocPublicTag(info, _)
-            | Self::JSDocPrivateTag(info, _)
-            | Self::JSDocProtectedTag(info, _)
-            | Self::JSDocReadonlyTag(info, _)
-            | Self::JSDocOverrideTag(info, _)
-            | Self::JSDocDeprecatedTag(info, _)
-            | Self::JSDocSeeTag(info, _)
-            | Self::JSDocImplementsTag(info, _)
-            | Self::JSDocAugmentsTag(info, _)
-            | Self::JSDocSatisfiesTag(info, _)
-            | Self::JSDocThrowsTag(info, _)
-            | Self::JSDocThisTag(info, _)
-            | Self::JSDocImportTag(info, _)
-            | Self::JSDocCallbackTag(info, _)
-            | Self::JSDocOverloadTag(info, _)
-            | Self::JSDocTypedefTag(info, _)
-            | Self::JSDocSignature(info, _)
-            | Self::JSDocNameReference(info, _)
-            | Self::SourceFile(info, _)
-            | Self::ModuleDeclaration(info, _)
-            | Self::ImportEqualsDeclaration(info, _)
-            | Self::ExportDeclaration(info, _)
-            | Self::ImportTypeNode(info, _)
-            | Self::ImportClause(info, _)
-            | Self::ImportSpecifier(info, _)
-            | Self::JSDocText(info, _)
-            | Self::JSDocLink(info, _)
-            | Self::JSDocLinkPlain(info, _)
-            | Self::JSDocLinkCode(info, _)
-            | Self::TypeParameterDeclaration(info, _)
-            | Self::SyntheticReferenceExpression(info, _)
-            | Self::JSDocTypeLiteral(info, _)
-            | Self::JSDocParameterOrPropertyTag(info, _)
-            | Self::FlowSwitchClauseData(info, _)
-            | Self::FlowReduceLabelData(info, _) => info,
+            Self::Token(markers, kind, id, _)
+            | Self::Identifier(markers, kind, id, _)
+            | Self::PrivateIdentifier(markers, kind, id, _)
+            | Self::QualifiedName(markers, kind, id, _)
+            | Self::ComputedPropertyName(markers, kind, id, _)
+            | Self::Decorator(markers, kind, id, _)
+            | Self::EmptyStatement(markers, kind, id, _)
+            | Self::IfStatement(markers, kind, id, _)
+            | Self::DoStatement(markers, kind, id, _)
+            | Self::WhileStatement(markers, kind, id, _)
+            | Self::ForStatement(markers, kind, id, _)
+            | Self::ForInOrOfStatement(markers, kind, id, _)
+            | Self::BreakStatement(markers, kind, id, _)
+            | Self::ContinueStatement(markers, kind, id, _)
+            | Self::ReturnStatement(markers, kind, id, _)
+            | Self::WithStatement(markers, kind, id, _)
+            | Self::SwitchStatement(markers, kind, id, _)
+            | Self::CaseBlock(markers, kind, id, _)
+            | Self::CaseClause(markers, kind, id, _)
+            | Self::DefaultClause(markers, kind, id, _)
+            | Self::ThrowStatement(markers, kind, id, _)
+            | Self::TryStatement(markers, kind, id, _)
+            | Self::CatchClause(markers, kind, id, _)
+            | Self::DebuggerStatement(markers, kind, id, _)
+            | Self::LabeledStatement(markers, kind, id, _)
+            | Self::ExpressionStatement(markers, kind, id, _)
+            | Self::Block(markers, kind, id, _)
+            | Self::VariableStatement(markers, kind, id, _)
+            | Self::VariableDeclaration(markers, kind, id, _)
+            | Self::VariableDeclarationList(markers, kind, id, _)
+            | Self::BindingPattern(markers, kind, id, _)
+            | Self::ParameterDeclaration(markers, kind, id, _)
+            | Self::BindingElement(markers, kind, id, _)
+            | Self::MissingDeclaration(markers, kind, id, _)
+            | Self::FunctionDeclaration(markers, kind, id, _)
+            | Self::ClassDeclaration(markers, kind, id, _)
+            | Self::ClassExpression(markers, kind, id, _)
+            | Self::HeritageClause(markers, kind, id, _)
+            | Self::InterfaceDeclaration(markers, kind, id, _)
+            | Self::TypeAliasDeclaration(markers, kind, id, _)
+            | Self::EnumMember(markers, kind, id, _)
+            | Self::EnumDeclaration(markers, kind, id, _)
+            | Self::ModuleBlock(markers, kind, id, _)
+            | Self::NotEmittedStatement(markers, kind, id, _)
+            | Self::NotEmittedTypeElement(markers, kind, id, _)
+            | Self::ImportDeclaration(markers, kind, id, _)
+            | Self::ExternalModuleReference(markers, kind, id, _)
+            | Self::NamespaceImport(markers, kind, id, _)
+            | Self::NamedImports(markers, kind, id, _)
+            | Self::ExportAssignment(markers, kind, id, _)
+            | Self::NamespaceExportDeclaration(markers, kind, id, _)
+            | Self::NamespaceExport(markers, kind, id, _)
+            | Self::NamedExports(markers, kind, id, _)
+            | Self::ExportSpecifier(markers, kind, id, _)
+            | Self::CallSignatureDeclaration(markers, kind, id, _)
+            | Self::ConstructSignatureDeclaration(markers, kind, id, _)
+            | Self::ConstructorDeclaration(markers, kind, id, _)
+            | Self::GetAccessorDeclaration(markers, kind, id, _)
+            | Self::SetAccessorDeclaration(markers, kind, id, _)
+            | Self::IndexSignatureDeclaration(markers, kind, id, _)
+            | Self::MethodSignatureDeclaration(markers, kind, id, _)
+            | Self::MethodDeclaration(markers, kind, id, _)
+            | Self::PropertySignatureDeclaration(markers, kind, id, _)
+            | Self::PropertyDeclaration(markers, kind, id, _)
+            | Self::SemicolonClassElement(markers, kind, id, _)
+            | Self::ClassStaticBlockDeclaration(markers, kind, id, _)
+            | Self::OmittedExpression(markers, kind, id, _)
+            | Self::KeywordExpression(markers, kind, id, _)
+            | Self::StringLiteral(markers, kind, id, _)
+            | Self::NumericLiteral(markers, kind, id, _)
+            | Self::BigIntLiteral(markers, kind, id, _)
+            | Self::RegularExpressionLiteral(markers, kind, id, _)
+            | Self::NoSubstitutionTemplateLiteral(markers, kind, id, _)
+            | Self::BinaryExpression(markers, kind, id, _)
+            | Self::PrefixUnaryExpression(markers, kind, id, _)
+            | Self::PostfixUnaryExpression(markers, kind, id, _)
+            | Self::YieldExpression(markers, kind, id, _)
+            | Self::ArrowFunction(markers, kind, id, _)
+            | Self::FunctionExpression(markers, kind, id, _)
+            | Self::AsExpression(markers, kind, id, _)
+            | Self::SatisfiesExpression(markers, kind, id, _)
+            | Self::ConditionalExpression(markers, kind, id, _)
+            | Self::PropertyAccessExpression(markers, kind, id, _)
+            | Self::ElementAccessExpression(markers, kind, id, _)
+            | Self::CallExpression(markers, kind, id, _)
+            | Self::NewExpression(markers, kind, id, _)
+            | Self::MetaProperty(markers, kind, id, _)
+            | Self::NonNullExpression(markers, kind, id, _)
+            | Self::SpreadElement(markers, kind, id, _)
+            | Self::TemplateExpression(markers, kind, id, _)
+            | Self::TemplateSpan(markers, kind, id, _)
+            | Self::TaggedTemplateExpression(markers, kind, id, _)
+            | Self::ParenthesizedExpression(markers, kind, id, _)
+            | Self::ArrayLiteralExpression(markers, kind, id, _)
+            | Self::ObjectLiteralExpression(markers, kind, id, _)
+            | Self::SpreadAssignment(markers, kind, id, _)
+            | Self::PropertyAssignment(markers, kind, id, _)
+            | Self::ShorthandPropertyAssignment(markers, kind, id, _)
+            | Self::DeleteExpression(markers, kind, id, _)
+            | Self::TypeOfExpression(markers, kind, id, _)
+            | Self::VoidExpression(markers, kind, id, _)
+            | Self::AwaitExpression(markers, kind, id, _)
+            | Self::TypeAssertion(markers, kind, id, _)
+            | Self::KeywordTypeNode(markers, kind, id, _)
+            | Self::UnionTypeNode(markers, kind, id, _)
+            | Self::IntersectionTypeNode(markers, kind, id, _)
+            | Self::ConditionalTypeNode(markers, kind, id, _)
+            | Self::TypeOperatorNode(markers, kind, id, _)
+            | Self::InferTypeNode(markers, kind, id, _)
+            | Self::ArrayTypeNode(markers, kind, id, _)
+            | Self::IndexedAccessTypeNode(markers, kind, id, _)
+            | Self::TypeReferenceNode(markers, kind, id, _)
+            | Self::ExpressionWithTypeArguments(markers, kind, id, _)
+            | Self::LiteralTypeNode(markers, kind, id, _)
+            | Self::ThisTypeNode(markers, kind, id, _)
+            | Self::TypePredicateNode(markers, kind, id, _)
+            | Self::ImportAttribute(markers, kind, id, _)
+            | Self::ImportAttributes(markers, kind, id, _)
+            | Self::TypeQueryNode(markers, kind, id, _)
+            | Self::MappedTypeNode(markers, kind, id, _)
+            | Self::TypeLiteralNode(markers, kind, id, _)
+            | Self::TupleTypeNode(markers, kind, id, _)
+            | Self::NamedTupleMember(markers, kind, id, _)
+            | Self::OptionalTypeNode(markers, kind, id, _)
+            | Self::RestTypeNode(markers, kind, id, _)
+            | Self::ParenthesizedTypeNode(markers, kind, id, _)
+            | Self::FunctionTypeNode(markers, kind, id, _)
+            | Self::ConstructorTypeNode(markers, kind, id, _)
+            | Self::TemplateHead(markers, kind, id, _)
+            | Self::TemplateMiddle(markers, kind, id, _)
+            | Self::TemplateTail(markers, kind, id, _)
+            | Self::TemplateLiteralTypeNode(markers, kind, id, _)
+            | Self::TemplateLiteralTypeSpan(markers, kind, id, _)
+            | Self::SyntheticExpression(markers, kind, id, _)
+            | Self::PartiallyEmittedExpression(markers, kind, id, _)
+            | Self::JsxElement(markers, kind, id, _)
+            | Self::JsxAttributes(markers, kind, id, _)
+            | Self::JsxNamespacedName(markers, kind, id, _)
+            | Self::JsxOpeningElement(markers, kind, id, _)
+            | Self::JsxSelfClosingElement(markers, kind, id, _)
+            | Self::JsxFragment(markers, kind, id, _)
+            | Self::JsxOpeningFragment(markers, kind, id, _)
+            | Self::JsxClosingFragment(markers, kind, id, _)
+            | Self::JsxAttribute(markers, kind, id, _)
+            | Self::JsxSpreadAttribute(markers, kind, id, _)
+            | Self::JsxClosingElement(markers, kind, id, _)
+            | Self::JsxExpression(markers, kind, id, _)
+            | Self::JsxText(markers, kind, id, _)
+            | Self::SyntaxList(markers, kind, id, _)
+            | Self::JSDoc(markers, kind, id, _)
+            | Self::JSDocTypeExpression(markers, kind, id, _)
+            | Self::JSDocNonNullableType(markers, kind, id, _)
+            | Self::JSDocNullableType(markers, kind, id, _)
+            | Self::JSDocAllType(markers, kind, id, _)
+            | Self::JSDocVariadicType(markers, kind, id, _)
+            | Self::JSDocOptionalType(markers, kind, id, _)
+            | Self::JSDocTypeTag(markers, kind, id, _)
+            | Self::JSDocUnknownTag(markers, kind, id, _)
+            | Self::JSDocTemplateTag(markers, kind, id, _)
+            | Self::JSDocReturnTag(markers, kind, id, _)
+            | Self::JSDocPublicTag(markers, kind, id, _)
+            | Self::JSDocPrivateTag(markers, kind, id, _)
+            | Self::JSDocProtectedTag(markers, kind, id, _)
+            | Self::JSDocReadonlyTag(markers, kind, id, _)
+            | Self::JSDocOverrideTag(markers, kind, id, _)
+            | Self::JSDocDeprecatedTag(markers, kind, id, _)
+            | Self::JSDocSeeTag(markers, kind, id, _)
+            | Self::JSDocImplementsTag(markers, kind, id, _)
+            | Self::JSDocAugmentsTag(markers, kind, id, _)
+            | Self::JSDocSatisfiesTag(markers, kind, id, _)
+            | Self::JSDocThrowsTag(markers, kind, id, _)
+            | Self::JSDocThisTag(markers, kind, id, _)
+            | Self::JSDocImportTag(markers, kind, id, _)
+            | Self::JSDocCallbackTag(markers, kind, id, _)
+            | Self::JSDocOverloadTag(markers, kind, id, _)
+            | Self::JSDocTypedefTag(markers, kind, id, _)
+            | Self::JSDocSignature(markers, kind, id, _)
+            | Self::JSDocNameReference(markers, kind, id, _)
+            | Self::SourceFile(markers, kind, id, _)
+            | Self::ModuleDeclaration(markers, kind, id, _)
+            | Self::ImportEqualsDeclaration(markers, kind, id, _)
+            | Self::ExportDeclaration(markers, kind, id, _)
+            | Self::ImportTypeNode(markers, kind, id, _)
+            | Self::ImportClause(markers, kind, id, _)
+            | Self::ImportSpecifier(markers, kind, id, _)
+            | Self::JSDocText(markers, kind, id, _)
+            | Self::JSDocLink(markers, kind, id, _)
+            | Self::JSDocLinkPlain(markers, kind, id, _)
+            | Self::JSDocLinkCode(markers, kind, id, _)
+            | Self::TypeParameterDeclaration(markers, kind, id, _)
+            | Self::SyntheticReferenceExpression(markers, kind, id, _)
+            | Self::JSDocTypeLiteral(markers, kind, id, _)
+            | Self::JSDocParameterOrPropertyTag(markers, kind, id, _)
+            | Self::FlowSwitchClauseData(markers, kind, id, _)
+            | Self::FlowReduceLabelData(markers, kind, id, _) => (markers, *kind, id),
+        }
+    }
+    #[inline]
+    pub(crate) fn variant(&self) -> NodeDataTag {
+        match self {
+            Self::Token(..) => NodeDataTag::Token,
+            Self::Identifier(..) => NodeDataTag::Identifier,
+            Self::PrivateIdentifier(..) => NodeDataTag::PrivateIdentifier,
+            Self::QualifiedName(..) => NodeDataTag::QualifiedName,
+            Self::ComputedPropertyName(..) => NodeDataTag::ComputedPropertyName,
+            Self::Decorator(..) => NodeDataTag::Decorator,
+            Self::EmptyStatement(..) => NodeDataTag::EmptyStatement,
+            Self::IfStatement(..) => NodeDataTag::IfStatement,
+            Self::DoStatement(..) => NodeDataTag::DoStatement,
+            Self::WhileStatement(..) => NodeDataTag::WhileStatement,
+            Self::ForStatement(..) => NodeDataTag::ForStatement,
+            Self::ForInOrOfStatement(..) => NodeDataTag::ForInOrOfStatement,
+            Self::BreakStatement(..) => NodeDataTag::BreakStatement,
+            Self::ContinueStatement(..) => NodeDataTag::ContinueStatement,
+            Self::ReturnStatement(..) => NodeDataTag::ReturnStatement,
+            Self::WithStatement(..) => NodeDataTag::WithStatement,
+            Self::SwitchStatement(..) => NodeDataTag::SwitchStatement,
+            Self::CaseBlock(..) => NodeDataTag::CaseBlock,
+            Self::CaseClause(..) => NodeDataTag::CaseClause,
+            Self::DefaultClause(..) => NodeDataTag::DefaultClause,
+            Self::ThrowStatement(..) => NodeDataTag::ThrowStatement,
+            Self::TryStatement(..) => NodeDataTag::TryStatement,
+            Self::CatchClause(..) => NodeDataTag::CatchClause,
+            Self::DebuggerStatement(..) => NodeDataTag::DebuggerStatement,
+            Self::LabeledStatement(..) => NodeDataTag::LabeledStatement,
+            Self::ExpressionStatement(..) => NodeDataTag::ExpressionStatement,
+            Self::Block(..) => NodeDataTag::Block,
+            Self::VariableStatement(..) => NodeDataTag::VariableStatement,
+            Self::VariableDeclaration(..) => NodeDataTag::VariableDeclaration,
+            Self::VariableDeclarationList(..) => NodeDataTag::VariableDeclarationList,
+            Self::BindingPattern(..) => NodeDataTag::BindingPattern,
+            Self::ParameterDeclaration(..) => NodeDataTag::ParameterDeclaration,
+            Self::BindingElement(..) => NodeDataTag::BindingElement,
+            Self::MissingDeclaration(..) => NodeDataTag::MissingDeclaration,
+            Self::FunctionDeclaration(..) => NodeDataTag::FunctionDeclaration,
+            Self::ClassDeclaration(..) => NodeDataTag::ClassDeclaration,
+            Self::ClassExpression(..) => NodeDataTag::ClassExpression,
+            Self::HeritageClause(..) => NodeDataTag::HeritageClause,
+            Self::InterfaceDeclaration(..) => NodeDataTag::InterfaceDeclaration,
+            Self::TypeAliasDeclaration(..) => NodeDataTag::TypeAliasDeclaration,
+            Self::EnumMember(..) => NodeDataTag::EnumMember,
+            Self::EnumDeclaration(..) => NodeDataTag::EnumDeclaration,
+            Self::ModuleBlock(..) => NodeDataTag::ModuleBlock,
+            Self::NotEmittedStatement(..) => NodeDataTag::NotEmittedStatement,
+            Self::NotEmittedTypeElement(..) => NodeDataTag::NotEmittedTypeElement,
+            Self::ImportDeclaration(..) => NodeDataTag::ImportDeclaration,
+            Self::ExternalModuleReference(..) => NodeDataTag::ExternalModuleReference,
+            Self::NamespaceImport(..) => NodeDataTag::NamespaceImport,
+            Self::NamedImports(..) => NodeDataTag::NamedImports,
+            Self::ExportAssignment(..) => NodeDataTag::ExportAssignment,
+            Self::NamespaceExportDeclaration(..) => NodeDataTag::NamespaceExportDeclaration,
+            Self::NamespaceExport(..) => NodeDataTag::NamespaceExport,
+            Self::NamedExports(..) => NodeDataTag::NamedExports,
+            Self::ExportSpecifier(..) => NodeDataTag::ExportSpecifier,
+            Self::CallSignatureDeclaration(..) => NodeDataTag::CallSignatureDeclaration,
+            Self::ConstructSignatureDeclaration(..) => NodeDataTag::ConstructSignatureDeclaration,
+            Self::ConstructorDeclaration(..) => NodeDataTag::ConstructorDeclaration,
+            Self::GetAccessorDeclaration(..) => NodeDataTag::GetAccessorDeclaration,
+            Self::SetAccessorDeclaration(..) => NodeDataTag::SetAccessorDeclaration,
+            Self::IndexSignatureDeclaration(..) => NodeDataTag::IndexSignatureDeclaration,
+            Self::MethodSignatureDeclaration(..) => NodeDataTag::MethodSignatureDeclaration,
+            Self::MethodDeclaration(..) => NodeDataTag::MethodDeclaration,
+            Self::PropertySignatureDeclaration(..) => NodeDataTag::PropertySignatureDeclaration,
+            Self::PropertyDeclaration(..) => NodeDataTag::PropertyDeclaration,
+            Self::SemicolonClassElement(..) => NodeDataTag::SemicolonClassElement,
+            Self::ClassStaticBlockDeclaration(..) => NodeDataTag::ClassStaticBlockDeclaration,
+            Self::OmittedExpression(..) => NodeDataTag::OmittedExpression,
+            Self::KeywordExpression(..) => NodeDataTag::KeywordExpression,
+            Self::StringLiteral(..) => NodeDataTag::StringLiteral,
+            Self::NumericLiteral(..) => NodeDataTag::NumericLiteral,
+            Self::BigIntLiteral(..) => NodeDataTag::BigIntLiteral,
+            Self::RegularExpressionLiteral(..) => NodeDataTag::RegularExpressionLiteral,
+            Self::NoSubstitutionTemplateLiteral(..) => NodeDataTag::NoSubstitutionTemplateLiteral,
+            Self::BinaryExpression(..) => NodeDataTag::BinaryExpression,
+            Self::PrefixUnaryExpression(..) => NodeDataTag::PrefixUnaryExpression,
+            Self::PostfixUnaryExpression(..) => NodeDataTag::PostfixUnaryExpression,
+            Self::YieldExpression(..) => NodeDataTag::YieldExpression,
+            Self::ArrowFunction(..) => NodeDataTag::ArrowFunction,
+            Self::FunctionExpression(..) => NodeDataTag::FunctionExpression,
+            Self::AsExpression(..) => NodeDataTag::AsExpression,
+            Self::SatisfiesExpression(..) => NodeDataTag::SatisfiesExpression,
+            Self::ConditionalExpression(..) => NodeDataTag::ConditionalExpression,
+            Self::PropertyAccessExpression(..) => NodeDataTag::PropertyAccessExpression,
+            Self::ElementAccessExpression(..) => NodeDataTag::ElementAccessExpression,
+            Self::CallExpression(..) => NodeDataTag::CallExpression,
+            Self::NewExpression(..) => NodeDataTag::NewExpression,
+            Self::MetaProperty(..) => NodeDataTag::MetaProperty,
+            Self::NonNullExpression(..) => NodeDataTag::NonNullExpression,
+            Self::SpreadElement(..) => NodeDataTag::SpreadElement,
+            Self::TemplateExpression(..) => NodeDataTag::TemplateExpression,
+            Self::TemplateSpan(..) => NodeDataTag::TemplateSpan,
+            Self::TaggedTemplateExpression(..) => NodeDataTag::TaggedTemplateExpression,
+            Self::ParenthesizedExpression(..) => NodeDataTag::ParenthesizedExpression,
+            Self::ArrayLiteralExpression(..) => NodeDataTag::ArrayLiteralExpression,
+            Self::ObjectLiteralExpression(..) => NodeDataTag::ObjectLiteralExpression,
+            Self::SpreadAssignment(..) => NodeDataTag::SpreadAssignment,
+            Self::PropertyAssignment(..) => NodeDataTag::PropertyAssignment,
+            Self::ShorthandPropertyAssignment(..) => NodeDataTag::ShorthandPropertyAssignment,
+            Self::DeleteExpression(..) => NodeDataTag::DeleteExpression,
+            Self::TypeOfExpression(..) => NodeDataTag::TypeOfExpression,
+            Self::VoidExpression(..) => NodeDataTag::VoidExpression,
+            Self::AwaitExpression(..) => NodeDataTag::AwaitExpression,
+            Self::TypeAssertion(..) => NodeDataTag::TypeAssertion,
+            Self::KeywordTypeNode(..) => NodeDataTag::KeywordTypeNode,
+            Self::UnionTypeNode(..) => NodeDataTag::UnionTypeNode,
+            Self::IntersectionTypeNode(..) => NodeDataTag::IntersectionTypeNode,
+            Self::ConditionalTypeNode(..) => NodeDataTag::ConditionalTypeNode,
+            Self::TypeOperatorNode(..) => NodeDataTag::TypeOperatorNode,
+            Self::InferTypeNode(..) => NodeDataTag::InferTypeNode,
+            Self::ArrayTypeNode(..) => NodeDataTag::ArrayTypeNode,
+            Self::IndexedAccessTypeNode(..) => NodeDataTag::IndexedAccessTypeNode,
+            Self::TypeReferenceNode(..) => NodeDataTag::TypeReferenceNode,
+            Self::ExpressionWithTypeArguments(..) => NodeDataTag::ExpressionWithTypeArguments,
+            Self::LiteralTypeNode(..) => NodeDataTag::LiteralTypeNode,
+            Self::ThisTypeNode(..) => NodeDataTag::ThisTypeNode,
+            Self::TypePredicateNode(..) => NodeDataTag::TypePredicateNode,
+            Self::ImportAttribute(..) => NodeDataTag::ImportAttribute,
+            Self::ImportAttributes(..) => NodeDataTag::ImportAttributes,
+            Self::TypeQueryNode(..) => NodeDataTag::TypeQueryNode,
+            Self::MappedTypeNode(..) => NodeDataTag::MappedTypeNode,
+            Self::TypeLiteralNode(..) => NodeDataTag::TypeLiteralNode,
+            Self::TupleTypeNode(..) => NodeDataTag::TupleTypeNode,
+            Self::NamedTupleMember(..) => NodeDataTag::NamedTupleMember,
+            Self::OptionalTypeNode(..) => NodeDataTag::OptionalTypeNode,
+            Self::RestTypeNode(..) => NodeDataTag::RestTypeNode,
+            Self::ParenthesizedTypeNode(..) => NodeDataTag::ParenthesizedTypeNode,
+            Self::FunctionTypeNode(..) => NodeDataTag::FunctionTypeNode,
+            Self::ConstructorTypeNode(..) => NodeDataTag::ConstructorTypeNode,
+            Self::TemplateHead(..) => NodeDataTag::TemplateHead,
+            Self::TemplateMiddle(..) => NodeDataTag::TemplateMiddle,
+            Self::TemplateTail(..) => NodeDataTag::TemplateTail,
+            Self::TemplateLiteralTypeNode(..) => NodeDataTag::TemplateLiteralTypeNode,
+            Self::TemplateLiteralTypeSpan(..) => NodeDataTag::TemplateLiteralTypeSpan,
+            Self::SyntheticExpression(..) => NodeDataTag::SyntheticExpression,
+            Self::PartiallyEmittedExpression(..) => NodeDataTag::PartiallyEmittedExpression,
+            Self::JsxElement(..) => NodeDataTag::JsxElement,
+            Self::JsxAttributes(..) => NodeDataTag::JsxAttributes,
+            Self::JsxNamespacedName(..) => NodeDataTag::JsxNamespacedName,
+            Self::JsxOpeningElement(..) => NodeDataTag::JsxOpeningElement,
+            Self::JsxSelfClosingElement(..) => NodeDataTag::JsxSelfClosingElement,
+            Self::JsxFragment(..) => NodeDataTag::JsxFragment,
+            Self::JsxOpeningFragment(..) => NodeDataTag::JsxOpeningFragment,
+            Self::JsxClosingFragment(..) => NodeDataTag::JsxClosingFragment,
+            Self::JsxAttribute(..) => NodeDataTag::JsxAttribute,
+            Self::JsxSpreadAttribute(..) => NodeDataTag::JsxSpreadAttribute,
+            Self::JsxClosingElement(..) => NodeDataTag::JsxClosingElement,
+            Self::JsxExpression(..) => NodeDataTag::JsxExpression,
+            Self::JsxText(..) => NodeDataTag::JsxText,
+            Self::SyntaxList(..) => NodeDataTag::SyntaxList,
+            Self::JSDoc(..) => NodeDataTag::JSDoc,
+            Self::JSDocTypeExpression(..) => NodeDataTag::JSDocTypeExpression,
+            Self::JSDocNonNullableType(..) => NodeDataTag::JSDocNonNullableType,
+            Self::JSDocNullableType(..) => NodeDataTag::JSDocNullableType,
+            Self::JSDocAllType(..) => NodeDataTag::JSDocAllType,
+            Self::JSDocVariadicType(..) => NodeDataTag::JSDocVariadicType,
+            Self::JSDocOptionalType(..) => NodeDataTag::JSDocOptionalType,
+            Self::JSDocTypeTag(..) => NodeDataTag::JSDocTypeTag,
+            Self::JSDocUnknownTag(..) => NodeDataTag::JSDocUnknownTag,
+            Self::JSDocTemplateTag(..) => NodeDataTag::JSDocTemplateTag,
+            Self::JSDocReturnTag(..) => NodeDataTag::JSDocReturnTag,
+            Self::JSDocPublicTag(..) => NodeDataTag::JSDocPublicTag,
+            Self::JSDocPrivateTag(..) => NodeDataTag::JSDocPrivateTag,
+            Self::JSDocProtectedTag(..) => NodeDataTag::JSDocProtectedTag,
+            Self::JSDocReadonlyTag(..) => NodeDataTag::JSDocReadonlyTag,
+            Self::JSDocOverrideTag(..) => NodeDataTag::JSDocOverrideTag,
+            Self::JSDocDeprecatedTag(..) => NodeDataTag::JSDocDeprecatedTag,
+            Self::JSDocSeeTag(..) => NodeDataTag::JSDocSeeTag,
+            Self::JSDocImplementsTag(..) => NodeDataTag::JSDocImplementsTag,
+            Self::JSDocAugmentsTag(..) => NodeDataTag::JSDocAugmentsTag,
+            Self::JSDocSatisfiesTag(..) => NodeDataTag::JSDocSatisfiesTag,
+            Self::JSDocThrowsTag(..) => NodeDataTag::JSDocThrowsTag,
+            Self::JSDocThisTag(..) => NodeDataTag::JSDocThisTag,
+            Self::JSDocImportTag(..) => NodeDataTag::JSDocImportTag,
+            Self::JSDocCallbackTag(..) => NodeDataTag::JSDocCallbackTag,
+            Self::JSDocOverloadTag(..) => NodeDataTag::JSDocOverloadTag,
+            Self::JSDocTypedefTag(..) => NodeDataTag::JSDocTypedefTag,
+            Self::JSDocSignature(..) => NodeDataTag::JSDocSignature,
+            Self::JSDocNameReference(..) => NodeDataTag::JSDocNameReference,
+            Self::SourceFile(..) => NodeDataTag::SourceFile,
+            Self::ModuleDeclaration(..) => NodeDataTag::ModuleDeclaration,
+            Self::ImportEqualsDeclaration(..) => NodeDataTag::ImportEqualsDeclaration,
+            Self::ExportDeclaration(..) => NodeDataTag::ExportDeclaration,
+            Self::ImportTypeNode(..) => NodeDataTag::ImportTypeNode,
+            Self::ImportClause(..) => NodeDataTag::ImportClause,
+            Self::ImportSpecifier(..) => NodeDataTag::ImportSpecifier,
+            Self::JSDocText(..) => NodeDataTag::JSDocText,
+            Self::JSDocLink(..) => NodeDataTag::JSDocLink,
+            Self::JSDocLinkPlain(..) => NodeDataTag::JSDocLinkPlain,
+            Self::JSDocLinkCode(..) => NodeDataTag::JSDocLinkCode,
+            Self::TypeParameterDeclaration(..) => NodeDataTag::TypeParameterDeclaration,
+            Self::SyntheticReferenceExpression(..) => NodeDataTag::SyntheticReferenceExpression,
+            Self::JSDocTypeLiteral(..) => NodeDataTag::JSDocTypeLiteral,
+            Self::JSDocParameterOrPropertyTag(..) => NodeDataTag::JSDocParameterOrPropertyTag,
+            Self::FlowSwitchClauseData(..) => NodeDataTag::FlowSwitchClauseData,
+            Self::FlowReduceLabelData(..) => NodeDataTag::FlowReduceLabelData,
         }
     }
 }
@@ -5418,7 +6393,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             (
                                 (
                                     tsrs_core::arena::Records<NodeAlloc<'db, Token>>,
-                                    tsrs_core::arena::Records<NodeAlloc<'db, Identifier<'db>>>
+                                    tsrs_core::arena::Records<NodeRecord<'db>>
                                 ),
                                 (
                                     tsrs_core::arena::Records<
@@ -5429,10 +6404,8 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             ),
                             (
                                 (
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, ComputedPropertyName<'db>>,
-                                    >,
-                                    tsrs_core::arena::Records<NodeAlloc<'db, Decorator<'db>>>
+                                    tsrs_core::arena::Records<NodeRecord<'db>>,
+                                    tsrs_core::arena::Records<NodeRecord<'db>>
                                 ),
                                 tsrs_core::arena::Records<NodeAlloc<'db, EmptyStatement<'db>>>
                             )
@@ -5512,11 +6485,9 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                                     tsrs_core::arena::Records<
                                         NodeAlloc<'db, VariableDeclaration<'db>>,
                                     >,
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, VariableDeclarationList<'db>>,
-                                    >
+                                    tsrs_core::arena::Records<NodeRecord<'db>>
                                 ),
-                                tsrs_core::arena::Records<NodeAlloc<'db, BindingPattern<'db>>>
+                                tsrs_core::arena::Records<NodeRecord<'db>>
                             )
                         ),
                         (
@@ -5577,12 +6548,10 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             ),
                             (
                                 (
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, ExternalModuleReference<'db>>,
-                                    >,
+                                    tsrs_core::arena::Records<NodeRecord<'db>>,
                                     tsrs_core::arena::Records<NodeAlloc<'db, NamespaceImport<'db>>>
                                 ),
-                                tsrs_core::arena::Records<NodeAlloc<'db, NamedImports<'db>>>
+                                tsrs_core::arena::Records<NodeRecord<'db>>
                             )
                         )
                     )
@@ -5603,7 +6572,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                                 ),
                                 (
                                     tsrs_core::arena::Records<NodeAlloc<'db, NamespaceExport<'db>>>,
-                                    tsrs_core::arena::Records<NodeAlloc<'db, NamedExports<'db>>>
+                                    tsrs_core::arena::Records<NodeRecord<'db>>
                                 )
                             ),
                             (
@@ -5667,7 +6636,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                                     >,
                                     tsrs_core::arena::Records<NodeAlloc<'db, OmittedExpression>>
                                 ),
-                                tsrs_core::arena::Records<NodeAlloc<'db, KeywordExpression<'db>>>
+                                tsrs_core::arena::Records<NodeRecord<'db>>
                             )
                         ),
                         (
@@ -5746,11 +6715,9 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             (
                                 (
                                     tsrs_core::arena::Records<NodeAlloc<'db, MetaProperty<'db>>>,
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, NonNullExpression<'db>>,
-                                    >
+                                    tsrs_core::arena::Records<NodeRecord<'db>>
                                 ),
-                                tsrs_core::arena::Records<NodeAlloc<'db, SpreadElement<'db>>>
+                                tsrs_core::arena::Records<NodeRecord<'db>>
                             ),
                             (
                                 (
@@ -5767,9 +6734,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, ParenthesizedExpression<'db>>,
-                                    >,
+                                    tsrs_core::arena::Records<NodeRecord<'db>>,
                                     tsrs_core::arena::Records<
                                         NodeAlloc<'db, ArrayLiteralExpression<'db>>,
                                     >
@@ -5803,16 +6768,12 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, DeleteExpression<'db>>,
-                                    >,
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, TypeOfExpression<'db>>,
-                                    >
+                                    tsrs_core::arena::Records<NodeRecord<'db>>,
+                                    tsrs_core::arena::Records<NodeRecord<'db>>
                                 ),
                                 (
-                                    tsrs_core::arena::Records<NodeAlloc<'db, VoidExpression<'db>>>,
-                                    tsrs_core::arena::Records<NodeAlloc<'db, AwaitExpression<'db>>>
+                                    tsrs_core::arena::Records<NodeRecord<'db>>,
+                                    tsrs_core::arena::Records<NodeRecord<'db>>
                                 )
                             ),
                             (
@@ -5820,15 +6781,13 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                                     tsrs_core::arena::Records<NodeAlloc<'db, TypeAssertion<'db>>>,
                                     tsrs_core::arena::Records<NodeAlloc<'db, KeywordTypeNode>>
                                 ),
-                                tsrs_core::arena::Records<NodeAlloc<'db, UnionTypeNode<'db>>>
+                                tsrs_core::arena::Records<NodeRecord<'db>>
                             )
                         ),
                         (
                             (
                                 (
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, IntersectionTypeNode<'db>>,
-                                    >,
+                                    tsrs_core::arena::Records<NodeRecord<'db>>,
                                     tsrs_core::arena::Records<
                                         NodeAlloc<'db, ConditionalTypeNode<'db>>,
                                     >
@@ -5837,8 +6796,8 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             ),
                             (
                                 (
-                                    tsrs_core::arena::Records<NodeAlloc<'db, InferTypeNode<'db>>>,
-                                    tsrs_core::arena::Records<NodeAlloc<'db, ArrayTypeNode<'db>>>
+                                    tsrs_core::arena::Records<NodeRecord<'db>>,
+                                    tsrs_core::arena::Records<NodeRecord<'db>>
                                 ),
                                 tsrs_core::arena::Records<
                                     NodeAlloc<'db, IndexedAccessTypeNode<'db>>,
@@ -5857,7 +6816,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                                         NodeAlloc<'db, ExpressionWithTypeArguments<'db>>,
                                     >
                                 ),
-                                tsrs_core::arena::Records<NodeAlloc<'db, LiteralTypeNode<'db>>>
+                                tsrs_core::arena::Records<NodeRecord<'db>>
                             ),
                             (
                                 (
@@ -5882,7 +6841,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             (
                                 (
                                     tsrs_core::arena::Records<NodeAlloc<'db, TypeLiteralNode<'db>>>,
-                                    tsrs_core::arena::Records<NodeAlloc<'db, TupleTypeNode<'db>>>
+                                    tsrs_core::arena::Records<NodeRecord<'db>>
                                 ),
                                 tsrs_core::arena::Records<NodeAlloc<'db, NamedTupleMember<'db>>>
                             )
@@ -5894,14 +6853,10 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, OptionalTypeNode<'db>>,
-                                    >,
-                                    tsrs_core::arena::Records<NodeAlloc<'db, RestTypeNode<'db>>>
+                                    tsrs_core::arena::Records<NodeRecord<'db>>,
+                                    tsrs_core::arena::Records<NodeRecord<'db>>
                                 ),
-                                tsrs_core::arena::Records<
-                                    NodeAlloc<'db, ParenthesizedTypeNode<'db>>,
-                                >
+                                tsrs_core::arena::Records<NodeRecord<'db>>
                             ),
                             (
                                 (
@@ -5997,14 +6952,10 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             ),
                             (
                                 (
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, JSDocTypeExpression<'db>>,
-                                    >,
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, JSDocNonNullableType<'db>>,
-                                    >
+                                    tsrs_core::arena::Records<NodeRecord<'db>>,
+                                    tsrs_core::arena::Records<NodeRecord<'db>>
                                 ),
-                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocNullableType<'db>>>
+                                tsrs_core::arena::Records<NodeRecord<'db>>
                             )
                         ),
                         (
@@ -6015,7 +6966,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                                         NodeAlloc<'db, JSDocVariadicType<'db>>,
                                     >
                                 ),
-                                tsrs_core::arena::Records<NodeAlloc<'db, JSDocOptionalType<'db>>>
+                                tsrs_core::arena::Records<NodeRecord<'db>>
                             ),
                             (
                                 (
@@ -6094,9 +7045,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, JSDocNameReference<'db>>,
-                                    >,
+                                    tsrs_core::arena::Records<NodeRecord<'db>>,
                                     tsrs_core::arena::Records<NodeAlloc<'db, SourceFile<'db>>>
                                 ),
                                 tsrs_core::arena::Records<NodeAlloc<'db, ModuleDeclaration<'db>>>
@@ -6172,17 +7121,47 @@ pub(crate) trait NodePayload<'db>:
     + Sync
     + 'db
 {
-    fn links(info: NodeInfo) -> NodeLinks<'db>;
-    const TAG: NodeDataTag;
     const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>, Self>;
     fn allocate(
         self,
         db: crate::Db<'db>,
         local: &'db tsrs_core::arena::RecordArena,
-        label: NodeHeader<'db>,
+        kind: Kind,
+        markers: u8,
         fields: NodeFields,
     ) -> (P<'db, Node<'db>>, &'db Self);
 }
+macro_rules! inline_payload {
+        ($name:ident<$lt:lifetime>, [$($step:tt),+], $($side:tt),+) => {
+            impl<$lt> sealed::Sealed for $name<$lt> {}
+            impl<'db> tsrs_core::ptr::record::Project<NodeFamily<'db>,NodeHeader<'db>> for $name<'db> {
+                #[inline]
+                fn slots() {}
+                #[inline]
+                fn project<'s>(():&'s (),header:&'s NodeHeader<'db>) -> Option<&'s Self> {
+                    if let NodeLinks::$name(_, _, _, data)=header.slots() {Some(data)} else {None}
+                }
+            }
+            impl<'db> NodePayload<'db> for $name<'db> {
+                const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self> = {
+                    let path = tsrs_core::ptr::record::Path::<NodeFamily<'db>,_>::root()$(.split().$step)+;
+                    assert!(path.index() == NodeDataTag::$name as u8);
+                    path
+                };
+                #[inline]
+                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
+                    let _ = (db, local);
+                    let label = new_header(NodeLinks::$name(OwnedCell::new(markers), kind, Default::default(),self));
+                    let value = Self::VARIANT.header(fields, label);
+                    let record = tsrs_core::shared_graph!(
+                        crate::storage::nodes(db)$(.split().$side)+.alloc_ref(value),
+                        local.alloc_ref_dropless(value)
+                    );
+                    (Node::handle(record),record.payload(Self::VARIANT))
+                }
+            }
+        };
+    }
 macro_rules! payload {
         ($name:ident $(<$lt:lifetime>)?, [$($step:tt),+], $($side:tt),+) => {
             impl $(<$lt>)? sealed::Sealed for $name $(<$lt>)? {}
@@ -6191,28 +7170,26 @@ macro_rules! payload {
                 fn slots() {}
                 #[inline]
                 fn project<'s>(():&'s (),header:&'s NodeHeader<'db>) -> Option<&'s Self> {
-                    if let NodeLinks::$name(_, link)=header.slots() {link.get()} else {None}
+                    if let NodeLinks::$name(_, _, _, link)=header.slots() {link.get()} else {None}
                 }
             }
             impl<'db> tsrs_core::ptr::record::Publish<'db,NodeFamily<'db>,NodeHeader<'db>> for $name $(<$lt>)? {
                 #[inline]
                 fn publish(&'db self,():&(), header:&NodeHeader<'db>) {
-                    let NodeLinks::$name(_, link)=header.slots() else {unreachable!()};
+                    let NodeLinks::$name(_, _, _, link)=header.slots() else {unreachable!()};
                     link.publish(self);
                 }
             }
             impl<'db> NodePayload<'db> for $name $(<$lt>)? {
-                #[inline]
-                fn links(info: NodeInfo) -> NodeLinks<'db> { NodeLinks::$name(info, Default::default()) }
-                const TAG:NodeDataTag=NodeDataTag::$name;
                 const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self> = {
                     let path = tsrs_core::ptr::record::Path::<NodeFamily<'db>,_>::root()$(.split().$step)+;
                     assert!(path.index() == NodeDataTag::$name as u8);
                     path
                 };
                 #[inline]
-                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: NodeHeader<'db>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
+                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
+                    let label = new_header(NodeLinks::$name(OwnedCell::new(markers), kind, Default::default(),Default::default()));
                     let block = Self::VARIANT.pack(fields, label, self);
                     let (record, payload) = tsrs_core::shared_graph!(
                         block.allocate_pair(&crate::storage::nodes(db)$(.split().$side)+),
@@ -6224,11 +7201,11 @@ macro_rules! payload {
         };
     }
 payload!(Token, [0, 0, 0, 0, 0, 0, 0, 0], 0, 0, 0, 0, 0, 0, 0, 0);
-payload!(Identifier<'db>, [0, 0, 0, 0, 0, 0, 0, 1], 0, 0, 0, 0, 0, 0, 0, 1);
+inline_payload!(Identifier<'db>, [0, 0, 0, 0, 0, 0, 0, 1], 0, 0, 0, 0, 0, 0, 0, 1);
 payload!(PrivateIdentifier<'db>, [0, 0, 0, 0, 0, 0, 1, 0], 0, 0, 0, 0, 0, 0, 1, 0);
 payload!(QualifiedName<'db>, [0, 0, 0, 0, 0, 0, 1, 1], 0, 0, 0, 0, 0, 0, 1, 1);
-payload!(ComputedPropertyName<'db>, [0, 0, 0, 0, 0, 1, 0, 0], 0, 0, 0, 0, 0, 1, 0, 0);
-payload!(Decorator<'db>, [0, 0, 0, 0, 0, 1, 0, 1], 0, 0, 0, 0, 0, 1, 0, 1);
+inline_payload!(ComputedPropertyName<'db>, [0, 0, 0, 0, 0, 1, 0, 0], 0, 0, 0, 0, 0, 1, 0, 0);
+inline_payload!(Decorator<'db>, [0, 0, 0, 0, 0, 1, 0, 1], 0, 0, 0, 0, 0, 1, 0, 1);
 payload!(EmptyStatement<'db>, [0, 0, 0, 0, 0, 1, 1, 0], 0, 0, 0, 0, 0, 1, 1);
 payload!(IfStatement<'db>, [0, 0, 0, 0, 0, 1, 1, 1], 0, 0, 0, 0, 1, 0, 0, 0);
 payload!(DoStatement<'db>, [0, 0, 0, 0, 1, 0, 0, 0], 0, 0, 0, 0, 1, 0, 0, 1);
@@ -6252,8 +7229,8 @@ payload!(ExpressionStatement<'db>, [0, 0, 0, 1, 1, 0, 0, 1], 0, 0, 1, 0, 0, 0, 0
 payload!(Block<'db>, [0, 0, 0, 1, 1, 0, 1, 0], 0, 0, 1, 0, 0, 0, 0, 1);
 payload!(VariableStatement<'db>, [0, 0, 0, 1, 1, 0, 1, 1], 0, 0, 1, 0, 0, 0, 1);
 payload!(VariableDeclaration<'db>, [0, 0, 0, 1, 1, 1, 0, 0], 0, 0, 1, 0, 0, 1, 0, 0);
-payload!(VariableDeclarationList<'db>, [0, 0, 0, 1, 1, 1, 0, 1], 0, 0, 1, 0, 0, 1, 0, 1);
-payload!(BindingPattern<'db>, [0, 0, 0, 1, 1, 1, 1, 0], 0, 0, 1, 0, 0, 1, 1);
+inline_payload!(VariableDeclarationList<'db>, [0, 0, 0, 1, 1, 1, 0, 1], 0, 0, 1, 0, 0, 1, 0, 1);
+inline_payload!(BindingPattern<'db>, [0, 0, 0, 1, 1, 1, 1, 0], 0, 0, 1, 0, 0, 1, 1);
 payload!(ParameterDeclaration<'db>, [0, 0, 0, 1, 1, 1, 1, 1], 0, 0, 1, 0, 1, 0, 0, 0);
 payload!(BindingElement<'db>, [0, 0, 1, 0, 0, 0, 0, 0], 0, 0, 1, 0, 1, 0, 0, 1);
 payload!(MissingDeclaration<'db>, [0, 0, 1, 0, 0, 0, 0, 1], 0, 0, 1, 0, 1, 0, 1);
@@ -6269,13 +7246,13 @@ payload!(ModuleBlock<'db>, [0, 0, 1, 0, 1, 0, 1, 0], 0, 0, 1, 1, 0, 1, 1);
 payload!(NotEmittedStatement<'db>, [0, 0, 1, 0, 1, 0, 1, 1], 0, 0, 1, 1, 1, 0, 0, 0);
 payload!(NotEmittedTypeElement<'db>, [0, 0, 1, 0, 1, 1, 0, 0], 0, 0, 1, 1, 1, 0, 0, 1);
 payload!(ImportDeclaration<'db>, [0, 0, 1, 0, 1, 1, 0, 1], 0, 0, 1, 1, 1, 0, 1);
-payload!(ExternalModuleReference<'db>, [0, 0, 1, 0, 1, 1, 1, 0], 0, 0, 1, 1, 1, 1, 0, 0);
+inline_payload!(ExternalModuleReference<'db>, [0, 0, 1, 0, 1, 1, 1, 0], 0, 0, 1, 1, 1, 1, 0, 0);
 payload!(NamespaceImport<'db>, [0, 0, 1, 0, 1, 1, 1, 1], 0, 0, 1, 1, 1, 1, 0, 1);
-payload!(NamedImports<'db>, [0, 0, 1, 1, 0, 0, 0, 0], 0, 0, 1, 1, 1, 1, 1);
+inline_payload!(NamedImports<'db>, [0, 0, 1, 1, 0, 0, 0, 0], 0, 0, 1, 1, 1, 1, 1);
 payload!(ExportAssignment<'db>, [0, 0, 1, 1, 0, 0, 0, 1], 0, 1, 0, 0, 0, 0, 0, 0);
 payload!(NamespaceExportDeclaration<'db>, [0, 0, 1, 1, 0, 0, 1, 0], 0, 1, 0, 0, 0, 0, 0, 1);
 payload!(NamespaceExport<'db>, [0, 0, 1, 1, 0, 0, 1, 1], 0, 1, 0, 0, 0, 0, 1, 0);
-payload!(NamedExports<'db>, [0, 0, 1, 1, 0, 1, 0, 0], 0, 1, 0, 0, 0, 0, 1, 1);
+inline_payload!(NamedExports<'db>, [0, 0, 1, 1, 0, 1, 0, 0], 0, 1, 0, 0, 0, 0, 1, 1);
 payload!(ExportSpecifier<'db>, [0, 0, 1, 1, 0, 1, 0, 1], 0, 1, 0, 0, 0, 1, 0, 0);
 payload!(CallSignatureDeclaration<'db>, [0, 0, 1, 1, 0, 1, 1, 0], 0, 1, 0, 0, 0, 1, 0, 1);
 payload!(ConstructSignatureDeclaration<'db>, [0, 0, 1, 1, 0, 1, 1, 1], 0, 1, 0, 0, 0, 1, 1);
@@ -6290,7 +7267,7 @@ payload!(PropertyDeclaration<'db>, [0, 0, 1, 1, 1, 1, 1, 1], 0, 1, 0, 1, 0, 0, 0
 payload!(SemicolonClassElement<'db>, [0, 1, 0, 0, 0, 0, 0, 0], 0, 1, 0, 1, 0, 0, 1);
 payload!(ClassStaticBlockDeclaration<'db>, [0, 1, 0, 0, 0, 0, 0, 1], 0, 1, 0, 1, 0, 1, 0, 0);
 payload!(OmittedExpression, [0, 1, 0, 0, 0, 0, 1, 0], 0, 1, 0, 1, 0, 1, 0, 1);
-payload!(KeywordExpression<'db>, [0, 1, 0, 0, 0, 0, 1, 1], 0, 1, 0, 1, 0, 1, 1);
+inline_payload!(KeywordExpression<'db>, [0, 1, 0, 0, 0, 0, 1, 1], 0, 1, 0, 1, 0, 1, 1);
 payload!(StringLiteral<'db>, [0, 1, 0, 0, 0, 1, 0, 0], 0, 1, 0, 1, 1, 0, 0, 0);
 payload!(NumericLiteral<'db>, [0, 1, 0, 0, 0, 1, 0, 1], 0, 1, 0, 1, 1, 0, 0, 1);
 payload!(BigIntLiteral<'db>, [0, 1, 0, 0, 0, 1, 1, 0], 0, 1, 0, 1, 1, 0, 1);
@@ -6310,33 +7287,33 @@ payload!(ElementAccessExpression<'db>, [0, 1, 0, 1, 0, 0, 1, 1], 0, 1, 1, 0, 1, 
 payload!(CallExpression<'db>, [0, 1, 0, 1, 0, 1, 0, 0], 0, 1, 1, 0, 1, 1, 0, 1);
 payload!(NewExpression<'db>, [0, 1, 0, 1, 0, 1, 0, 1], 0, 1, 1, 0, 1, 1, 1);
 payload!(MetaProperty<'db>, [0, 1, 0, 1, 0, 1, 1, 0], 0, 1, 1, 1, 0, 0, 0, 0);
-payload!(NonNullExpression<'db>, [0, 1, 0, 1, 0, 1, 1, 1], 0, 1, 1, 1, 0, 0, 0, 1);
-payload!(SpreadElement<'db>, [0, 1, 0, 1, 1, 0, 0, 0], 0, 1, 1, 1, 0, 0, 1);
+inline_payload!(NonNullExpression<'db>, [0, 1, 0, 1, 0, 1, 1, 1], 0, 1, 1, 1, 0, 0, 0, 1);
+inline_payload!(SpreadElement<'db>, [0, 1, 0, 1, 1, 0, 0, 0], 0, 1, 1, 1, 0, 0, 1);
 payload!(TemplateExpression<'db>, [0, 1, 0, 1, 1, 0, 0, 1], 0, 1, 1, 1, 0, 1, 0, 0);
 payload!(TemplateSpan<'db>, [0, 1, 0, 1, 1, 0, 1, 0], 0, 1, 1, 1, 0, 1, 0, 1);
 payload!(TaggedTemplateExpression<'db>, [0, 1, 0, 1, 1, 0, 1, 1], 0, 1, 1, 1, 0, 1, 1);
-payload!(ParenthesizedExpression<'db>, [0, 1, 0, 1, 1, 1, 0, 0], 0, 1, 1, 1, 1, 0, 0, 0);
+inline_payload!(ParenthesizedExpression<'db>, [0, 1, 0, 1, 1, 1, 0, 0], 0, 1, 1, 1, 1, 0, 0, 0);
 payload!(ArrayLiteralExpression<'db>, [0, 1, 0, 1, 1, 1, 0, 1], 0, 1, 1, 1, 1, 0, 0, 1);
 payload!(ObjectLiteralExpression<'db>, [0, 1, 0, 1, 1, 1, 1, 0], 0, 1, 1, 1, 1, 0, 1);
 payload!(SpreadAssignment<'db>, [0, 1, 0, 1, 1, 1, 1, 1], 0, 1, 1, 1, 1, 1, 0, 0);
 payload!(PropertyAssignment<'db>, [0, 1, 1, 0, 0, 0, 0, 0], 0, 1, 1, 1, 1, 1, 0, 1);
 payload!(ShorthandPropertyAssignment<'db>, [0, 1, 1, 0, 0, 0, 0, 1], 0, 1, 1, 1, 1, 1, 1);
-payload!(DeleteExpression<'db>, [0, 1, 1, 0, 0, 0, 1, 0], 1, 0, 0, 0, 0, 0, 0, 0);
-payload!(TypeOfExpression<'db>, [0, 1, 1, 0, 0, 0, 1, 1], 1, 0, 0, 0, 0, 0, 0, 1);
-payload!(VoidExpression<'db>, [0, 1, 1, 0, 0, 1, 0, 0], 1, 0, 0, 0, 0, 0, 1, 0);
-payload!(AwaitExpression<'db>, [0, 1, 1, 0, 0, 1, 0, 1], 1, 0, 0, 0, 0, 0, 1, 1);
+inline_payload!(DeleteExpression<'db>, [0, 1, 1, 0, 0, 0, 1, 0], 1, 0, 0, 0, 0, 0, 0, 0);
+inline_payload!(TypeOfExpression<'db>, [0, 1, 1, 0, 0, 0, 1, 1], 1, 0, 0, 0, 0, 0, 0, 1);
+inline_payload!(VoidExpression<'db>, [0, 1, 1, 0, 0, 1, 0, 0], 1, 0, 0, 0, 0, 0, 1, 0);
+inline_payload!(AwaitExpression<'db>, [0, 1, 1, 0, 0, 1, 0, 1], 1, 0, 0, 0, 0, 0, 1, 1);
 payload!(TypeAssertion<'db>, [0, 1, 1, 0, 0, 1, 1, 0], 1, 0, 0, 0, 0, 1, 0, 0);
 payload!(KeywordTypeNode, [0, 1, 1, 0, 0, 1, 1, 1], 1, 0, 0, 0, 0, 1, 0, 1);
-payload!(UnionTypeNode<'db>, [0, 1, 1, 0, 1, 0, 0, 0], 1, 0, 0, 0, 0, 1, 1);
-payload!(IntersectionTypeNode<'db>, [0, 1, 1, 0, 1, 0, 0, 1], 1, 0, 0, 0, 1, 0, 0, 0);
+inline_payload!(UnionTypeNode<'db>, [0, 1, 1, 0, 1, 0, 0, 0], 1, 0, 0, 0, 0, 1, 1);
+inline_payload!(IntersectionTypeNode<'db>, [0, 1, 1, 0, 1, 0, 0, 1], 1, 0, 0, 0, 1, 0, 0, 0);
 payload!(ConditionalTypeNode<'db>, [0, 1, 1, 0, 1, 0, 1, 0], 1, 0, 0, 0, 1, 0, 0, 1);
 payload!(TypeOperatorNode<'db>, [0, 1, 1, 0, 1, 0, 1, 1], 1, 0, 0, 0, 1, 0, 1);
-payload!(InferTypeNode<'db>, [0, 1, 1, 0, 1, 1, 0, 0], 1, 0, 0, 0, 1, 1, 0, 0);
-payload!(ArrayTypeNode<'db>, [0, 1, 1, 0, 1, 1, 0, 1], 1, 0, 0, 0, 1, 1, 0, 1);
+inline_payload!(InferTypeNode<'db>, [0, 1, 1, 0, 1, 1, 0, 0], 1, 0, 0, 0, 1, 1, 0, 0);
+inline_payload!(ArrayTypeNode<'db>, [0, 1, 1, 0, 1, 1, 0, 1], 1, 0, 0, 0, 1, 1, 0, 1);
 payload!(IndexedAccessTypeNode<'db>, [0, 1, 1, 0, 1, 1, 1, 0], 1, 0, 0, 0, 1, 1, 1);
 payload!(TypeReferenceNode<'db>, [0, 1, 1, 0, 1, 1, 1, 1], 1, 0, 0, 1, 0, 0, 0, 0);
 payload!(ExpressionWithTypeArguments<'db>, [0, 1, 1, 1, 0, 0, 0, 0], 1, 0, 0, 1, 0, 0, 0, 1);
-payload!(LiteralTypeNode<'db>, [0, 1, 1, 1, 0, 0, 0, 1], 1, 0, 0, 1, 0, 0, 1);
+inline_payload!(LiteralTypeNode<'db>, [0, 1, 1, 1, 0, 0, 0, 1], 1, 0, 0, 1, 0, 0, 1);
 payload!(ThisTypeNode, [0, 1, 1, 1, 0, 0, 1, 0], 1, 0, 0, 1, 0, 1, 0, 0);
 payload!(TypePredicateNode<'db>, [0, 1, 1, 1, 0, 0, 1, 1], 1, 0, 0, 1, 0, 1, 0, 1);
 payload!(ImportAttribute<'db>, [0, 1, 1, 1, 0, 1, 0, 0], 1, 0, 0, 1, 0, 1, 1);
@@ -6344,11 +7321,11 @@ payload!(ImportAttributes<'db>, [0, 1, 1, 1, 0, 1, 0, 1], 1, 0, 0, 1, 1, 0, 0, 0
 payload!(TypeQueryNode<'db>, [0, 1, 1, 1, 0, 1, 1, 0], 1, 0, 0, 1, 1, 0, 0, 1);
 payload!(MappedTypeNode<'db>, [0, 1, 1, 1, 0, 1, 1, 1], 1, 0, 0, 1, 1, 0, 1);
 payload!(TypeLiteralNode<'db>, [0, 1, 1, 1, 1, 0, 0, 0], 1, 0, 0, 1, 1, 1, 0, 0);
-payload!(TupleTypeNode<'db>, [0, 1, 1, 1, 1, 0, 0, 1], 1, 0, 0, 1, 1, 1, 0, 1);
+inline_payload!(TupleTypeNode<'db>, [0, 1, 1, 1, 1, 0, 0, 1], 1, 0, 0, 1, 1, 1, 0, 1);
 payload!(NamedTupleMember<'db>, [0, 1, 1, 1, 1, 0, 1, 0], 1, 0, 0, 1, 1, 1, 1);
-payload!(OptionalTypeNode<'db>, [0, 1, 1, 1, 1, 0, 1, 1], 1, 0, 1, 0, 0, 0, 0, 0);
-payload!(RestTypeNode<'db>, [0, 1, 1, 1, 1, 1, 0, 0], 1, 0, 1, 0, 0, 0, 0, 1);
-payload!(ParenthesizedTypeNode<'db>, [0, 1, 1, 1, 1, 1, 0, 1], 1, 0, 1, 0, 0, 0, 1);
+inline_payload!(OptionalTypeNode<'db>, [0, 1, 1, 1, 1, 0, 1, 1], 1, 0, 1, 0, 0, 0, 0, 0);
+inline_payload!(RestTypeNode<'db>, [0, 1, 1, 1, 1, 1, 0, 0], 1, 0, 1, 0, 0, 0, 0, 1);
+inline_payload!(ParenthesizedTypeNode<'db>, [0, 1, 1, 1, 1, 1, 0, 1], 1, 0, 1, 0, 0, 0, 1);
 payload!(FunctionTypeNode<'db>, [0, 1, 1, 1, 1, 1, 1, 0], 1, 0, 1, 0, 0, 1, 0, 0);
 payload!(ConstructorTypeNode<'db>, [0, 1, 1, 1, 1, 1, 1, 1], 1, 0, 1, 0, 0, 1, 0, 1);
 payload!(TemplateHead<'db>, [1, 0, 0, 0, 0, 0, 0, 0], 1, 0, 1, 0, 0, 1, 1);
@@ -6373,12 +7350,12 @@ payload!(JsxExpression<'db>, [1, 0, 0, 1, 0, 0, 1, 0], 1, 0, 1, 1, 1, 1, 1);
 payload!(JsxText<'db>, [1, 0, 0, 1, 0, 0, 1, 1], 1, 1, 0, 0, 0, 0, 0, 0);
 payload!(SyntaxList<'db>, [1, 0, 0, 1, 0, 1, 0, 0], 1, 1, 0, 0, 0, 0, 0, 1);
 payload!(JSDoc<'db>, [1, 0, 0, 1, 0, 1, 0, 1], 1, 1, 0, 0, 0, 0, 1);
-payload!(JSDocTypeExpression<'db>, [1, 0, 0, 1, 0, 1, 1, 0], 1, 1, 0, 0, 0, 1, 0, 0);
-payload!(JSDocNonNullableType<'db>, [1, 0, 0, 1, 0, 1, 1, 1], 1, 1, 0, 0, 0, 1, 0, 1);
-payload!(JSDocNullableType<'db>, [1, 0, 0, 1, 1, 0, 0, 0], 1, 1, 0, 0, 0, 1, 1);
+inline_payload!(JSDocTypeExpression<'db>, [1, 0, 0, 1, 0, 1, 1, 0], 1, 1, 0, 0, 0, 1, 0, 0);
+inline_payload!(JSDocNonNullableType<'db>, [1, 0, 0, 1, 0, 1, 1, 1], 1, 1, 0, 0, 0, 1, 0, 1);
+inline_payload!(JSDocNullableType<'db>, [1, 0, 0, 1, 1, 0, 0, 0], 1, 1, 0, 0, 0, 1, 1);
 payload!(JSDocAllType, [1, 0, 0, 1, 1, 0, 0, 1], 1, 1, 0, 0, 1, 0, 0, 0);
 payload!(JSDocVariadicType<'db>, [1, 0, 0, 1, 1, 0, 1, 0], 1, 1, 0, 0, 1, 0, 0, 1);
-payload!(JSDocOptionalType<'db>, [1, 0, 0, 1, 1, 0, 1, 1], 1, 1, 0, 0, 1, 0, 1);
+inline_payload!(JSDocOptionalType<'db>, [1, 0, 0, 1, 1, 0, 1, 1], 1, 1, 0, 0, 1, 0, 1);
 payload!(JSDocTypeTag<'db>, [1, 0, 0, 1, 1, 1, 0, 0], 1, 1, 0, 0, 1, 1, 0, 0);
 payload!(JSDocUnknownTag<'db>, [1, 0, 0, 1, 1, 1, 0, 1], 1, 1, 0, 0, 1, 1, 0, 1);
 payload!(JSDocTemplateTag<'db>, [1, 0, 0, 1, 1, 1, 1, 0], 1, 1, 0, 0, 1, 1, 1);
@@ -6400,7 +7377,7 @@ payload!(JSDocCallbackTag<'db>, [1, 0, 1, 0, 1, 1, 0, 1], 1, 1, 1, 0, 0, 0, 1);
 payload!(JSDocOverloadTag<'db>, [1, 0, 1, 0, 1, 1, 1, 0], 1, 1, 1, 0, 0, 1, 0, 0);
 payload!(JSDocTypedefTag<'db>, [1, 0, 1, 0, 1, 1, 1, 1], 1, 1, 1, 0, 0, 1, 0, 1);
 payload!(JSDocSignature<'db>, [1, 0, 1, 1, 0, 0, 0, 0], 1, 1, 1, 0, 0, 1, 1);
-payload!(JSDocNameReference<'db>, [1, 0, 1, 1, 0, 0, 0, 1], 1, 1, 1, 0, 1, 0, 0, 0);
+inline_payload!(JSDocNameReference<'db>, [1, 0, 1, 1, 0, 0, 0, 1], 1, 1, 1, 0, 1, 0, 0, 0);
 payload!(SourceFile<'db>, [1, 0, 1, 1, 0, 0, 1, 0], 1, 1, 1, 0, 1, 0, 0, 1);
 payload!(ModuleDeclaration<'db>, [1, 0, 1, 1, 0, 0, 1, 1], 1, 1, 1, 0, 1, 0, 1);
 payload!(ImportEqualsDeclaration<'db>, [1, 0, 1, 1, 0, 1, 0, 0], 1, 1, 1, 0, 1, 1, 0, 0);
@@ -9637,7 +10614,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_qualified_name();
         if left != data.left() || right != data.right() {
-            return update_node(self.new_qualified_name(left, right), node, &self.hooks);
+            return update_node(self.new_qualified_name(left, right), node, self);
         }
         node
     }
@@ -9653,7 +10630,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_computed_property_name();
         if expression != data.expression() {
-            return update_node(self.new_computed_property_name(expression), node, &self.hooks);
+            return update_node(self.new_computed_property_name(expression), node, self);
         }
         node
     }
@@ -9669,7 +10646,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_decorator();
         if expression != data.expression() {
-            return update_node(self.new_decorator(expression), node, &self.hooks);
+            return update_node(self.new_decorator(expression), node, self);
         }
         node
     }
@@ -9713,7 +10690,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_if_statement(expression, then_statement, else_statement),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -9744,7 +10721,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_do_statement();
         if statement != data.statement() || expression != data.expression() {
-            return update_node(self.new_do_statement(statement, expression), node, &self.hooks);
+            return update_node(self.new_do_statement(statement, expression), node, self);
         }
         node
     }
@@ -9774,7 +10751,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_while_statement();
         if expression != data.expression() || statement != data.statement() {
-            return update_node(self.new_while_statement(expression, statement), node, &self.hooks);
+            return update_node(self.new_while_statement(expression, statement), node, self);
         }
         node
     }
@@ -9821,7 +10798,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_for_statement(initializer, condition, incrementor, statement),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -9878,7 +10855,7 @@ impl<'db> NodeFactory<'db> {
                     statement,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -9901,7 +10878,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_break_statement();
         if label != data.label() {
-            return update_node(self.new_break_statement(label), node, &self.hooks);
+            return update_node(self.new_break_statement(label), node, self);
         }
         node
     }
@@ -9923,7 +10900,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_continue_statement();
         if label != data.label() {
-            return update_node(self.new_continue_statement(label), node, &self.hooks);
+            return update_node(self.new_continue_statement(label), node, self);
         }
         node
     }
@@ -9945,7 +10922,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_return_statement();
         if expression != data.expression() {
-            return update_node(self.new_return_statement(expression), node, &self.hooks);
+            return update_node(self.new_return_statement(expression), node, self);
         }
         node
     }
@@ -9973,7 +10950,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_with_statement();
         if expression != data.expression() || statement != data.statement() {
-            return update_node(self.new_with_statement(expression, statement), node, &self.hooks);
+            return update_node(self.new_with_statement(expression, statement), node, self);
         }
         node
     }
@@ -10001,11 +10978,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_switch_statement();
         if expression != data.expression() || case_block != data.case_block() {
-            return update_node(
-                self.new_switch_statement(expression, case_block),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_switch_statement(expression, case_block), node, self);
         }
         node
     }
@@ -10030,7 +11003,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_case_block();
         if clauses != data.clauses() {
-            return update_node(self.new_case_block(clauses), node, &self.hooks);
+            return update_node(self.new_case_block(clauses), node, self);
         }
         node
     }
@@ -10060,7 +11033,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_case_clause();
         if expression != data.expression() || statements != data.statements() {
-            return update_node(self.new_case_clause(expression, statements), node, &self.hooks);
+            return update_node(self.new_case_clause(expression, statements), node, self);
         }
         node
     }
@@ -10084,7 +11057,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_default_clause();
         if statements != data.statements() {
-            return update_node(self.new_default_clause(statements), node, &self.hooks);
+            return update_node(self.new_default_clause(statements), node, self);
         }
         node
     }
@@ -10106,7 +11079,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_throw_statement();
         if expression != data.expression() {
-            return update_node(self.new_throw_statement(expression), node, &self.hooks);
+            return update_node(self.new_throw_statement(expression), node, self);
         }
         node
     }
@@ -10143,7 +11116,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_try_statement(try_block, catch_clause, finally_block),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -10175,11 +11148,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_catch_clause();
         if variable_declaration != data.variable_declaration() || block != data.block() {
-            return update_node(
-                self.new_catch_clause(variable_declaration, block),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_catch_clause(variable_declaration, block), node, self);
         }
         node
     }
@@ -10214,7 +11183,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_labeled_statement();
         if label != data.label() || statement != data.statement() {
-            return update_node(self.new_labeled_statement(label, statement), node, &self.hooks);
+            return update_node(self.new_labeled_statement(label, statement), node, self);
         }
         node
     }
@@ -10236,7 +11205,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_expression_statement();
         if expression != data.expression() {
-            return update_node(self.new_expression_statement(expression), node, &self.hooks);
+            return update_node(self.new_expression_statement(expression), node, self);
         }
         node
     }
@@ -10268,7 +11237,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_block();
         if statements != data.statements() || multi_line != data.multi_line() {
-            return update_node(self.new_block(statements, multi_line), node, &self.hooks);
+            return update_node(self.new_block(statements, multi_line), node, self);
         }
         node
     }
@@ -10299,7 +11268,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_variable_statement(modifiers, declaration_list),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -10342,7 +11311,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_variable_declaration(name, exclamation_token, type_node, initializer),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -10370,7 +11339,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_variable_declaration_list(declarations, flags),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -10395,7 +11364,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_binding_pattern();
         if elements != data.elements() {
-            return update_node(self.new_binding_pattern(node.kind(), elements), node, &self.hooks);
+            return update_node(self.new_binding_pattern(node.kind(), elements), node, self);
         }
         node
     }
@@ -10457,7 +11426,7 @@ impl<'db> NodeFactory<'db> {
                     initializer,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -10509,7 +11478,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_binding_element(dot_dot_dot_token, property_name, name, initializer),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -10536,7 +11505,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_missing_declaration();
         if modifiers != data.modifiers() {
-            return update_node(self.new_missing_declaration(modifiers), node, &self.hooks);
+            return update_node(self.new_missing_declaration(modifiers), node, self);
         }
         node
     }
@@ -10610,7 +11579,7 @@ impl<'db> NodeFactory<'db> {
                     body,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -10670,7 +11639,7 @@ impl<'db> NodeFactory<'db> {
                     members,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -10729,7 +11698,7 @@ impl<'db> NodeFactory<'db> {
                     members,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -10751,7 +11720,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_heritage_clause();
         if token != data.token() || types != data.types() {
-            return update_node(self.new_heritage_clause(token, types), node, &self.hooks);
+            return update_node(self.new_heritage_clause(token, types), node, self);
         }
         node
     }
@@ -10804,7 +11773,7 @@ impl<'db> NodeFactory<'db> {
                     members,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -10883,7 +11852,7 @@ impl<'db> NodeFactory<'db> {
                 }
                 _ => panic!("unexpected kind in update_type_alias_declaration: {:?}", node.kind()),
             };
-            return update_node(updated, node, &self.hooks);
+            return update_node(updated, node, self);
         }
         node
     }
@@ -10915,7 +11884,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_enum_member();
         if name != data.name() || initializer != data.initializer() {
-            return update_node(self.new_enum_member(name, initializer), node, &self.hooks);
+            return update_node(self.new_enum_member(name, initializer), node, self);
         }
         node
     }
@@ -10948,11 +11917,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_enum_declaration();
         if modifiers != data.modifiers() || name != data.name() || members != data.members() {
-            return update_node(
-                self.new_enum_declaration(modifiers, name, members),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_enum_declaration(modifiers, name, members), node, self);
         }
         node
     }
@@ -10974,7 +11939,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_module_block();
         if statements != data.statements() {
-            return update_node(self.new_module_block(statements), node, &self.hooks);
+            return update_node(self.new_module_block(statements), node, self);
         }
         node
     }
@@ -11066,7 +12031,7 @@ impl<'db> NodeFactory<'db> {
                 ),
                 _ => panic!("unexpected kind in update_import_declaration: {:?}", node.kind()),
             };
-            return update_node(updated, node, &self.hooks);
+            return update_node(updated, node, self);
         }
         node
     }
@@ -11085,7 +12050,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_external_module_reference();
         if expression != data.expression() {
-            return update_node(self.new_external_module_reference(expression), node, &self.hooks);
+            return update_node(self.new_external_module_reference(expression), node, self);
         }
         node
     }
@@ -11108,7 +12073,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_namespace_import();
         if name != data.name() {
-            return update_node(self.new_namespace_import(name), node, &self.hooks);
+            return update_node(self.new_namespace_import(name), node, self);
         }
         node
     }
@@ -11124,7 +12089,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_named_imports();
         if elements != data.elements() {
-            return update_node(self.new_named_imports(elements), node, &self.hooks);
+            return update_node(self.new_named_imports(elements), node, self);
         }
         node
     }
@@ -11166,7 +12131,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_export_assignment(modifiers, is_export_equals, type_node, expression),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -11196,11 +12161,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_namespace_export_declaration();
         if modifiers != data.modifiers() || name != data.name() {
-            return update_node(
-                self.new_namespace_export_declaration(modifiers, name),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_namespace_export_declaration(modifiers, name), node, self);
         }
         node
     }
@@ -11222,7 +12183,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_namespace_export();
         if name != data.name() {
-            return update_node(self.new_namespace_export(name), node, &self.hooks);
+            return update_node(self.new_namespace_export(name), node, self);
         }
         node
     }
@@ -11238,7 +12199,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_named_exports();
         if elements != data.elements() {
-            return update_node(self.new_named_exports(elements), node, &self.hooks);
+            return update_node(self.new_named_exports(elements), node, self);
         }
         node
     }
@@ -11276,7 +12237,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_export_specifier(is_type_only, property_name, name),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -11321,7 +12282,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_call_signature_declaration(type_parameters, parameters, type_node),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -11366,7 +12327,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_construct_signature_declaration(type_parameters, parameters, type_node),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -11434,7 +12395,7 @@ impl<'db> NodeFactory<'db> {
                     body,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -11510,7 +12471,7 @@ impl<'db> NodeFactory<'db> {
                     body,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -11586,7 +12547,7 @@ impl<'db> NodeFactory<'db> {
                     body,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -11632,7 +12593,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_index_signature_declaration(modifiers, parameters, type_node),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -11698,7 +12659,7 @@ impl<'db> NodeFactory<'db> {
                     type_node,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -11778,7 +12739,7 @@ impl<'db> NodeFactory<'db> {
                     body,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -11832,7 +12793,7 @@ impl<'db> NodeFactory<'db> {
                     initializer,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -11886,7 +12847,7 @@ impl<'db> NodeFactory<'db> {
                     initializer,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -11932,7 +12893,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_class_static_block_declaration(modifiers, body),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12089,7 +13050,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_binary_expression(modifiers, left, type_node, operator_token, right),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12111,11 +13072,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_prefix_unary_expression();
         if operator != data.operator() || operand != data.operand() {
-            return update_node(
-                self.new_prefix_unary_expression(operator, operand),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_prefix_unary_expression(operator, operand), node, self);
         }
         node
     }
@@ -12136,11 +13093,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_postfix_unary_expression();
         if operand != data.operand() || operator != data.operator() {
-            return update_node(
-                self.new_postfix_unary_expression(operand, operator),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_postfix_unary_expression(operand, operator), node, self);
         }
         node
     }
@@ -12161,11 +13114,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_yield_expression();
         if asterisk_token != data.asterisk_token() || expression != data.expression() {
-            return update_node(
-                self.new_yield_expression(asterisk_token, expression),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_yield_expression(asterisk_token, expression), node, self);
         }
         node
     }
@@ -12239,7 +13188,7 @@ impl<'db> NodeFactory<'db> {
                     body,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12313,7 +13262,7 @@ impl<'db> NodeFactory<'db> {
                     body,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12335,7 +13284,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_as_expression();
         if expression != data.expression() || type_node != data.type_() {
-            return update_node(self.new_as_expression(expression, type_node), node, &self.hooks);
+            return update_node(self.new_as_expression(expression, type_node), node, self);
         }
         node
     }
@@ -12359,11 +13308,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_satisfies_expression();
         if expression != data.expression() || type_node != data.type_() {
-            return update_node(
-                self.new_satisfies_expression(expression, type_node),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_satisfies_expression(expression, type_node), node, self);
         }
         node
     }
@@ -12407,7 +13352,7 @@ impl<'db> NodeFactory<'db> {
                     when_false,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12450,7 +13395,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_property_access_expression(expression, question_dot_token, name, flags),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12498,7 +13443,7 @@ impl<'db> NodeFactory<'db> {
                     flags,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12554,7 +13499,7 @@ impl<'db> NodeFactory<'db> {
                     flags,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12584,7 +13529,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_new_expression(expression, type_arguments, arguments),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12613,7 +13558,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_meta_property();
         if keyword_token != data.keyword_token() || name != data.name() {
-            return update_node(self.new_meta_property(keyword_token, name), node, &self.hooks);
+            return update_node(self.new_meta_property(keyword_token, name), node, self);
         }
         node
     }
@@ -12636,7 +13581,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_non_null_expression();
         if expression != data.expression() || flags != node.flags.get() {
-            return update_node(self.new_non_null_expression(expression, flags), node, &self.hooks);
+            return update_node(self.new_non_null_expression(expression, flags), node, self);
         }
         node
     }
@@ -12652,7 +13597,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_spread_element();
         if expression != data.expression() {
-            return update_node(self.new_spread_element(expression), node, &self.hooks);
+            return update_node(self.new_spread_element(expression), node, self);
         }
         node
     }
@@ -12673,11 +13618,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_template_expression();
         if head != data.head() || template_spans != data.template_spans() {
-            return update_node(
-                self.new_template_expression(head, template_spans),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_template_expression(head, template_spans), node, self);
         }
         node
     }
@@ -12698,7 +13639,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_template_span();
         if expression != data.expression() || literal != data.literal() {
-            return update_node(self.new_template_span(expression, literal), node, &self.hooks);
+            return update_node(self.new_template_span(expression, literal), node, self);
         }
         node
     }
@@ -12744,7 +13685,7 @@ impl<'db> NodeFactory<'db> {
                     flags,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12764,7 +13705,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_parenthesized_expression();
         if expression != data.expression() {
-            return update_node(self.new_parenthesized_expression(expression), node, &self.hooks);
+            return update_node(self.new_parenthesized_expression(expression), node, self);
         }
         node
     }
@@ -12788,7 +13729,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_array_literal_expression(elements, multi_line),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12820,7 +13761,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_object_literal_expression(properties, multi_line),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12843,7 +13784,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_spread_assignment();
         if expression != data.expression() {
-            return update_node(self.new_spread_assignment(expression), node, &self.hooks);
+            return update_node(self.new_spread_assignment(expression), node, self);
         }
         node
     }
@@ -12896,7 +13837,7 @@ impl<'db> NodeFactory<'db> {
                     initializer,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12955,7 +13896,7 @@ impl<'db> NodeFactory<'db> {
                     object_assignment_initializer,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -12972,7 +13913,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_delete_expression();
         if expression != data.expression() {
-            return update_node(self.new_delete_expression(expression), node, &self.hooks);
+            return update_node(self.new_delete_expression(expression), node, self);
         }
         node
     }
@@ -12988,7 +13929,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_type_of_expression();
         if expression != data.expression() {
-            return update_node(self.new_type_of_expression(expression), node, &self.hooks);
+            return update_node(self.new_type_of_expression(expression), node, self);
         }
         node
     }
@@ -13004,7 +13945,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_void_expression();
         if expression != data.expression() {
-            return update_node(self.new_void_expression(expression), node, &self.hooks);
+            return update_node(self.new_void_expression(expression), node, self);
         }
         node
     }
@@ -13020,7 +13961,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_await_expression();
         if expression != data.expression() {
-            return update_node(self.new_await_expression(expression), node, &self.hooks);
+            return update_node(self.new_await_expression(expression), node, self);
         }
         node
     }
@@ -13041,7 +13982,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_type_assertion();
         if type_node != data.type_() || expression != data.expression() {
-            return update_node(self.new_type_assertion(type_node, expression), node, &self.hooks);
+            return update_node(self.new_type_assertion(type_node, expression), node, self);
         }
         node
     }
@@ -13084,7 +14025,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_union_type_node();
         if types != data.types() {
-            return update_node(self.new_union_type_node(types), node, &self.hooks);
+            return update_node(self.new_union_type_node(types), node, self);
         }
         node
     }
@@ -13105,7 +14046,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_intersection_type_node();
         if types != data.types() {
-            return update_node(self.new_intersection_type_node(types), node, &self.hooks);
+            return update_node(self.new_intersection_type_node(types), node, self);
         }
         node
     }
@@ -13149,7 +14090,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_conditional_type_node(check_type, extends_type, true_type, false_type),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13171,11 +14112,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_type_operator_node();
         if operator != data.operator() || type_node != data.type_() {
-            return update_node(
-                self.new_type_operator_node(operator, type_node),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_type_operator_node(operator, type_node), node, self);
         }
         node
     }
@@ -13191,7 +14128,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_infer_type_node();
         if type_parameter != data.type_parameter() {
-            return update_node(self.new_infer_type_node(type_parameter), node, &self.hooks);
+            return update_node(self.new_infer_type_node(type_parameter), node, self);
         }
         node
     }
@@ -13207,7 +14144,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_array_type_node();
         if element_type != data.element_type() {
-            return update_node(self.new_array_type_node(element_type), node, &self.hooks);
+            return update_node(self.new_array_type_node(element_type), node, self);
         }
         node
     }
@@ -13231,7 +14168,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_indexed_access_type_node(object_type, index_type),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13262,7 +14199,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_type_reference_node(type_name, type_arguments),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13293,7 +14230,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_expression_with_type_arguments(expression, type_arguments),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13310,7 +14247,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_literal_type_node();
         if literal != data.literal() {
-            return update_node(self.new_literal_type_node(literal), node, &self.hooks);
+            return update_node(self.new_literal_type_node(literal), node, self);
         }
         node
     }
@@ -13346,7 +14283,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_type_predicate_node(asserts_modifier, parameter_name, type_node),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13368,7 +14305,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_import_attribute();
         if name != data.name() || value != data.value() {
-            return update_node(self.new_import_attribute(name, value), node, &self.hooks);
+            return update_node(self.new_import_attribute(name, value), node, self);
         }
         node
     }
@@ -13397,7 +14334,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_import_attributes(token, attributes, multi_line),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13425,11 +14362,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_type_query_node();
         if expr_name != data.expr_name() || type_arguments != data.type_arguments() {
-            return update_node(
-                self.new_type_query_node(expr_name, type_arguments),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_type_query_node(expr_name, type_arguments), node, self);
         }
         node
     }
@@ -13489,7 +14422,7 @@ impl<'db> NodeFactory<'db> {
                     members,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13512,7 +14445,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_type_literal_node();
         if members != data.members() {
-            return update_node(self.new_type_literal_node(members), node, &self.hooks);
+            return update_node(self.new_type_literal_node(members), node, self);
         }
         node
     }
@@ -13528,7 +14461,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_tuple_type_node();
         if elements != data.elements() {
-            return update_node(self.new_tuple_type_node(elements), node, &self.hooks);
+            return update_node(self.new_tuple_type_node(elements), node, self);
         }
         node
     }
@@ -13569,7 +14502,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_named_tuple_member(dot_dot_dot_token, name, question_token, type_node),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13586,7 +14519,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_optional_type_node();
         if type_node != data.type_() {
-            return update_node(self.new_optional_type_node(type_node), node, &self.hooks);
+            return update_node(self.new_optional_type_node(type_node), node, self);
         }
         node
     }
@@ -13602,7 +14535,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_rest_type_node();
         if type_node != data.type_() {
-            return update_node(self.new_rest_type_node(type_node), node, &self.hooks);
+            return update_node(self.new_rest_type_node(type_node), node, self);
         }
         node
     }
@@ -13618,7 +14551,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_parenthesized_type_node();
         if type_node != data.type_() {
-            return update_node(self.new_parenthesized_type_node(type_node), node, &self.hooks);
+            return update_node(self.new_parenthesized_type_node(type_node), node, self);
         }
         node
     }
@@ -13663,7 +14596,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_function_type_node(type_parameters, parameters, type_node),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13712,7 +14645,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_constructor_type_node(modifiers, type_parameters, parameters, type_node),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13803,7 +14736,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_template_literal_type_node(head, template_spans),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13831,7 +14764,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_template_literal_type_span(type_node, literal),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13864,7 +14797,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_synthetic_expression(type_node, is_spread, tuple_name_source),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13884,11 +14817,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_partially_emitted_expression();
         if expression != data.expression() {
-            return update_node(
-                self.new_partially_emitted_expression(expression),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_partially_emitted_expression(expression), node, self);
         }
         node
     }
@@ -13917,7 +14846,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsx_element(opening_element, children, closing_element),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -13940,7 +14869,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_attributes();
         if properties != data.properties() {
-            return update_node(self.new_jsx_attributes(properties), node, &self.hooks);
+            return update_node(self.new_jsx_attributes(properties), node, self);
         }
         node
     }
@@ -13961,7 +14890,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_namespaced_name();
         if namespace != data.namespace() || name != data.name() {
-            return update_node(self.new_jsx_namespaced_name(namespace, name), node, &self.hooks);
+            return update_node(self.new_jsx_namespaced_name(namespace, name), node, self);
         }
         node
     }
@@ -13993,7 +14922,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsx_opening_element(tag_name, type_arguments, attributes),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14026,7 +14955,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsx_self_closing_element(tag_name, type_arguments, attributes),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14059,7 +14988,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsx_fragment(opening_fragment, children, closing_fragment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14096,7 +15025,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_attribute();
         if name != data.name() || initializer != data.initializer() {
-            return update_node(self.new_jsx_attribute(name, initializer), node, &self.hooks);
+            return update_node(self.new_jsx_attribute(name, initializer), node, self);
         }
         node
     }
@@ -14118,7 +15047,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_spread_attribute();
         if expression != data.expression() {
-            return update_node(self.new_jsx_spread_attribute(expression), node, &self.hooks);
+            return update_node(self.new_jsx_spread_attribute(expression), node, self);
         }
         node
     }
@@ -14134,7 +15063,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_closing_element();
         if tag_name != data.tag_name() {
-            return update_node(self.new_jsx_closing_element(tag_name), node, &self.hooks);
+            return update_node(self.new_jsx_closing_element(tag_name), node, self);
         }
         node
     }
@@ -14155,11 +15084,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsx_expression();
         if dot_dot_dot_token != data.dot_dot_dot_token() || expression != data.expression() {
-            return update_node(
-                self.new_jsx_expression(dot_dot_dot_token, expression),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_jsx_expression(dot_dot_dot_token, expression), node, self);
         }
         node
     }
@@ -14193,7 +15118,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_syntax_list();
         if !same_slice(children, data.children()) {
-            return update_node(self.new_syntax_list(children), node, &self.hooks);
+            return update_node(self.new_syntax_list(children), node, self);
         }
         node
     }
@@ -14214,7 +15139,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc();
         if comment != data.comment() || tags != data.tags() {
-            return update_node(self.new_jsdoc(comment, tags), node, &self.hooks);
+            return update_node(self.new_jsdoc(comment, tags), node, self);
         }
         node
     }
@@ -14230,7 +15155,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_type_expression();
         if type_node != data.type_() {
-            return update_node(self.new_jsdoc_type_expression(type_node), node, &self.hooks);
+            return update_node(self.new_jsdoc_type_expression(type_node), node, self);
         }
         node
     }
@@ -14246,7 +15171,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_non_nullable_type();
         if type_node != data.type_() {
-            return update_node(self.new_jsdoc_non_nullable_type(type_node), node, &self.hooks);
+            return update_node(self.new_jsdoc_non_nullable_type(type_node), node, self);
         }
         node
     }
@@ -14262,7 +15187,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_nullable_type();
         if type_node != data.type_() {
-            return update_node(self.new_jsdoc_nullable_type(type_node), node, &self.hooks);
+            return update_node(self.new_jsdoc_nullable_type(type_node), node, self);
         }
         node
     }
@@ -14282,7 +15207,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_variadic_type();
         if type_node != data.type_() {
-            return update_node(self.new_jsdoc_variadic_type(type_node), node, &self.hooks);
+            return update_node(self.new_jsdoc_variadic_type(type_node), node, self);
         }
         node
     }
@@ -14298,7 +15223,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_optional_type();
         if type_node != data.type_() {
-            return update_node(self.new_jsdoc_optional_type(type_node), node, &self.hooks);
+            return update_node(self.new_jsdoc_optional_type(type_node), node, self);
         }
         node
     }
@@ -14330,7 +15255,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_type_tag(tag_name, type_expression, comment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14355,7 +15280,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_unknown_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
-            return update_node(self.new_jsdoc_unknown_tag(tag_name, comment), node, &self.hooks);
+            return update_node(self.new_jsdoc_unknown_tag(tag_name, comment), node, self);
         }
         node
     }
@@ -14394,7 +15319,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_template_tag(tag_name, constraint, type_parameters, comment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14427,7 +15352,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_return_tag(tag_name, type_expression, comment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14452,7 +15377,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_public_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
-            return update_node(self.new_jsdoc_public_tag(tag_name, comment), node, &self.hooks);
+            return update_node(self.new_jsdoc_public_tag(tag_name, comment), node, self);
         }
         node
     }
@@ -14476,7 +15401,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_private_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
-            return update_node(self.new_jsdoc_private_tag(tag_name, comment), node, &self.hooks);
+            return update_node(self.new_jsdoc_private_tag(tag_name, comment), node, self);
         }
         node
     }
@@ -14500,7 +15425,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_protected_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
-            return update_node(self.new_jsdoc_protected_tag(tag_name, comment), node, &self.hooks);
+            return update_node(self.new_jsdoc_protected_tag(tag_name, comment), node, self);
         }
         node
     }
@@ -14524,7 +15449,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_readonly_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
-            return update_node(self.new_jsdoc_readonly_tag(tag_name, comment), node, &self.hooks);
+            return update_node(self.new_jsdoc_readonly_tag(tag_name, comment), node, self);
         }
         node
     }
@@ -14548,7 +15473,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_override_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
-            return update_node(self.new_jsdoc_override_tag(tag_name, comment), node, &self.hooks);
+            return update_node(self.new_jsdoc_override_tag(tag_name, comment), node, self);
         }
         node
     }
@@ -14572,11 +15497,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_deprecated_tag();
         if tag_name != data.tag_name() || comment != data.comment() {
-            return update_node(
-                self.new_jsdoc_deprecated_tag(tag_name, comment),
-                node,
-                &self.hooks,
-            );
+            return update_node(self.new_jsdoc_deprecated_tag(tag_name, comment), node, self);
         }
         node
     }
@@ -14608,7 +15529,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_see_tag(tag_name, name_expression, comment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14641,7 +15562,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_implements_tag(tag_name, class_name, comment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14674,7 +15595,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_augments_tag(tag_name, class_name, comment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14710,7 +15631,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_satisfies_tag(tag_name, type_expression, comment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14743,7 +15664,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_throws_tag(tag_name, type_expression, comment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14776,7 +15697,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_this_tag(tag_name, type_expression, comment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14826,7 +15747,7 @@ impl<'db> NodeFactory<'db> {
                     comment,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14866,7 +15787,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_callback_tag(tag_name, type_expression, name, comment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14902,7 +15823,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_overload_tag(tag_name, type_expression, comment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14942,7 +15863,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_typedef_tag(tag_name, type_expression, name, comment),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14980,7 +15901,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_signature(type_parameters, parameters, type_node),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -14997,7 +15918,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_name_reference();
         if name != data.name() {
-            return update_node(self.new_jsdoc_name_reference(name), node, &self.hooks);
+            return update_node(self.new_jsdoc_name_reference(name), node, self);
         }
         node
     }
@@ -15052,7 +15973,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_module_declaration(modifiers, keyword, name, attributes, body),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -15096,7 +16017,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_import_equals_declaration(modifiers, is_type_only, name, module_reference),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -15149,7 +16070,7 @@ impl<'db> NodeFactory<'db> {
                     attributes,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -15200,7 +16121,7 @@ impl<'db> NodeFactory<'db> {
                     type_arguments,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -15239,7 +16160,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_import_clause(phase_modifier, name, named_bindings),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -15278,7 +16199,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_import_specifier(is_type_only, property_name, name),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -15312,7 +16233,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_link();
         if name != data.name() || !same_slice(text, data.text()) {
-            return update_node(self.new_jsdoc_link(name, text), node, &self.hooks);
+            return update_node(self.new_jsdoc_link(name, text), node, self);
         }
         node
     }
@@ -15337,7 +16258,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_link_plain();
         if name != data.name() || !same_slice(text, data.text()) {
-            return update_node(self.new_jsdoc_link_plain(name, text), node, &self.hooks);
+            return update_node(self.new_jsdoc_link_plain(name, text), node, self);
         }
         node
     }
@@ -15362,7 +16283,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         let data = node.as_jsdoc_link_code();
         if name != data.name() || !same_slice(text, data.text()) {
-            return update_node(self.new_jsdoc_link_code(name, text), node, &self.hooks);
+            return update_node(self.new_jsdoc_link_code(name, text), node, self);
         }
         node
     }
@@ -15413,7 +16334,7 @@ impl<'db> NodeFactory<'db> {
                     default_type,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -15441,7 +16362,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_synthetic_reference_expression(expression, this_arg),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -15475,7 +16396,7 @@ impl<'db> NodeFactory<'db> {
             return update_node(
                 self.new_jsdoc_type_literal(jsdoc_property_tags, is_array_type),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -15536,7 +16457,7 @@ impl<'db> NodeFactory<'db> {
                     comment,
                 ),
                 node,
-                &self.hooks,
+                self,
             );
         }
         node
@@ -16397,13 +17318,13 @@ impl Token {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_token(node.kind()), node, &f.hooks)
+        clone_node(f.new_token(node.kind()), node, f)
     }
 }
 
 impl<'db> PrivateIdentifier<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_private_identifier(self.text()), node, &f.hooks)
+        clone_node(f.new_private_identifier(self.text()), node, f)
     }
 }
 
@@ -16427,7 +17348,7 @@ impl<'db> QualifiedName<'db> {
 
 impl<'db> QualifiedName<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_qualified_name(self.left(), self.right()), node, &f.hooks)
+        clone_node(f.new_qualified_name(self.left(), self.right()), node, f)
     }
 }
 
@@ -16450,7 +17371,7 @@ impl<'db> ComputedPropertyName<'db> {
 
 impl<'db> ComputedPropertyName<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_computed_property_name(self.expression()), node, &f.hooks)
+        clone_node(f.new_computed_property_name(self.expression()), node, f)
     }
 }
 
@@ -16473,7 +17394,7 @@ impl<'db> Decorator<'db> {
 
 impl<'db> Decorator<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_decorator(self.expression()), node, &f.hooks)
+        clone_node(f.new_decorator(self.expression()), node, f)
     }
 }
 
@@ -16483,7 +17404,7 @@ impl<'db> EmptyStatement<'db> {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_empty_statement(), node, &f.hooks)
+        clone_node(f.new_empty_statement(), node, f)
     }
 }
 
@@ -16512,7 +17433,7 @@ impl<'db> IfStatement<'db> {
         clone_node(
             f.new_if_statement(self.expression(), self.then_statement(), self.else_statement()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -16537,7 +17458,7 @@ impl<'db> DoStatement<'db> {
 
 impl<'db> DoStatement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_do_statement(self.statement(), self.expression()), node, &f.hooks)
+        clone_node(f.new_do_statement(self.statement(), self.expression()), node, f)
     }
 }
 
@@ -16561,7 +17482,7 @@ impl<'db> WhileStatement<'db> {
 
 impl<'db> WhileStatement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_while_statement(self.expression(), self.statement()), node, &f.hooks)
+        clone_node(f.new_while_statement(self.expression(), self.statement()), node, f)
     }
 }
 
@@ -16598,7 +17519,7 @@ impl<'db> ForStatement<'db> {
                 self.statement(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -16643,7 +17564,7 @@ impl<'db> ForInOrOfStatement<'db> {
                 self.statement(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -16667,7 +17588,7 @@ impl<'db> BreakStatement<'db> {
 
 impl<'db> BreakStatement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_break_statement(self.label()), node, &f.hooks)
+        clone_node(f.new_break_statement(self.label()), node, f)
     }
 }
 
@@ -16690,7 +17611,7 @@ impl<'db> ContinueStatement<'db> {
 
 impl<'db> ContinueStatement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_continue_statement(self.label()), node, &f.hooks)
+        clone_node(f.new_continue_statement(self.label()), node, f)
     }
 }
 
@@ -16713,7 +17634,7 @@ impl<'db> ReturnStatement<'db> {
 
 impl<'db> ReturnStatement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_return_statement(self.expression()), node, &f.hooks)
+        clone_node(f.new_return_statement(self.expression()), node, f)
     }
 }
 
@@ -16737,7 +17658,7 @@ impl<'db> WithStatement<'db> {
 
 impl<'db> WithStatement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_with_statement(self.expression(), self.statement()), node, &f.hooks)
+        clone_node(f.new_with_statement(self.expression(), self.statement()), node, f)
     }
 }
 
@@ -16761,7 +17682,7 @@ impl<'db> SwitchStatement<'db> {
 
 impl<'db> SwitchStatement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_switch_statement(self.expression(), self.case_block()), node, &f.hooks)
+        clone_node(f.new_switch_statement(self.expression(), self.case_block()), node, f)
     }
 }
 
@@ -16784,7 +17705,7 @@ impl<'db> CaseBlock<'db> {
 
 impl<'db> CaseBlock<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_case_block(self.clauses()), node, &f.hooks)
+        clone_node(f.new_case_block(self.clauses()), node, f)
     }
 }
 
@@ -16808,7 +17729,7 @@ impl<'db> CaseClause<'db> {
 
 impl<'db> CaseClause<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_case_clause(self.expression(), self.statements()), node, &f.hooks)
+        clone_node(f.new_case_clause(self.expression(), self.statements()), node, f)
     }
 }
 
@@ -16831,7 +17752,7 @@ impl<'db> DefaultClause<'db> {
 
 impl<'db> DefaultClause<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_default_clause(self.statements()), node, &f.hooks)
+        clone_node(f.new_default_clause(self.statements()), node, f)
     }
 }
 
@@ -16854,7 +17775,7 @@ impl<'db> ThrowStatement<'db> {
 
 impl<'db> ThrowStatement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_throw_statement(self.expression()), node, &f.hooks)
+        clone_node(f.new_throw_statement(self.expression()), node, f)
     }
 }
 
@@ -16882,7 +17803,7 @@ impl<'db> TryStatement<'db> {
         clone_node(
             f.new_try_statement(self.try_block(), self.catch_clause(), self.finally_block()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -16907,7 +17828,7 @@ impl<'db> CatchClause<'db> {
 
 impl<'db> CatchClause<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_catch_clause(self.variable_declaration(), self.block()), node, &f.hooks)
+        clone_node(f.new_catch_clause(self.variable_declaration(), self.block()), node, f)
     }
 }
 
@@ -16917,7 +17838,7 @@ impl<'db> DebuggerStatement<'db> {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_debugger_statement(), node, &f.hooks)
+        clone_node(f.new_debugger_statement(), node, f)
     }
 }
 
@@ -16941,7 +17862,7 @@ impl<'db> LabeledStatement<'db> {
 
 impl<'db> LabeledStatement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_labeled_statement(self.label(), self.statement()), node, &f.hooks)
+        clone_node(f.new_labeled_statement(self.label(), self.statement()), node, f)
     }
 }
 
@@ -16964,7 +17885,7 @@ impl<'db> ExpressionStatement<'db> {
 
 impl<'db> ExpressionStatement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_expression_statement(self.expression()), node, &f.hooks)
+        clone_node(f.new_expression_statement(self.expression()), node, f)
     }
 }
 
@@ -16987,7 +17908,7 @@ impl<'db> Block<'db> {
 
 impl<'db> Block<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_block(self.statements(), self.multi_line()), node, &f.hooks)
+        clone_node(f.new_block(self.statements(), self.multi_line()), node, f)
     }
 }
 
@@ -17011,11 +17932,7 @@ impl<'db> VariableStatement<'db> {
 
 impl<'db> VariableStatement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_variable_statement(self.modifiers(), self.declaration_list()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_variable_statement(self.modifiers(), self.declaration_list()), node, f)
     }
 }
 
@@ -17058,7 +17975,7 @@ impl<'db> VariableDeclaration<'db> {
                 self.initializer(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -17082,11 +17999,7 @@ impl<'db> VariableDeclarationList<'db> {
 
 impl<'db> VariableDeclarationList<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_variable_declaration_list(self.declarations(), node.flags.get()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_variable_declaration_list(self.declarations(), node.flags.get()), node, f)
     }
 }
 
@@ -17109,7 +18022,7 @@ impl<'db> BindingPattern<'db> {
 
 impl<'db> BindingPattern<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_binding_pattern(node.kind(), self.elements()), node, &f.hooks)
+        clone_node(f.new_binding_pattern(node.kind(), self.elements()), node, f)
     }
 }
 
@@ -17160,7 +18073,7 @@ impl<'db> ParameterDeclaration<'db> {
                 self.initializer(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -17204,7 +18117,7 @@ impl<'db> BindingElement<'db> {
                 self.initializer(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -17228,7 +18141,7 @@ impl<'db> MissingDeclaration<'db> {
 
 impl<'db> MissingDeclaration<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_missing_declaration(self.modifiers()), node, &f.hooks)
+        clone_node(f.new_missing_declaration(self.modifiers()), node, f)
     }
 }
 
@@ -17288,7 +18201,7 @@ impl<'db> FunctionDeclaration<'db> {
                 self.body(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -17336,7 +18249,7 @@ impl<'db> ClassDeclaration<'db> {
                 self.members(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -17384,7 +18297,7 @@ impl<'db> ClassExpression<'db> {
                 self.members(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -17408,7 +18321,7 @@ impl<'db> HeritageClause<'db> {
 
 impl<'db> HeritageClause<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_heritage_clause(self.token(), self.types()), node, &f.hooks)
+        clone_node(f.new_heritage_clause(self.token(), self.types()), node, f)
     }
 }
 
@@ -17455,7 +18368,7 @@ impl<'db> InterfaceDeclaration<'db> {
                 self.members(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -17506,7 +18419,7 @@ impl<'db> TypeAliasDeclaration<'db> {
             ),
             _ => panic!("unexpected kind in TypeAliasDeclaration.clone_node: {:?}", node.kind()),
         };
-        clone_node(updated, node, &f.hooks)
+        clone_node(updated, node, f)
     }
 }
 
@@ -17530,7 +18443,7 @@ impl<'db> EnumMember<'db> {
 
 impl<'db> EnumMember<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_enum_member(self.name(), self.initializer()), node, &f.hooks)
+        clone_node(f.new_enum_member(self.name(), self.initializer()), node, f)
     }
 }
 
@@ -17557,11 +18470,7 @@ impl<'db> EnumDeclaration<'db> {
 
 impl<'db> EnumDeclaration<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_enum_declaration(self.modifiers(), self.name(), self.members()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_enum_declaration(self.modifiers(), self.name(), self.members()), node, f)
     }
 }
 
@@ -17584,7 +18493,7 @@ impl<'db> ModuleBlock<'db> {
 
 impl<'db> ModuleBlock<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_module_block(self.statements()), node, &f.hooks)
+        clone_node(f.new_module_block(self.statements()), node, f)
     }
 }
 
@@ -17594,7 +18503,7 @@ impl<'db> NotEmittedStatement<'db> {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_not_emitted_statement(), node, &f.hooks)
+        clone_node(f.new_not_emitted_statement(), node, f)
     }
 }
 
@@ -17604,7 +18513,7 @@ impl<'db> NotEmittedTypeElement<'db> {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_not_emitted_type_element(), node, &f.hooks)
+        clone_node(f.new_not_emitted_type_element(), node, f)
     }
 }
 
@@ -17654,7 +18563,7 @@ impl<'db> ImportDeclaration<'db> {
             ),
             _ => panic!("unexpected kind in ImportDeclaration.clone_node: {:?}", node.kind()),
         };
-        clone_node(updated, node, &f.hooks)
+        clone_node(updated, node, f)
     }
 }
 
@@ -17677,7 +18586,7 @@ impl<'db> ExternalModuleReference<'db> {
 
 impl<'db> ExternalModuleReference<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_external_module_reference(self.expression()), node, &f.hooks)
+        clone_node(f.new_external_module_reference(self.expression()), node, f)
     }
 }
 
@@ -17700,7 +18609,7 @@ impl<'db> NamespaceImport<'db> {
 
 impl<'db> NamespaceImport<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_namespace_import(self.name()), node, &f.hooks)
+        clone_node(f.new_namespace_import(self.name()), node, f)
     }
 }
 
@@ -17723,7 +18632,7 @@ impl<'db> NamedImports<'db> {
 
 impl<'db> NamedImports<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_named_imports(self.elements()), node, &f.hooks)
+        clone_node(f.new_named_imports(self.elements()), node, f)
     }
 }
 
@@ -17762,7 +18671,7 @@ impl<'db> ExportAssignment<'db> {
                 self.expression(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -17787,11 +18696,7 @@ impl<'db> NamespaceExportDeclaration<'db> {
 
 impl<'db> NamespaceExportDeclaration<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_namespace_export_declaration(self.modifiers(), self.name()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_namespace_export_declaration(self.modifiers(), self.name()), node, f)
     }
 }
 
@@ -17814,7 +18719,7 @@ impl<'db> NamespaceExport<'db> {
 
 impl<'db> NamespaceExport<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_namespace_export(self.name()), node, &f.hooks)
+        clone_node(f.new_namespace_export(self.name()), node, f)
     }
 }
 
@@ -17837,7 +18742,7 @@ impl<'db> NamedExports<'db> {
 
 impl<'db> NamedExports<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_named_exports(self.elements()), node, &f.hooks)
+        clone_node(f.new_named_exports(self.elements()), node, f)
     }
 }
 
@@ -17864,7 +18769,7 @@ impl<'db> ExportSpecifier<'db> {
         clone_node(
             f.new_export_specifier(self.is_type_only(), self.property_name(), self.name()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -17905,7 +18810,7 @@ impl<'db> CallSignatureDeclaration<'db> {
                 self.type_(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -17946,7 +18851,7 @@ impl<'db> ConstructSignatureDeclaration<'db> {
                 self.type_(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -17999,7 +18904,7 @@ impl<'db> ConstructorDeclaration<'db> {
                 self.body(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18056,7 +18961,7 @@ impl<'db> GetAccessorDeclaration<'db> {
                 self.body(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18113,7 +19018,7 @@ impl<'db> SetAccessorDeclaration<'db> {
                 self.body(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18145,7 +19050,7 @@ impl<'db> IndexSignatureDeclaration<'db> {
         clone_node(
             f.new_index_signature_declaration(self.modifiers(), self.parameters(), self.type_()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18198,7 +19103,7 @@ impl<'db> MethodSignatureDeclaration<'db> {
                 self.type_(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18263,7 +19168,7 @@ impl<'db> MethodDeclaration<'db> {
                 self.body(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18311,7 +19216,7 @@ impl<'db> PropertySignatureDeclaration<'db> {
                 self.initializer(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18359,7 +19264,7 @@ impl<'db> PropertyDeclaration<'db> {
                 self.initializer(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18370,7 +19275,7 @@ impl<'db> SemicolonClassElement<'db> {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_semicolon_class_element(), node, &f.hooks)
+        clone_node(f.new_semicolon_class_element(), node, f)
     }
 }
 
@@ -18394,11 +19299,7 @@ impl<'db> ClassStaticBlockDeclaration<'db> {
 
 impl<'db> ClassStaticBlockDeclaration<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_class_static_block_declaration(self.modifiers(), self.body()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_class_static_block_declaration(self.modifiers(), self.body()), node, f)
     }
 }
 
@@ -18408,7 +19309,7 @@ impl OmittedExpression {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_omitted_expression(), node, &f.hooks)
+        clone_node(f.new_omitted_expression(), node, f)
     }
 }
 
@@ -18418,35 +19319,31 @@ impl<'db> KeywordExpression<'db> {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_keyword_expression(node.kind()), node, &f.hooks)
+        clone_node(f.new_keyword_expression(node.kind()), node, f)
     }
 }
 
 impl<'db> StringLiteral<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_string_literal(self.text(), self.token_flags()), node, &f.hooks)
+        clone_node(f.new_string_literal(self.text(), self.token_flags()), node, f)
     }
 }
 
 impl<'db> NumericLiteral<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_numeric_literal(self.text(), self.token_flags()), node, &f.hooks)
+        clone_node(f.new_numeric_literal(self.text(), self.token_flags()), node, f)
     }
 }
 
 impl<'db> BigIntLiteral<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_big_int_literal(self.text(), self.token_flags()), node, &f.hooks)
+        clone_node(f.new_big_int_literal(self.text(), self.token_flags()), node, f)
     }
 }
 
 impl<'db> RegularExpressionLiteral<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_regular_expression_literal(self.text(), self.token_flags()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_regular_expression_literal(self.text(), self.token_flags()), node, f)
     }
 }
 
@@ -18455,7 +19352,7 @@ impl<'db> NoSubstitutionTemplateLiteral<'db> {
         clone_node(
             f.new_no_substitution_template_literal(self.text(), self.template_flags()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18503,7 +19400,7 @@ impl<'db> BinaryExpression<'db> {
                 self.right(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18527,7 +19424,7 @@ impl<'db> PrefixUnaryExpression<'db> {
 
 impl<'db> PrefixUnaryExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_prefix_unary_expression(self.operator(), self.operand()), node, &f.hooks)
+        clone_node(f.new_prefix_unary_expression(self.operator(), self.operand()), node, f)
     }
 }
 
@@ -18550,7 +19447,7 @@ impl<'db> PostfixUnaryExpression<'db> {
 
 impl<'db> PostfixUnaryExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_postfix_unary_expression(self.operand(), self.operator()), node, &f.hooks)
+        clone_node(f.new_postfix_unary_expression(self.operand(), self.operator()), node, f)
     }
 }
 
@@ -18574,7 +19471,7 @@ impl<'db> YieldExpression<'db> {
 
 impl<'db> YieldExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_yield_expression(self.asterisk_token(), self.expression()), node, &f.hooks)
+        clone_node(f.new_yield_expression(self.asterisk_token(), self.expression()), node, f)
     }
 }
 
@@ -18633,7 +19530,7 @@ impl<'db> ArrowFunction<'db> {
                 self.body(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18694,7 +19591,7 @@ impl<'db> FunctionExpression<'db> {
                 self.body(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18719,7 +19616,7 @@ impl<'db> AsExpression<'db> {
 
 impl<'db> AsExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_as_expression(self.expression(), self.type_()), node, &f.hooks)
+        clone_node(f.new_as_expression(self.expression(), self.type_()), node, f)
     }
 }
 
@@ -18743,7 +19640,7 @@ impl<'db> SatisfiesExpression<'db> {
 
 impl<'db> SatisfiesExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_satisfies_expression(self.expression(), self.type_()), node, &f.hooks)
+        clone_node(f.new_satisfies_expression(self.expression(), self.type_()), node, f)
     }
 }
 
@@ -18790,7 +19687,7 @@ impl<'db> ConditionalExpression<'db> {
                 self.when_false(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18830,7 +19727,7 @@ impl<'db> PropertyAccessExpression<'db> {
                 node.flags.get(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18871,7 +19768,7 @@ impl<'db> ElementAccessExpression<'db> {
                 node.flags.get(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18917,7 +19814,7 @@ impl<'db> CallExpression<'db> {
                 node.flags.get(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18948,7 +19845,7 @@ impl<'db> NewExpression<'db> {
         clone_node(
             f.new_new_expression(self.expression(), self.type_arguments(), self.arguments()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -18972,7 +19869,7 @@ impl<'db> MetaProperty<'db> {
 
 impl<'db> MetaProperty<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_meta_property(self.keyword_token(), self.name()), node, &f.hooks)
+        clone_node(f.new_meta_property(self.keyword_token(), self.name()), node, f)
     }
 }
 
@@ -18995,7 +19892,7 @@ impl<'db> NonNullExpression<'db> {
 
 impl<'db> NonNullExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_non_null_expression(self.expression(), node.flags.get()), node, &f.hooks)
+        clone_node(f.new_non_null_expression(self.expression(), node.flags.get()), node, f)
     }
 }
 
@@ -19018,7 +19915,7 @@ impl<'db> SpreadElement<'db> {
 
 impl<'db> SpreadElement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_spread_element(self.expression()), node, &f.hooks)
+        clone_node(f.new_spread_element(self.expression()), node, f)
     }
 }
 
@@ -19042,7 +19939,7 @@ impl<'db> TemplateExpression<'db> {
 
 impl<'db> TemplateExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_template_expression(self.head(), self.template_spans()), node, &f.hooks)
+        clone_node(f.new_template_expression(self.head(), self.template_spans()), node, f)
     }
 }
 
@@ -19066,7 +19963,7 @@ impl<'db> TemplateSpan<'db> {
 
 impl<'db> TemplateSpan<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_template_span(self.expression(), self.literal()), node, &f.hooks)
+        clone_node(f.new_template_span(self.expression(), self.literal()), node, f)
     }
 }
 
@@ -19111,7 +20008,7 @@ impl<'db> TaggedTemplateExpression<'db> {
                 node.flags.get(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -19135,7 +20032,7 @@ impl<'db> ParenthesizedExpression<'db> {
 
 impl<'db> ParenthesizedExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_parenthesized_expression(self.expression()), node, &f.hooks)
+        clone_node(f.new_parenthesized_expression(self.expression()), node, f)
     }
 }
 
@@ -19158,11 +20055,7 @@ impl<'db> ArrayLiteralExpression<'db> {
 
 impl<'db> ArrayLiteralExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_array_literal_expression(self.elements(), self.multi_line()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_array_literal_expression(self.elements(), self.multi_line()), node, f)
     }
 }
 
@@ -19185,11 +20078,7 @@ impl<'db> ObjectLiteralExpression<'db> {
 
 impl<'db> ObjectLiteralExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_object_literal_expression(self.properties(), self.multi_line()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_object_literal_expression(self.properties(), self.multi_line()), node, f)
     }
 }
 
@@ -19212,7 +20101,7 @@ impl<'db> SpreadAssignment<'db> {
 
 impl<'db> SpreadAssignment<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_spread_assignment(self.expression()), node, &f.hooks)
+        clone_node(f.new_spread_assignment(self.expression()), node, f)
     }
 }
 
@@ -19259,7 +20148,7 @@ impl<'db> PropertyAssignment<'db> {
                 self.initializer(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -19312,7 +20201,7 @@ impl<'db> ShorthandPropertyAssignment<'db> {
                 self.object_assignment_initializer(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -19336,7 +20225,7 @@ impl<'db> DeleteExpression<'db> {
 
 impl<'db> DeleteExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_delete_expression(self.expression()), node, &f.hooks)
+        clone_node(f.new_delete_expression(self.expression()), node, f)
     }
 }
 
@@ -19359,7 +20248,7 @@ impl<'db> TypeOfExpression<'db> {
 
 impl<'db> TypeOfExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_type_of_expression(self.expression()), node, &f.hooks)
+        clone_node(f.new_type_of_expression(self.expression()), node, f)
     }
 }
 
@@ -19382,7 +20271,7 @@ impl<'db> VoidExpression<'db> {
 
 impl<'db> VoidExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_void_expression(self.expression()), node, &f.hooks)
+        clone_node(f.new_void_expression(self.expression()), node, f)
     }
 }
 
@@ -19405,7 +20294,7 @@ impl<'db> AwaitExpression<'db> {
 
 impl<'db> AwaitExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_await_expression(self.expression()), node, &f.hooks)
+        clone_node(f.new_await_expression(self.expression()), node, f)
     }
 }
 
@@ -19429,7 +20318,7 @@ impl<'db> TypeAssertion<'db> {
 
 impl<'db> TypeAssertion<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_type_assertion(self.type_(), self.expression()), node, &f.hooks)
+        clone_node(f.new_type_assertion(self.type_(), self.expression()), node, f)
     }
 }
 
@@ -19439,7 +20328,7 @@ impl KeywordTypeNode {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_keyword_type_node(node.kind()), node, &f.hooks)
+        clone_node(f.new_keyword_type_node(node.kind()), node, f)
     }
 }
 
@@ -19462,7 +20351,7 @@ impl<'db> UnionTypeNode<'db> {
 
 impl<'db> UnionTypeNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_union_type_node(self.types()), node, &f.hooks)
+        clone_node(f.new_union_type_node(self.types()), node, f)
     }
 }
 
@@ -19485,7 +20374,7 @@ impl<'db> IntersectionTypeNode<'db> {
 
 impl<'db> IntersectionTypeNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_intersection_type_node(self.types()), node, &f.hooks)
+        clone_node(f.new_intersection_type_node(self.types()), node, f)
     }
 }
 
@@ -19528,7 +20417,7 @@ impl<'db> ConditionalTypeNode<'db> {
                 self.false_type(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -19552,7 +20441,7 @@ impl<'db> TypeOperatorNode<'db> {
 
 impl<'db> TypeOperatorNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_type_operator_node(self.operator(), self.type_()), node, &f.hooks)
+        clone_node(f.new_type_operator_node(self.operator(), self.type_()), node, f)
     }
 }
 
@@ -19575,7 +20464,7 @@ impl<'db> InferTypeNode<'db> {
 
 impl<'db> InferTypeNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_infer_type_node(self.type_parameter()), node, &f.hooks)
+        clone_node(f.new_infer_type_node(self.type_parameter()), node, f)
     }
 }
 
@@ -19598,7 +20487,7 @@ impl<'db> ArrayTypeNode<'db> {
 
 impl<'db> ArrayTypeNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_array_type_node(self.element_type()), node, &f.hooks)
+        clone_node(f.new_array_type_node(self.element_type()), node, f)
     }
 }
 
@@ -19622,11 +20511,7 @@ impl<'db> IndexedAccessTypeNode<'db> {
 
 impl<'db> IndexedAccessTypeNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_indexed_access_type_node(self.object_type(), self.index_type()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_indexed_access_type_node(self.object_type(), self.index_type()), node, f)
     }
 }
 
@@ -19650,11 +20535,7 @@ impl<'db> TypeReferenceNode<'db> {
 
 impl<'db> TypeReferenceNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_type_reference_node(self.type_name(), self.type_arguments()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_type_reference_node(self.type_name(), self.type_arguments()), node, f)
     }
 }
 
@@ -19681,7 +20562,7 @@ impl<'db> ExpressionWithTypeArguments<'db> {
         clone_node(
             f.new_expression_with_type_arguments(self.expression(), self.type_arguments()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -19705,7 +20586,7 @@ impl<'db> LiteralTypeNode<'db> {
 
 impl<'db> LiteralTypeNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_literal_type_node(self.literal()), node, &f.hooks)
+        clone_node(f.new_literal_type_node(self.literal()), node, f)
     }
 }
 
@@ -19715,7 +20596,7 @@ impl ThisTypeNode {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_this_type_node(), node, &f.hooks)
+        clone_node(f.new_this_type_node(), node, f)
     }
 }
 
@@ -19743,7 +20624,7 @@ impl<'db> TypePredicateNode<'db> {
         clone_node(
             f.new_type_predicate_node(self.asserts_modifier(), self.parameter_name(), self.type_()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -19768,7 +20649,7 @@ impl<'db> ImportAttribute<'db> {
 
 impl<'db> ImportAttribute<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_import_attribute(self.name(), self.value()), node, &f.hooks)
+        clone_node(f.new_import_attribute(self.name(), self.value()), node, f)
     }
 }
 
@@ -19794,7 +20675,7 @@ impl<'db> ImportAttributes<'db> {
         clone_node(
             f.new_import_attributes(self.token(), self.attributes(), self.multi_line()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -19819,7 +20700,7 @@ impl<'db> TypeQueryNode<'db> {
 
 impl<'db> TypeQueryNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_type_query_node(self.expr_name(), self.type_arguments()), node, &f.hooks)
+        clone_node(f.new_type_query_node(self.expr_name(), self.type_arguments()), node, f)
     }
 }
 
@@ -19870,7 +20751,7 @@ impl<'db> MappedTypeNode<'db> {
                 self.members(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -19894,7 +20775,7 @@ impl<'db> TypeLiteralNode<'db> {
 
 impl<'db> TypeLiteralNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_type_literal_node(self.members()), node, &f.hooks)
+        clone_node(f.new_type_literal_node(self.members()), node, f)
     }
 }
 
@@ -19917,7 +20798,7 @@ impl<'db> TupleTypeNode<'db> {
 
 impl<'db> TupleTypeNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_tuple_type_node(self.elements()), node, &f.hooks)
+        clone_node(f.new_tuple_type_node(self.elements()), node, f)
     }
 }
 
@@ -19960,7 +20841,7 @@ impl<'db> NamedTupleMember<'db> {
                 self.type_(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -19984,7 +20865,7 @@ impl<'db> OptionalTypeNode<'db> {
 
 impl<'db> OptionalTypeNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_optional_type_node(self.type_()), node, &f.hooks)
+        clone_node(f.new_optional_type_node(self.type_()), node, f)
     }
 }
 
@@ -20007,7 +20888,7 @@ impl<'db> RestTypeNode<'db> {
 
 impl<'db> RestTypeNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_rest_type_node(self.type_()), node, &f.hooks)
+        clone_node(f.new_rest_type_node(self.type_()), node, f)
     }
 }
 
@@ -20030,7 +20911,7 @@ impl<'db> ParenthesizedTypeNode<'db> {
 
 impl<'db> ParenthesizedTypeNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_parenthesized_type_node(self.type_()), node, &f.hooks)
+        clone_node(f.new_parenthesized_type_node(self.type_()), node, f)
     }
 }
 
@@ -20061,7 +20942,7 @@ impl<'db> FunctionTypeNode<'db> {
         clone_node(
             f.new_function_type_node(self.type_parameters(), self.parameters(), self.type_()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20106,7 +20987,7 @@ impl<'db> ConstructorTypeNode<'db> {
                 self.type_(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20116,7 +20997,7 @@ impl<'db> TemplateHead<'db> {
         clone_node(
             f.new_template_head(self.text(), self.raw_text(), self.template_flags()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20126,7 +21007,7 @@ impl<'db> TemplateMiddle<'db> {
         clone_node(
             f.new_template_middle(self.text(), self.raw_text(), self.template_flags()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20136,7 +21017,7 @@ impl<'db> TemplateTail<'db> {
         clone_node(
             f.new_template_tail(self.text(), self.raw_text(), self.template_flags()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20161,11 +21042,7 @@ impl<'db> TemplateLiteralTypeNode<'db> {
 
 impl<'db> TemplateLiteralTypeNode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_template_literal_type_node(self.head(), self.template_spans()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_template_literal_type_node(self.head(), self.template_spans()), node, f)
     }
 }
 
@@ -20189,7 +21066,7 @@ impl<'db> TemplateLiteralTypeSpan<'db> {
 
 impl<'db> TemplateLiteralTypeSpan<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_template_literal_type_span(self.type_(), self.literal()), node, &f.hooks)
+        clone_node(f.new_template_literal_type_span(self.type_(), self.literal()), node, f)
     }
 }
 
@@ -20220,7 +21097,7 @@ impl<'db> SyntheticExpression<'db> {
         clone_node(
             f.new_synthetic_expression(self.type_(), self.is_spread(), self.tuple_name_source()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20244,7 +21121,7 @@ impl<'db> PartiallyEmittedExpression<'db> {
 
 impl<'db> PartiallyEmittedExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_partially_emitted_expression(self.expression()), node, &f.hooks)
+        clone_node(f.new_partially_emitted_expression(self.expression()), node, f)
     }
 }
 
@@ -20274,7 +21151,7 @@ impl<'db> JsxElement<'db> {
         clone_node(
             f.new_jsx_element(self.opening_element(), self.children(), self.closing_element()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20298,7 +21175,7 @@ impl<'db> JsxAttributes<'db> {
 
 impl<'db> JsxAttributes<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsx_attributes(self.properties()), node, &f.hooks)
+        clone_node(f.new_jsx_attributes(self.properties()), node, f)
     }
 }
 
@@ -20322,7 +21199,7 @@ impl<'db> JsxNamespacedName<'db> {
 
 impl<'db> JsxNamespacedName<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsx_namespaced_name(self.namespace(), self.name()), node, &f.hooks)
+        clone_node(f.new_jsx_namespaced_name(self.namespace(), self.name()), node, f)
     }
 }
 
@@ -20350,7 +21227,7 @@ impl<'db> JsxOpeningElement<'db> {
         clone_node(
             f.new_jsx_opening_element(self.tag_name(), self.type_arguments(), self.attributes()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20383,7 +21260,7 @@ impl<'db> JsxSelfClosingElement<'db> {
                 self.attributes(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20414,7 +21291,7 @@ impl<'db> JsxFragment<'db> {
         clone_node(
             f.new_jsx_fragment(self.opening_fragment(), self.children(), self.closing_fragment()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20425,7 +21302,7 @@ impl JsxOpeningFragment {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsx_opening_fragment(), node, &f.hooks)
+        clone_node(f.new_jsx_opening_fragment(), node, f)
     }
 }
 
@@ -20435,7 +21312,7 @@ impl JsxClosingFragment {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsx_closing_fragment(), node, &f.hooks)
+        clone_node(f.new_jsx_closing_fragment(), node, f)
     }
 }
 
@@ -20459,7 +21336,7 @@ impl<'db> JsxAttribute<'db> {
 
 impl<'db> JsxAttribute<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsx_attribute(self.name(), self.initializer()), node, &f.hooks)
+        clone_node(f.new_jsx_attribute(self.name(), self.initializer()), node, f)
     }
 }
 
@@ -20482,7 +21359,7 @@ impl<'db> JsxSpreadAttribute<'db> {
 
 impl<'db> JsxSpreadAttribute<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsx_spread_attribute(self.expression()), node, &f.hooks)
+        clone_node(f.new_jsx_spread_attribute(self.expression()), node, f)
     }
 }
 
@@ -20505,7 +21382,7 @@ impl<'db> JsxClosingElement<'db> {
 
 impl<'db> JsxClosingElement<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsx_closing_element(self.tag_name()), node, &f.hooks)
+        clone_node(f.new_jsx_closing_element(self.tag_name()), node, f)
     }
 }
 
@@ -20529,21 +21406,13 @@ impl<'db> JsxExpression<'db> {
 
 impl<'db> JsxExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_jsx_expression(self.dot_dot_dot_token(), self.expression()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_jsx_expression(self.dot_dot_dot_token(), self.expression()), node, f)
     }
 }
 
 impl<'db> JsxText<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(
-            f.new_jsx_text(self.text(), self.contains_only_trivia_white_spaces()),
-            node,
-            &f.hooks,
-        )
+        clone_node(f.new_jsx_text(self.text(), self.contains_only_trivia_white_spaces()), node, f)
     }
 }
 
@@ -20568,7 +21437,7 @@ impl<'db> SyntaxList<'db> {
 
 impl<'db> SyntaxList<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_syntax_list(self.children()), node, &f.hooks)
+        clone_node(f.new_syntax_list(self.children()), node, f)
     }
 }
 
@@ -20592,7 +21461,7 @@ impl<'db> JSDoc<'db> {
 
 impl<'db> JSDoc<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc(self.comment(), self.tags()), node, &f.hooks)
+        clone_node(f.new_jsdoc(self.comment(), self.tags()), node, f)
     }
 }
 
@@ -20615,7 +21484,7 @@ impl<'db> JSDocTypeExpression<'db> {
 
 impl<'db> JSDocTypeExpression<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_type_expression(self.type_()), node, &f.hooks)
+        clone_node(f.new_jsdoc_type_expression(self.type_()), node, f)
     }
 }
 
@@ -20638,7 +21507,7 @@ impl<'db> JSDocNonNullableType<'db> {
 
 impl<'db> JSDocNonNullableType<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_non_nullable_type(self.type_()), node, &f.hooks)
+        clone_node(f.new_jsdoc_non_nullable_type(self.type_()), node, f)
     }
 }
 
@@ -20661,7 +21530,7 @@ impl<'db> JSDocNullableType<'db> {
 
 impl<'db> JSDocNullableType<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_nullable_type(self.type_()), node, &f.hooks)
+        clone_node(f.new_jsdoc_nullable_type(self.type_()), node, f)
     }
 }
 
@@ -20671,7 +21540,7 @@ impl JSDocAllType {
         reason = "Empty node data uses the same cloning interface as nodes with stored fields."
     )]
     fn clone_node<'db>(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_all_type(), node, &f.hooks)
+        clone_node(f.new_jsdoc_all_type(), node, f)
     }
 }
 
@@ -20694,7 +21563,7 @@ impl<'db> JSDocVariadicType<'db> {
 
 impl<'db> JSDocVariadicType<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_variadic_type(self.type_()), node, &f.hooks)
+        clone_node(f.new_jsdoc_variadic_type(self.type_()), node, f)
     }
 }
 
@@ -20717,7 +21586,7 @@ impl<'db> JSDocOptionalType<'db> {
 
 impl<'db> JSDocOptionalType<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_optional_type(self.type_()), node, &f.hooks)
+        clone_node(f.new_jsdoc_optional_type(self.type_()), node, f)
     }
 }
 
@@ -20745,7 +21614,7 @@ impl<'db> JSDocTypeTag<'db> {
         clone_node(
             f.new_jsdoc_type_tag(self.tag_name(), self.type_expression(), self.comment()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20770,7 +21639,7 @@ impl<'db> JSDocUnknownTag<'db> {
 
 impl<'db> JSDocUnknownTag<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_unknown_tag(self.tag_name(), self.comment()), node, &f.hooks)
+        clone_node(f.new_jsdoc_unknown_tag(self.tag_name(), self.comment()), node, f)
     }
 }
 
@@ -20813,7 +21682,7 @@ impl<'db> JSDocTemplateTag<'db> {
                 self.comment(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20842,7 +21711,7 @@ impl<'db> JSDocReturnTag<'db> {
         clone_node(
             f.new_jsdoc_return_tag(self.tag_name(), self.type_expression(), self.comment()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -20867,7 +21736,7 @@ impl<'db> JSDocPublicTag<'db> {
 
 impl<'db> JSDocPublicTag<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_public_tag(self.tag_name(), self.comment()), node, &f.hooks)
+        clone_node(f.new_jsdoc_public_tag(self.tag_name(), self.comment()), node, f)
     }
 }
 
@@ -20891,7 +21760,7 @@ impl<'db> JSDocPrivateTag<'db> {
 
 impl<'db> JSDocPrivateTag<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_private_tag(self.tag_name(), self.comment()), node, &f.hooks)
+        clone_node(f.new_jsdoc_private_tag(self.tag_name(), self.comment()), node, f)
     }
 }
 
@@ -20915,7 +21784,7 @@ impl<'db> JSDocProtectedTag<'db> {
 
 impl<'db> JSDocProtectedTag<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_protected_tag(self.tag_name(), self.comment()), node, &f.hooks)
+        clone_node(f.new_jsdoc_protected_tag(self.tag_name(), self.comment()), node, f)
     }
 }
 
@@ -20939,7 +21808,7 @@ impl<'db> JSDocReadonlyTag<'db> {
 
 impl<'db> JSDocReadonlyTag<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_readonly_tag(self.tag_name(), self.comment()), node, &f.hooks)
+        clone_node(f.new_jsdoc_readonly_tag(self.tag_name(), self.comment()), node, f)
     }
 }
 
@@ -20963,7 +21832,7 @@ impl<'db> JSDocOverrideTag<'db> {
 
 impl<'db> JSDocOverrideTag<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_override_tag(self.tag_name(), self.comment()), node, &f.hooks)
+        clone_node(f.new_jsdoc_override_tag(self.tag_name(), self.comment()), node, f)
     }
 }
 
@@ -20987,7 +21856,7 @@ impl<'db> JSDocDeprecatedTag<'db> {
 
 impl<'db> JSDocDeprecatedTag<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_deprecated_tag(self.tag_name(), self.comment()), node, &f.hooks)
+        clone_node(f.new_jsdoc_deprecated_tag(self.tag_name(), self.comment()), node, f)
     }
 }
 
@@ -21015,7 +21884,7 @@ impl<'db> JSDocSeeTag<'db> {
         clone_node(
             f.new_jsdoc_see_tag(self.tag_name(), self.name_expression(), self.comment()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21044,7 +21913,7 @@ impl<'db> JSDocImplementsTag<'db> {
         clone_node(
             f.new_jsdoc_implements_tag(self.tag_name(), self.class_name(), self.comment()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21073,7 +21942,7 @@ impl<'db> JSDocAugmentsTag<'db> {
         clone_node(
             f.new_jsdoc_augments_tag(self.tag_name(), self.class_name(), self.comment()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21102,7 +21971,7 @@ impl<'db> JSDocSatisfiesTag<'db> {
         clone_node(
             f.new_jsdoc_satisfies_tag(self.tag_name(), self.type_expression(), self.comment()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21131,7 +22000,7 @@ impl<'db> JSDocThrowsTag<'db> {
         clone_node(
             f.new_jsdoc_throws_tag(self.tag_name(), self.type_expression(), self.comment()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21160,7 +22029,7 @@ impl<'db> JSDocThisTag<'db> {
         clone_node(
             f.new_jsdoc_this_tag(self.tag_name(), self.type_expression(), self.comment()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21208,7 +22077,7 @@ impl<'db> JSDocImportTag<'db> {
                 self.comment(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21246,7 +22115,7 @@ impl<'db> JSDocCallbackTag<'db> {
                 self.comment(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21275,7 +22144,7 @@ impl<'db> JSDocOverloadTag<'db> {
         clone_node(
             f.new_jsdoc_overload_tag(self.tag_name(), self.type_expression(), self.comment()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21313,7 +22182,7 @@ impl<'db> JSDocTypedefTag<'db> {
                 self.comment(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21344,7 +22213,7 @@ impl<'db> JSDocSignature<'db> {
         clone_node(
             f.new_jsdoc_signature(self.type_parameters(), self.parameters(), self.type_()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21368,7 +22237,7 @@ impl<'db> JSDocNameReference<'db> {
 
 impl<'db> JSDocNameReference<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_name_reference(self.name()), node, &f.hooks)
+        clone_node(f.new_jsdoc_name_reference(self.name()), node, f)
     }
 }
 
@@ -21413,7 +22282,7 @@ impl<'db> ModuleDeclaration<'db> {
                 self.body(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21453,7 +22322,7 @@ impl<'db> ImportEqualsDeclaration<'db> {
                 self.module_reference(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21499,7 +22368,7 @@ impl<'db> ExportDeclaration<'db> {
                 self.attributes(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21545,7 +22414,7 @@ impl<'db> ImportTypeNode<'db> {
                 self.type_arguments(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21573,7 +22442,7 @@ impl<'db> ImportClause<'db> {
         clone_node(
             f.new_import_clause(self.phase_modifier(), self.name(), self.named_bindings()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21601,14 +22470,14 @@ impl<'db> ImportSpecifier<'db> {
         clone_node(
             f.new_import_specifier(self.is_type_only(), self.property_name(), self.name()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
 
 impl<'db> JSDocText<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_text(self.text()), node, &f.hooks)
+        clone_node(f.new_jsdoc_text(self.text()), node, f)
     }
 }
 
@@ -21631,7 +22500,7 @@ impl<'db> JSDocLink<'db> {
 
 impl<'db> JSDocLink<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_link(self.name(), self.text()), node, &f.hooks)
+        clone_node(f.new_jsdoc_link(self.name(), self.text()), node, f)
     }
 }
 
@@ -21654,7 +22523,7 @@ impl<'db> JSDocLinkPlain<'db> {
 
 impl<'db> JSDocLinkPlain<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_link_plain(self.name(), self.text()), node, &f.hooks)
+        clone_node(f.new_jsdoc_link_plain(self.name(), self.text()), node, f)
     }
 }
 
@@ -21677,7 +22546,7 @@ impl<'db> JSDocLinkCode<'db> {
 
 impl<'db> JSDocLinkCode<'db> {
     fn clone_node(&self, node: P<'db, Node<'db>>, f: &NodeFactory<'db>) -> P<'db, Node<'db>> {
-        clone_node(f.new_jsdoc_link_code(self.name(), self.text()), node, &f.hooks)
+        clone_node(f.new_jsdoc_link_code(self.name(), self.text()), node, f)
     }
 }
 
@@ -21724,7 +22593,7 @@ impl<'db> TypeParameterDeclaration<'db> {
                 self.default_type(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21752,7 +22621,7 @@ impl<'db> SyntheticReferenceExpression<'db> {
         clone_node(
             f.new_synthetic_reference_expression(self.expression(), self.this_arg()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21781,7 +22650,7 @@ impl<'db> JSDocTypeLiteral<'db> {
         clone_node(
             f.new_jsdoc_type_literal(self.jsdoc_property_tags(), self.is_array_type()),
             node,
-            &f.hooks,
+            f,
         )
     }
 }
@@ -21815,7 +22684,7 @@ impl<'db> JSDocParameterOrPropertyTag<'db> {
                 self.comment(),
             ),
             node,
-            &f.hooks,
+            f,
         )
     }
 }

@@ -26,7 +26,7 @@ pub(crate) fn convert_class_declaration_to_class_expression<'db>(
         c.members(),
     );
     emit_context.set_original(updated, node);
-    updated.set_loc(node.loc());
+    updated.set_loc(emit_context.factory.db, node.loc());
     updated
 }
 
@@ -212,7 +212,7 @@ impl<'db: 'cx, 'cx> ScopedSuperAccessState<'db, 'cx> {
             f.new_node_list(all_args),
             NodeFlags::None,
         );
-        result.set_loc(call.loc());
+        result.set_loc(self.factory().db, call.loc());
         result
     }
 

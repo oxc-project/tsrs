@@ -689,7 +689,7 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
                 arguments_list.nodes(),
             );
             self.base.emit_context().set_original(invocation, node);
-            invocation.set_loc(node.loc());
+            invocation.set_loc(self.base.factory().db, node.loc());
             return invocation;
         }
         self.base.visitor().visit_each_child(Some(node)).unwrap()
@@ -706,7 +706,7 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
             let tag = self.base.visitor().visit_node(Some(tte.tag)).unwrap();
             let bound_tag = f.new_function_bind_call(tag, class_this, &[]);
             self.base.emit_context().set_original(bound_tag, node);
-            bound_tag.set_loc(node.loc());
+            bound_tag.set_loc(self.base.factory().db, node.loc());
             let template = self.base.visitor().visit_node(Some(tte.template)).unwrap();
             return f.update_tagged_template_expression(
                 node,
@@ -736,7 +736,7 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
             let property_name = f.new_string_literal_from_node(pa.name);
             let super_property = f.new_reflect_get_call(class_super, property_name, class_this);
             self.base.emit_context().set_original(super_property, pa.expression);
-            super_property.set_loc(pa.expression.loc());
+            super_property.set_loc(self.base.factory().db, pa.expression.loc());
             return super_property;
         }
         self.base.visitor().visit_each_child(Some(node)).unwrap()
@@ -756,7 +756,7 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
             let super_property =
                 self.base.factory().new_reflect_get_call(class_super, property_name, class_this);
             self.base.emit_context().set_original(super_property, ea.expression);
-            super_property.set_loc(ea.expression.loc());
+            super_property.set_loc(self.base.factory().db, ea.expression.loc());
             return super_property;
         }
         self.base.visitor().visit_each_child(Some(node)).unwrap()
@@ -792,7 +792,7 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
             // we need to emit the comments for the original range.
             ec.set_comment_range(updated, param_node.loc());
             let new_loc = move_range_past_modifiers(param_node);
-            updated.set_loc(new_loc);
+            updated.set_loc(self.base.factory().db, new_loc);
             ec.set_source_map_range(updated, new_loc);
             ec.set_emit_flags(updated.name().unwrap(), EmitFlags::NoTrailingSourceMap);
         }
@@ -932,7 +932,7 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
                         let super_property_get =
                             f.new_reflect_get_call(class_super, getter_name, class_this);
                         ec.set_original(super_property_get, bin.left);
-                        super_property_get.set_loc(bin.left.loc());
+                        super_property_get.set_loc(self.base.factory().db, bin.left.loc());
                         expression = f.as_node_factory().new_binary_expression(
                             None,
                             super_property_get,
@@ -942,7 +942,7 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
                             )),
                             expression,
                         );
-                        expression.set_loc(node.loc());
+                        expression.set_loc(self.base.factory().db, node.loc());
                     }
                     let mut temp: Option<P<'db, Node<'db>>> = None;
                     if !discarded {
@@ -952,15 +952,15 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
                     }
                     if let Some(temp) = temp {
                         expression = f.new_assignment_expression(temp, expression);
-                        expression.set_loc(node.loc());
+                        expression.set_loc(self.base.factory().db, node.loc());
                     }
                     expression =
                         f.new_reflect_set_call(class_super, setter_name, expression, class_this);
                     ec.set_original(expression, node);
-                    expression.set_loc(node.loc());
+                    expression.set_loc(self.base.factory().db, node.loc());
                     if let Some(temp) = temp {
                         expression = f.new_comma_expression(expression, temp);
-                        expression.set_loc(node.loc());
+                        expression.set_loc(self.base.factory().db, node.loc());
                     }
                     return expression;
                 }
@@ -1034,7 +1034,7 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
                     let mut expression =
                         f.new_reflect_get_call(class_super, getter_name, class_this);
                     ec.set_original(expression, node);
-                    expression.set_loc(node.loc());
+                    expression.set_loc(self.base.factory().db, node.loc());
 
                     // If the result of this expression is discarded, we don't need to create an extra temp
                     // variable to hold the result (see esdecorator.go for the worked examples).
@@ -1052,11 +1052,11 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
                     expression =
                         f.new_reflect_set_call(class_super, setter_name, expression, class_this);
                     ec.set_original(expression, node);
-                    expression.set_loc(node.loc());
+                    expression.set_loc(self.base.factory().db, node.loc());
 
                     if let Some(temp) = temp {
                         expression = f.new_comma_expression(expression, temp);
-                        expression.set_loc(node.loc());
+                        expression.set_loc(self.base.factory().db, node.loc());
                     }
 
                     return expression;
@@ -1155,7 +1155,7 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
                     f.new_reflect_set_call(class_super, property_name, param_name, class_this),
                 );
                 ec.set_original(expression, node);
-                expression.set_loc(node.loc());
+                expression.set_loc(self.base.factory().db, node.loc());
                 return expression;
             }
         }
@@ -1469,10 +1469,10 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
                 let this_arg = f.new_temp_variable();
                 ec.add_variable_declaration(this_arg);
                 let assign = f.new_assignment_expression(this_arg, pa.expression);
-                assign.set_loc(pa.expression.loc());
+                assign.set_loc(self.base.factory().db, pa.expression.loc());
                 let target =
                     f.new_property_access_expression(assign, None, pa.name, NodeFlags::None);
-                target.set_loc(callee.loc());
+                target.set_loc(self.base.factory().db, callee.loc());
                 return (target, this_arg);
             }
             return (callee, pa.expression);
@@ -1483,14 +1483,14 @@ impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
                 let this_arg = f.new_temp_variable();
                 ec.add_variable_declaration(this_arg);
                 let assign = f.new_assignment_expression(this_arg, ea.expression);
-                assign.set_loc(ea.expression.loc());
+                assign.set_loc(self.base.factory().db, ea.expression.loc());
                 let target = f.new_element_access_expression(
                     assign,
                     None,
                     ea.argument_expression,
                     NodeFlags::None,
                 );
-                target.set_loc(callee.loc());
+                target.set_loc(self.base.factory().db, callee.loc());
                 return (target, this_arg);
             }
             return (callee, ea.expression);

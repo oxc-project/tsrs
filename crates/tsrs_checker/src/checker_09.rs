@@ -1369,16 +1369,16 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             if ok {
                 let literal = crate::checker::checker_factory(self.db)
                     .new_string_literal(alloc_str(self.db.config, &prop_name), TokenFlags::None);
-                literal.set_loc(node.loc());
+                literal.set_loc(&self.db.config.files, node.loc());
                 let mut lhs_expr = parent_access;
                 if !is_left_hand_side_expression(parent_access) {
                     lhs_expr = crate::checker::checker_factory(self.db)
                         .new_parenthesized_expression(parent_access);
-                    lhs_expr.set_loc(node.loc());
+                    lhs_expr.set_loc(&self.db.config.files, node.loc());
                 }
                 let result = crate::checker::checker_factory(self.db)
                     .new_element_access_expression(lhs_expr, None, literal, NodeFlags::None);
-                result.set_loc(node.loc());
+                result.set_loc(&self.db.config.files, node.loc());
                 literal.set_parent(Some(result));
                 result.set_parent(Some(node));
                 if lhs_expr != parent_access {

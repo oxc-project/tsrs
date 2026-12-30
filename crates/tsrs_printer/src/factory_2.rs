@@ -212,16 +212,16 @@ impl<'db> crate::NodeFactory<'db> {
             let left = self.create_expression_from_entity_name(node.as_qualified_name().left);
             let qn_right = node.as_qualified_name().right;
             let right = qn_right.clone_node(self.as_node_factory());
-            right.set_loc(qn_right.loc());
+            right.set_loc(self.db, qn_right.loc());
             // TODO(rbuckton): Does this need to be parented?
             right.set_parent(qn_right.parent());
             let prop_access =
                 self.new_property_access_expression(left, None, right, NodeFlags::None);
-            prop_access.set_loc(node.loc());
+            prop_access.set_loc(self.db, node.loc());
             return prop_access;
         }
         let res = node.clone_node(self.as_node_factory());
-        res.set_loc(node.loc());
+        res.set_loc(self.db, node.loc());
         // TODO(rbuckton): Does this need to be parented?
         res.set_parent(node.parent());
         res
@@ -268,13 +268,13 @@ impl<'db> crate::NodeFactory<'db> {
                     node.flags(),
                 ),
             );
-            statement.set_loc(node.loc());
+            statement.set_loc(self.db, node.loc());
             return statement;
         }
         let updated_expression = self.new_assignment_expression(node, bound_value);
-        updated_expression.set_loc(node.loc());
+        updated_expression.set_loc(self.db, node.loc());
         let statement = self.new_expression_statement(updated_expression);
-        statement.set_loc(node.loc());
+        statement.set_loc(self.db, node.loc());
         statement
     }
 
@@ -728,7 +728,7 @@ impl<'db> crate::NodeFactory<'db> {
                 expression,
             ],
         );
-        helper.set_loc(location);
+        helper.set_loc(self.db, location);
         helper
     }
 
@@ -999,7 +999,7 @@ impl<'db> crate::NodeFactory<'db> {
         }
         let prop_names =
             self.new_array_literal_expression(self.new_node_list(property_names), false);
-        prop_names.set_loc(location);
+        prop_names.set_loc(self.db, location);
         self.new_call_expression(
             self.new_unscoped_helper_name("__rest"),
             None,

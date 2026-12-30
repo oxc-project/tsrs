@@ -8,16 +8,16 @@
 use tsrs_core::{OwnedCell, P, TextRange, undefined_text_range};
 
 use crate::NodeFlags;
-use crate::ast::{Node, NodeAlloc, NodeFactory, clone_node};
+use crate::ast::{Node, NodeFactory, clone_node};
 use crate::flow::FlowNode;
 
 /// A shared descriptor allocated with the source file. The parser can also
 /// run without one, for example when parsing an isolated entity name.
 #[derive(Clone, Copy, Default)]
-pub struct IdentifierSource<'db>(Option<P<'db, &'db str>>);
+pub struct IdentifierSource<'db>(Option<Text<'db>>);
 
 impl<'db> tsrs_core::frozen::SharedValue for IdentifierSource<'db> {
-    type Storage = tsrs_core::SharedCell<Option<P<'db, &'db str>>>;
+    type Storage = tsrs_core::SharedCell<Option<Text<'db>>>;
     fn store_new(self) -> Self::Storage {
         tsrs_core::SharedCell::new(self.0)
     }
@@ -34,7 +34,7 @@ impl<'db> tsrs_core::frozen::SharedValue for IdentifierSource<'db> {
 
 impl<'db> IdentifierSource<'db> {
     pub fn new(db: crate::Db<'db>, text: &'db str) -> Self {
-        Self(Some(P::new(db, text)))
+        Self(Some(Text::stored(db, text)))
     }
 }
 
@@ -43,38 +43,90 @@ const STORED_FIXED: u8 = 63;
 // Preserve the range contract of the original 17-bit token length.
 const FIXED_END_LIMIT: usize = (1 << 17) - 1;
 
-type Text<'db> = P<'db, &'db str>;
-
-pub struct Identifier<'db> {
-    flow: OwnedCell<Option<P<'db, FlowNode<'db>>>>,
-    text: Text<'db>,
+// The source and the latest binding are shared by identifiers from one file.
+// The cache only saves allocations. A miss creates another immutable pairing,
+// so rebinding one name never changes the meaning of an earlier view.
+#[doc(hidden)]
+pub struct IdentifierSourceData<'db> {
+    text: &'db str,
+    db: crate::Db<'db>,
+    recent: tsrs_core::SharedCell<Option<P<'db, Binding<'db>>>>,
 }
 
-#[cfg(target_pointer_width = "64")]
+struct Binding<'db> {
+    file: P<'db, IdentifierSourceData<'db>>,
+    flow: P<'db, FlowNode<'db>>,
+}
+
+type Link<'db> = tsrs_core::ptr::PointerPair<'db, IdentifierSourceData<'db>, Binding<'db>>;
+type Text<'db> = P<'db, IdentifierSourceData<'db>>;
+
+pub struct Identifier<'db> {
+    link: OwnedCell<Link<'db>>,
+}
+
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<NodeAlloc<Identifier>>() == 56);
+    assert!(std::mem::size_of::<Identifier>() == std::mem::size_of::<usize>());
 };
 
-#[cfg(target_pointer_width = "32")]
-const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<NodeAlloc<Identifier>>() <= 40);
-};
+impl<'db> Identifier<'db> {
+    #[inline]
+    fn new(text: Text<'db>) -> Self {
+        Self { link: OwnedCell::new(Link::Direct(Some(text))) }
+    }
+    #[inline]
+    fn source(&self) -> Text<'db> {
+        match self.link.get() {
+            Link::Direct(Some(file)) => file,
+            Link::Indirect(pair) => pair.file,
+            Link::Direct(None) => unreachable!(),
+        }
+    }
+    #[inline]
+    fn flow(&self) -> Option<P<'db, FlowNode<'db>>> {
+        match self.link.get() {
+            Link::Direct(_) => None,
+            Link::Indirect(pair) => Some(pair.flow),
+        }
+    }
+    #[inline]
+    fn set_flow(&self, flow: Option<P<'db, FlowNode<'db>>>) {
+        let file = self.source();
+        let Some(flow) = flow else {
+            self.link.set(Link::Direct(Some(file)));
+            return;
+        };
+        let source = file.into_ref();
+        let pair = if let Some(previous) = source.recent.get()
+            && previous.flow == flow
+        {
+            previous
+        } else {
+            let pair = P::new(source.db, Binding { file, flow });
+            if !tsrs_core::sharedgraph::COMPILED_IN {
+                source.recent.set(Some(pair));
+            }
+            pair
+        };
+        self.link.set(Link::Indirect(pair));
+    }
+}
 
 trait IdentifierText<'db>: Sized {
     fn stored(db: crate::Db<'db>, text: &'db str) -> Self;
-    fn source(db: crate::Db<'db>, file: P<'db, &'db str>, text: &'db str) -> (Self, u8);
+    fn source(db: crate::Db<'db>, file: Text<'db>, text: &'db str) -> (Self, u8);
     fn read(&self, node: &Node<'db>) -> &'db str;
     fn len(&self, node: &Node<'db>) -> usize;
 }
 
-impl<'db> IdentifierText<'db> for P<'db, &'db str> {
+impl<'db> IdentifierText<'db> for Text<'db> {
     #[inline]
     fn stored(db: crate::Db<'db>, text: &'db str) -> Self {
-        P::new(db, text)
+        P::new(db, IdentifierSourceData { text, db, recent: tsrs_core::SharedCell::new(None) })
     }
 
     #[inline]
-    fn source(db: crate::Db<'db>, file: P<'db, &'db str>, text: &'db str) -> (Self, u8) {
+    fn source(db: crate::Db<'db>, file: Text<'db>, text: &'db str) -> (Self, u8) {
         if (1..usize::from(STORED_FIXED)).contains(&text.len()) {
             (file, text.len() as u8)
         } else {
@@ -85,7 +137,7 @@ impl<'db> IdentifierText<'db> for P<'db, &'db str> {
     #[inline]
     fn read(&self, node: &Node<'db>) -> &'db str {
         let tag = node.identifier_text_tag();
-        let text = *self.get();
+        let text = self.text;
         if tag == STORED || tag == STORED_FIXED {
             return text;
         }
@@ -96,7 +148,7 @@ impl<'db> IdentifierText<'db> for P<'db, &'db str> {
     #[inline]
     fn len(&self, node: &Node<'db>) -> usize {
         let tag = node.identifier_text_tag();
-        if tag == STORED || tag == STORED_FIXED { self.get().len() } else { tag as usize }
+        if tag == STORED || tag == STORED_FIXED { self.text.len() } else { tag as usize }
     }
 }
 
@@ -106,7 +158,7 @@ impl<'db> Identifier<'db> {
         node: P<'db, Node<'db>>,
         f: &NodeFactory<'db>,
     ) -> P<'db, Node<'db>> {
-        clone_node(f.new_identifier(self.text.read(&node)), node, &f.hooks)
+        clone_node(f.new_identifier(self.source().read(&node)), node, f)
     }
 }
 
@@ -129,22 +181,22 @@ impl<'db, 'a> IdentifierRef<'db, 'a> {
 
     #[inline]
     pub fn text(self) -> &'db str {
-        self.data().text.read(self.0)
+        self.data().source().read(self.0)
     }
 
     #[inline]
     pub fn text_len(self) -> usize {
-        IdentifierText::len(&self.data().text, self.0)
+        IdentifierText::len(&self.data().source(), self.0)
     }
 
     #[inline]
     pub(crate) fn flow_node(self) -> Option<P<'db, FlowNode<'db>>> {
-        self.data().flow.get()
+        self.data().flow()
     }
 
     #[inline]
     pub(crate) fn set_flow_node(self, flow: Option<P<'db, FlowNode<'db>>>) {
-        self.data().flow.set(flow);
+        self.data().set_flow(flow);
     }
 }
 
@@ -170,12 +222,7 @@ impl<'db> NodeFactory<'db> {
         flags: NodeFlags,
     ) -> P<'db, Node<'db>> {
         let text = Text::stored(self.db, text);
-        self.new_identifier_node(
-            Identifier { text, flow: OwnedCell::new(None) },
-            STORED,
-            loc,
-            flags,
-        )
+        self.new_identifier_node(Identifier::new(text), STORED, loc, flags)
     }
 
     /// Keep the source range end fixed when the text is the original token slice.
@@ -200,17 +247,12 @@ impl<'db> NodeFactory<'db> {
         self.text_count.set(self.text_count.get() + 1);
         if let Some(file) = source.0
             && text.len() <= FIXED_END_LIMIT
-            && end <= file.get().len()
+            && end <= file.text.len()
             && text.len() <= end
-            && std::ptr::eq(file.get().as_ptr().wrapping_add(end - text.len()), text.as_ptr())
+            && std::ptr::eq(file.text.as_ptr().wrapping_add(end - text.len()), text.as_ptr())
         {
             let (text, tag) = Text::source(self.db, file, text);
-            return self.new_identifier_node(
-                Identifier { text, flow: OwnedCell::new(None) },
-                tag,
-                loc,
-                flags,
-            );
+            return self.new_identifier_node(Identifier::new(text), tag, loc, flags);
         }
         self.new_stored_identifier(text, loc, flags)
     }

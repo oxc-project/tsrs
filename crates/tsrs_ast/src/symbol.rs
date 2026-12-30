@@ -385,13 +385,20 @@ impl<'db> Symbol<'db> {
 
     #[inline]
     pub fn shares_data(&self) -> bool {
-        self.0.label().snapshot().flags() & SHARED_DATA != 0
+        self.0.linked_field().is_none()
     }
 
     /// Payload of an ordinary data owner; shared instances never call this on themselves.
     #[inline]
     fn own_data(&self) -> &SymbolData<'db> {
-        self.0.payload(Path::<SymbolFamily<'db>, _>::root().split().0)
+        self.0.linked_field().expect("shared symbol must refer to an ordinary owner")
+    }
+
+    #[inline]
+    fn data(&self) -> &SymbolData<'db> {
+        self.0.linked_field().unwrap_or_else(|| {
+            self.shared_data_owner().expect("missing shared symbol owner").into_ref().own_data()
+        })
     }
 
     /// Use the same snapshot to locate the payload and interpret its declarations.
@@ -446,7 +453,7 @@ impl<'db> Symbol<'db> {
     }
     #[inline]
     pub fn name(&self) -> &'db str {
-        self.with_data(|data, _| data.name)
+        self.data().name
     }
     #[inline]
     pub fn declarations(&self) -> &'db [P<'db, Node<'db>>] {
@@ -454,7 +461,7 @@ impl<'db> Symbol<'db> {
     }
     #[inline]
     pub fn declaration_storage(&self) -> PointerSlice<'db, Node<'db>> {
-        self.with_data(|data, _| data.declarations.get())
+        self.data().declarations.get()
     }
     /// Go `symbol.Declarations = slices.Clone(declarations)`-like: stores a copy.
     #[inline]

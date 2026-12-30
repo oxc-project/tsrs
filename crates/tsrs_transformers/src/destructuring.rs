@@ -179,7 +179,7 @@ impl<'db: 'cx, 'cx> Flattener<'db, 'cx, '_> {
                 let expression = self
                     .factory()
                     .new_assignment_expression(self.visit_node(Some(target)).unwrap(), value);
-                expression.set_loc(location);
+                expression.set_loc(self.factory().db, location);
                 expression
             }
         };
@@ -259,7 +259,7 @@ impl<'db: 'cx, 'cx> Flattener<'db, 'cx, '_> {
         if self.hoist_temp_variables {
             self.tx.emit_context().add_variable_declaration(temp);
             let assign = f.new_assignment_expression(temp, value);
-            assign.set_loc(location);
+            assign.set_loc(self.factory().db, location);
             self.emit_expression(assign);
         } else {
             (self.emit_binding_or_assignment)(self, temp, value, location, None);
@@ -430,7 +430,7 @@ impl<'db: 'cx, 'cx> Flattener<'db, 'cx, '_> {
                 expr = f.inline_expressions(&expressions).unwrap();
             }
             let decl = f.new_variable_declaration(pending.name, None, None, Some(expr));
-            decl.set_loc(pending.location);
+            decl.set_loc(self.factory().db, pending.location);
             if let Some(original) = pending.original {
                 self.tx.emit_context().set_original(decl, original);
             }

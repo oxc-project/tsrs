@@ -65,7 +65,7 @@ impl<'db: 'cx, 'cx> ExponentiationTransformer<'db, 'cx> {
                 expression_temp = Some(temp);
                 self.emit_context().add_variable_declaration(temp);
                 let assignment = f.new_assignment_expression(temp, left.expression().unwrap());
-                assignment.set_loc(left.expression().unwrap().loc());
+                assignment.set_loc(self.factory().db, left.expression().unwrap().loc());
                 obj_expr = Some(assignment);
             }
         }
@@ -78,7 +78,10 @@ impl<'db: 'cx, 'cx> ExponentiationTransformer<'db, 'cx> {
                 argument_expression_temp,
                 left.as_element_access_expression().argument_expression,
             );
-            access_expr.set_loc(left.as_element_access_expression().argument_expression.loc());
+            access_expr.set_loc(
+                self.factory().db,
+                left.as_element_access_expression().argument_expression.loc(),
+            );
 
             target = f.new_element_access_expression(
                 obj_expr.unwrap(),
@@ -93,7 +96,7 @@ impl<'db: 'cx, 'cx> ExponentiationTransformer<'db, 'cx> {
                 argument_expression_temp,
                 NodeFlags::None,
             );
-            value.set_loc(left.loc());
+            value.set_loc(self.factory().db, left.loc());
         } else if ast::is_property_access_expression(left) {
             // Transforms `a.x **= b` into `(_a = a).x = Math.pow(_a.x, b)`
             target = f.new_property_access_expression(
@@ -102,7 +105,7 @@ impl<'db: 'cx, 'cx> ExponentiationTransformer<'db, 'cx> {
                 left.name().unwrap(),
                 NodeFlags::None,
             );
-            target.set_loc(left.loc());
+            target.set_loc(self.factory().db, left.loc());
 
             value = f.new_property_access_expression(
                 expression_temp.unwrap(),
@@ -110,7 +113,7 @@ impl<'db: 'cx, 'cx> ExponentiationTransformer<'db, 'cx> {
                 left.name().unwrap(),
                 NodeFlags::None,
             );
-            value.set_loc(left.loc());
+            value.set_loc(self.factory().db, left.loc());
         } else {
             // Transforms `a **= b` into `a = Math.pow(a, b)`
             target = left;
@@ -118,9 +121,9 @@ impl<'db: 'cx, 'cx> ExponentiationTransformer<'db, 'cx> {
         }
 
         let rhs = f.new_global_method_call("Math", "pow", vec![value, right]);
-        rhs.set_loc(node.loc());
+        rhs.set_loc(self.factory().db, node.loc());
         let result = f.new_assignment_expression(target, rhs);
-        result.set_loc(node.loc());
+        result.set_loc(self.factory().db, node.loc());
         result
     }
 
@@ -130,7 +133,7 @@ impl<'db: 'cx, 'cx> ExponentiationTransformer<'db, 'cx> {
         let left = self.visitor().visit_node(Some(b.left)).unwrap();
         let right = self.visitor().visit_node(Some(b.right.get())).unwrap();
         let result = self.factory().new_global_method_call("Math", "pow", vec![left, right]);
-        result.set_loc(node.loc());
+        result.set_loc(self.factory().db, node.loc());
         result
     }
 }

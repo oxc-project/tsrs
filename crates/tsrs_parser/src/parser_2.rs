@@ -1782,7 +1782,7 @@ impl<'db> Parser<'db> {
             let inner = type_node.type_node().unwrap();
             let node = self.factory.new_optional_type_node(inner);
             node.set_flags(type_node.flags());
-            node.set_loc(type_node.loc());
+            node.set_loc(self.factory.db, type_node.loc());
             inner.set_parent(Some(node));
             return node;
         }

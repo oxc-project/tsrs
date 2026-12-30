@@ -91,7 +91,7 @@ fn source_names_keep_the_original_slice_across_flow_changes() {
             assert_eq!(view.text_len(), len);
         }
         if len > 131_071 {
-            node.set_loc(TextRange::new(0, 0));
+            node.set_loc(db, TextRange::new(0, 0));
             assert!(std::ptr::eq(node.as_identifier().text(), name));
         }
     }
@@ -100,7 +100,7 @@ fn source_names_keep_the_original_slice_across_flow_changes() {
         IdentifierSource::new(db, "abcdef"),
         TextRange::new(0, 6),
     );
-    escaped.set_loc(TextRange::new(1, 2));
+    escaped.set_loc(db, TextRange::new(1, 2));
     assert_eq!(escaped.as_identifier().text(), "x");
     assert_eq!(factory.new_token(Kind::Identifier).as_identifier().text(), "");
 }
@@ -117,7 +117,7 @@ fn long_source_name_keeps_a_fixed_end() {
         IdentifierSource::new(db, source),
         TextRange::new(0, 4096),
     );
-    node.set_loc(TextRange::new(0, 1));
+    node.set_loc(db, TextRange::new(0, 1));
 }
 
 #[test]

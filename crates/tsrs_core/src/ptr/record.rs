@@ -182,9 +182,31 @@ impl<S: Family, H, L: Label> Record<S, H, L> {
     }
 }
 
+impl<'a, T: 'a, S: Family<Slots = Field<'a, T>>, H, L> Record<S, H, L> {
+    /// A family with one optional payload can use the link itself to
+    /// distinguish an owner from a record that shares someone else's data.
+    #[inline]
+    pub fn linked_field(&self) -> Option<&'a T> {
+        self.slots.get()
+    }
+}
+
 impl<S: Family, D> Variant<S, D> {
     pub const fn index(self) -> u8 {
         self.tag
+    }
+
+    #[inline]
+    pub fn header<H, L: Label>(self, fields: H, label: L) -> Record<S, H, L>
+    where
+        D: Project<S, L>,
+    {
+        Record {
+            fields,
+            label: label.with_tag(self.tag),
+            slots: D::slots(),
+            invariant: PhantomData,
+        }
     }
 
     #[inline]
@@ -192,15 +214,7 @@ impl<S: Family, D> Variant<S, D> {
     where
         D: Send + Sync + Project<S, L>,
     {
-        Block {
-            record: Record {
-                fields,
-                label: label.with_tag(self.tag),
-                slots: D::slots(),
-                invariant: PhantomData,
-            },
-            data,
-        }
+        Block { record: self.header(fields, label), data }
     }
 }
 
@@ -286,6 +300,35 @@ impl<S: Family, H: Send, L: Label + Send, D: Send + Sync> Block<S, H, L, D> {
     {
         let block = writer.alloc_ref(self);
         block.publish()
+    }
+}
+
+/// A record label whose discriminant is supplied by its typed variants.
+#[repr(transparent)]
+pub struct Tagged<T>(pub T);
+
+pub trait Discriminant {
+    fn discriminant(&self) -> u8;
+}
+
+impl<T> std::ops::Deref for Tagged<T> {
+    type Target = T;
+    #[inline]
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Discriminant> Label for Tagged<T> {
+    type Snapshot = ();
+    #[inline]
+    fn with_tag(self, tag: u8) -> Self {
+        assert_eq!(self.0.discriminant(), tag, "wrong record variant");
+        self
+    }
+    #[inline]
+    fn read(&self) -> (u8, ()) {
+        (self.0.discriminant(), ())
     }
 }
 

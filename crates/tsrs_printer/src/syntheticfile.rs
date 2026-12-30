@@ -54,12 +54,12 @@ pub fn create_synthetic_source_file<'db>(
     let eof = factory.new_token(Kind::EndOfFile);
     let text_len =
         u32::try_from(text.len()).expect("synthetic source file exceeds supported source length");
-    eof.set_loc(TextRange::new(text_len, text_len));
+    eof.set_loc(factory.db, TextRange::new(text_len, text_len));
     let statements = factory.new_node_list(Vec::new());
     statements.loc.set(TextRange::new(0, 0));
     let synthetic_file =
         factory.new_source_file(parse_options, alloc_str(factory.db, text), statements, eof);
-    synthetic_file.set_loc(TextRange::new(0, text_len));
+    synthetic_file.set_loc(factory.db, TextRange::new(0, text_len));
     set_parent_in_children(synthetic_file);
     synthetic_file.as_source_file_p()
 }

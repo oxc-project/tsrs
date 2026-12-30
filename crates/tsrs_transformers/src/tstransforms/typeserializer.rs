@@ -530,7 +530,7 @@ impl<'db: 'cx, 'cx> MetadataSerializer<'db, 'cx> {
                 // Create a clone of the name with a new parent, and treat it as if it were
                 // a source tree node for the purposes of the checker.
                 let name = node.clone_node(self.ec.factory.as_node_factory());
-                name.set_loc(node.loc());
+                name.set_loc(self.ec.factory.db, node.loc());
                 self.ec.unset_original(name); // make this identifier emulate a parse node, making it behave correctly when inspected by the module transforms
                 name.set_parent(self.ec.parse_node(self.c.get().current_lexical_scope)); // ensure the parent is set to a parse tree node.
                 Some(name)

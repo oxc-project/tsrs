@@ -218,7 +218,10 @@ fn create_syntax_list<'db>(
     children: &[P<'db, Node<'db>>],
 ) -> P<'db, Node<'db>> {
     let list = factory.new_syntax_list(alloc_slice(factory.db, children));
-    list.set_loc(TextRange::from_text_pos(children[0].pos(), children[children.len() - 1].end()));
+    list.set_loc(
+        factory.db,
+        TextRange::from_text_pos(children[0].pos(), children[children.len() - 1].end()),
+    );
     list
 }
 

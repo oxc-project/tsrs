@@ -308,7 +308,7 @@ impl<'db: 'cx, 'cx> ObjectRestSpreadTransformer<'db, 'cx> {
             }
         } else {
             let ret = f.new_return_statement(Some(body));
-            ret.set_loc(body.loc());
+            ret.set_loc(self.factory().db, body.loc());
             let list = f.new_node_list(vec![]);
             list.loc.set(body.loc());
             body = f.new_block(list, true);
@@ -379,7 +379,7 @@ impl<'db: 'cx, 'cx> ObjectRestSpreadTransformer<'db, 'cx> {
                     //    if (typeof x === "undefined") { x = 1; }
                     //  }
                     let name = parameter.name().unwrap().clone_node(f);
-                    name.set_loc(parameter.name().unwrap().loc());
+                    name.set_loc(self.factory().db, parameter.name().unwrap().loc());
                     self.emit_context().add_emit_flags(name, EmitFlags::NoSourceMap);
 
                     let initializer = self.visitor().visit_node(parameter.initializer()).unwrap();
@@ -389,14 +389,14 @@ impl<'db: 'cx, 'cx> ObjectRestSpreadTransformer<'db, 'cx> {
                     );
 
                     let assignment = f.new_assignment_expression(name, initializer);
-                    assignment.set_loc(parameter.loc());
+                    assignment.set_loc(self.factory().db, parameter.loc());
                     self.emit_context().add_emit_flags(assignment, EmitFlags::NoComments);
 
                     let block = f.new_block(
                         f.new_node_list(vec![f.new_expression_statement(assignment)]),
                         false,
                     );
-                    block.set_loc(parameter.loc());
+                    block.set_loc(self.factory().db, parameter.loc());
                     self.emit_context().add_emit_flags(
                         block,
                         EmitFlags::SingleLine
@@ -407,7 +407,7 @@ impl<'db: 'cx, 'cx> ObjectRestSpreadTransformer<'db, 'cx> {
 
                     let type_check = f.new_type_check(name.clone_node(f), "undefined");
                     let statement = f.new_if_statement(type_check, block, None);
-                    statement.set_loc(parameter.loc());
+                    statement.set_loc(self.factory().db, parameter.loc());
                     self.emit_context().add_emit_flags(
                         statement,
                         EmitFlags::NoTokenSourceMaps
@@ -591,7 +591,7 @@ impl<'db: 'cx, 'cx> ObjectRestSpreadTransformer<'db, 'cx> {
                     f.new_node_list(vec![f.new_variable_declaration(temp, None, None, None)]),
                     NodeFlags::Let,
                 );
-                list.set_loc(s.initializer.loc());
+                list.set_loc(self.factory().db, s.initializer.loc());
 
                 let expr = self.visitor().visit_each_child(Some(s.expression)).unwrap();
 
@@ -599,7 +599,7 @@ impl<'db: 'cx, 'cx> ObjectRestSpreadTransformer<'db, 'cx> {
                 statements_list.loc.set(statements_location);
 
                 let block = f.new_block(statements_list, true);
-                block.set_loc(body_location);
+                block.set_loc(self.factory().db, body_location);
 
                 return f.update_for_in_or_of_statement(node, s.await_modifier, list, expr, block);
             }

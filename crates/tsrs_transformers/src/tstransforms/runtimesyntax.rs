@@ -726,7 +726,7 @@ impl<'db: 'cx, 'cx> RuntimeSyntaxTransformer<'db, 'cx> {
         let statement_list = f.new_node_list(statements);
         statement_list.loc.set(statements_location);
         let block = f.new_block(statement_list, true /*multiline*/);
-        block.set_loc(block_location);
+        block.set_loc(self.factory().db, block_location);
 
         //  namespace hello.hi.world {
         //       function foo() {}
@@ -781,7 +781,7 @@ impl<'db: 'cx, 'cx> RuntimeSyntaxTransformer<'db, 'cx> {
                 node.loc(),
                 node,
             );
-            statement.set_loc(node.loc());
+            statement.set_loc(self.factory().db, node.loc());
             statement
         } else {
             //  export var ${name} = ${moduleReference};
@@ -881,7 +881,7 @@ impl<'db: 'cx, 'cx> RuntimeSyntaxTransformer<'db, 'cx> {
         );
         let expression = self.factory().new_assignment_expression(member_name, export_value);
         if let Some(location) = location {
-            expression.set_loc(*location);
+            expression.set_loc(self.factory().db, *location);
         }
         expression
     }
@@ -1164,7 +1164,7 @@ impl<'db: 'cx, 'cx> RuntimeSyntaxTransformer<'db, 'cx> {
         self.pop_node(grandparent_of_body);
         let updated = f.new_block(statement_list /*multiline*/, true);
         emit_context.set_original(updated, body);
-        updated.set_loc(body.loc());
+        updated.set_loc(self.factory().db, body.loc());
         Some(updated)
     }
 
@@ -1265,7 +1265,7 @@ impl<'db: 'cx, 'cx> RuntimeSyntaxTransformer<'db, 'cx> {
                 None, /*typeNode*/
                 expression,
             );
-            updated.set_loc(node.loc());
+            updated.set_loc(self.factory().db, node.loc());
             self.emit_context().set_original(updated, node);
             self.emit_context().assign_comment_and_source_map_ranges(updated, node);
             return updated;

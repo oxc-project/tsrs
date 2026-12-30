@@ -331,7 +331,7 @@ fn test_get_text_of_node_from_jsdoc_type_preserves_asterisk_type() {
     let f = NodeFactory::fresh(db);
     let node = f.new_jsdoc_all_type();
     node.set_flags(NodeFlags::JSDoc);
-    node.set_loc(tsrs_core::TextRange::new(0, u32::try_from(source_text.len()).unwrap()));
+    node.set_loc(db, tsrs_core::TextRange::new(0, u32::try_from(source_text.len()).unwrap()));
     assert_eq!(
         tsrs_scanner::get_text_of_node_from_source_text(
             &source_text,

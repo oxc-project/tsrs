@@ -666,7 +666,7 @@ impl<'db, 'a> Decoder<'db, 'a> {
                 }
                 e => e,
             })?;
-            node.set_loc(loc);
+            node.set_loc(self.factory.db, loc);
             node.set_flags(NodeFlags::from_bits_retain(self.node_field(i, NODE_OFFSET_FLAGS)));
             if k == Kind::SourceFile {
                 node.as_source_file()

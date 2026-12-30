@@ -19,7 +19,10 @@ type Owned<'db> = (
 type Symbols<'db> = (Records<symbol::SymbolWithData<'db>>, Records<symbol::SymbolBlock<'db, ()>>);
 type Shared<'db> = tsrs_core::shared_graph!(
     storage(
-        (Records<ast::NodeList<'db>>, Records<symbol::SymbolTables<'db>>),
+        (
+            (Records<ast::NodeList<'db>>, Records<ast::LongRange<'db>>),
+            Records<symbol::SymbolTables<'db>>
+        ),
         (Records<flow::FlowNode<'db>>, Records<flow::FlowList<'db>>),
     )
 );
@@ -115,7 +118,8 @@ macro_rules! shared {
         }
     };
 }
-shared!(ast::NodeList<'db>,0 0);
+shared!(ast::NodeList<'db>,0 0 0);
+shared!(ast::LongRange<'db>,0 0 1);
 shared!(symbol::SymbolTables<'db>,0 1);
 shared!(flow::FlowNode<'db>,1 0);
 shared!(flow::FlowList<'db>,1 1);

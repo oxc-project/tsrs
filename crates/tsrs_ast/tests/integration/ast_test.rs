@@ -453,7 +453,7 @@ fn clone_and_visit_each_child() {
     let plus = f.new_token(Kind::PlusToken);
     let b = f.new_identifier("b");
     let bin = f.new_binary_expression(None, a, None, plus, b);
-    bin.set_loc(TextRange::new(3, 8));
+    bin.set_loc(db, TextRange::new(3, 8));
 
     let copy = bin.clone_node(&f);
     assert_ne!(copy, bin);
@@ -601,7 +601,7 @@ fn kinds_and_flags() {
         assert!(!std::mem::needs_drop::<Node>());
         assert_eq!(
             std::mem::size_of::<Node>(),
-            if cfg!(target_pointer_width = "64") { 40 } else { 32 }
+            if cfg!(target_pointer_width = "64") { 32 } else { 24 }
         );
     }
 }
@@ -628,4 +628,42 @@ fn node_header_keeps_kind_tag_and_parent() {
     );
     child.set_parent(None);
     assert_eq!((child.kind(), child.parent()), (Kind::Unknown, None));
+}
+
+#[test]
+fn changing_a_range_and_a_parent_keeps_both_exact() {
+    use tsrs_core::TextPos;
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let f = NodeFactory::fresh(db);
+    let first = f.new_identifier("first");
+    let second = f.new_identifier("second");
+    let child = f.new_token(Kind::CommaToken);
+    let mut parent = Some(first);
+    child.set_parent(parent);
+    let last = u32::MAX - 1;
+    for range in [
+        TextRange::new((1 << 21) - 1, (1 << 21) - 1 + 2046),
+        TextRange::new(1 << 21, (1 << 21) + 1),
+        TextRange::new(0, 2047),
+        TextRange::new(last, 0),
+        TextRange::new(last, last),
+        TextRange::synthetic(),
+        TextRange::from_text_pos(TextPos::source(1), TextPos::Synthetic),
+        TextRange::from_text_pos(TextPos::Synthetic, TextPos::source(last)),
+        TextRange::new(30, 35),
+    ] {
+        child.set_loc(db, range);
+        assert_eq!(child.parent(), parent);
+        assert_eq!(child.loc(), range);
+        assert_eq!(child.pos(), range.pos());
+        assert_eq!(child.end(), range.end());
+        let copy = child.clone_node(&f);
+        assert_eq!(copy.loc(), range);
+        assert_eq!(copy.parent(), None);
+        parent = if parent == Some(first) { Some(second) } else { Some(first) };
+        child.set_parent(parent);
+        assert_eq!(child.parent(), parent);
+        assert_eq!(child.loc(), range);
+        assert_eq!(copy.loc(), range);
+    }
 }

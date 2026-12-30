@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 mod autoimport_registry_test;
 mod background {
     mod queue_test;

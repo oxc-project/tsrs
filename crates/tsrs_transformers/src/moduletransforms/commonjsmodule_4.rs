@@ -992,7 +992,7 @@ impl<'db: 'cx, 'cx> CommonJSModuleTransformer<'db, 'cx> {
                 None, /*typeNode*/
                 expression,
             );
-            assignment.set_loc(node.loc());
+            assignment.set_loc(self.factory().db, node.loc());
             self.emit_context().assign_comment_and_source_map_ranges(assignment, node);
             return assignment;
         }
@@ -1041,7 +1041,7 @@ impl<'db: 'cx, 'cx> CommonJSModuleTransformer<'db, 'cx> {
                     NodeFlags::None,
                 );
                 emit_context.assign_comment_and_source_map_ranges(reference, node);
-                reference.set_loc(node.loc());
+                reference.set_loc(self.factory().db, node.loc());
                 return reference;
             }
 
@@ -1056,7 +1056,7 @@ impl<'db: 'cx, 'cx> CommonJSModuleTransformer<'db, 'cx> {
                         NodeFlags::None,
                     );
                     emit_context.assign_comment_and_source_map_ranges(reference, node);
-                    reference.set_loc(node.loc());
+                    reference.set_loc(self.factory().db, node.loc());
                     return reference;
                 }
                 if ast::is_import_specifier(import_declaration) {
@@ -1084,7 +1084,7 @@ impl<'db: 'cx, 'cx> CommonJSModuleTransformer<'db, 'cx> {
                         )
                     };
                     emit_context.assign_comment_and_source_map_ranges(reference, node);
-                    reference.set_loc(node.loc());
+                    reference.set_loc(self.factory().db, node.loc());
                     return reference;
                 }
             }

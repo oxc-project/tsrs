@@ -286,7 +286,7 @@ impl<'db: 'cx, 'cx> ForawaitTransformer<'db, 'cx> {
                     self.visitor().visit_node(Some(node.as_await_expression().expression)).unwrap(),
                 )),
             );
-            result.set_loc(node.loc());
+            result.set_loc(self.factory().db, node.loc());
             self.emit_context().set_original(result, node);
             return result;
         }
@@ -302,10 +302,10 @@ impl<'db: 'cx, 'cx> ForawaitTransformer<'db, 'cx> {
                 let expression = self.visitor().visit_node(y.expression).unwrap();
 
                 let async_values_result = f.new_async_values_helper(expression);
-                async_values_result.set_loc(expression.loc());
+                async_values_result.set_loc(self.factory().db, expression.loc());
 
                 let async_delegator_result = f.new_async_delegator_helper(async_values_result);
-                async_delegator_result.set_loc(expression.loc());
+                async_delegator_result.set_loc(self.factory().db, expression.loc());
 
                 let inner_yield =
                     f.update_yield_expression(node, y.asterisk_token, Some(async_delegator_result));
@@ -314,7 +314,7 @@ impl<'db: 'cx, 'cx> ForawaitTransformer<'db, 'cx> {
 
                 let result =
                     f.new_yield_expression(None /*asteriskToken*/, Some(awaited_yield));
-                result.set_loc(node.loc());
+                result.set_loc(self.factory().db, node.loc());
                 self.emit_context().set_original(result, node);
                 return result;
             }
@@ -329,7 +329,7 @@ impl<'db: 'cx, 'cx> ForawaitTransformer<'db, 'cx> {
                 None, /*asteriskToken*/
                 Some(self.create_downlevel_await(inner_expression)),
             );
-            result.set_loc(node.loc());
+            result.set_loc(self.factory().db, node.loc());
             self.emit_context().set_original(result, node);
             return result;
         }
@@ -447,7 +447,7 @@ impl<'db: 'cx, 'cx> ForawaitTransformer<'db, 'cx> {
         let stmt_list = f.new_node_list(statements);
         stmt_list.loc.set(statements_location);
         let block = f.new_block(stmt_list, true);
-        block.set_loc(body_location);
+        block.set_loc(self.factory().db, body_location);
         block
     }
 
@@ -493,7 +493,7 @@ impl<'db: 'cx, 'cx> ForawaitTransformer<'db, 'cx> {
         let catch_variable = f.new_generated_name_for_node(error_record);
         let return_method = f.new_temp_variable();
         let call_values = f.new_async_values_helper(expression);
-        call_values.set_loc(n.expression.loc());
+        call_values.set_loc(self.factory().db, n.expression.loc());
         let call_next = f.new_call_expression(
             f.new_property_access_expression(
                 iterator,
@@ -536,7 +536,7 @@ impl<'db: 'cx, 'cx> ForawaitTransformer<'db, 'cx> {
 
         // Build the for statement
         let iterator_decl = f.new_variable_declaration(iterator, None, None, Some(initializer));
-        iterator_decl.set_loc(n.expression.loc());
+        iterator_decl.set_loc(self.factory().db, n.expression.loc());
         let var_decl_list = f.new_variable_declaration_list(
             f.new_node_list(vec![
                 f.new_variable_declaration(
@@ -550,7 +550,7 @@ impl<'db: 'cx, 'cx> ForawaitTransformer<'db, 'cx> {
             ]),
             NodeFlags::None,
         );
-        var_decl_list.set_loc(n.expression.loc());
+        var_decl_list.set_loc(self.factory().db, n.expression.loc());
 
         let condition = f
             .inline_expressions(&[
@@ -569,7 +569,7 @@ impl<'db: 'cx, 'cx> ForawaitTransformer<'db, 'cx> {
             Some(incrementor),
             self.convert_for_of_statement_head(node, get_value, non_user_code),
         );
-        for_statement.set_loc(node.loc());
+        for_statement.set_loc(self.factory().db, node.loc());
         ec.add_emit_flags(for_statement, EmitFlags::NoTokenTrailingSourceMaps);
         ec.set_original(for_statement, node);
 

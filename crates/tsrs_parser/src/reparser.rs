@@ -8,7 +8,7 @@ use crate::parser_1::{JSDocInfo, Parser, ParsingContext};
 impl<'db> Parser<'db> {
     fn finish_reparsed_node(&self, node: P<'db, Node<'db>>, location_node: P<'db, Node<'db>>) {
         node.set_flags(self.context_flags | NodeFlags::Reparsed);
-        node.set_loc(location_node.loc());
+        node.set_loc(self.factory.db, location_node.loc());
         Self::override_parent_in_immediate_children(node);
     }
 
@@ -246,7 +246,7 @@ impl<'db> Parser<'db> {
             if param.kind() == Kind::JSDocThisTag {
                 let this_tag = param.as_jsdoc_this_tag();
                 let this_ident = self.factory.new_identifier("this");
-                this_ident.set_loc(param.loc());
+                this_ident.set_loc(self.factory.db, param.loc());
                 this_ident.set_flags(self.context_flags | NodeFlags::Reparsed);
                 parameter = self
                     .factory
@@ -271,7 +271,7 @@ impl<'db> Parser<'db> {
                     let type_node = type_expression.type_node().unwrap();
                     if type_node.kind() == Kind::JSDocVariadicType {
                         let token = self.factory.new_token(Kind::DotDotDotToken);
-                        token.set_loc(param.loc());
+                        token.set_loc(self.factory.db, param.loc());
                         token.set_flags(self.context_flags | NodeFlags::Reparsed);
                         dot_dot_dot_token = Some(token);
 
@@ -796,7 +796,7 @@ impl<'db> Parser<'db> {
                         _ => unreachable!(),
                     };
                     let modifier = self.factory.new_modifier(keyword);
-                    modifier.set_loc(tag.loc());
+                    modifier.set_loc(self.factory.db, tag.loc());
                     modifier.set_flags(self.context_flags | NodeFlags::Reparsed);
                     let nodes: Vec<P<'db, Node<'db>>>;
                     let loc;
@@ -914,7 +914,7 @@ impl<'db> Parser<'db> {
                 .is_some_and(|t| t.type_node().unwrap().kind() == Kind::JSDocOptionalType)
         {
             let token = self.factory.new_token(Kind::QuestionToken);
-            token.set_loc(parameter.loc());
+            token.set_loc(self.factory.db, parameter.loc());
             token.set_flags(self.context_flags | NodeFlags::Reparsed);
             question_token = Some(token);
         }
@@ -945,7 +945,7 @@ impl<'db> Parser<'db> {
         location_node: P<'db, Node<'db>>,
     ) -> P<'db, ModifierList<'db>> {
         let export_modifier = self.factory.new_modifier(Kind::ExportKeyword);
-        export_modifier.set_loc(location_node.loc());
+        export_modifier.set_loc(self.factory.db, location_node.loc());
         export_modifier.set_flags(self.context_flags | NodeFlags::Reparsed);
         self.new_modifier_list(location_node.loc(), &[export_modifier])
     }

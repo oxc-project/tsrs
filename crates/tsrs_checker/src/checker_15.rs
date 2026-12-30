@@ -172,7 +172,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             is_spread,
             tuple_name_source,
         );
-        result.set_loc(parent.loc());
+        result.set_loc(&self.db.config.files, parent.loc());
         result.set_parent(Some(parent));
         result
     }

@@ -616,7 +616,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
                     decl.attributes(),
                 );
                 replacement.set_flags(res.flags());
-                replacement.set_loc(res.loc());
+                replacement.set_loc(self.factory().db, res.loc());
                 self.emit_context().set_original(replacement, res);
                 return Some(replacement);
             }
@@ -1294,7 +1294,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
             decl_list = f.new_variable_declaration_list(node_list, NodeFlags::Const);
             self.emit_context().set_original(decl_list, declaration_list);
             self.emit_context().set_comment_range(decl_list, declaration_list.loc());
-            decl_list.set_loc(declaration_list.loc());
+            decl_list.set_loc(self.factory().db, declaration_list.loc());
         } else {
             decl_list = f.update_variable_declaration_list(
                 declaration_list,

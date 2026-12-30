@@ -53,3 +53,89 @@ impl<'a, 'b, A, B, C, D> PackedPair<'a, 'b, A, B, C, D> {
         self.value
     }
 }
+
+// Keep the tags in alignment bits when both records have known alignment.
+// The two words are private and always written as a pair by a single checker.
+#[derive(enum_ptr::EnumPtr)]
+#[enum_ptr(copy)]
+#[repr(C, usize)]
+enum First<'a, 'b, A, C, D> {
+    Primary(Option<&'a A>),
+    Secondary(Option<&'b C>),
+    Indirect(&'b D),
+}
+
+impl<A, C, D> Copy for First<'_, '_, A, C, D> {}
+impl<A, C, D> Clone for First<'_, '_, A, C, D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+#[derive(enum_ptr::EnumPtr)]
+#[enum_ptr(copy)]
+#[repr(C, usize)]
+enum Second<'b, B, C> {
+    Primary(Option<&'b B>),
+    Secondary(Option<&'b C>),
+}
+
+impl<B, C> Copy for Second<'_, B, C> {}
+impl<B, C> Clone for Second<'_, B, C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+/// The primary pair can borrow two separate graphs. A, C and D need
+/// four-byte alignment and B needs two. The derive checks this at compile time.
+pub struct AlignedPair<'a, 'b, A, B, C, D> {
+    first: enum_ptr::Compact<First<'a, 'b, A, C, D>>,
+    second: enum_ptr::Compact<Second<'b, B, C>>,
+}
+
+impl<A, B, C, D> Copy for AlignedPair<'_, '_, A, B, C, D> {}
+impl<A, B, C, D> Clone for AlignedPair<'_, '_, A, B, C, D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<A, B, C, D> Default for AlignedPair<'_, '_, A, B, C, D> {
+    fn default() -> Self {
+        Self::pack(PairValue::Primary(None, None))
+    }
+}
+
+impl<'a, 'b, A, B, C, D> AlignedPair<'a, 'b, A, B, C, D> {
+    #[inline]
+    pub fn pack(value: PairValue<'a, 'b, A, B, C, D>) -> Self {
+        let (first, second) = match value {
+            PairValue::Primary(a, b) => {
+                (First::Primary(a.map(P::into_ref)), Second::Primary(b.map(P::into_ref)))
+            }
+            PairValue::Secondary(a, b) => {
+                (First::Secondary(a.map(P::into_ref)), Second::Secondary(b.map(P::into_ref)))
+            }
+            PairValue::Indirect(tail) => (First::Indirect(tail.into_ref()), Second::Primary(None)),
+        };
+        Self { first: first.into(), second: second.into() }
+    }
+    #[inline]
+    pub fn indirect(tail: P<'b, D>) -> Self {
+        Self::pack(PairValue::Indirect(tail))
+    }
+    #[inline]
+    pub fn unpack(self) -> PairValue<'a, 'b, A, B, C, D> {
+        match (self.first.extract(), self.second.extract()) {
+            (First::Primary(a), Second::Primary(b)) => {
+                PairValue::Primary(a.map(super::ArenaPtr), b.map(super::ArenaPtr))
+            }
+            (First::Secondary(a), Second::Secondary(b)) => {
+                PairValue::Secondary(a.map(super::ArenaPtr), b.map(super::ArenaPtr))
+            }
+            (First::Indirect(tail), _) => PairValue::Indirect(super::ArenaPtr(tail)),
+            _ => unreachable!("inconsistent field pair"),
+        }
+    }
+}

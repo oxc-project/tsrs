@@ -1279,10 +1279,13 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     _ => {
                         let synthetic =
                             self.create_synthetic_expression(node, spread_type, false, None);
-                        synthetic.set_loc(TextRange::from_text_pos(
-                            args[arg_count].pos(),
-                            args[args.len() - 1].end(),
-                        ));
+                        synthetic.set_loc(
+                            &self.db.config.files,
+                            TextRange::from_text_pos(
+                                args[arg_count].pos(),
+                                args[args.len() - 1].end(),
+                            ),
+                        );
                         error_node = Some(synthetic);
                     }
                 }

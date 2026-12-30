@@ -75,7 +75,7 @@ impl NodeIdGenerator {
     #[inline]
     pub fn get_raw_node_id<'db>(&self, node: P<'db, Node<'db>>) -> u32 {
         // Relaxed: an id is immutable once assigned and publishes no other node state.
-        let id = node.id.load(Ordering::Relaxed);
+        let id = node.id_word().load(Ordering::Relaxed);
         if id != 0 {
             return id;
         }
@@ -88,7 +88,7 @@ impl NodeIdGenerator {
     fn assign<'db>(&self, node: P<'db, Node<'db>>) -> u32 {
         let candidate = next_block_id(&NEXT_NODE_BLOCK_ID, &self.block);
         // Relaxed: competing generators only choose the node's one immutable id.
-        match node.id.compare_exchange(0, candidate, Ordering::Relaxed, Ordering::Relaxed) {
+        match node.id_word().compare_exchange(0, candidate, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => candidate,
             Err(winner) => winner,
         }
@@ -177,7 +177,7 @@ fn next_id(counter: &AtomicU64, block: &'static std::thread::LocalKey<Cell<(u64,
 #[inline]
 pub fn get_node_id<'db>(node: P<'db, Node<'db>>) -> NodeId {
     // Relaxed: the id is immutable and does not publish any other node state.
-    let id = node.id.load(Ordering::Relaxed);
+    let id = node.id_word().load(Ordering::Relaxed);
     if id != 0 {
         return NodeId(decode_id(id));
     }
@@ -188,7 +188,7 @@ pub fn get_node_id<'db>(node: P<'db, Node<'db>>) -> NodeId {
 #[inline]
 pub fn get_assigned_node_id<'db>(node: P<'db, Node<'db>>) -> Option<NodeId> {
     // Relaxed, as in `get_node_id`: the id is the only data read, and it is written once.
-    let id = node.id.load(Ordering::Relaxed);
+    let id = node.id_word().load(Ordering::Relaxed);
     (id != 0).then(|| NodeId(decode_id(id)))
 }
 
@@ -197,7 +197,7 @@ pub fn get_assigned_node_id<'db>(node: P<'db, Node<'db>>) -> Option<NodeId> {
 #[inline]
 pub fn get_assigned_raw_node_id<'db>(node: P<'db, Node<'db>>) -> u32 {
     // Relaxed, as in `get_node_id`.
-    node.id.load(Ordering::Relaxed)
+    node.id_word().load(Ordering::Relaxed)
 }
 
 #[inline(never)]
@@ -208,9 +208,9 @@ fn assign_node_id<'db>(node: P<'db, Node<'db>>) -> NodeId {
     let mut id = u32::try_from(next).expect("more than 2^31 ordinary node ids");
     assert!(id < BLOCK_ID_TAG, "more than 2^31 ordinary node ids");
     // Relaxed: the id is the only data published, and it is written once.
-    if node.id.compare_exchange(0, id, Ordering::Relaxed, Ordering::Relaxed).is_err() {
+    if node.id_word().compare_exchange(0, id, Ordering::Relaxed, Ordering::Relaxed).is_err() {
         // Relaxed: only the winning id is needed.
-        id = node.id.load(Ordering::Relaxed);
+        id = node.id_word().load(Ordering::Relaxed);
     }
     NodeId(decode_id(id))
 }

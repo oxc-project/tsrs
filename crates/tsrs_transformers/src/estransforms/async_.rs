@@ -437,7 +437,7 @@ impl<'db: 'cx, 'cx> AsyncTransformer<'db, 'cx> {
             None, /*asteriskToken*/
             self.visitor().visit_node(Some(node.as_await_expression().expression)),
         );
-        yield_expr.set_loc(node.loc());
+        yield_expr.set_loc(self.factory().db, node.loc());
         self.emit_context().set_original(yield_expr, node);
         yield_expr
     }
@@ -868,7 +868,7 @@ impl<'db: 'cx, 'cx> AsyncTransformer<'db, 'cx> {
         if emit_super_helpers && s.has_super_element_access.get() && !updated.as_block().multi_line
         {
             let new_block = self.factory().new_block(merged_statements, true);
-            new_block.set_loc(updated.loc());
+            new_block.set_loc(self.factory().db, updated.loc());
             updated = new_block;
         } else {
             updated = self.factory().update_block(
@@ -1134,7 +1134,7 @@ impl<'db: 'cx, 'cx> AsyncTransformer<'db, 'cx> {
                     .unwrap(),
                 true,
             );
-            block.set_loc(node.body().unwrap().loc());
+            block.set_loc(self.factory().db, node.body().unwrap().loc());
 
             if emit_super_helpers && s.has_super_element_access.get() {
                 if s.has_super_property_assignment.get() {
@@ -1186,11 +1186,11 @@ impl<'db: 'cx, 'cx> AsyncTransformer<'db, 'cx> {
         // Convert expression body to block body with return statement
         let visited = self.async_body_visitor().visit_node(Some(body));
         let ret = f.new_return_statement(visited);
-        ret.set_loc(body.loc());
+        ret.set_loc(self.factory().db, body.loc());
         let list = f.new_node_list(vec![ret]);
         list.loc.set(body.loc());
         let block = f.new_block(list, false /*multiLine*/);
-        block.set_loc(body.loc());
+        block.set_loc(self.factory().db, body.loc());
         block
     }
 

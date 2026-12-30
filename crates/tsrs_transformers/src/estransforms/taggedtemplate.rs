@@ -157,7 +157,7 @@ impl<'db: 'cx, 'cx> TaggedTemplateTransformer<'db, 'cx> {
             f.new_node_list(template_arguments.into_iter().flatten().collect()),
             NodeFlags::None,
         );
-        call.set_loc(node.loc());
+        call.set_loc(self.factory().db, node.loc());
         call
     }
 }
@@ -204,7 +204,7 @@ fn get_raw_literal<'db>(
     let text = newline_normalizer_replace(&text);
 
     let result = f.new_string_literal(alloc_str(f.db, &text), TokenFlags::None);
-    result.set_loc(node.loc());
+    result.set_loc(f.db, node.loc());
     result
 }
 

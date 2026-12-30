@@ -1067,10 +1067,10 @@ function genUpdateFactory(node: NodeType) {
         for (const a of node.kindAliases) w(`                Kind::${a} => self.new_${snake(a)}(${newArgs}),`);
         w(`                _ => panic!("unexpected kind in update_${snake(node.name)}: {:?}", node.kind()),`);
         w(`            };`);
-        w(`            return update_node(updated, node, &self.hooks);`);
+        w(`            return update_node(updated, node, self);`);
     }
     else {
-        w(`            return update_node(self.new_${snake(node.name)}(${newArgs}), node, &self.hooks);`);
+        w(`            return update_node(self.new_${snake(node.name)}(${newArgs}), node, self);`);
     }
     w(`        }`);
     w(`        node`);
@@ -1181,10 +1181,10 @@ function genClone(node: NodeType) {
         for (const a of node.kindAliases) w(`            Kind::${a} => f.new_${snake(a)}(${args}),`);
         w(`            _ => panic!("unexpected kind in ${node.name}.clone_node: {:?}", node.kind()),`);
         w(`        };`);
-        w(`        clone_node(updated, node, &f.hooks)`);
+        w(`        clone_node(updated, node, f)`);
     }
     else {
-        w(`        clone_node(f.new_${snake(node.name)}(${args}), node, &f.hooks)`);
+        w(`        clone_node(f.new_${snake(node.name)}(${args}), node, f)`);
     }
     w(`    }`);
     w(`}`);
@@ -1223,6 +1223,19 @@ function genIsFunctions(node: NodeType) {
 
 // Hand-written node data (not in ast.json, or handWritten there) that still participates in NodeData.
 const EXTRA_DATA = ["FlowSwitchClauseData", "FlowReduceLabelData"];
+
+// Embed a single-word payload in the place a larger payload keeps its link.
+// Entries here are layout choices, independent of the TypeScript schema.
+const inlineData = new Set([
+    "Identifier", "KeywordExpression", "VariableDeclarationList", "NamedImports",
+    "AwaitExpression", "UnionTypeNode", "LiteralTypeNode", "ArrayTypeNode",
+    "ParenthesizedExpression", "BindingPattern", "Decorator", "NonNullExpression",
+    "SpreadElement", "TypeOfExpression", "ComputedPropertyName", "TupleTypeNode",
+    "ParenthesizedTypeNode", "IntersectionTypeNode", "NamedExports", "VoidExpression",
+    "DeleteExpression", "InferTypeNode", "ExternalModuleReference", "JSDocNullableType",
+    "RestTypeNode", "OptionalTypeNode", "JSDocTypeExpression", "JSDocNameReference",
+    "JSDocOptionalType", "JSDocNonNullableType",
+]);
 
 function genNodeDataEnum() {
     w("// ── NodeData ──────────────────────────────────────────────────────────────");
@@ -1264,6 +1277,7 @@ function genNodeDataEnum() {
         if (names.length === 1) {
             const name = names[0];
             paths.set(name, path);
+            if (inlineData.has(name)) return "tsrs_core::arena::Records<NodeRecord<'db>>";
             const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
             return `tsrs_core::arena::Records<NodeAlloc<'db, ${name}${suffix}>>`;
         }
@@ -1275,14 +1289,21 @@ function genNodeDataEnum() {
     w("pub enum NodeLinks<'db> {");
     for (const name of tags) {
         const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
-        w(`    ${name}(NodeInfo, tsrs_core::ptr::record::Field<'db, ${name}${suffix}>),`);
+        const slot = inlineData.has(name) ? `${name}${suffix}` : `tsrs_core::ptr::record::Field<'db, ${name}${suffix}>`;
+        w(`    ${name}(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, ${slot}),`);
     }
     w("}");
-    w("impl AsRef<NodeInfo> for NodeLinks<'_> {");
+    w("impl NodeLinks<'_> {");
     w("    #[inline]");
-    w("    fn as_ref(&self) -> &NodeInfo {");
+    w("    pub(crate) fn info(&self) -> (&OwnedCell<u8>, Kind, &std::sync::atomic::AtomicU32) {");
     w("        match self {");
-    w(`            ${tags.map(name => `Self::${name}(info, _)`).join(" | ")} => info,`);
+    w(`            ${tags.map(name => `Self::${name}(markers, kind, id, _)`).join(" | ")} => (markers, *kind, id),`);
+    w("        }");
+    w("    }");
+    w("    #[inline]");
+    w("    pub(crate) fn variant(&self) -> NodeDataTag {");
+    w("        match self {");
+    for (const name of tags) w(`            Self::${name}(..) => NodeDataTag::${name},`);
     w("        }");
     w("    }");
     w("}");
@@ -1298,10 +1319,39 @@ function genNodeDataEnum() {
         pub trait Sealed {}
     }
     pub(crate) trait NodePayload<'db>: sealed::Sealed + tsrs_core::ptr::record::Project<NodeFamily<'db>,NodeHeader<'db>> + Sized + Send + Sync + 'db {
-        fn links(info: NodeInfo) -> NodeLinks<'db>;
-        const TAG:NodeDataTag;
         const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self>;
-        fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: NodeHeader<'db>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self);
+        fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self);
+    }
+    macro_rules! inline_payload {
+        ($name:ident<$lt:lifetime>, [$($step:tt),+], $($side:tt),+) => {
+            impl<$lt> sealed::Sealed for $name<$lt> {}
+            impl<'db> tsrs_core::ptr::record::Project<NodeFamily<'db>,NodeHeader<'db>> for $name<'db> {
+                #[inline]
+                fn slots() {}
+                #[inline]
+                fn project<'s>(():&'s (),header:&'s NodeHeader<'db>) -> Option<&'s Self> {
+                    if let NodeLinks::$name(_, _, _, data)=header.slots() {Some(data)} else {None}
+                }
+            }
+            impl<'db> NodePayload<'db> for $name<'db> {
+                const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self> = {
+                    let path = tsrs_core::ptr::record::Path::<NodeFamily<'db>,_>::root()$(.split().$step)+;
+                    assert!(path.index() == NodeDataTag::$name as u8);
+                    path
+                };
+                #[inline]
+                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
+                    let _ = (db, local);
+                    let label = new_header(NodeLinks::$name(OwnedCell::new(markers), kind, Default::default(),self));
+                    let value = Self::VARIANT.header(fields, label);
+                    let record = tsrs_core::shared_graph!(
+                        crate::storage::nodes(db)$(.split().$side)+.alloc_ref(value),
+                        local.alloc_ref_dropless(value)
+                    );
+                    (Node::handle(record),record.payload(Self::VARIANT))
+                }
+            }
+        };
     }
     macro_rules! payload {
         ($name:ident $(<$lt:lifetime>)?, [$($step:tt),+], $($side:tt),+) => {
@@ -1311,28 +1361,26 @@ function genNodeDataEnum() {
                 fn slots() {}
                 #[inline]
                 fn project<'s>(():&'s (),header:&'s NodeHeader<'db>) -> Option<&'s Self> {
-                    if let NodeLinks::$name(_, link)=header.slots() {link.get()} else {None}
+                    if let NodeLinks::$name(_, _, _, link)=header.slots() {link.get()} else {None}
                 }
             }
             impl<'db> tsrs_core::ptr::record::Publish<'db,NodeFamily<'db>,NodeHeader<'db>> for $name $(<$lt>)? {
                 #[inline]
                 fn publish(&'db self,():&(), header:&NodeHeader<'db>) {
-                    let NodeLinks::$name(_, link)=header.slots() else {unreachable!()};
+                    let NodeLinks::$name(_, _, _, link)=header.slots() else {unreachable!()};
                     link.publish(self);
                 }
             }
             impl<'db> NodePayload<'db> for $name $(<$lt>)? {
-                #[inline]
-                fn links(info: NodeInfo) -> NodeLinks<'db> { NodeLinks::$name(info, Default::default()) }
-                const TAG:NodeDataTag=NodeDataTag::$name;
                 const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self> = {
                     let path = tsrs_core::ptr::record::Path::<NodeFamily<'db>,_>::root()$(.split().$step)+;
                     assert!(path.index() == NodeDataTag::$name as u8);
                     path
                 };
                 #[inline]
-                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: NodeHeader<'db>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
+                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
+                    let label = new_header(NodeLinks::$name(OwnedCell::new(markers), kind, Default::default(),Default::default()));
                     let block = Self::VARIANT.pack(fields, label, self);
                     let (record, payload) = tsrs_core::shared_graph!(
                         block.allocate_pair(&crate::storage::nodes(db)$(.split().$side)+),
@@ -1346,7 +1394,8 @@ function genNodeDataEnum() {
     for (const [name, path] of paths) {
         const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
         const bits = tags.indexOf(name).toString(2).padStart(8, "0").split("");
-        w(`payload!(${name}${suffix}, [${bits.join(", ")}], ${path.join(", ")});`);
+        const method = inlineData.has(name) ? "inline_payload" : "payload";
+        w(`${method}!(${name}${suffix}, [${bits.join(", ")}], ${path.join(", ")});`);
     }
     w();
 }

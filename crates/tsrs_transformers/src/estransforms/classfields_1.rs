@@ -1495,7 +1495,7 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
             if let Some(info) = info {
                 let result = self.create_private_identifier_access(info, pa.expression);
                 self.emit_context().set_original(result, node);
-                result.set_loc(node.loc());
+                result.set_loc(self.factory().db, node.loc());
                 return Some(result);
             }
         }
@@ -1521,7 +1521,7 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
                     class_constructor,
                 );
                 self.emit_context().set_original(super_property, pa.expression);
-                super_property.set_loc(pa.expression.loc());
+                super_property.set_loc(self.factory().db, pa.expression.loc());
                 return Some(super_property);
             }
         }
@@ -1588,7 +1588,7 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
                     class_constructor,
                 );
                 self.emit_context().set_original(super_property, ea.expression);
-                super_property.set_loc(ea.expression.loc());
+                super_property.set_loc(self.factory().db, ea.expression.loc());
                 return Some(super_property);
             }
         }
@@ -1650,10 +1650,10 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
                         false,
                     );
                     self.emit_context().set_original(expression, node);
-                    expression.set_loc(node.loc());
+                    expression.set_loc(self.factory().db, node.loc());
                     if let Some(temp) = temp {
                         expression = self.factory().new_comma_expression(expression, temp);
-                        expression.set_loc(node.loc());
+                        expression.set_loc(self.factory().db, node.loc());
                     }
                     return Some(expression);
                 }
@@ -1722,7 +1722,7 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
                             getter_name,
                             class_constructor,
                         );
-                        expression.set_loc(operand_skipped.loc());
+                        expression.set_loc(self.factory().db, operand_skipped.loc());
 
                         let mut temp: Option<P<'db, Node<'db>>> = None;
                         if !discarded {
@@ -1743,10 +1743,10 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
                             class_constructor,
                         );
                         self.emit_context().set_original(expression, node);
-                        expression.set_loc(node.loc());
+                        expression.set_loc(self.factory().db, node.loc());
                         if let Some(temp) = temp {
                             expression = self.factory().new_comma_expression(expression, temp);
-                            expression.set_loc(node.loc());
+                            expression.set_loc(self.factory().db, node.loc());
                         }
                         return Some(expression);
                     }
@@ -1896,7 +1896,7 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
                 self.visitor().visit_nodes(Some(call.arguments)).unwrap().nodes(),
             );
             self.emit_context().set_original(invocation, node);
-            invocation.set_loc(node.loc());
+            invocation.set_loc(self.factory().db, node.loc());
             return Some(invocation);
         }
 
@@ -1960,7 +1960,7 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
                 &[],
             );
             self.emit_context().set_original(invocation, node);
-            invocation.set_loc(node.loc());
+            invocation.set_loc(self.factory().db, node.loc());
             return Some(self.factory().update_tagged_template_expression(
                 node,
                 invocation,
@@ -2164,7 +2164,7 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
                         false,
                     );
                     self.emit_context().set_original(result, node);
-                    result.set_loc(node.loc());
+                    result.set_loc(self.factory().db, node.loc());
                     return Some(result);
                 }
             } else if self.should_transform_super_in_static_initializers.get()
@@ -2226,7 +2226,7 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
                                 class_constructor,
                             );
                             self.emit_context().set_original(super_property_get, b.left);
-                            super_property_get.set_loc(b.left.loc());
+                            super_property_get.set_loc(self.factory().db, b.left.loc());
                             expression = self.factory().new_binary_expression(
                                 None,
                                 super_property_get,
@@ -2238,7 +2238,7 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
                                 ),
                                 expression,
                             );
-                            expression.set_loc(node.loc());
+                            expression.set_loc(self.factory().db, node.loc());
                         }
 
                         let mut temp: Option<P<'db, Node<'db>>> = None;
@@ -2248,7 +2248,7 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
                         }
                         if let Some(temp) = temp {
                             expression = self.factory().new_assignment_expression(temp, expression);
-                            expression.set_loc(node.loc());
+                            expression.set_loc(self.factory().db, node.loc());
                         }
 
                         expression = self.factory().new_reflect_set_call(
@@ -2258,11 +2258,11 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
                             class_constructor,
                         );
                         self.emit_context().set_original(expression, node);
-                        expression.set_loc(node.loc());
+                        expression.set_loc(self.factory().db, node.loc());
 
                         if let Some(temp) = temp {
                             expression = self.factory().new_comma_expression(expression, temp);
-                            expression.set_loc(node.loc());
+                            expression.set_loc(self.factory().db, node.loc());
                         }
                         return Some(expression);
                     }

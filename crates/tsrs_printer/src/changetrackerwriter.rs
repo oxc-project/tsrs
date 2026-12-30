@@ -232,10 +232,13 @@ fn assign_positions_to_node_worker<'db>(
         child.set_parent(Some(new_node));
         false
     });
-    new_node.set_loc(TextRange::new(
-        get_pos(positions, TriviaPositionKey::Node(node)),
-        get_end(positions, TriviaPositionKey::Node(node)),
-    ));
+    new_node.set_loc(
+        v.factory.db,
+        TextRange::new(
+            get_pos(positions, TriviaPositionKey::Node(node)),
+            get_end(positions, TriviaPositionKey::Node(node)),
+        ),
+    );
     Some(new_node)
 }
 

@@ -724,7 +724,7 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
             None, /*fullSignature*/
             Some(body),
         );
-        result.set_loc(container.loc());
+        result.set_loc(self.factory().db, container.loc());
         Some(result)
     }
 
@@ -1001,7 +1001,7 @@ impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
 
         let block = self.factory().new_block(statement_list, multi_line);
         if let Some(body) = constructor.and_then(|c| c.body()) {
-            block.set_loc(body.loc());
+            block.set_loc(self.factory().db, body.loc());
         }
         Some(block)
     }
@@ -2273,7 +2273,7 @@ pub fn create_member_access_for_property_name<'db>(
             name.expression().unwrap(),
             NodeFlags::None,
         );
-        expression.set_loc(location.loc());
+        expression.set_loc(factory.db, location.loc());
         return expression;
     }
 
@@ -2478,7 +2478,7 @@ pub fn expand_pre_or_postfix_increment_or_decrement_expression<'db>(
     let temp = factory.new_temp_variable();
     emit_context.add_variable_declaration(temp);
     let mut expression = factory.new_assignment_expression(temp, expression);
-    expression.set_loc(operand.loc());
+    expression.set_loc(factory.db, operand.loc());
 
     let mut operation: P<'db, Node<'db>>;
     if ast::is_prefix_unary_expression(node) {
@@ -2486,19 +2486,19 @@ pub fn expand_pre_or_postfix_increment_or_decrement_expression<'db>(
     } else {
         operation = factory.new_postfix_unary_expression(temp, operator);
     }
-    operation.set_loc(node.loc());
+    operation.set_loc(factory.db, node.loc());
 
     if let Some(result_variable) = result_variable {
         operation = factory.new_assignment_expression(result_variable, operation);
-        operation.set_loc(node.loc());
+        operation.set_loc(factory.db, node.loc());
     }
 
     expression = factory.new_comma_expression(expression, operation);
-    expression.set_loc(node.loc());
+    expression.set_loc(factory.db, node.loc());
 
     if ast::is_postfix_unary_expression(node) {
         expression = factory.new_comma_expression(expression, temp);
-        expression.set_loc(node.loc());
+        expression.set_loc(factory.db, node.loc());
     }
 
     expression

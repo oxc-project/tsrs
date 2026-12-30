@@ -426,7 +426,7 @@ impl<'db: 'cx, 'cx> UsingDeclarationTransformer<'db, 'cx> {
                         NodeFlags::Const,
                     );
                     emit_context.set_original(var_list, declaration_list);
-                    var_list.set_loc(declaration_list.loc());
+                    var_list.set_loc(self.factory().db, declaration_list.loc());
                     hoist_or_append_node(
                         self,
                         f.update_variable_statement(statement, None /*modifiers*/, var_list),

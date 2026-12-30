@@ -94,7 +94,10 @@ impl<'db> PrintSession<'db, '_> {
             token
         } else {
             let token = self.emit_context.factory.new_token(Kind::DotToken);
-            token.set_loc(TextRange::from_text_pos(n.expression().end(), n.name().pos()));
+            token.set_loc(
+                self.emit_context.factory.db,
+                TextRange::from_text_pos(n.expression().end(), n.name().pos()),
+            );
             self.emit_context.add_emit_flags(token, EmitFlags::NoSourceMap);
             token
         };
@@ -288,7 +291,7 @@ impl<'db> PrintSession<'db, '_> {
             // PartiallyEmittedExpression comments, matching TypeScript's factory-time wrapping
             // via parenthesizeConciseBodyOfArrowFunction.
             let paren = self.emit_context.factory.new_parenthesized_expression(node);
-            paren.set_loc(node.loc());
+            paren.set_loc(self.emit_context.factory.db, node.loc());
             self.emit_expression(paren, OperatorPrecedence::LOWEST);
         } else if is_expression(node) {
             self.emit_expression(node, OperatorPrecedence::Yield);
@@ -839,7 +842,7 @@ impl<'db> PrintSession<'db, '_> {
                                 .factory
                                 .new_parenthesized_expression(pee.expression());
                             self.emit_context.set_original(parens, node);
-                            parens.set_loc(parse_node.loc());
+                            parens.set_loc(self.emit_context.factory.db, parse_node.loc());
                             return parens;
                         }
                         return self.emit_context.factory.new_parenthesized_expression(node);

@@ -323,7 +323,7 @@ impl<'db: 'cx, 'cx> TypeEraserTransformer<'db, 'cx> {
             Kind::NonNullExpression | Kind::TypeAssertionExpression | Kind::AsExpression | Kind::SatisfiesExpression => {
                 let partial = f.new_partially_emitted_expression(v.visit_node(node.expression()).unwrap());
                 self.emit_context().set_original(partial, node);
-                partial.set_loc(node.loc());
+                partial.set_loc(self.factory().db, node.loc());
                 Some(partial)
             }
 
@@ -334,7 +334,7 @@ impl<'db: 'cx, 'cx> TypeEraserTransformer<'db, 'cx> {
                     if ast::is_assertion_expression(expression) || ast::is_satisfies_expression(expression) {
                         let partial = f.new_partially_emitted_expression(v.visit_node(Some(n.expression())).unwrap());
                         self.emit_context().set_original(partial, node);
-                        partial.set_loc(node.loc());
+                        partial.set_loc(self.factory().db, node.loc());
                         return Some(partial);
                     }
                 }

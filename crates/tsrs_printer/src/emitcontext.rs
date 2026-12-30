@@ -1022,14 +1022,14 @@ impl<'db> EmitContext<'db> {
         let name_clone = name.clone_node(&self.factory);
         self.add_emit_flags(name_clone, EmitFlags::NoSourceMap);
         let init_assignment = self.factory.new_assignment_expression(name_clone, initializer);
-        init_assignment.set_loc(parameter.loc());
+        init_assignment.set_loc(self.factory.db, parameter.loc());
         self.add_emit_flags(init_assignment, EmitFlags::NoComments);
         let init_block = self.factory.new_block(
             self.factory
                 .new_node_list(vec![self.factory.new_expression_statement(init_assignment)]),
             false,
         );
-        init_block.set_loc(parameter.loc());
+        init_block.set_loc(self.factory.db, parameter.loc());
         self.add_emit_flags(
             init_block,
             EmitFlags::SingleLine
@@ -1069,11 +1069,11 @@ impl<'db> EmitContext<'db> {
             return node;
         }
         let return_statement = self.factory.new_return_statement(Some(node));
-        return_statement.set_loc(node.loc());
+        return_statement.set_loc(self.factory.db, node.loc());
         let statements = self.factory.new_node_list(vec![return_statement]);
         statements.loc.set(node.loc());
         let block = self.factory.new_block(statements, multi_line);
-        block.set_loc(node.loc());
+        block.set_loc(self.factory.db, node.loc());
         block
     }
 
@@ -1161,7 +1161,7 @@ impl<'db> EmitContext<'db> {
             }
             _ => {
                 let empty_statement = visitor.factory.new_empty_statement();
-                empty_statement.set_loc(node.loc());
+                empty_statement.set_loc(self.factory.db, node.loc());
                 self.set_original(empty_statement, node);
                 self.assign_comment_range(empty_statement, node);
                 Some(empty_statement)
@@ -1277,7 +1277,7 @@ impl<'db> EmitContext<'db> {
 
     pub fn new_not_emitted_statement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let statement = self.factory.new_not_emitted_statement();
-        statement.set_loc(node.loc());
+        statement.set_loc(self.factory.db, node.loc());
         self.set_original(statement, node);
         self.assign_comment_range(statement, node);
         statement

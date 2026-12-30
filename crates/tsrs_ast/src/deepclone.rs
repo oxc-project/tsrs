@@ -15,7 +15,7 @@ fn get_deep_clone_visitor<'db>(
             let visited = visitor.visit_each_child(Some(node)).unwrap();
             if visited != node {
                 if synthetic_location {
-                    visited.set_loc(undefined_text_range());
+                    visited.set_loc(db, undefined_text_range());
                 }
                 return Some(visited);
             }
@@ -24,7 +24,7 @@ fn get_deep_clone_visitor<'db>(
             // Node.Clone in corsa reliably uses `Update` calls for all nodes and so copies locations by default.
             // Deep clones are done to copy a node across files, so here, we explicitly make the location range synthetic on all cloned nodes
             if synthetic_location {
-                c.set_loc(undefined_text_range());
+                c.set_loc(db, undefined_text_range());
             }
             Some(c)
         });

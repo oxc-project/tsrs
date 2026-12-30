@@ -135,11 +135,11 @@ pub fn new_node_factory<'db>(db: crate::Db<'db>, hooks: NodeFactoryHooks<'db>) -
 }
 
 fn node_fields(loc: TextRange, flags: NodeFlags) -> NodeFields {
-    NodeFields { flags: OwnedCell::new(flags), id: AtomicU32::new(0), loc: LocationCell::new(loc) }
+    NodeFields { flags: OwnedCell::new(flags), loc: OwnedCell::new(encode_range(loc)) }
 }
 
-fn new_header<'db, T: NodePayload<'db>>(kind: Kind, marker: u8) -> NodeHeader<'db> {
-    NodeHeader::with_slots(T::links(NodeInfo::new(kind, marker << 1, T::TAG)))
+pub(crate) fn new_header(slots: NodeLinks<'_>) -> NodeHeader<'_> {
+    tsrs_core::ptr::record::Tagged(HeaderParts { parent: OwnedCell::default(), slots })
 }
 
 /// Creates a node that no factory makes (flow data), whose data struct is `data`.
@@ -148,13 +148,7 @@ pub(crate) fn new_node<'db, T: NodePayload<'db>>(
     kind: Kind,
     data: T,
 ) -> P<'db, Node<'db>> {
-    data.allocate(
-        db,
-        db.local(),
-        new_header::<T>(kind, 0),
-        node_fields(undefined_text_range(), NodeFlags::None),
-    )
-    .0
+    data.allocate(db, db.local(), kind, 0, node_fields(undefined_text_range(), NodeFlags::None)).0
 }
 
 impl<'db> NodeFactory<'db> {
@@ -188,7 +182,10 @@ impl<'db> NodeFactory<'db> {
         flags: NodeFlags,
     ) -> (P<'db, Node<'db>>, &'db T) {
         let (node, payload) =
-            data.allocate(self.db, self.local, new_header::<T>(kind, tag), node_fields(loc, flags));
+            data.allocate(self.db, self.local, kind, tag << 1, node_fields(loc, flags));
+        if encode_range(loc) == WIDE {
+            node.set_long_location(self.db, loc);
+        }
         (self.created(node), payload)
     }
 
@@ -233,12 +230,12 @@ impl<'db> NodeFactory<'db> {
 pub(crate) fn update_node<'db>(
     updated: P<'db, Node<'db>>,
     original: P<'db, Node<'db>>,
-    hooks: &NodeFactoryHooks<'db>,
+    factory: &NodeFactory<'db>,
 ) -> P<'db, Node<'db>> {
     if updated != original {
         updated.flags.set(original.flags.get());
-        updated.loc.set(original.loc.get());
-        if let Some(on_update) = &hooks.on_update {
+        updated.write_location(factory.db, original.loc());
+        if let Some(on_update) = &factory.hooks.on_update {
             on_update(updated, original);
         }
     }
@@ -248,11 +245,11 @@ pub(crate) fn update_node<'db>(
 pub(crate) fn clone_node<'db>(
     updated: P<'db, Node<'db>>,
     original: P<'db, Node<'db>>,
-    hooks: &NodeFactoryHooks<'db>,
+    factory: &NodeFactory<'db>,
 ) -> P<'db, Node<'db>> {
-    update_node(updated, original, hooks);
+    update_node(updated, original, factory);
     if updated != original
-        && let Some(on_clone) = &hooks.on_clone
+        && let Some(on_clone) = &factory.hooks.on_clone
     {
         on_clone(updated, original);
     }
@@ -515,14 +512,12 @@ pub struct SyntheticTypeId {
 
 /// Go `ast.Node`.
 ///
-/// The node's data struct (Go: the struct that embeds `NodeBase`) is allocated together with the header,
-/// right after it (`NodeAlloc`); `data_tag()` says which struct it is. `node.data()` returns it as a
-/// `NodeData`, `as_*()` and the generated accessors read it in place. Data structs without fields (`Token`,
-/// `KeywordTypeNode`, ...) allocate only the header.
+/// The header holds the parent and either the payload itself or a typed
+/// link to the payload in the same allocation. The enum identifies the
+/// variant for both layouts. Empty payloads take no space after the header.
 ///
-/// The 64-bit header stores the parent and typed link inline in 40 bytes. Its 32-bit id holds ordinary
-/// 31-bit ids and uses the high bit for ids from a checker's reserved
-/// 64-bit block range, decoded by `get_node_id`).
+/// The high bit of the 32-bit ID distinguishes ordinary IDs from a
+/// checker's reserved block. See `get_node_id`.
 #[repr(transparent)]
 #[derive(ref_cast::RefCast)]
 pub struct Node<'db>(NodeRecord<'db>);
@@ -530,14 +525,13 @@ pub struct Node<'db>(NodeRecord<'db>);
 #[doc(hidden)]
 pub struct NodeFields {
     pub flags: OwnedCell<NodeFlags>,
-    pub(crate) id: AtomicU32,
-    pub(crate) loc: LocationCell, // set_loc() (compact identifiers derive their text from the end)
+    loc: OwnedCell<u32>,
 }
 
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     {
         assert!(
-            std::mem::size_of::<Node>() == if cfg!(target_pointer_width = "64") { 40 } else { 32 }
+            std::mem::size_of::<Node>() == if cfg!(target_pointer_width = "64") { 32 } else { 24 }
         );
         // Node allocations must stay off the region's destructor list.
         assert!(!std::mem::needs_drop::<Node>());
@@ -545,10 +539,86 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     };
 };
 
-pub(crate) type NodeInfo = tsrs_core::ptr::record::NodeInfo<Kind, NodeDataTag>;
-pub(crate) type NodeHeader<'db> =
-    tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag, NodeLinks<'db>>;
-type NodeRecord<'db> = tsrs_core::ptr::record::Record<NodeFamily<'db>, NodeFields, NodeHeader<'db>>;
+// Short spans use a source offset and length. Long or unusual spans
+// keep both original positions beside the parent. Synthetic nodes
+// need no extra allocation.
+const WIDE: u32 = u32::MAX;
+const SYNTHETIC: u32 = u32::MAX - 1;
+const OFFSET_BITS: u32 = 21;
+const OFFSET_MASK: u32 = (1 << OFFSET_BITS) - 1;
+
+#[inline]
+fn encode_range(loc: TextRange) -> u32 {
+    if let (Some(pos), Some(end)) = (loc.source_pos(), loc.source_end()) {
+        let len = end.wrapping_sub(pos);
+        if pos <= OFFSET_MASK && len < (u32::MAX >> OFFSET_BITS) {
+            return pos | (len << OFFSET_BITS);
+        }
+    } else if loc == TextRange::synthetic() {
+        return SYNTHETIC;
+    }
+    WIDE
+}
+
+type ParentSlot<'db> = tsrs_core::ptr::PointerPair<'db, Node<'db>, LongRange<'db>>;
+#[doc(hidden)]
+pub struct LongRange<'db> {
+    parent: OwnedCell<Option<P<'db, Node<'db>>>>,
+    loc: LocationCell,
+}
+#[doc(hidden)]
+pub struct HeaderParts<'db> {
+    slots: NodeLinks<'db>,
+    parent: OwnedCell<ParentSlot<'db>>,
+}
+
+impl tsrs_core::ptr::record::Discriminant for HeaderParts<'_> {
+    #[inline]
+    fn discriminant(&self) -> u8 {
+        self.slots.variant() as u8
+    }
+}
+
+impl<'db> HeaderParts<'db> {
+    #[inline]
+    pub(crate) fn slots(&self) -> &NodeLinks<'db> {
+        &self.slots
+    }
+    #[inline]
+    fn kind(&self) -> Kind {
+        self.slots.info().1
+    }
+    #[inline]
+    fn variant(&self) -> NodeDataTag {
+        self.slots.variant()
+    }
+    #[inline]
+    fn markers(&self) -> u8 {
+        self.slots.info().0.get()
+    }
+    #[inline]
+    fn mark(&self, mask: u8) {
+        let markers = self.slots.info().0;
+        markers.set(markers.get() | mask);
+    }
+    #[inline]
+    fn parent(&self) -> Option<P<'db, Node<'db>>> {
+        match self.parent.get() {
+            ParentSlot::Direct(p) => p,
+            ParentSlot::Indirect(ext) => ext.parent.get(),
+        }
+    }
+    #[inline]
+    fn set_parent(&self, parent: Option<P<'db, Node<'db>>>) {
+        match self.parent.get() {
+            ParentSlot::Direct(_) => self.parent.set(ParentSlot::Direct(parent)),
+            ParentSlot::Indirect(ext) => ext.parent.set(parent),
+        }
+    }
+}
+pub(crate) type NodeHeader<'db> = tsrs_core::ptr::record::Tagged<HeaderParts<'db>>;
+pub(crate) type NodeRecord<'db> =
+    tsrs_core::ptr::record::Record<NodeFamily<'db>, NodeFields, NodeHeader<'db>>;
 pub type NodeAlloc<'db, T> =
     tsrs_core::ptr::record::Block<NodeFamily<'db>, NodeFields, NodeHeader<'db>, T>;
 
@@ -585,23 +655,68 @@ impl<'db> Node<'db> {
         self.0.label().kind()
     }
 
-    /// Which data struct follows this node's header.
+    /// Which data variant this header stores or references.
     #[inline]
     pub fn data_tag(&self) -> NodeDataTag {
         self.0.label().variant()
     }
 
     #[inline]
+    pub(crate) fn id_word(&self) -> &AtomicU32 {
+        self.0.label().slots.info().2
+    }
+    #[inline]
     pub fn pos(&self) -> TextPos {
-        self.loc.get().pos()
+        self.loc().pos()
     }
     #[inline]
     pub fn end(&self) -> TextPos {
-        self.loc.get().end()
+        self.loc().end()
     }
     #[inline]
     pub fn loc(&self) -> TextRange {
-        self.loc.get()
+        let bits = self.loc.get();
+        match bits {
+            SYNTHETIC => TextRange::synthetic(),
+            WIDE => self.long_location(),
+            _ => {
+                let pos = bits & OFFSET_MASK;
+                TextRange::new(pos, pos + (bits >> OFFSET_BITS))
+            }
+        }
+    }
+    #[cold]
+    fn long_location(&self) -> TextRange {
+        // Acquire pairs with publishing WIDE after installing the long range.
+        std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
+        let ParentSlot::Indirect(ext) = self.0.label().parent.get() else {
+            unreachable!("long range without its parent slot")
+        };
+        ext.loc.get()
+    }
+    #[cold]
+    fn set_long_location(&self, db: crate::Db<'db>, loc: TextRange) {
+        let slot = &self.0.label().parent;
+        match slot.get() {
+            ParentSlot::Direct(parent) => {
+                let ext = crate::store(
+                    db,
+                    LongRange { parent: OwnedCell::new(parent), loc: LocationCell::new(loc) },
+                );
+                slot.set(ParentSlot::Indirect(ext));
+            }
+            ParentSlot::Indirect(ext) => ext.loc.set(loc),
+        }
+    }
+    #[inline]
+    fn write_location(&self, db: crate::Db<'db>, loc: TextRange) {
+        let bits = encode_range(loc);
+        if bits == WIDE {
+            self.set_long_location(db, loc);
+            // Release the fully initialized parent slot before publishing WIDE.
+            std::sync::atomic::fence(std::sync::atomic::Ordering::Release);
+        }
+        self.loc.set(bits);
     }
     #[inline]
     pub(crate) fn identifier_text_tag(&self) -> u8 {
@@ -609,11 +724,11 @@ impl<'db> Node<'db> {
         self.0.label().markers() >> 1
     }
     #[inline]
-    pub fn set_loc(&self, loc: TextRange) {
+    pub fn set_loc(&self, db: crate::Db<'db>, loc: TextRange) {
         if self.data_tag() == NodeDataTag::Identifier && loc.end() != self.end() {
             crate::identifier::check_source_identifier_loc(self, loc);
         }
-        self.loc.set(loc);
+        self.write_location(db, loc);
     }
     #[inline]
     pub fn flags(&self) -> NodeFlags {
@@ -2134,7 +2249,12 @@ impl<'db> NodeFactory<'db> {
         }
         let block = <SourceFile<'db> as NodePayload<'db>>::VARIANT.pack(
             node_fields(undefined_text_range(), NodeFlags::None),
-            new_header::<SourceFile<'db>>(Kind::SourceFile, 0),
+            new_header(NodeLinks::SourceFile(
+                OwnedCell::new(0),
+                Kind::SourceFile,
+                AtomicU32::default(),
+                tsrs_core::ptr::record::Field::default(),
+            )),
             SourceFile {
                 db: self.db,
                 handles: OnceLock::new(),
@@ -2614,7 +2734,7 @@ impl<'db> SourceFile<'db> {
         );
         let new_file = updated.as_source_file();
         new_file.copy_from(self);
-        clone_node(updated, node, &f.hooks)
+        clone_node(updated, node, f)
     }
 
     /// `ecma_line_map().len()` without computing and keeping the map when it does not exist yet (the
@@ -2852,7 +2972,7 @@ impl<'db> NodeFactory<'db> {
                 end_of_file_token,
             );
             updated.as_source_file().copy_from(file);
-            return update_node(updated, node, &self.hooks);
+            return update_node(updated, node, self);
         }
         node
     }
@@ -2896,7 +3016,7 @@ impl<'db> SourceFile<'db> {
                     parent.kind()
                 );
                 let token = create_token(kind, self, pos, end, flags);
-                token.set_loc(loc);
+                token.set_loc(self.db, loc);
                 token.set_parent(Some(parent));
                 entry.insert(token);
                 token

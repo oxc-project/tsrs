@@ -316,7 +316,7 @@ type ValueSymbolFields<'db, 'cx> = tsrs_core::ptr::PairValue<
     Type<'db, 'cx>,
     ValueSymbolLinksTail<'db, 'cx>,
 >;
-type PackedFields<'db, 'cx> = tsrs_core::ptr::PackedPair<
+type PackedFields<'db, 'cx> = tsrs_core::ptr::AlignedPair<
     'db,
     'cx,
     Symbol<'db>,
@@ -343,15 +343,13 @@ const _: () = {
     assert!(!needs_drop::<ValueSymbolLinks>());
 };
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(
-    std::mem::size_of::<ValueSymbolLinks>() == if tsrs_core::COMPRESSED_PTRS { 12 } else { 32 }
-);
+const _: () = assert!(std::mem::size_of::<ValueSymbolLinks>() == 24);
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(
     std::mem::size_of::<ValueSymbolLinksTail>() == if tsrs_core::COMPRESSED_PTRS { 32 } else { 48 }
 );
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<ValueSymbolLinks>() == 16);
+const _: () = assert!(std::mem::size_of::<ValueSymbolLinks>() == 12);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<ValueSymbolLinksTail>() == 24);
 
@@ -1324,7 +1322,7 @@ impl<'db: 'cx, 'cx> std::ops::Deref for Type<'db, 'cx> {
     }
 }
 const _: () =
-    assert!(std::mem::size_of::<Type>() == if cfg!(target_pointer_width = "32") { 32 } else { 48 });
+    assert!(std::mem::size_of::<Type>() == if cfg!(target_pointer_width = "32") { 32 } else { 40 });
 
 pub(crate) mod payload {
     use super::*;
@@ -1332,7 +1330,7 @@ pub(crate) mod payload {
     pub struct Family<'db, 'cx>(std::marker::PhantomData<&'cx &'db ()>);
     impl<'db: 'cx, 'cx> record::Family for Family<'db, 'cx> {
         const BITS: u8 = 5;
-        type Slots = TypeLinks<'db, 'cx>;
+        type Slots = ();
         type Tree = (
             (
                 (
@@ -1433,10 +1431,11 @@ pub(crate) mod payload {
         }
     }
 
-    pub(super) type Label =
-        record::Choice<TypeDataTag, Properties, tsrs_core::SharedCell<ObjectFlags>>;
-    pub type Header<'db, 'cx> = record::Record<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label>;
-    pub type Block<'db, 'cx, D> = record::Block<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label, D>;
+    pub(super) type Label<'db, 'cx> = record::Tagged<TypeLinks<'db, 'cx>>;
+    pub type Header<'db, 'cx> =
+        record::Record<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label<'db, 'cx>>;
+    pub type Block<'db, 'cx, D> =
+        record::Block<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label<'db, 'cx>, D>;
 
     type Slots<'db, 'cx, D> = tsrs_core::arena::RecordBatch<'cx, Block<'db, 'cx, D>>;
 
@@ -1481,22 +1480,42 @@ macro_rules! type_payloads {
         #[derive(Clone, Copy)]
         pub enum TypeData<'db,'cx,'a> { $($tag(&'a $record<'db,'cx>),)+ }
         #[doc(hidden)]
+        #[repr(u8)]
         pub enum TypeLinks<'db,'cx> {
-            $($tag(tsrs_core::ptr::record::Field<'cx,$record<'db,'cx>>),)+
+            $($tag(payload::Properties, tsrs_core::SharedCell<ObjectFlags>, tsrs_core::ptr::record::Field<'cx,$record<'db,'cx>>),)+
+        }
+
+        impl TypeLinks<'_, '_> {
+            #[inline]
+            fn kind(&self) -> TypeDataTag {
+                match self {$(Self::$tag(..) => TypeDataTag::$tag,)+}
+            }
+            #[inline]
+            fn attributes(&self) -> &tsrs_core::SharedCell<ObjectFlags> {
+                match self { $( Self::$tag(_, flags, _) )|+ => flags }
+            }
+            #[inline]
+            fn properties(&self) -> &payload::Properties {
+                match self { $( Self::$tag(properties, _, _) )|+ => properties }
+            }
+        }
+        impl tsrs_core::ptr::record::Discriminant for TypeLinks<'_, '_> {
+            #[inline]
+            fn discriminant(&self) -> u8 { self.kind() as u8 }
         }
         $(
-            impl<'db:'cx,'cx> tsrs_core::ptr::record::Project<payload::Family<'db,'cx>,payload::Label> for $record<'db,'cx> {
+            impl<'db:'cx,'cx> tsrs_core::ptr::record::Project<payload::Family<'db,'cx>,payload::Label<'db,'cx>> for $record<'db,'cx> {
                 #[inline]
-                fn slots()->TypeLinks<'db,'cx> {TypeLinks::$tag(Default::default())}
+                fn slots() {}
                 #[inline]
-                fn project<'s>(links:&'s TypeLinks<'db,'cx>,_:&'s payload::Label)->Option<&'s Self>{
-                    if let TypeLinks::$tag(field)=links {field.get()} else {None}
+                fn project<'s>(_:&(),links:&'s payload::Label<'db,'cx>)->Option<&'s Self>{
+                    if let TypeLinks::$tag(_, _, field)=&links.0 {field.get()} else {None}
                 }
             }
-            impl<'db:'cx,'cx> tsrs_core::ptr::record::Publish<'cx,payload::Family<'db,'cx>,payload::Label> for $record<'db,'cx> {
+            impl<'db:'cx,'cx> tsrs_core::ptr::record::Publish<'cx,payload::Family<'db,'cx>,payload::Label<'db,'cx>> for $record<'db,'cx> {
                 #[inline]
-                fn publish(&'cx self,links:&TypeLinks<'db,'cx>,_:&payload::Label) {
-                    let TypeLinks::$tag(field)=links else{unreachable!()};
+                fn publish(&'cx self,_:&(),links:&payload::Label<'db,'cx>) {
+                    let TypeLinks::$tag(_, _, field)=&links.0 else{unreachable!()};
                     field.publish(self);
                 }
             }
@@ -1514,7 +1533,8 @@ macro_rules! type_payloads {
                         alias: Default::default(),
                         symbol: Default::default(),
                     };
-                    let label = tsrs_core::ptr::record::Choice { kind:Self::TAG, attributes:tsrs_core::SharedCell::new(object_flags), flag:payload::Properties::new(flags,object_flags,&distributed) };
+                    let properties=payload::Properties::new(flags,object_flags,&distributed);
+                    let label = tsrs_core::ptr::record::Tagged(TypeLinks::$tag(properties,tsrs_core::SharedCell::new(object_flags), Default::default()));
                     let block=Self::PATH.pack(fields,label,self);
                     $(if let Some(batches) = _batches {
                         let header=block.allocate_batch(&batches.$slot,||payload::Block::<Self>::writer(db));
@@ -1536,13 +1556,13 @@ macro_rules! type_payloads {
                 }
             }
             #[inline]
-            pub fn data_tag(&self)->TypeDataTag { self.0.label().kind }
+            pub fn data_tag(&self)->TypeDataTag { self.0.label().kind() }
             #[inline]
-            pub(crate) fn is_distributed(&self)->bool {self.0.label().flag.distributed}
+            pub(crate) fn is_distributed(&self)->bool {self.0.label().properties().distributed}
             #[inline]
-            pub(crate) fn already_apparent(&self)->bool {self.0.label().flag.apparent}
+            pub(crate) fn already_apparent(&self)->bool {self.0.label().properties().apparent}
             #[inline]
-            pub(crate) fn already_reduced_apparent(&self)->bool {self.0.label().flag.reduced_apparent}
+            pub(crate) fn already_reduced_apparent(&self)->bool {self.0.label().properties().reduced_apparent}
         }
     };
 }
@@ -1627,7 +1647,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
 
     #[inline]
     pub fn object_flags(&self) -> ObjectFlags {
-        self.0.label().attributes.get()
+        self.0.label().attributes().get()
     }
 
     /// Read this checker's lazy flags in addition to the flags present at
@@ -1636,7 +1656,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     #[inline]
     pub(crate) fn object_flags_lazy(&self) -> ObjectFlags {
         let flags = self.object_flags();
-        if !tsrs_core::sharedgraph::dirty(std::ptr::from_ref(&self.0.label().attributes).addr()) {
+        if !tsrs_core::sharedgraph::dirty(std::ptr::from_ref(self.0.label().attributes()).addr()) {
             return flags;
         }
         self.frozen_object_flags(flags)
@@ -1659,13 +1679,13 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
         );
         if tsrs_core::sharedgraph::frozen(self) {
             tsrs_core::sharedgraph::set_id_word_frozen(
-                std::ptr::from_ref(&self.0.label().attributes).addr(),
+                std::ptr::from_ref(self.0.label().attributes()).addr(),
                 self.id.0,
                 flags.bits() as u64,
             );
             return;
         }
-        self.0.label().attributes.set(flags);
+        self.0.label().attributes().set(flags);
     }
 
     // Casts for concrete struct types
@@ -1976,7 +1996,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
 
     #[inline]
     pub fn is_class(&self) -> bool {
-        self.0.label().attributes.get().intersects(ObjectFlags::Class)
+        self.0.label().attributes().get().intersects(ObjectFlags::Class)
     }
 
     #[inline]
@@ -1992,7 +2012,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     /// Go `t.IsTupleType()` (= `isTupleType(t)`).
     #[inline]
     pub fn is_tuple_type(&self) -> bool {
-        self.0.label().attributes.get().intersects(ObjectFlags::Reference)
+        self.0.label().attributes().get().intersects(ObjectFlags::Reference)
             && self
                 .as_type_reference()
                 .target

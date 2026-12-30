@@ -60,7 +60,7 @@ impl<'db: 'cx, 'cx> OptionalChainTransformer<'db, 'cx> {
                         Some(s.this_arg),
                         args.nodes(),
                     );
-                    res.set_loc(node.loc());
+                    res.set_loc(self.factory().db, node.loc());
                     self.emit_context().set_original(res, node);
                     return res;
                 }
@@ -348,7 +348,7 @@ impl<'db: 'cx, 'cx> OptionalChainTransformer<'db, 'cx> {
                 right_expression,
             )
         };
-        target.set_loc(node.loc());
+        target.set_loc(self.factory().db, node.loc());
         if let Some(this_arg) = this_arg {
             target = f.new_synthetic_reference_expression(target, this_arg);
         }

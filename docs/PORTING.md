@@ -147,6 +147,10 @@ Use the graph's typed allocation interface.
   shared checker overlay. Use `alloc_str(graph, text)` for text.
   Use the file graph for file data and `&db.data` for checker data.
   Use `Option` when Go distinguishes a nil slice from an empty one.
+- Pass the file graph to `node.set_loc(db, range)`. The node stores
+  common source ranges inline. Long, reversed and mixed synthetic ranges
+  need a record in the same graph as the node. The parent can change
+  independently of the range.
 - A `PackedStr<'db>` or `ThinSlice<'db, T>` borrows the original input.
   On 64-bit targets the owner stores a typed descriptor. Cloning a
   handle copies a reference and leaves the elements in place. Both

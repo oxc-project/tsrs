@@ -1266,7 +1266,8 @@ impl<'db> Parser<'db> {
         let storage = buffer.graph_with_records();
         let mut p = new_parser(&storage);
         p.initialize_text_state(self.source_text, self.script_kind);
-        p.identifier_source = self.identifier_source;
+        // The probe owns its flow cache. Only the source text outlives this graph.
+        p.identifier_source = ast::IdentifierSource::new(&storage, self.source_text);
         p.scanner.reset_token_state(pos);
         p.next_token();
         p.context_flags = self.context_flags;
@@ -3685,7 +3686,7 @@ impl<'db> Parser<'db> {
         let body: P<'db, Node<'db>> = if self.parse_optional(Kind::DotToken) {
             let implicit_export = self.factory.new_modifier(Kind::ExportKeyword);
             let node_pos = self.node_pos();
-            implicit_export.set_loc(new_text_range(node_pos, node_pos));
+            implicit_export.set_loc(self.factory.db, new_text_range(node_pos, node_pos));
             implicit_export.set_flags(NodeFlags::Reparsed);
             let implicit_modifiers =
                 self.new_modifier_list(implicit_export.loc(), &[implicit_export]);

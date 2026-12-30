@@ -921,8 +921,14 @@ impl<'db> Orchestrator<'db> {
         }
         let mut build_result = OrchestratorResult::default();
         let mut summary = ErrorSummary::default();
-        if (self.api_mode || tsrs_core::NO_THREADS) && self.errors.lock().unwrap().is_empty() {
-            // Use the calling thread for API requests and single-threaded targets.
+        // A single-project watch has no builders to overlap. Keep its
+        // allocations on the watch thread across edits. A partial rebuild
+        // of a larger solution still needs the dependency scheduler.
+        let single_watch =
+            self.watch_graph.is_some() && order.len() == 1 && self.order.lock().unwrap().len() == 1;
+        if (self.api_mode || tsrs_core::NO_THREADS || single_watch)
+            && self.errors.lock().unwrap().is_empty()
+        {
             // Build all projects first, then report in dependency order.
             build_result.statistics.projects = order.len();
             for config in order {

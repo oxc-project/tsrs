@@ -1,5 +1,70 @@
 # Safe storage migration
 
+## Keeping a single watch builder on its calling thread
+
+A one-project build watch used to start fresh builder threads on every
+save. It now runs the task on the watch thread. The same worker can
+reuse its allocation chunks, and the reporting path still sees a
+completed task. Larger solutions still use the dependency scheduler,
+even when a save only affects one task. Project reference
+cycles still prevent a build.
+
+### Measurements
+
+The [library merge comparison](#reusing-the-library-merge-in-watch-mode)
+describes the M3 Max, unstripped release profile, edit sequence, warmups
+and rotation. The builds in this comparison both include an experiment
+with session worker startup. Neither watch command uses those workers.
+Here are the medians for three sessions of 64 saves per mode, first
+against the borrowed build with the library merge.
+
+| Command | Instructions, billions | Peak RSS, MiB | Elapsed, ms | CPU time, ms | Median save, ms | p95 save, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build watch, no emit | 4.888 → 4.604 (−5.81%) | 58.42 → 48.86 (−16.37%) | 7414 → 7295 (−1.61%) | 1710 → 1480 (−13.45%) | 109.0 → 107.4 (−1.48%) | 116.7 → 115.6 (−0.88%) |
+| build watch, emit | 10.056 → 9.750 (−3.04%) | 68.50 → 50.28 (−26.60%) | 7790 → 7744 (−0.59%) | 2060 → 1880 (−8.74%) | 114.9 → 112.8 (−1.86%) | 125.1 → 123.8 (−1.05%) |
+
+The comparison with `9cb24ea7c20d` shows how much work remains.
+Both modes still retire more instructions.
+
+| Command | Instructions, billions | Peak RSS, MiB | Elapsed, ms | CPU time, ms | Median save, ms | p95 save, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| build watch, no emit | 4.467 → 4.604 (+3.08%) | 58.53 → 48.86 (−16.52%) | 7212 → 7295 (+1.15%) | 1400 → 1480 (+5.71%) | 107.1 → 107.4 (+0.27%) | 113.5 → 115.6 (+1.84%) |
+| build watch, emit | 9.434 → 9.750 (+3.35%) | 67.95 → 50.28 (−26.01%) | 7745 → 7744 (−0.01%) | 1790 → 1880 (+5.03%) | 114.2 → 112.8 (−1.28%) | 121.0 → 123.8 (+2.27%) |
+
+I left out a separate change to force a mimalloc collection on the
+watch thread after dropping a graph. It raised ordinary watch peak
+memory with and without emit.
+
+The ten-project CLI comparison used one warmup per mode, two measured
+single-checker rounds and four default-checker rounds. All 320 outputs
+and statuses matched. The scheduler only changes build watch. The
+median CLI changes were +0.03% instructions, +0.13% peak RSS and
+−0.32% elapsed time against the borrowed build. Against the original
+compiler they were +1.96%, −2.48% and +6.57%.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.78 → 71.79 (+0.01%) | 2040.9 → 2044.2 (+0.16%) | 897.3 → 901.2 (+0.43%) |
+| xstate-main | 5.47 → 5.46 (−0.10%) | 217.0 → 217.0 (−0.02%) | 121.6 → 120.9 (−0.58%) |
+| webpack | 9.37 → 9.38 (+0.11%) | 401.3 → 400.6 (−0.15%) | 161.3 → 151.6 (−6.01%) |
+| Compiler | 1.50 → 1.50 (+0.15%) | 72.7 → 72.8 (+0.10%) | 62.7 → 62.4 (−0.53%) |
+| Compiler-Unions | 2.51 → 2.51 (+0.01%) | 78.1 → 77.7 (−0.43%) | 91.0 → 91.2 (+0.23%) |
+| supabase-studio | 38.29 → 38.30 (+0.04%) | 1350.1 → 1350.0 (−0.01%) | 801.6 → 800.7 (−0.11%) |
+| mikro-orm | 37.98 → 38.15 (+0.44%) | 1363.2 → 1373.1 (+0.73%) | 620.0 → 604.3 (−2.54%) |
+| drizzle-orm | 5.45 → 5.45 (+0.02%) | 444.6 → 454.0 (+2.11%) | 156.1 → 158.9 (+1.79%) |
+| date-fns | 4.23 → 4.23 (+0.15%) | 167.2 → 167.5 (+0.18%) | 133.5 → 131.8 (−1.20%) |
+| sentry | 75.45 → 75.35 (−0.13%) | 1927.0 → 1932.5 (+0.29%) | 1162.7 → 1196.7 (+2.92%) |
+
+All three compiler modes ran 15,854 variants. Checks and forced lazy
+declarations kept three known differences each and fast mode kept
+five. FourSlash passed 4,243 with 408 skipped. The selected Rust
+suites passed 1,089 with four ignored and the poisoned regression
+suite passed 262. The combined tree passed 22 native watch tests.
+In both build watch modes, all 19 input versions produced the same
+diagnostic codes, locations and text as the pinned Go compiler, with
+library checking enabled. Go also printed a duplicate empty report
+at startup. The comparison used the final report for each input.
+
 ## Reusing the library merge in watch mode
 
 A watch graph now owns one library merge for its scoped and retained

@@ -75,7 +75,7 @@ impl<A, C, D> Clone for First<'_, '_, A, C, D> {
 #[derive(enum_ptr::EnumPtr)]
 #[enum_ptr(copy)]
 #[repr(C, usize)]
-enum Second<'b, B, C> {
+pub enum Second<'b, B, C> {
     Primary(Option<&'b B>),
     Secondary(Option<&'b C>),
 }
@@ -174,5 +174,62 @@ impl<'a, T, U> FlaggedPointer<'a, T, U> {
             First::Secondary(p) => Ok((p.map(super::ArenaPtr), true)),
             First::Indirect(other) => Err(super::ArenaPtr(other)),
         }
+    }
+}
+
+/// Either of two optional handles. Unlike a single optional pointer, this
+/// remembers which alternative to initialize even when both are absent.
+pub enum PointerChoice<'a, A, B> {
+    First(Option<P<'a, A>>),
+    Second(Option<P<'a, B>>),
+}
+impl<A, B> Copy for PointerChoice<'_, A, B> {}
+impl<A, B> Clone for PointerChoice<'_, A, B> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<A, B> Default for PointerChoice<'_, A, B> {
+    fn default() -> Self {
+        Self::First(None)
+    }
+}
+
+type ChoiceBits<'a, A, B> = enum_ptr::Compact<Second<'a, A, B>>;
+impl<'a, A, B> PointerChoice<'a, A, B> {
+    #[inline]
+    fn pack(self) -> ChoiceBits<'a, A, B> {
+        match self {
+            Self::First(p) => Second::Primary(p.map(P::into_ref)),
+            Self::Second(p) => Second::Secondary(p.map(P::into_ref)),
+        }
+        .into()
+    }
+    #[inline]
+    fn unpack(bits: ChoiceBits<'a, A, B>) -> Self {
+        match bits.extract() {
+            Second::Primary(p) => Self::First(p.map(super::ArenaPtr)),
+            Second::Secondary(p) => Self::Second(p.map(super::ArenaPtr)),
+        }
+    }
+}
+
+impl<'a, A, B> crate::frozen::SharedValue for PointerChoice<'a, A, B> {
+    type Storage = <ChoiceBits<'a, A, B> as crate::frozen::SharedValue>::Storage;
+    #[inline]
+    fn store_new(self) -> Self::Storage {
+        self.pack().store_new()
+    }
+    #[inline]
+    fn load_from(cell: &Self::Storage) -> Self {
+        Self::unpack(ChoiceBits::load_from(cell))
+    }
+    #[inline]
+    fn swap_into(self, cell: &Self::Storage) -> Self {
+        Self::unpack(self.pack().swap_into(cell))
+    }
+    #[inline]
+    fn store_into(self, cell: &Self::Storage) {
+        self.pack().store_into(cell);
     }
 }

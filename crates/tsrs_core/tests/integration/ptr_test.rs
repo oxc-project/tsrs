@@ -7,6 +7,22 @@ struct Thing<'db> {
 }
 
 #[test]
+fn pointer_choice_preserves_the_empty_variant_and_the_borrow() {
+    use PointerChoice::{First, Second};
+    let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
+    let first = P::new(db, 3_u32);
+    let second = P::new(db, 7_u64);
+    let slot = Cell::new(PointerChoice::default());
+    assert_eq!(size_of_val(&slot), size_of::<usize>());
+    assert!(matches!(slot.replace(Second(None)), First(None)));
+    assert!(matches!(slot.replace(Second(Some(second))), Second(None)));
+    assert!(matches!(slot.replace(First(Some(first))), Second(Some(p)) if p == second));
+    assert!(matches!(slot.get(), First(Some(p)) if p == first));
+    slot.set(First(None));
+    assert!(matches!(slot.get(), First(None)));
+}
+
+#[test]
 fn identity_and_mutation() {
     let db = &tsrs_core::arena::GraphArena::<()>::new(4096);
 

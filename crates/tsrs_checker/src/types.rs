@@ -3406,21 +3406,12 @@ pub(crate) struct IntersectionRare<'db, 'cx> {
     resolved_base_constraint: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
 }
 
-// A tag and an optional compressed handle fit one atomic word. Natural alignment
-// of four would make AtomicCell take its global lock on every access.
-#[cfg_attr(target_pointer_width = "64", repr(u32, align(8)))]
-#[derive(Clone, Copy)]
-enum TypeTail<'db, 'cx> {
-    Union(Option<P<'cx, UnionRare<'db, 'cx>>>),
-    Intersection(Option<P<'cx, IntersectionRare<'db, 'cx>>>),
-}
-
-// The compressed tag and handle are one publication. Plain pointers
-// retain their provenance in the checked borrow used by shared_record!.
-tsrs_core::shared_record!(TypeTail<'_, '_>);
-const _: () = if tsrs_core::COMPRESSED_PTRS {
-    assert!(std::mem::size_of::<tsrs_core::SharedCell<TypeTail>>() == 8);
-};
+// A union uses the first alternative and an intersection the second.
+// Keep the discriminator in a pointer alignment bit even for a missing
+// tail. The first write then knows which record to allocate.
+type TypeTail<'db, 'cx> =
+    tsrs_core::ptr::PointerChoice<'cx, UnionRare<'db, 'cx>, IntersectionRare<'db, 'cx>>;
+const _: () = assert!(size_of::<tsrs_core::SharedCell<TypeTail>>() == size_of::<usize>());
 
 enum PresentTail<'db, 'cx> {
     Union(P<'cx, UnionRare<'db, 'cx>>),
@@ -3438,12 +3429,6 @@ impl<'db: 'cx, 'cx> std::ops::Deref for PresentTail<'db, 'cx> {
     }
 }
 
-impl Default for TypeTail<'_, '_> {
-    fn default() -> Self {
-        Self::Union(None)
-    }
-}
-
 impl<'db: 'cx, 'cx> UnionOrIntersectionType<'db, 'cx> {
     fn new(db: crate::CheckerDb<'db, 'cx>, types: &[P<'cx, Type<'db, 'cx>>]) -> Self {
         Self { types: alloc_slice(&db.data, types), ..Self::default() }
@@ -3456,17 +3441,17 @@ impl<'db: 'cx, 'cx> UnionOrIntersectionType<'db, 'cx> {
     #[inline]
     fn rare(&self) -> Option<PresentTail<'db, 'cx>> {
         match self.rare.get() {
-            TypeTail::Union(tail) => tail.map(PresentTail::Union),
-            TypeTail::Intersection(tail) => tail.map(PresentTail::Intersection),
+            TypeTail::First(tail) => tail.map(PresentTail::Union),
+            TypeTail::Second(tail) => tail.map(PresentTail::Intersection),
         }
     }
 
     fn rare_for_write(&self, db: crate::CheckerDb<'db, 'cx>) -> PresentTail<'db, 'cx> {
         match self.rare.get() {
-            TypeTail::Union(tail) => {
+            TypeTail::First(tail) => {
                 PresentTail::Union(tail.unwrap_or_else(|| self.new_union_tail(db)))
             }
-            TypeTail::Intersection(tail) => {
+            TypeTail::Second(tail) => {
                 PresentTail::Intersection(tail.unwrap_or_else(|| self.new_intersection_tail(db)))
             }
         }
@@ -3474,7 +3459,7 @@ impl<'db: 'cx, 'cx> UnionOrIntersectionType<'db, 'cx> {
 
     fn new_union_tail(&self, db: crate::CheckerDb<'db, 'cx>) -> P<'cx, UnionRare<'db, 'cx>> {
         let tail = db.record(UnionRare::default());
-        self.rare.set(TypeTail::Union(Some(tail)));
+        self.rare.set(TypeTail::First(Some(tail)));
         tail
     }
 
@@ -3483,7 +3468,7 @@ impl<'db: 'cx, 'cx> UnionOrIntersectionType<'db, 'cx> {
         db: crate::CheckerDb<'db, 'cx>,
     ) -> P<'cx, IntersectionRare<'db, 'cx>> {
         let tail = db.record(IntersectionRare::default());
-        self.rare.set(TypeTail::Intersection(Some(tail)));
+        self.rare.set(TypeTail::Second(Some(tail)));
         tail
     }
 
@@ -3543,16 +3528,11 @@ embeds!(UnionType, union_or_intersection_type, UnionOrIntersectionType);
 
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(
-        std::mem::size_of::<UnionType>()
-            == std::mem::size_of::<StructuredType>().next_multiple_of(8)
-                + std::mem::size_of::<&[P<'_, Type<'_, '_>>]>()
-                + std::mem::size_of::<OvExact<TypeTail>>()
-    );
+    assert!(size_of::<UnionType>() == 32);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<UnionType>() == 24);
+    assert!(size_of::<UnionType>() == 16);
 };
 
 impl<'db: 'cx, 'cx> UnionType<'db, 'cx> {
@@ -3562,7 +3542,7 @@ impl<'db: 'cx, 'cx> UnionType<'db, 'cx> {
 
     #[inline]
     fn union_rare(&self) -> Option<P<'cx, UnionRare<'db, 'cx>>> {
-        let TypeTail::Union(tail) = self.union_or_intersection_type.rare.get() else {
+        let TypeTail::First(tail) = self.union_or_intersection_type.rare.get() else {
             unreachable!("incorrect union tail");
         };
         tail
@@ -3656,23 +3636,18 @@ embeds!(IntersectionType, union_or_intersection_type, UnionOrIntersectionType);
 
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(
-        std::mem::size_of::<IntersectionType>()
-            == std::mem::size_of::<StructuredType>().next_multiple_of(8)
-                + std::mem::size_of::<&[P<'_, Type<'_, '_>>]>()
-                + std::mem::size_of::<OvExact<TypeTail>>()
-    );
+    assert!(size_of::<IntersectionType>() == 32);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<IntersectionType>() == 24);
+    assert!(size_of::<IntersectionType>() == 16);
 };
 
 impl Default for IntersectionType<'_, '_> {
     #[inline]
     fn default() -> Self {
         let data = UnionOrIntersectionType::default();
-        data.rare.set(TypeTail::Intersection(None));
+        data.rare.set(TypeTail::Second(None));
         Self { union_or_intersection_type: data }
     }
 }
@@ -3680,13 +3655,13 @@ impl Default for IntersectionType<'_, '_> {
 impl<'db: 'cx, 'cx> IntersectionType<'db, 'cx> {
     pub(crate) fn new(db: crate::CheckerDb<'db, 'cx>, types: &[P<'cx, Type<'db, 'cx>>]) -> Self {
         let data = UnionOrIntersectionType::new(db, types);
-        data.rare.set(TypeTail::Intersection(None));
+        data.rare.set(TypeTail::Second(None));
         Self { union_or_intersection_type: data }
     }
 
     #[inline]
     fn intersection_rare(&self) -> Option<P<'cx, IntersectionRare<'db, 'cx>>> {
-        let TypeTail::Intersection(tail) = self.union_or_intersection_type.rare.get() else {
+        let TypeTail::Second(tail) = self.union_or_intersection_type.rare.get() else {
             unreachable!("incorrect intersection tail");
         };
         tail

@@ -54,33 +54,54 @@ impl<'owner, A, B> PointerPair<'owner, A, B> {
 }
 
 impl<'owner, A, B> crate::frozen::SharedValue for PointerPair<'owner, A, B> {
+    type Storage = <Packed<'owner, A, B> as crate::frozen::SharedValue>::Storage;
+    #[inline]
+    fn store_new(self) -> Self::Storage {
+        self.pack().store_new()
+    }
+    #[inline]
+    fn load_from(cell: &Self::Storage) -> Self {
+        Self::unpack(Packed::load_from(cell))
+    }
+    #[inline]
+    fn swap_into(self, cell: &Self::Storage) -> Self {
+        Self::unpack(self.pack().swap_into(cell))
+    }
+    #[inline]
+    fn store_into(self, cell: &Self::Storage) {
+        self.pack().store_into(cell);
+    }
+}
+
+impl<T: enum_ptr::Compactable> crate::frozen::SharedValue for enum_ptr::Compact<T>
+where
+    Self: Copy,
+{
     // The compact value is Copy, so dropping the atomic can never be
     // necessary. Use pointer storage to preserve the borrow's provenance.
-    type Storage = PointerStorage<
-        Self,
-        std::mem::ManuallyDrop<atomic_cell::AtomicCell<Packed<'owner, A, B>, AtomicPtr<()>>>,
-    >;
+    type Storage =
+        PointerStorage<Self, std::mem::ManuallyDrop<atomic_cell::AtomicCell<Self, AtomicPtr<()>>>>;
 
     #[inline]
     fn store_new(self) -> Self::Storage {
         PointerStorage(
-            std::mem::ManuallyDrop::new(atomic_cell::AtomicCell::new(self.pack())),
+            std::mem::ManuallyDrop::new(atomic_cell::AtomicCell::new(self)),
             std::marker::PhantomData,
             std::marker::PhantomData,
         )
     }
     #[inline]
     fn load_from(cell: &Self::Storage) -> Self {
-        Self::unpack(cell.0.load())
+        cell.0.load()
     }
 
     #[inline]
     fn swap_into(self, cell: &Self::Storage) -> Self {
-        Self::unpack(cell.0.swap(self.pack()))
+        cell.0.swap(self)
     }
 
     #[inline]
     fn store_into(self, cell: &Self::Storage) {
-        cell.0.store(self.pack());
+        cell.0.store(self);
     }
 }

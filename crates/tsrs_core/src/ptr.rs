@@ -563,7 +563,7 @@ mod link;
 pub use link::TaggedLink;
 #[forbid(unsafe_code)]
 mod packed_pair;
-pub use packed_pair::{AlignedPair, FlaggedPointer, PackedPair, PairValue};
+pub use packed_pair::{AlignedPair, FlaggedPointer, PackedPair, PairValue, PointerChoice};
 #[forbid(unsafe_code)]
 mod pair;
 pub use pair::{AlignedSlice, PointerPair, PointerSlice};

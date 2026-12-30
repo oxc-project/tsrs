@@ -243,3 +243,23 @@ single-checker runs.
 Median RSS fell by 0.56% and elapsed time by 1.89%. RSS increased on
 Drizzle and elapsed time increased on MikroORM. The median change in
 instructions was +0.01%.
+
+### Union and intersection tails
+
+Unions and intersections keep a typed optional reference to uncommon
+fields. Even before the first write, its tag identifies the right kind
+of record. Including the common structured data and the borrowed list,
+the payload now takes 32 bytes on 64-bit targets and 16 bytes on WASI32.
+
+This fast-mode run compares the direct-borrow build with a build changing
+only the two tails. No compiler builds were running during measurement.
+All 160 runs in the four-build comparison agreed on output and exit
+status for each project and checker count.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.62 → 70.44 (-0.26%) | 2995.6 → 2984.3 (-0.38%) | 1063.7 → 1045.5 (-1.72%) |
+| xstate-main | 5.30 → 5.28 (-0.45%) | 315.9 → 314.1 (-0.59%) | 128.4 → 127.5 (-0.75%) |
+| webpack | 9.17 → 9.14 (-0.32%) | 603.2 → 594.3 (-1.47%) | 164.8 → 161.8 (-1.80%) |
+| mikro-orm | 35.84 → 35.54 (-0.84%) | 2143.8 → 2103.4 (-1.88%) | 707.8 → 713.0 (+0.72%) |
+| drizzle-orm | 5.31 → 5.30 (-0.11%) | 713.2 → 726.6 (+1.88%) | 270.4 → 264.8 (-2.06%) |

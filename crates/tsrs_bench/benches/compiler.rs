@@ -6,7 +6,7 @@ use tsrs_bench::PreparedProject;
 // `system-alloc` builds keep the system allocator, whose blocks Seabed's memory tool (Valgrind DHAT) sees.
 #[cfg(not(feature = "system-alloc"))]
 #[global_allocator]
-static ALLOCATOR: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[cfg(not(feature = "system-alloc"))]
 tsrs_core::install_mimalloc_heap_policy!();

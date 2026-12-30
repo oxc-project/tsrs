@@ -36,9 +36,8 @@ static CONCURRENT_PROGRAMS: AtomicBool = AtomicBool::new(false);
 
 /// Records that programs build at once (`tsc -b` with more than one builder) or beside other requests (`--lsp`, `--api`).
 ///
-/// A report at one program's parse end or check end would then read the arenas and allocator pages that the other
-/// builders' threads are writing, and the allocator walk collects frees on pages that other threads own, which is only
-/// safe while they are parked. So only the report at exit runs, without the allocator walk.
+/// Program reports need a consistent view of all arenas at the same phase.
+/// Concurrent programs share only the exit report.
 pub fn set_concurrent_programs(on: bool) {
     // Relaxed: the builder threads that read it are spawned after it is set.
     CONCURRENT_PROGRAMS.store(on, Ordering::Relaxed);
@@ -157,23 +156,21 @@ pub fn graph_stats() -> BTreeMap<&'static str, GraphStats> {
     stats
 }
 
-/// The allocator heap's own view (`mi_heap_visit_blocks` in the CLI): pages, bytes of their initialized blocks, bytes
-/// of live blocks.
+/// Aggregated allocator counters. Committed virtual memory and resident
+/// physical memory are different quantities. Linux reports RSS separately.
 #[derive(Clone, Copy, Default)]
 pub struct HeapStats {
     pub pages: usize,
     pub capacity: usize,
     pub used: usize,
-    /// Resident bytes of the pages' areas (`mincore`), header and partly initialized tail included.
-    pub resident: usize,
+    pub committed: usize,
 }
 
-static HEAP_STATS: OnceLock<fn() -> HeapStats> = OnceLock::new();
+static HEAP_STATS: OnceLock<fn() -> Option<HeapStats>> = OnceLock::new();
 static HEAP_COLLECT: OnceLock<fn(bool)> = OnceLock::new();
 
-/// Installs the heap walker and the allocator's collect (`mi_collect`), from the binary that owns the global
-/// allocator.
-pub fn set_heap_hooks(stats: fn() -> HeapStats, collect: fn(bool)) {
+/// Install the global allocator's snapshot and collection functions.
+pub fn set_heap_hooks(stats: fn() -> Option<HeapStats>, collect: fn(bool)) {
     let _ = HEAP_STATS.set(stats);
     let _ = HEAP_COLLECT.set(collect);
 }
@@ -193,6 +190,9 @@ static CHECKER_STACK_THREADS: AtomicUsize = AtomicUsize::new(0);
 /// Adds the calling thread's resident stack pages to the `check end` report (called by each checker thread before the
 /// report).
 pub fn note_own_stack() {
+    // Publish this worker's deferred allocator counters before it parks.
+    // Only purge mode requests a forced release of cached memory.
+    heap_collect(false);
     if let Some(bytes) = own_stack_resident() {
         // Relaxed (both): summed before a barrier that orders them before the report.
         CHECKER_STACKS.fetch_add(bytes, Ordering::Relaxed);
@@ -337,19 +337,20 @@ pub fn report(what: &str) {
     #[cfg(compressed_ptrs)]
     let _ =
         writeln!(out, "  reservation: {} MiB in chunks", mib(crate::reserve::reserved_in_use()));
-    let skipped = walk_skipped();
-    let heap = if skipped.is_some() { None } else { HEAP_STATS.get().map(|f| f()) };
-    if let Some(why) = skipped {
-        let _ = writeln!(out, "  heap (allocator walk): skipped, {why}");
+    // Relaxed: set before the builder threads were spawned.
+    let concurrent = CONCURRENT_PROGRAMS.load(Ordering::Relaxed);
+    let heap = if concurrent { None } else { HEAP_STATS.get().and_then(|f| f()) };
+    if concurrent {
+        let _ = writeln!(out, "  heap (allocator counters): skipped, programs were built at once");
     }
     if let Some(h) = heap {
         let _ = writeln!(
             out,
-            "  heap (allocator walk): {} pages, {} MiB initialized blocks, {} MiB live blocks, {} MiB resident in the pages' areas",
+            "  heap (allocator counters): {} pages, {} MiB committed in pages, {} MiB allocated, {} MiB committed total",
             h.pages,
             mib(h.capacity),
             mib(h.used),
-            mib(h.resident)
+            mib(h.committed)
         );
     }
     // Relaxed (both): the checker threads added to them before the barrier this report runs behind.
@@ -483,15 +484,13 @@ mod linux {
         let arena_other = buckets[0].rss as f64 - (arenas.used + arena_slack + graph_bytes) as f64;
         let _ = writeln!(
             out,
-            "  split MiB: arena used {} + arena unused resident {} + graph resident in reservation {} + arena other (regions, untouched used) {:.1} | heap live {} + heap retained {} (in pages {}, outside pages {}) | stacks {} | file {} | = {}",
+            "  split MiB: arena used {} + arena unused resident {} + graph resident in reservation {} + arena other (regions, untouched used) {:.1} | heap allocated {} + other anonymous RSS {} | stacks {} | file {} | = {}",
             mib(arenas.used),
             mib(arena_slack),
             mib(graph_bytes),
             arena_other / super::MIB,
             heap.map_or("?".into(), |h| mib(h.used)),
             heap.map_or("?".into(), |h| mib(buckets[2].rss.saturating_sub(h.used))),
-            heap.map_or("?".into(), |h| mib(h.resident.saturating_sub(h.used))),
-            heap.map_or("?".into(), |h| mib(buckets[2].rss.saturating_sub(h.resident))),
             mib(buckets[1].rss),
             mib(buckets[3].rss),
             mib(rss_total)

@@ -13,8 +13,8 @@
 // allocations (arena chunks are included only in plain-ptrs builds; with compressed pointers they are mapped from the
 // reservation).
 #[global_allocator]
-static GLOBAL: alloc_counter::AllocCounter<mimalloc_safe::MiMalloc> =
-    alloc_counter::AllocCounter(mimalloc_safe::MiMalloc);
+static GLOBAL: alloc_counter::AllocCounter<mimalloc::MiMalloc> =
+    alloc_counter::AllocCounter(mimalloc::MiMalloc);
 
 tsrs_core::install_mimalloc_heap_policy!();
 

@@ -6,7 +6,7 @@
 /// Call at the start of each mimalloc binary's `main`, before spawning worker threads.
 #[cfg(all(target_os = "linux", not(miri)))]
 pub fn init_mimalloc() {
-    // mimalloc-safe's `no_thp` feature sets `allow_thp = 0`, which disables THP for the whole process in
+    // mimalloc's `no_thp` feature sets `allow_thp = 0`, which disables THP for the whole process in
     // `_mi_prim_mem_init`. Keep that allocator option to avoid huge-page amplification on its heap, but
     // restore THP for the arena's `MADV_HUGEPAGE` chunks (notes/mem-no-thp.md). An explicit environment
     // override keeps mimalloc's choice.

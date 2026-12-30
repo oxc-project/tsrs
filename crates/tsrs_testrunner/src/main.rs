@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 #[global_allocator]
-static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 tsrs_core::install_mimalloc_heap_policy!();
 

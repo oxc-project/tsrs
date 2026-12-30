@@ -2,7 +2,7 @@
 
 #[cfg(not(any(miri, target_family = "wasm")))]
 #[global_allocator]
-static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 #[cfg(all(feature = "mimalloc", not(any(miri, target_family = "wasm"))))]
 tsrs_core::install_mimalloc_heap_policy!();

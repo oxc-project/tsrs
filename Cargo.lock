@@ -710,15 +710,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "libmimalloc-sys2"
-version = "0.2.1"
+name = "libmimalloc-sys"
+version = "3.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df1d5dba57e4c76026b5cb8aab885aeaf4f703986c62bb5db6c2c025944e5ed1"
+checksum = "0c332fe7553efa50a4235f786c4d1c4f84c7d22ad125e0d5eeaaaf2bea28bbd2"
 dependencies = [
  "cc",
- "cmake",
- "cty",
- "libc",
+ "rustversion",
 ]
 
 [[package]]
@@ -757,12 +755,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
-name = "mimalloc-safe"
-version = "0.2.1"
+name = "mimalloc"
+version = "3.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5e38bfebe94d5442956c79c464a97cf7a6b43640406a62f15c517c678e3d9be"
+checksum = "e946aba5f3f43cc5637f603fb533f7506a17908d3a0a23a9c034892fb6602217"
 dependencies = [
- "libmimalloc-sys2",
+ "libmimalloc-sys",
+ "rustversion",
 ]
 
 [[package]]
@@ -1630,7 +1629,7 @@ name = "tsrs_bench"
 version = "0.25.0"
 dependencies = [
  "criterion2",
- "mimalloc-safe",
+ "mimalloc",
  "rustc-hash",
  "tsrs_compiler",
  "tsrs_core",
@@ -1685,9 +1684,11 @@ dependencies = [
  "dreamer-platform",
  "libc",
  "libproc",
- "mimalloc-safe",
+ "mimalloc",
  "nix",
  "rustix",
+ "serde",
+ "serde_json",
  "signal-hook",
  "tokio",
  "tsrs_api",
@@ -1929,8 +1930,7 @@ dependencies = [
 name = "tsrs_lint"
 version = "7.1.1"
 dependencies = [
- "mimalloc-safe",
- "rayon",
+ "mimalloc",
  "regex",
  "regress",
  "rustc-hash",
@@ -2044,7 +2044,7 @@ dependencies = [
  "alloc_counter",
  "bitflags 2.13.2",
  "libproc",
- "mimalloc-safe",
+ "mimalloc",
  "rustc-hash",
  "tsrs_ast",
  "tsrs_core",
@@ -2143,7 +2143,7 @@ name = "tsrs_testrunner"
 version = "0.25.0"
 dependencies = [
  "indexmap",
- "mimalloc-safe",
+ "mimalloc",
  "regex",
  "rustc-hash",
  "serde_json",

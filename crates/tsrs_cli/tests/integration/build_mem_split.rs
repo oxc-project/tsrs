@@ -1,8 +1,5 @@
-// `TSRS_MEM_SPLIT=1` under `tsrs -b` with more than one builder: a program's own reports (parse end, check end) read
-// every thread's arena and walk the allocator's pages, which is only safe while the threads that allocate are parked.
-// With programs built at once the other builders keep allocating, and the walk crashed or spun. Only the report at
-// exit runs then, without the allocator walk.
-
+// Concurrent programs have different phase boundaries. Their only common
+// measurement point is process exit.
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -58,7 +55,41 @@ fn mem_split_reports_at_exit_with_concurrent_builders() {
         String::from_utf8_lossy(&out.stdout)
     );
     assert!(stderr.contains("tsrs mem split: exit"), "{stderr}");
-    assert!(stderr.contains("allocator walk): skipped"), "{stderr}");
+    assert!(stderr.contains("allocator counters): skipped"), "{stderr}");
     assert!(!stderr.contains("tsrs mem split: parse end"), "{stderr}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(not(any(feature = "system-alloc", miri)))]
+#[test]
+fn purge_reports_the_allocator_counters_before_and_after_collection() {
+    let dir = std::env::temp_dir().join(format!("tsrs-heap-counters-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("input.ts"), "const id = (n: number) => n;").unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_tsrs"))
+        .args(["--noEmit", "--pretty", "false", "input.ts"])
+        .current_dir(&dir)
+        .env("TSRS_MEM_SPLIT", "purge")
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    let report = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{report}");
+    let mut snapshots = report.split("tsrs mem split: ").skip(1);
+    for phase in ["parse end", "check end", "check end, after mi_collect(true)", "exit"] {
+        let snapshot = snapshots.next().unwrap_or_else(|| panic!("missing {phase} in {report}"));
+        assert_eq!(snapshot.lines().next(), Some(phase), "{report}");
+        let counters = snapshot
+            .lines()
+            .find_map(|line| line.strip_prefix("  heap (allocator counters): "))
+            .unwrap_or_else(|| panic!("missing allocator counters in {snapshot}"));
+        let (pages, rest) = counters.split_once(" pages, ").unwrap();
+        assert!(pages.parse::<usize>().unwrap() > 0, "{snapshot}");
+        assert!(
+            rest.contains("MiB committed in pages")
+                && rest.contains("MiB allocated")
+                && rest.ends_with("MiB committed total"),
+            "{snapshot}"
+        );
+    }
 }

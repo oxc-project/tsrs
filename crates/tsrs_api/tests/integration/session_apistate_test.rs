@@ -196,7 +196,7 @@ fn get_current_language_server_snapshot_adopts_changes() {
         panic!("project {} found in the snapshot that removed it", project.0)
     };
     assert!(err.to_string().contains("not found"), "{err}");
-    assert!(session.snapshot_data(handle(&response)).unwrap().get_project(project).is_ok());
+    session.snapshot_data(handle(&response)).unwrap().get_project(project).unwrap();
 
     session.close();
     assert_eq!(open_projects(&session), 0);

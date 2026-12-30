@@ -304,8 +304,6 @@ fn build_orchestrator_builds_references_and_cleans() {
         call(&s, "disposeBuildOrchestrator", &format!("{{\"buildOrchestratorID\":{id}}}")),
         Value::Bool(true)
     );
-    assert!(
-        s.handle_request("build", format!("{{\"buildOrchestratorID\":{id}}}").as_bytes()).is_err()
-    );
+    s.handle_request("build", format!("{{\"buildOrchestratorID\":{id}}}").as_bytes()).unwrap_err();
     let _ = std::fs::remove_dir_all(&dir);
 }

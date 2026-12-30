@@ -144,7 +144,8 @@ response: Broken pipe" from the mapper end in `shut_down`; 0 failures in 20 runs
 - The scenarios' cache (0.24 MB) was gone an hour after `main` saved it, probably evicted by the determinism projects,
   so every run spent 63-68 s on the dump. They are now kept in `target` on the Namespace cache volume instead.
 - The Node API oracle's cache was evicted too: setting up the harness took a median of 112 s over 30 runs, against 2 s
-  over 20 runs with `setup-go`'s cache. The oracle is now kept in `target` on the volume as well (2026-12-30).
+  over 20 runs with `setup-go`'s cache. The oracle now stays in `target` too (2026-12-30), on a cache
+  volume with the job's own tag. On the runner profile's shared volume it was gone in the next run.
 - Five shards instead of six were tried and rejected. With no projects restored in shards 2 and up, those shards took
   315-480 s with five and 216-345 s with six. Revisit once the projects are restored reliably; lobehub alone takes
   about 210 s.

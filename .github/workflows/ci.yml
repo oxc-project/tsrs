@@ -225,7 +225,11 @@ jobs:
 
   node-api-clients:
     name: Node API clients and parity
-    runs-on: namespace-profile-linux-x64-default
+    # A cache volume of its own: jobs on the shared profile replace each other's, and the Go oracle with it.
+    runs-on:
+      - nscloud-ubuntu-24.04-amd64-4x8-with-cache
+      - nscloud-cache-size-50gb
+      - nscloud-cache-tag-tsrs-node-api-clients
     timeout-minutes: 90
     permissions:
       contents: read

@@ -1,5 +1,112 @@
 # Safe storage migration
 
+## Who owns a long list
+
+A packed slice can store the address and length in a single word. On
+a 64-bit target, a list of 65,536 type handles needs an extra descriptor.
+That allocation used to follow an implicit conversion from the checker
+to the file graph. In the regression case, setting the outer parameters
+of a type node, setting a signature's type parameters and cloning the
+link left 48 bytes in the file graph on macOS. These descriptors now
+live with their lists and the file graph does not grow.
+
+`997b8986a` fixes the owner for signature, inference, mapper and type
+lists. `03152b62b` removes the conversion that hid the mistake.
+`ProgramStorage` still provides access to the configuration. A caller
+requesting a retained checker passes `&db.checker`. A checker that
+needs to create a file record must use `db.config` explicitly.
+
+The case covers absent, empty, singleton, 65,535 and 65,536 entries
+across two checker lifetimes. All 44 checker tests passed with compressed
+handles, plain pointers and the shared graph. With the explicit owner
+selection, the seven affected integration suites passed 735 cases and
+skipped four.
+
+## Scratch scopes and permanent storage
+
+A scratch escape can target another region or the calling thread. A
+region needs a live owner and a lock. A thread destination needs neither
+until a caller uses its arena. Scope guards stay on the calling thread
+and prevent it from handing off an existing arena. The scope stack
+therefore stores a thread marker or the entered region. It no longer
+keeps separate copies of the three arena addresses for routing.
+
+In `routing_scratch_and_diagnostics_does_not_acquire_a_thread_arena`,
+the previous implementation took a permanent arena as soon as the
+worker entered its first scratch scope. The worker now goes through
+two scratch scopes, a diagnostic route and an explicit thread scope
+without taking an arena. The first permanent allocation takes one.
+`arena_used_bytes` counts used bytes in place and reports zero for
+an idle worker, including after handoff.
+
+The core suite passed 258 cases on macOS with compressed handles,
+246 with plain pointers, 262 with the shared graph and 260 on Linux
+x86-64. The AST, checker, compiler, incremental and module specifier
+suites passed another 267 cases. A separate compile check inserted
+an unsafe function into each of the arena, pointer and reservation
+modules in a temporary copy. Rust rejected all three.
+
+## Ancestor walks and node factory allocation
+
+Two comparisons used `6b373c292` as the borrowed control on the M3 Max.
+Four release builds with full symbols and no stripping ran in rotating
+order. After a warmup per mode, each build ran twice per project with
+one checker for retired instructions and four times with the default
+count for peak RSS and elapsed time. The table gives medians across
+the ten catalog projects. Parentheses count the projects that decreased.
+The 640 runs agreed on output, diagnostics and exit status within each
+project and mode.
+
+| Experiment | Instructions | Peak RSS | Elapsed |
+| --- | ---: | ---: | ---: |
+| Classify ancestors for conditional types | −0.18% (8) | −0.09% (7) | −1.43% (8) |
+| Classify ancestors for identifier flow | −0.18% (8) | +0.07% (4) | +0.68% (3) |
+| Share the factory's two counters in one allocation | −0.05% (8) | +0.26% (3) | −0.73% (6) |
+| Also reserve eight identifier records at a time | −0.01% (7) | +0.39% (0) | +0.31% (4) |
+
+The conditional walk retired 0.53% more instructions on webpack and
+0.45% more on VS Code. Peak RSS on webpack rose 1.46%. The identifier
+walk took longer on seven projects. Consolidating the counters used more
+instructions on Supabase Studio (+1.35%). Adding identifier batches raised
+peak RSS on all ten projects. All four experiments stayed out of the tree.
+
+## Single constructor and index records
+
+A separate experiment extended the single call signature representation
+to constructors and index signatures. A second version read each part on
+demand. Both used the same measurement procedure as the ancestor walks
+above, with a later control that also borrows the watch library cache.
+All 320 runs agreed on output, diagnostics and exit status.
+
+| Experiment | Instructions | Peak RSS | Elapsed |
+| --- | ---: | ---: | ---: |
+| Specialize single constructors and indexes | −0.07% (8) | −0.22% (7) | −0.18% (5) |
+| Also read only the requested part | −0.04% (7) | −0.19% (7) | −0.22% (6) |
+
+The first version raised peak RSS on MikroORM by 1.59%. The second
+reduced peak RSS by 2.51% on Drizzle and instructions by 0.66% on VS Code,
+but increased peak RSS by 0.92% on MikroORM and 1.54% in the 2,000-edit
+language server run. Neither change landed.
+
+## Batching short lists
+
+Another comparison used the watch library control and the same settings.
+One build copied type arguments and union and intersection constituents
+into batches of adjacent records. A second build extended this to signature
+parameters and skipped the worker lookup for empty slices. All 320 checks
+agreed on output, diagnostics and exit status.
+
+| Experiment | Instructions | Peak RSS | Elapsed |
+| --- | ---: | ---: | ---: |
+| Batch type lists | −0.02% (6) | −0.09% (6) | −1.18% (7) |
+| Also batch parameters and skip empty lists | −0.17% (9) | −0.08% (6) | −0.74% (6) |
+
+The first version retired 1.38% more instructions on Supabase Studio.
+The second cut peak RSS by 2.56% on Drizzle. It retired 0.55% more
+instructions on VS Code and took 4.19% longer on webpack. The small
+number of runs does not establish a repeatable timing change. Both
+versions remain experiments.
+
 ## Checker lifetime in type-aware lint rules
 
 A lint session owns its file graph across rule visits. A rule can keep

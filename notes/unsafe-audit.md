@@ -30,6 +30,12 @@ respect the graph lifetime. The remaining low-level code must also
 preserve pointer provenance, alignment, publication order and record
 layout.
 
+The core crate denies unsafe code by default. Its exceptions apply to
+12 individual functions across the allocator, typed views and virtual
+memory reservation. A new unsafe operation elsewhere in those modules
+fails to compile. The source check also compares the inventory with
+the individual sites inside those functions.
+
 ## Original audit
 
 The inventory the soundness tracker (issue #646) asks for: each `unsafe` block, `unsafe fn`, `unsafe impl`,

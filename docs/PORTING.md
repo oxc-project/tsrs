@@ -117,6 +117,14 @@ Choose the lifetime by what needs to read the result.
 - Compression defaults on for 64-bit Unix. A 32-bit target already has
   four-byte pointers and uses native references. For shared scalar fields
   use the atomic type's alignment, which can exceed the value's alignment.
+- `Region::enter_scratch` and diagnostic routes select allocation
+  destinations on the calling thread. Each guard retains the region
+  it can enter, even if an outer guard closes first. When a destination
+  is the thread itself, entering the scope leaves the permanent arena
+  unallocated until needed. Use `ptr::has_thread_arena` to check whether
+  the thread holds one. Reading `ptr::arena_used_bytes` leaves that
+  state unchanged.
+
 - In the compressed allocator, `reserve::alloc_chunk` returns a `Chunk`.
   Move the owner with its storage. Its destructor releases the entire
   committed range, including alignment padding at the end. A pointer

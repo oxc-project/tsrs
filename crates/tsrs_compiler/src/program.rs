@@ -276,8 +276,8 @@ pub struct Program {
     // Cached map of package names to whether they bundle types
     packages_map: OnceLock<FxHashMap<String, bool>>,
 
-    // tsrs-only (tsrs_modulespecifiers::ExportsModuleNameCache)
-    pub(crate) exports_module_name_cache: tsrs_modulespecifiers::ExportsModuleNameCache,
+    // tsrs-only (tsrs_modulespecifiers::ModuleNameCache)
+    pub(crate) module_name_cache: tsrs_modulespecifiers::ModuleNameCache,
 
     // tsrs-only: `ProgramOptions::leaf_files`, and whether the type-check pass that may free leaves has started.
     pub(crate) leaf_files: crate::fileregions::LeafMode,
@@ -637,7 +637,7 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         package_names: OnceLock::new(),
         has_ts_file: OnceLock::new(),
         packages_map: OnceLock::new(),
-        exports_module_name_cache: tsrs_modulespecifiers::ExportsModuleNameCache::default(),
+        module_name_cache: tsrs_modulespecifiers::ModuleNameCache::default(),
         leaf_files: opts.leaf_files,
         leaf_pass_started: std::sync::atomic::AtomicBool::new(false),
         all_files_bound: OnceLock::new(),
@@ -921,7 +921,7 @@ impl Program {
             package_names: OnceLock::new(),
             has_ts_file: OnceLock::new(),
             packages_map: OnceLock::new(),
-            exports_module_name_cache: tsrs_modulespecifiers::ExportsModuleNameCache::default(),
+            module_name_cache: tsrs_modulespecifiers::ModuleNameCache::default(),
             // A reused program keeps the files of this one, so nothing of them may be freed.
             leaf_files: crate::fileregions::LeafMode::Off,
             leaf_pass_started: std::sync::atomic::AtomicBool::new(false),

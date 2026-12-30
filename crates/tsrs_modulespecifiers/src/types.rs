@@ -86,26 +86,23 @@ pub trait ModuleSpecifierGenerationHost: OutputPathsHost {
         module_specifier: P<Node>,
     ) -> ResolutionMode;
 
-    // tsrs-only: the host's memo for `try_get_module_name_from_exports` under `options`, if it keeps one (see
-    // `ExportsModuleNameCache`).
-    fn exports_module_name_cache(
-        &self,
-        _options: &tsrs_core::CompilerOptions,
-    ) -> Option<&ExportsModuleNameCache> {
+    // tsrs-only: the host's memo for module names found under `options`, if it keeps one (see `ModuleNameCache`).
+    fn module_name_cache(&self, _options: &tsrs_core::CompilerOptions) -> Option<&ModuleNameCache> {
         None
     }
 }
 
-/// tsrs-only: memo for `try_get_module_name_from_exports`, a pure function of its arguments and of the
-/// program (its compiler options, package.json contents and output paths).
+/// tsrs-only: memo for the module names found through a package's `exports` and through the options' `paths`.
 ///
-/// Declaration emit asks for the same (module file, package) pair from every file that prints a type from
-/// that module, and each answer walks the package's `exports` map. A host returns one only if it lives as
-/// long as the program it describes, and only for that program's own options object.
+/// `try_get_module_name_from_exports` and `try_get_module_name_from_paths` are pure functions of their arguments and
+/// of the program (its compiler options, package.json contents, output paths and files). Declaration emit asks for the
+/// same module from every file that prints a type from it, and each answer walks the package's `exports` map or tests
+/// every `paths` pattern. A host returns a memo only if it lives as long as the program it describes, and only for that
+/// program's own options object.
 #[derive(Default)]
-pub struct ExportsModuleNameCache(std::sync::Mutex<FxHashMap<String, String>>);
+pub struct ModuleNameCache(std::sync::Mutex<FxHashMap<String, String>>);
 
-impl ExportsModuleNameCache {
+impl ModuleNameCache {
     pub(crate) fn get_or_compute(&self, key: String, compute: impl FnOnce() -> String) -> String {
         if let Some(result) = self.0.lock().unwrap().get(&key) {
             return result.clone();

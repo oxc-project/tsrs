@@ -116,12 +116,12 @@ impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for EmitHost {
         )
     }
 
-    fn exports_module_name_cache(
+    fn module_name_cache(
         &self,
         options: &tsrs_core::CompilerOptions,
-    ) -> Option<&tsrs_modulespecifiers::ExportsModuleNameCache> {
+    ) -> Option<&tsrs_modulespecifiers::ModuleNameCache> {
         let _outer = tsrs_core::arena::escape_scratch();
-        tsrs_modulespecifiers::ModuleSpecifierGenerationHost::exports_module_name_cache(
+        tsrs_modulespecifiers::ModuleSpecifierGenerationHost::module_name_cache(
             self.program,
             options,
         )

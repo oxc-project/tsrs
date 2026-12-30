@@ -247,8 +247,6 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      # The Go oracle's build takes about two minutes. The pinned commit decides its behavior; a cached one keeps the
-      # Go patch release that built it.
       - id: harness-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -257,8 +255,7 @@ jobs:
             ts-ref/packages/typescript/node_modules
             ts-ref/pnpm-lock.yaml
             ts-ref/pnpm-workspace.yaml
-            tools/node-api/.work/oracle
-          key: node-api-harness-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'tools/node-api/setup.sh') }}-${{ steps.ts.outputs.commit }}
+          key: node-api-harness-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'tools/node-api/setup.sh') }}-${{ steps.ts.outputs.commit }}
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -271,6 +268,13 @@ jobs:
         with:
           path: /home/runner/.rustup
           cache: rust
+
+      # The Go oracle's build takes about two minutes, and GitHub's cache kept evicting it. setup.sh rebuilds it when
+      # the pinned commit or the script changes; a kept one keeps the Go patch release that built it.
+      - name: Keep the Go oracle on the cache volume
+        run: |
+          mkdir -p target/node-api-oracle tools/node-api/.work
+          ln -s "$PWD/target/node-api-oracle" tools/node-api/.work/oracle
 
       - name: Set up pinned upstream client and Go oracle
         run: tools/node-api/setup.sh
@@ -314,7 +318,6 @@ jobs:
             ts-ref/packages/typescript/node_modules
             ts-ref/pnpm-lock.yaml
             ts-ref/pnpm-workspace.yaml
-            tools/node-api/.work/oracle
           key: ${{ steps.harness-cache.outputs.cache-primary-key }}
 
   fourslash:

@@ -146,8 +146,8 @@ pub struct Watcher {
     // What the file loader allocated for the last full build (resolutions, include reasons, processed-file data),
     // freed after the data the programs updated from it share (`install_program`).
     full_build_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
-    // The region of `config`, when it is a reloaded one (`reload_config_file_names`), and that of the last full build's
-    // config, which the programs updated from that build share.
+    // The region of `config` (none for the session's first config or one with content mappers, which are kept), and that
+    // of the last full build's config, which the programs updated from that build share.
     config_region: Option<Region>,
     full_build_config_region: Option<Region>,
     // The diagnostics the current snapshot keeps from the cycles before (`install_program`).
@@ -857,11 +857,8 @@ impl Watcher {
     fn reload_config_file_names(&mut self) -> bool {
         let new_config = self.config.reload_file_names_of_parsed_command_line(&*self.sys.fs());
         let changed = self.config.file_names() != new_config.file_names();
-        let region = Region::new(4 << 10);
-        self.config = {
-            let _scope = region.enter();
-            P::new(new_config)
-        };
+        let (config, region) = crate::watchmem::config_in_region(new_config);
+        self.config = config;
         // The programs of the last full build may still use the replaced config: they hold its region too.
         self.config_region = Some(region);
         changed
@@ -1269,6 +1266,8 @@ impl Watcher {
         let Some(config_parse_result) = self.parse_config_file() else {
             return true;
         };
+        let (config_parse_result, config_region) =
+            crate::watchmem::parsed_config_in_region(config_parse_result);
         if self.config_has_errors {
             self.config_modified = true;
         }
@@ -1281,11 +1280,12 @@ impl Watcher {
         }
         self.replace_content_mapper_project(config_parse_result);
         self.config = config_parse_result;
-        self.config_region = None;
+        // As in `reload_config_file_names`.
+        self.config_region = config_region;
         false
     }
 
-    fn parse_config_file(&mut self) -> Option<P<ParsedCommandLine>> {
+    fn parse_config_file(&mut self) -> Option<ParsedCommandLine> {
         let extended_config_cache = Arc::new(ExtendedConfigCache::default());
         let host = crate::execute::parse_config_host(self.sys);
         let (config_parse_result, errors) = tsrs_compiler::worker_pool().install(|| {
@@ -1307,7 +1307,7 @@ impl Watcher {
             return None;
         }
         self.extended_config_cache = extended_config_cache;
-        config_parse_result.map(P::new)
+        config_parse_result
     }
 }
 

@@ -597,6 +597,36 @@ impl BuildTask {
         });
     }
 
+    // tsrs-only (watch mode): frees what `replace_watch_program` would free on the task's next build, which it does not
+    // have: an edit of its config replaced the task, or its project left the graph.
+    pub(crate) fn free_watch_program(&self, orchestrator: &Orchestrator) {
+        let program = self.watch_program.lock().unwrap().take();
+        let full_build = self.watch_full_build.lock().unwrap().take();
+        let incremental = self.watch_incremental.lock().unwrap().take();
+        if program.is_none() && full_build.is_none() && incremental.is_none() {
+            return;
+        }
+        orchestrator.freer.run(move || {
+            // Without a region (the test harness) the snapshot is kept, as in `compile_and_emit`.
+            if let Some((incremental, Some(diagnostics))) = incremental {
+                // SAFETY: the task's kept state, taken above. The signature job, which reads it too, does not run
+                // during a cycle, and the next one starts from the tasks of the new graph.
+                unsafe { tsrs_incremental::Program::drop_replaced(incremental) };
+                drop(diagnostics);
+            }
+            if let Some(program) = program {
+                // SAFETY: only the task held it, and the cycle that built it has reported.
+                unsafe { tsrs_compiler::free_program(program) };
+            }
+            if let Some(full_build) = full_build {
+                // SAFETY: as in `replace_watch_program`; the last program that shared this data was freed above.
+                unsafe { full_build.shared.free() };
+                // Last: the program and the shared data above point into them.
+                drop(full_build.regions);
+            }
+        });
+    }
+
     // tsrs-only (Go's GC; `Orchestrator::frees_built_programs`): frees the program the task just built, its checkers
     // (their regions) and its snapshot's heap, once nothing reads them: its outputs and build info are written, its
     // report takes only the text, statistics and diagnostics already collected, and downstream programs read this

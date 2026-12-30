@@ -774,6 +774,19 @@ fn watch_frees_replaced_configs() {
     assert_eq!(program_config(&w), config(&w));
     assert!(alive(config(&w)));
     assert!(!alive(first) && !alive(second));
+
+    // An edit of the config itself parses it again.
+    let mut previous = config(&w);
+    for strict in [true, false, true] {
+        w.write("/app/tsconfig.json", &format!(r#"{{"compilerOptions":{{"strict":{strict}}}}}"#));
+        w.send(&[(UPDATE, "/app/tsconfig.json")]);
+        assert_ne!(config(&w), previous);
+        assert_eq!(program_config(&w), config(&w));
+        assert!(alive(config(&w)) && !alive(previous));
+        previous = config(&w);
+    }
+    add(&mut w, "/app/d.ts");
+    assert!(!alive(previous));
 }
 
 // tsrs-only: `watch_frees_replaced_configs` for `-b --watch`, where the program of a project that is not built again
@@ -842,6 +855,23 @@ fn build_watch_frees_replaced_configs() {
         replaced.push(lib.addr());
     }
     assert!(kept_for_reference, "the reference must have used a replaced config");
+
+    // An edit of a config itself parses it again.
+    for strict in [true, false, true] {
+        let before = project(&w, "/lib/tsconfig.json").0.addr();
+        let config = format!(
+            r#"{{"compilerOptions":{{"composite":true,"strict":{strict}}},"include":["*.ts"]}}"#
+        );
+        w.write("/lib/tsconfig.json", &config);
+        w.send(&[(UPDATE, "/lib/tsconfig.json")]);
+        let (lib, lib_program) = project(&w, "/lib/tsconfig.json");
+        assert_ne!(lib.addr(), before);
+        assert_eq!(lib_program.command_line().addr(), lib.addr());
+        let (_, app_program) = project(&w, "/app/tsconfig.json");
+        let referenced = app_program.get_resolved_project_references()[0].expect("lib").addr();
+        assert!(alive(lib.addr()));
+        assert_eq!(alive(before), before == referenced);
+    }
 }
 
 // tsrs's own: `watch_same_timestamp_edit` for `-b --watch`. Go's build cycle reads every file again, and builds a

@@ -424,13 +424,14 @@ impl Orchestrator {
             // Each old task is closed on its own; the order does not matter.
             #[expect(
                 clippy::iter_over_hash_type,
-                reason = "closes each replaced task's content mapper project; no output depends on the order"
+                reason = "closes each replaced task's content mapper project and frees its program; no output depends on the order"
             )]
             for (path, old_task) in old_tasks {
                 if self.tasks.lock().unwrap().get(path).is_some_and(|task| *task == *old_task) {
                     continue;
                 }
                 old_task.close_content_mapper_project();
+                old_task.free_watch_program(self);
             }
         }
         if ctx.is_canceled() {
@@ -1405,7 +1406,7 @@ impl Orchestrator {
         }
     }
 
-    // tsrs-only (watchmem.rs): after a cycle's builds, frees the regions of the parsed files and the reloaded configs
+    // tsrs-only (watchmem.rs): after a cycle's builds, frees the regions of the parsed files and the configs
     // that neither the host's caches nor a task or its program refers to, once the programs the cycle replaced are
     // freed (queued before this).
     fn free_unreachable_watch_data(&self) {
@@ -1473,11 +1474,7 @@ impl Orchestrator {
             if resolved.file_names() != new_config.file_names() {
                 // tsrs-only (Go's GC): a region of its own, as in watcher.rs `reload_config_file_names`; the programs
                 // of other projects may use the config too (`free_unreachable_watch_data`).
-                let region = tsrs_core::arena::Region::new(4 << 10);
-                let new_config = {
-                    let _scope = region.enter();
-                    P::new(new_config)
-                };
+                let (new_config, region) = crate::watchmem::config_in_region(new_config);
                 self.host().watch_config_regions.insert(new_config.addr(), region);
                 self.host().resolved_references.store(path, Some(new_config));
                 *task.resolved.lock().unwrap() = Some(new_config);

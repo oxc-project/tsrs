@@ -14,61 +14,77 @@ use crate::kind::Kind;
 // to run a visitor with an existing factory (Go passes the same `*NodeFactory`), pass `f.clone()`,
 // which shares hooks and counters.
 
-pub type VisitFn<'db> =
-    Rc<dyn Fn(&mut NodeVisitor<'db>, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + 'db>;
-pub type VisitNodeHook<'db> =
-    Rc<dyn Fn(Option<P<'db, Node<'db>>>, &mut NodeVisitor<'db>) -> Option<P<'db, Node<'db>>> + 'db>;
-pub type VisitNodesHook<'db> = Rc<
-    dyn Fn(Option<P<'db, NodeList<'db>>>, &mut NodeVisitor<'db>) -> Option<P<'db, NodeList<'db>>>
-        + 'db,
+// Visitors by default live on the same graph as their syntax. A transform
+// may instead borrow its checker for just the callback lifetime.
+pub type VisitFn<'db> = ScopedVisitFn<'db, 'db>;
+pub type VisitNodeHook<'db> = ScopedVisitNodeHook<'db, 'db>;
+pub type VisitNodesHook<'db> = ScopedVisitNodesHook<'db, 'db>;
+pub type VisitModifiersHook<'db> = ScopedVisitModifiersHook<'db, 'db>;
+pub type NodeVisitor<'db> = ScopedNodeVisitor<'db, 'db>;
+pub type NodeVisitorData<'db> = ScopedNodeVisitorData<'db, 'db>;
+pub type NodeVisitorHooks<'db> = ScopedNodeVisitorHooks<'db, 'db>;
+
+pub type ScopedVisitFn<'db, 'v> = Rc<
+    dyn Fn(&mut ScopedNodeVisitor<'db, 'v>, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + 'v,
 >;
-pub type VisitModifiersHook<'db> = Rc<
+pub type ScopedVisitNodeHook<'db, 'v> = Rc<
+    dyn Fn(Option<P<'db, Node<'db>>>, &mut ScopedNodeVisitor<'db, 'v>) -> Option<P<'db, Node<'db>>>
+        + 'v,
+>;
+pub type ScopedVisitNodesHook<'db, 'v> = Rc<
+    dyn Fn(
+            Option<P<'db, NodeList<'db>>>,
+            &mut ScopedNodeVisitor<'db, 'v>,
+        ) -> Option<P<'db, NodeList<'db>>>
+        + 'v,
+>;
+pub type ScopedVisitModifiersHook<'db, 'v> = Rc<
     dyn Fn(
             Option<P<'db, ModifierList<'db>>>,
-            &mut NodeVisitor<'db>,
+            &mut ScopedNodeVisitor<'db, 'v>,
         ) -> Option<P<'db, ModifierList<'db>>>
-        + 'db,
+        + 'v,
 >;
 
 // A handle (one `Rc`): transformers hand out a fresh `&mut NodeVisitor` for every `visit_each_child` by cloning the
 // one they keep, and the visitor itself is never modified after construction.
 #[derive(Clone)]
-pub struct NodeVisitor<'db>(Rc<NodeVisitorData<'db>>);
+pub struct ScopedNodeVisitor<'db: 'v, 'v>(Rc<ScopedNodeVisitorData<'db, 'v>>);
 
-pub struct NodeVisitorData<'db> {
-    pub visit: Option<VisitFn<'db>>, // Required. The callback used to visit a node
+pub struct ScopedNodeVisitorData<'db, 'v> {
+    pub visit: Option<ScopedVisitFn<'db, 'v>>, // Required. The callback used to visit a node
     pub factory: NodeFactory<'db>, // Required. The NodeFactory used to produce new nodes when passed to VisitEachChild
-    pub hooks: NodeVisitorHooks<'db>, // Hooks to be invoked when visiting a node
+    pub hooks: ScopedNodeVisitorHooks<'db, 'v>, // Hooks to be invoked when visiting a node
 }
 
-impl<'db> std::ops::Deref for NodeVisitor<'db> {
-    type Target = NodeVisitorData<'db>;
-    fn deref(&self) -> &NodeVisitorData<'db> {
+impl<'db: 'v, 'v> std::ops::Deref for ScopedNodeVisitor<'db, 'v> {
+    type Target = ScopedNodeVisitorData<'db, 'v>;
+    fn deref(&self) -> &ScopedNodeVisitorData<'db, 'v> {
         &self.0
     }
 }
 
 // These hooks are used to intercept the default behavior of the visitor
 #[derive(Default, Clone)]
-pub struct NodeVisitorHooks<'db> {
-    pub visit_node: Option<VisitNodeHook<'db>>, // Overrides visiting a Node. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_token: Option<VisitNodeHook<'db>>, // Overrides visiting a TokenNode. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_nodes: Option<VisitNodesHook<'db>>, // Overrides visiting a NodeList. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_modifiers: Option<VisitModifiersHook<'db>>, // Overrides visiting a ModifierList. Only invoked by the VisitEachChild method on a given Node subtype.
-    pub visit_embedded_statement: Option<VisitNodeHook<'db>>, // Overrides visiting a Node when it is the embedded statement body of an iteration statement, `if` statement, or `with` statement.
-    pub visit_iteration_body: Option<VisitNodeHook<'db>>, // Overrides visiting a Node when it is the embedded statement body of an iteration statement.
-    pub visit_parameters: Option<VisitNodesHook<'db>>,    // Overrides visiting a ParameterList.
-    pub visit_function_body: Option<VisitNodeHook<'db>>,  // Overrides visiting a function body.
-    pub visit_top_level_statements: Option<VisitNodesHook<'db>>, // Overrides visiting a variable environment.
+pub struct ScopedNodeVisitorHooks<'db, 'v> {
+    pub visit_node: Option<ScopedVisitNodeHook<'db, 'v>>, // Overrides visiting a Node. Only invoked by the VisitEachChild method on a given Node subtype.
+    pub visit_token: Option<ScopedVisitNodeHook<'db, 'v>>, // Overrides visiting a TokenNode. Only invoked by the VisitEachChild method on a given Node subtype.
+    pub visit_nodes: Option<ScopedVisitNodesHook<'db, 'v>>, // Overrides visiting a NodeList. Only invoked by the VisitEachChild method on a given Node subtype.
+    pub visit_modifiers: Option<ScopedVisitModifiersHook<'db, 'v>>, // Overrides visiting a ModifierList. Only invoked by the VisitEachChild method on a given Node subtype.
+    pub visit_embedded_statement: Option<ScopedVisitNodeHook<'db, 'v>>, // Overrides visiting a Node when it is the embedded statement body of an iteration statement, `if` statement, or `with` statement.
+    pub visit_iteration_body: Option<ScopedVisitNodeHook<'db, 'v>>, // Overrides visiting a Node when it is the embedded statement body of an iteration statement.
+    pub visit_parameters: Option<ScopedVisitNodesHook<'db, 'v>>, // Overrides visiting a ParameterList.
+    pub visit_function_body: Option<ScopedVisitNodeHook<'db, 'v>>, // Overrides visiting a function body.
+    pub visit_top_level_statements: Option<ScopedVisitNodesHook<'db, 'v>>, // Overrides visiting a variable environment.
 }
 
-pub fn new_node_visitor<'db>(
+pub fn new_node_visitor<'db: 'v, 'v>(
     db: crate::Db<'db>,
-    visit: Option<VisitFn<'db>>,
+    visit: Option<ScopedVisitFn<'db, 'v>>,
     factory: Option<NodeFactory<'db>>,
-    hooks: NodeVisitorHooks<'db>,
-) -> NodeVisitor<'db> {
-    NodeVisitor(Rc::new(NodeVisitorData {
+    hooks: ScopedNodeVisitorHooks<'db, 'v>,
+) -> ScopedNodeVisitor<'db, 'v> {
+    ScopedNodeVisitor(Rc::new(ScopedNodeVisitorData {
         visit,
         factory: factory.unwrap_or_else(|| NodeFactory::fresh(db)),
         hooks,
@@ -315,7 +331,7 @@ pub trait ChildVisitor<'db>: Sized {
     }
 }
 
-impl<'db> ChildVisitor<'db> for NodeVisitor<'db> {
+impl<'db: 'v, 'v> ChildVisitor<'db> for ScopedNodeVisitor<'db, 'v> {
     fn factory(&self) -> &NodeFactory<'db> {
         &self.factory
     }
@@ -324,7 +340,8 @@ impl<'db> ChildVisitor<'db> for NodeVisitor<'db> {
     }
     fn callback(
         &self,
-    ) -> Option<impl Fn(&mut Self, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + use<'db>> {
+    ) -> Option<impl Fn(&mut Self, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> + use<'db, 'v>>
+    {
         let visit = self.visit.clone()?;
         Some(move |v: &mut Self, node| visit(v, node))
     }

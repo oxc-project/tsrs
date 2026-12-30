@@ -79,7 +79,10 @@ impl<'db> EmitContext<'db> {
 
     // emitcontext.go:90
     // Creates a new NodeVisitor attached to this EmitContext
-    pub fn new_node_visitor(&self, visit: VisitFn<'db>) -> NodeVisitor<'db> {
+    pub fn new_node_visitor<'v>(&self, visit: ScopedVisitFn<'db, 'v>) -> ScopedNodeVisitor<'db, 'v>
+    where
+        'db: 'v,
+    {
         // Share the same handle as the factory's node creation and update hooks.
         let c = self.factory.emit_context();
         let params = Rc::clone(&c);
@@ -90,7 +93,7 @@ impl<'db> EmitContext<'db> {
             self.factory.db,
             Some(visit),
             Some(self.factory.as_node_factory().clone()),
-            NodeVisitorHooks {
+            ScopedNodeVisitorHooks {
                 visit_parameters: Some(Rc::new(move |nodes, visitor| {
                     params.visit_parameters(nodes, visitor)
                 })),
@@ -892,7 +895,7 @@ impl<'db> EmitContext<'db> {
     fn visit_variable_environment(
         &self,
         nodes: Option<P<'db, NodeList<'db>>>,
-        visitor: &mut NodeVisitor<'db>,
+        visitor: &mut ScopedNodeVisitor<'db, '_>,
     ) -> Option<P<'db, NodeList<'db>>> {
         self.start_variable_environment();
         let visited = visitor.visit_nodes(nodes);
@@ -902,7 +905,7 @@ impl<'db> EmitContext<'db> {
     pub fn visit_parameters(
         &self,
         nodes: Option<P<'db, NodeList<'db>>>,
-        visitor: &mut NodeVisitor<'db>,
+        visitor: &mut ScopedNodeVisitor<'db, '_>,
     ) -> Option<P<'db, NodeList<'db>>> {
         self.start_variable_environment();
         let scope = Rc::clone(self.var_scope_stack.borrow().peek());
@@ -1077,7 +1080,7 @@ impl<'db> EmitContext<'db> {
     pub fn visit_function_body(
         &self,
         node: Option<P<'db, Node<'db>>>,
-        visitor: &mut NodeVisitor<'db>,
+        visitor: &mut ScopedNodeVisitor<'db, '_>,
     ) -> Option<P<'db, Node<'db>>> {
         // !!! c.resumeVariableEnvironment()
         let updated = visitor.visit_node(node);
@@ -1113,7 +1116,7 @@ impl<'db> EmitContext<'db> {
     pub fn visit_iteration_body(
         &self,
         body: Option<P<'db, Node<'db>>>,
-        visitor: &mut NodeVisitor<'db>,
+        visitor: &mut ScopedNodeVisitor<'db, '_>,
     ) -> Option<P<'db, Node<'db>>> {
         body?;
 
@@ -1148,7 +1151,7 @@ impl<'db> EmitContext<'db> {
     fn visit_embedded_statement(
         &self,
         node: Option<P<'db, Node<'db>>>,
-        visitor: &mut NodeVisitor<'db>,
+        visitor: &mut ScopedNodeVisitor<'db, '_>,
     ) -> Option<P<'db, Node<'db>>> {
         let node = node?;
         let embedded_statement = visitor.visit_embedded_statement(Some(node));

@@ -73,6 +73,31 @@ fn visit_each_child_required_child() {
     }
 }
 
+// The transformation may borrow a checker or another local input.
+// Only the new syntax needs to live for the rest of the graph.
+#[test]
+fn visitor_can_release_its_captures_before_the_output() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let factory = NodeFactory::fresh(db);
+    let original = factory.new_return_statement(Some(factory.new_identifier("before")));
+    let updated = {
+        let replacement = String::from("after");
+        let mut visitor = new_node_visitor(
+            db,
+            Some(Rc::new(|visitor, node| {
+                assert_eq!(node.kind(), Kind::Identifier);
+                let name = visitor.factory.alloc_text(&replacement);
+                Some(visitor.factory.new_identifier(name))
+            })),
+            Some(factory),
+            ScopedNodeVisitorHooks::default(),
+        );
+        visitor.visit_each_child(Some(original)).unwrap()
+    };
+    assert_eq!(original.as_return_statement().expression().unwrap().text(), "before");
+    assert_eq!(updated.as_return_statement().expression().unwrap().text(), "after");
+}
+
 #[test]
 fn visit_each_child_elision() {
     let db = &tsrs_ast::FileStorage::new(8192);

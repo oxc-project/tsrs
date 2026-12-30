@@ -67,6 +67,7 @@ flate2 = "1"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
 interprocess = "2.4.11"
 libc = "0.2"
+libproc = "0.15.0"
 nix = { version = "0.31.3", features = ["event"] }
 objc2 = "0.6.5"
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFString"] }

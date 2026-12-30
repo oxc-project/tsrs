@@ -36,6 +36,8 @@ mod json {
     mod plain_test;
 }
 mod linkstore_test;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod memsplit_test;
 mod ownership_test;
 mod pattern_test;
 mod ptr_test;

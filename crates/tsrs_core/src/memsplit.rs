@@ -201,20 +201,23 @@ pub fn note_own_stack() {
 }
 
 #[cfg(target_os = "linux")]
-#[expect(unsafe_code, reason = "queries the current thread stack through pthreads")]
-fn own_stack_resident() -> Option<usize> {
-    // SAFETY: pthread_getattr_np fills the attribute object for the calling thread; it is destroyed after use.
-    unsafe {
-        let mut attr: libc::pthread_attr_t = std::mem::zeroed();
-        if libc::pthread_getattr_np(libc::pthread_self(), &raw mut attr) != 0 {
-            return None;
+pub fn own_stack_resident() -> Option<usize> {
+    // The stack that contains this local is the calling thread's, even
+    // when the kernel omits [stack] labels for worker threads. Read only
+    // the range column. A mapped file's name need not be UTF-8.
+    let maps = std::fs::read("/proc/self/maps").ok()?;
+    let sp = std::ptr::from_ref(&maps).addr();
+    for line in maps.split(|&byte| byte == b'\n') {
+        let range = line.split(|&byte| byte == b' ').next()?;
+        let range = crate::utf8::from_utf8_lossy(range);
+        let (start, end) = range.split_once('-')?;
+        let start = usize::from_str_radix(start, 16).ok()?;
+        let end = usize::from_str_radix(end, 16).ok()?;
+        if (start..end).contains(&sp) {
+            return Some(resident(start, end - start));
         }
-        let mut addr: *mut libc::c_void = std::ptr::null_mut();
-        let mut size: libc::size_t = 0;
-        let ok = libc::pthread_attr_getstack(&raw const attr, &raw mut addr, &raw mut size) == 0;
-        libc::pthread_attr_destroy(&raw mut attr);
-        ok.then(|| resident(addr.addr(), size))
     }
+    None
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -523,47 +526,20 @@ pub fn process_memory() -> usize {
 }
 
 #[cfg(target_os = "macos")]
-#[repr(C)]
-#[derive(Default)]
-struct TaskVmInfo {
-    // mach/task_info.h, task_vm_info through revision 1.
-    virtual_size: u64,
-    region_count: i32,
-    page_size: i32,
-    resident_size: u64,
-    // resident_size_peak through compressed_lifetime.
-    counters: [u64; 15],
-    phys_footprint: u64,
-}
-
-#[cfg(target_os = "macos")]
-#[expect(unsafe_code, reason = "queries Mach task statistics")]
-fn task_vm_info() -> TaskVmInfo {
-    unsafe extern "C" {
-        #[link_name = "mach_task_self_"]
-        static MACH_TASK_SELF_: libc::mach_port_t;
-    }
-    const TASK_VM_INFO: libc::task_flavor_t = 22;
-    const COUNT: u32 = (size_of::<TaskVmInfo>() / size_of::<libc::integer_t>()) as u32;
-    const { assert!(COUNT == 38) };
-    let mut info = TaskVmInfo::default();
-    let mut count = COUNT;
-    // SAFETY: the task port is our own and info holds COUNT writable integer words.
-    let result = unsafe {
-        libc::task_info(MACH_TASK_SELF_, TASK_VM_INFO, (&raw mut info).cast(), &raw mut count)
-    };
-    if result == libc::KERN_SUCCESS && count == COUNT { info } else { TaskVmInfo::default() }
+fn process_usage() -> Option<libproc::pid_rusage::RUsageInfoV0> {
+    // The original revision reports both the process footprint and RSS.
+    libproc::pid_rusage::pidrusage(std::process::id() as libc::pid_t).ok()
 }
 
 #[cfg(target_os = "macos")]
 fn read_process_memory() -> usize {
-    task_vm_info().phys_footprint as usize
+    process_usage().map_or(0, |usage| usage.ri_phys_footprint as usize)
 }
 
 /// Current resident memory as reported by `ps`, in whole KiB expressed in bytes.
 #[cfg(target_os = "macos")]
 pub fn resident_bytes() -> u64 {
-    task_vm_info().resident_size / 1024 * 1024
+    process_usage().map_or(0, |usage| usage.ri_resident_size / 1024 * 1024)
 }
 
 #[cfg(target_os = "linux")]

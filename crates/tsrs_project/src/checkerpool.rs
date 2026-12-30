@@ -104,17 +104,13 @@ pub struct CheckerPoolImpl<'db> {
     log: Box<dyn Fn(&str) + Send + Sync>,
     self_ref: Weak<CheckerPoolImpl<'db>>,
 
-    // Callback-only slots own their semantic records and need no region or lease.
-    // A direct checker handle can publish data beyond its checkout. Track its region (keyed by
-    // the checker's instance ID): while it is created and while it is held, the region is the holding thread's
-    // allocation target. Go drops a disposed checker and the GC frees it once nothing refers to its data; here a
-    // disposed checker and its region are freed once no request that held it can still use its data (its leases,
-    // see `checkerDataLease`), unless its data may be referenced from pool- or program-lifetime structures: the
-    // checker was held without a lease (`pinned`; the API checker always is) or something stored its data in such a
-    // structure (`Region::escaped`: global diagnostics, the program's declaration diagnostics cache, the include
-    // processor's diagnostics). Those are parked until the pool is freed. Declared last: dropped after the checkers in `mu`.
-    parked: Mutex<Vec<Live<'db>>>,
-    instances: Mutex<FxHashMap<u32, CheckerInstance<'db>>>,
+    // Only direct checkouts register a region. The program owns their
+    // published types. A request lease keeps client allocations and
+    // cleanup callbacks alive after disposal, independently of the
+    // checker's private tables. Unleased or escaped regions stay here
+    // until the pool drops, after the checkers in `mu`.
+    parked: Mutex<Vec<Region>>,
+    instances: Mutex<FxHashMap<u32, CheckerInstance>>,
 }
 
 // Occupied slots retain only the instance ID while a handle owns the checker.
@@ -185,11 +181,9 @@ struct CheckerPoolState<'db> {
     global_diag_checker_count: Vec<usize>, // per-checker count of globals last seen
 }
 
-// Region bookkeeping of one checker (see `checkerPool::instances`). Dropping it frees the disposed checker, then the
-// region (field order).
-struct CheckerInstance<'db> {
-    // Disposed, waiting for its last lease to end.
-    disposed: Option<Live<'db>>,
+// A live slot or a disposed slot whose clients still have leases.
+struct CheckerInstance {
+    disposed: bool,
     region: Region,
     // Live leases of requests that held the checker.
     leases: usize,
@@ -197,13 +191,9 @@ struct CheckerInstance<'db> {
     pinned: bool,
 }
 
-// tsrs-only (memory regions): a request's claim on the data of the checkers it held. Go's language service keeps
-// using a checker's results after releasing it (diagnostics are converted after `GetSemanticDiagnostics` returned the
-// checker), which the GC makes safe; here a disposed checker's region is freed only once every request that held it
-// is done. The server adds one to each request's context (`with_checker_data_lease`) and makes it the thread's lease
-// while the handler runs (`enter_checker_data_lease`: call hierarchy and file rename take checkers with
-// `context.Background()`, as in Go); it ends when the last clone of that context and the last scope are dropped,
-// after the handler returned.
+// The server puts the lease in each request context and on the handler
+// thread for calls using a background context. Direct clients can keep
+// using region data until the last context and handler scope drop.
 #[derive(Default)]
 struct CheckerDataLease {
     // Retain each pool even after the request releases its snapshot.
@@ -359,14 +349,14 @@ impl<'db> CheckerPoolImpl<'db> {
         };
         self.instances.lock().unwrap().insert(
             checker.owner_id(),
-            CheckerInstance { disposed: None, region, leases: 0, pinned },
+            CheckerInstance { disposed: false, region, leases: 0, pinned },
         );
         checker
     }
 
     // Region hook: while a checker is held, its region is the holder's allocation target and the program's owner
     // is kept alive. The holder's request takes a lease on the checker's data (`checkerDataLease`, from `ctx` or the
-    // thread); a holder without one pins the checker. `ctx` is None for the API checker, which is always pinned.
+    // thread); a holder without one pins the region. `ctx` is None for the API checker, which is always pinned.
     fn enter_checker_region(
         &self,
         ctx: Option<&Context>,
@@ -400,14 +390,14 @@ impl<'db> CheckerPoolImpl<'db> {
         (region.enter(), self.live_owner())
     }
 
-    // A lease on checker `key` ended (`checkerDataLease`): frees the checker if it was disposed and this was its last.
+    // The last lease on a disposed checker releases its client region.
     fn end_lease(&self, key: u32) {
         let mut instances = self.instances.lock().unwrap();
         let Some(instance) = instances.get_mut(&key) else {
             return;
         };
         instance.leases -= 1;
-        if instance.leases > 0 || instance.disposed.is_none() {
+        if instance.leases > 0 || !instance.disposed {
             return;
         }
         let instance = instances.remove(&key).unwrap();
@@ -415,9 +405,7 @@ impl<'db> CheckerPoolImpl<'db> {
         self.free_or_park(key, instance);
     }
 
-    // Frees a disposed checker and its region, or parks it until the pool is freed if its data may be referenced
-    // from longer-lived structures (see `parked`).
-    fn free_or_park(&self, key: u32, mut instance: CheckerInstance<'db>) {
+    fn free_or_park(&self, key: u32, instance: CheckerInstance) {
         if instance.pinned || instance.region.escaped() {
             log_region(|| {
                 format!(
@@ -426,8 +414,7 @@ impl<'db> CheckerPoolImpl<'db> {
                     instance.region.escaped()
                 )
             });
-            self.parked.lock().unwrap().extend(instance.disposed.take());
-            self.instances.lock().unwrap().insert(key, instance);
+            self.parked.lock().unwrap().push(instance.region);
             return;
         }
         log_region(|| {
@@ -957,14 +944,11 @@ impl<'db> CheckerPoolImpl<'db> {
         self.query_sem.state.lock().unwrap().used
     }
 
-    // (checker regions, disposed checkers waiting for their leases, parked checkers)
+    // (all regions, regions waiting for clients, parked regions)
     pub fn region_counts(&self) -> (usize, usize, usize) {
         let instances = self.instances.lock().unwrap();
-        (
-            instances.len(),
-            instances.values().filter(|i| i.disposed.is_some()).count(),
-            self.parked.lock().unwrap().len(),
-        )
+        let parked = self.parked.lock().unwrap().len();
+        (instances.len() + parked, instances.values().filter(|i| i.disposed).count(), parked)
     }
 
     pub fn test_state<R>(&self, f: impl FnOnce(&CheckerPoolTestView<'db>) -> R) -> R {
@@ -991,17 +975,17 @@ pub struct CheckerPoolTestView<'db> {
 }
 
 impl<'db> CheckerPoolImpl<'db> {
-    // Go drops the pool's reference and lets the GC reclaim the checker. Region hook: the checker and its region are
-    // freed now if no lease is left, when the last lease ends otherwise, or with the pool if its data may be
-    // referenced from longer-lived structures (see `parked`). Must NOT be called with p.mu held.
+    // Drop the checker outside both locks. Destroying a checker can end
+    // a request lease. Its region stays registered through that callback.
     fn dispose_checker(&self, checker: Live<'db>) {
         if let Live::Scoped(_) = checker {
             return;
         }
         let key = checker.owner_id();
+        drop(checker);
         let mut instances = self.instances.lock().unwrap();
         let instance = instances.get_mut(&key).expect("disposed checker has no region");
-        instance.disposed = Some(checker);
+        instance.disposed = true;
         if instance.leases > 0 {
             return;
         }

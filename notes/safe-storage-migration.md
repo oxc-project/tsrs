@@ -1,5 +1,59 @@
 # Safe storage migration
 
+## Releasing canceled checkers with outstanding clients
+
+Published types already borrow program storage. A direct checkout also
+owns a region for client allocations and cleanup callbacks. Keep that
+region alive for leases and for pinned or escaped data. Free the
+checker's private tables as soon as the pool discards the checker,
+before taking the instance lock. Two pool cases failed on the old
+implementation because it kept an extra strong reference to the host.
+They now verify the release, region cleanup and access to a published
+literal after the last lease ends.
+
+A temporary driver checked 625 generic declarations and canceled a
+second file on the same checker, 36 times per process. It read the
+retained type after disposal. Both release builds included the same
+driver. After a warmup the builds alternated order across ten pairs.
+“Held” keeps the request contexts, “pinned” takes a checkout without a
+lease and “free” drops the contexts immediately. Counts show pairs
+where the new measurement was lower. Peak RSS fell by about 7.2 MiB in
+both retention cases. The driver showed no consistent time advantage.
+
+| Client | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| held | 1.0021 → 0.9974 (−0.47%, 10/10) | 43.52 → 36.30 (−16.59%, 10/10) | 61.2 → 61.7 (+0.89%, 2/10) |
+| pinned | 0.9996 → 0.9954 (−0.43%, 10/10) | 43.44 → 36.25 (−16.55%, 10/10) | 61.0 → 60.9 (−0.23%, 5/10) |
+| free | 0.9982 → 0.9979 (−0.02%, 10/10) | 36.25 → 36.22 (−0.09%, 8/10) | 61.1 → 61.8 (+1.12%, 2/10) |
+
+The CLI comparison used the same builds and the original
+`9cb24ea7c20d` on the M3 Max with full symbols and no stripping.
+After a warmup per mode, three single-checker and six default runs
+rotated across the builds. The table compares just the disposal change.
+Median instructions were flat, RSS changed by −0.14% and time by +0.36%.
+Against the original compiler the median changes were +2.14%, −1.92%
+and +5.81%. All 330 invocations matched in output and status.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.88 → 71.86 (−0.02%) | 2054.3 → 2050.1 (−0.20%) | 903.9 → 904.3 (+0.05%) |
+| xstate-main | 5.47 → 5.48 (+0.13%) | 217.3 → 217.4 (+0.06%) | 121.7 → 122.5 (+0.61%) |
+| webpack | 9.38 → 9.39 (+0.11%) | 404.6 → 401.9 (−0.67%) | 147.4 → 149.1 (+1.18%) |
+| Compiler | 1.50 → 1.50 (−0.17%) | 73.0 → 73.1 (+0.02%) | 61.0 → 60.1 (−1.55%) |
+| Compiler-Unions | 2.52 → 2.52 (−0.01%) | 78.4 → 78.1 (−0.29%) | 91.8 → 91.9 (+0.10%) |
+| supabase-studio | 38.27 → 38.29 (+0.04%) | 1350.8 → 1351.0 (+0.02%) | 798.2 → 808.1 (+1.25%) |
+| mikro-orm | 38.03 → 38.03 (+0.01%) | 1401.6 → 1395.9 (−0.41%) | 614.2 → 628.2 (+2.28%) |
+| drizzle-orm | 5.45 → 5.45 (+0.00%) | 456.3 → 455.2 (−0.25%) | 157.1 → 154.7 (−1.50%) |
+| date-fns | 4.23 → 4.21 (−0.45%) | 168.0 → 168.2 (+0.11%) | 132.9 → 132.3 (−0.46%) |
+| sentry | 74.92 → 74.82 (−0.13%) | 1935.3 → 1933.9 (−0.07%) | 1160.8 → 1190.9 (+2.60%) |
+
+All 213 project cases passed. Both disposal cases also passed 42
+repetitions with varying thread counts. The wider run passed 1,084 Rust
+cases with four ignored and 262 poisoned regressions. The three modes
+each covered 15,854 compiler variants with the same three checked,
+three forced-lazy and five fast differences. FourSlash passed 4,243
+cases with 408 skipped.
+
 ## Remembering apparent type decisions
 
 Two spare bytes next to the type's payload tag say whether the type

@@ -992,8 +992,8 @@ fn cancel_checker<'db>(
     assert!(c.was_canceled());
 }
 
-// tsrs-only (memory regions): a disposed checker and its region are freed once no request that held it can use its
-// data any more, not with the program.
+// A checker can release its tables immediately. The program owns its returned
+// types, and the request retains the region for client allocations.
 #[test]
 fn checker_pool_disposed_checker_freed_after_last_lease() {
     tsrs_compiler::with_session(|db| {
@@ -1010,26 +1010,26 @@ fn checker_pool_disposed_checker_freed_after_last_lease() {
 
         // Request A holds the query checker and releases it, keeping its results.
         let ctx_a = with_checker_data_lease(&ctx_with("lease-a", CheckerLifetime::Temporary));
-        drop(pool.get_checker(&ctx_a, None));
+        let host = program.checker_host();
+        let owners = Arc::strong_count(&host);
+        let literal = pool.get_checker(&ctx_a, None).get_string_literal_type_exported("leased");
+        assert!(Arc::strong_count(&host) > owners);
         // Request B gets the same checker, is canceled, and the release disposes the checker.
         let ctx_b = with_checker_data_lease(&ctx_with("lease-b", CheckerLifetime::Temporary));
         let mut c = pool.get_checker(&ctx_b, None);
         cancel_checker(&mut c, source_file);
         drop(c);
         assert!(!pool.test_state(|st| st.checkers[1]), "canceled checker should be disposed");
-        assert_eq!(
-            pool.region_counts(),
-            (1, 1, 0),
-            "disposed checker kept while requests that held it are running"
-        );
+        assert_eq!(Arc::strong_count(&host), owners, "leases must release checker tables");
+        assert_eq!(pool.region_counts(), (1, 1, 0), "client region kept for both requests");
         drop(ctx_b);
         assert_eq!(pool.region_counts(), (1, 1, 0), "request A can still use the checker's data");
         drop(ctx_a);
-        assert_eq!(
-            pool.region_counts(),
-            (0, 0, 0),
-            "disposed checker freed after its last request"
-        );
+        assert_eq!(pool.region_counts(), (0, 0, 0), "client region freed after its last request");
+        assert!(matches!(
+            literal.as_literal_type().value(),
+            Some(tsrs_checker::LiteralValue::String("leased"))
+        ));
 
         // Idle disposal of a checker no request holds frees it right away.
         let idle_pool = new_test_checker_pool(
@@ -1045,8 +1045,8 @@ fn checker_pool_disposed_checker_freed_after_last_lease() {
     });
 }
 
-// tsrs-only (memory regions): a disposed checker whose data may be referenced beyond its requests is kept until the
-// pool is freed.
+// Direct clients can keep region data until the pool drops. The checker
+// itself can be reclaimed as soon as it leaves the slot.
 #[test]
 fn checker_pool_disposed_checker_parked_when_data_escaped() {
     tsrs_compiler::with_session(|db| {
@@ -1062,6 +1062,8 @@ fn checker_pool_disposed_checker_parked_when_data_escaped() {
         );
 
         // Held without a lease (a caller outside a request): pinned.
+        let host = program.checker_host();
+        let owners = Arc::strong_count(&host);
         let mut c = pool.get_checker(&ctx_with("no-lease", CheckerLifetime::Temporary), None);
         let freed = Arc::new(AtomicBool::new(false));
         let on_free = Arc::clone(&freed);
@@ -1070,7 +1072,8 @@ fn checker_pool_disposed_checker_parked_when_data_escaped() {
             .on_free(Box::new(move || on_free.store(true, Ordering::Relaxed)));
         cancel_checker(&mut c, source_file);
         drop(c);
-        assert_eq!(pool.region_counts(), (1, 0, 1), "checker held without a lease is parked");
+        assert_eq!(pool.region_counts(), (1, 0, 1), "region held without a lease is parked");
+        assert_eq!(Arc::strong_count(&host), owners, "pinned region kept the checker");
 
         // Something stored data of the checker's region in a longer-lived structure.
         let ctx = with_checker_data_lease(&ctx_with("escaped", CheckerLifetime::Temporary));
@@ -1082,7 +1085,8 @@ fn checker_pool_disposed_checker_parked_when_data_escaped() {
         cancel_checker(&mut c, source_file);
         drop(c);
         drop(ctx);
-        assert_eq!(pool.region_counts(), (2, 0, 2), "checker whose data escaped is parked");
+        assert_eq!(pool.region_counts(), (2, 0, 2), "region whose data escaped is parked");
+        assert_eq!(Arc::strong_count(&host), owners, "escaped region kept the checker");
 
         // The pool accumulates the diagnostics checker's global diagnostics (`noLib`: missing global types).
         let ctx = with_checker_data_lease(&ctx_with("globals", CheckerLifetime::Diagnostics));

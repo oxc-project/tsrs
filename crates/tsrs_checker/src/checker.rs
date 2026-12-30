@@ -1522,11 +1522,12 @@ pub struct Checker<'db, 'cx> {
     /// Go `resolveNameForSymbolSuggestion`; call through `resolve_name_for_symbol_suggestion`.
     name_resolver_for_suggestion: P<'cx, NameResolver<'db, Checker<'db, 'cx>>>,
     pub(crate) tuple_types: crate::basedmap::Based<PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>>,
-    pub(crate) union_types: crate::basedmap::Based<PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>>,
+    pub(crate) union_types:
+        crate::packedmap::TypeSetCache<'db, 'cx, { crate::checker_09::UNION_PAIR_HI }>,
     pub(crate) union_of_union_types:
         crate::basedmap::Based<FxHashMap<UnionOfUnionKey, P<'cx, Type<'db, 'cx>>>, UnionOfUnionKey>,
     pub(crate) intersection_types:
-        crate::basedmap::Based<PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>>,
+        crate::packedmap::TypeSetCache<'db, 'cx, { crate::checker_09::INTERSECTION_PAIR_HI }>,
     pub(crate) properties_types: FxHashMap<PropertiesTypesKey, P<'cx, Type<'db, 'cx>>>,
     pub(crate) diagnostics: ast::DiagnosticsCollection<'db>,
     pub(crate) suggestion_diagnostics: ast::DiagnosticsCollection<'db>,
@@ -1597,7 +1598,10 @@ pub struct Checker<'db, 'cx> {
         FxHashMap<P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>>,
     // Go `ObjectType.instantiations` of object types that are not interfaces or tuples (see `ObjectType`).
     pub(crate) object_type_instantiations: crate::basedmap::Based<
-        FxHashMap<P<'cx, Type<'db, 'cx>>, PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>>,
+        FxHashMap<
+            P<'cx, Type<'db, 'cx>>,
+            crate::packedmap::ObjectInstantiations<P<'cx, Type<'db, 'cx>>>,
+        >,
         P<'cx, Type<'db, 'cx>>,
     >,
     pub(crate) lazy_mapped_tables: crate::basedmap::Based<
@@ -2138,9 +2142,9 @@ pub fn new_checker_with_library<'db: 'cx, 'cx>(
         name_resolver: dummy_resolver,
         name_resolver_for_suggestion: dummy_resolver,
         tuple_types: crate::basedmap::Based::default(),
-        union_types: crate::basedmap::Based::default(),
+        union_types: crate::packedmap::TypeSetCache::default(),
         union_of_union_types: crate::basedmap::Based::default(),
-        intersection_types: crate::basedmap::Based::default(),
+        intersection_types: crate::packedmap::TypeSetCache::default(),
         properties_types: FxHashMap::default(),
         diagnostics: ast::DiagnosticsCollection::default(),
         suggestion_diagnostics: ast::DiagnosticsCollection::default(),
@@ -2520,7 +2524,8 @@ pub fn new_checker_with_library<'db: 'cx, 'cx>(
     c.unknown_empty_object_type = c.new_anonymous_type(None /*symbol*/, None, &[], &[], &[]);
     c.unknown_union_type = c.create_unknown_union_type();
     c.empty_generic_type = c.new_anonymous_type(None /*symbol*/, None, &[], &[], &[]);
-    c.object_type_instantiations.insert(c.empty_generic_type, PackedMap::default());
+    c.object_type_instantiations
+        .insert(c.empty_generic_type, crate::packedmap::ObjectInstantiations::default());
     c.any_function_type = c.new_anonymous_type(None /*symbol*/, None, &[], &[], &[]);
     c.any_function_type
         .set_object_flags(c.any_function_type.object_flags_lazy() | ObjectFlags::NonInferrableType);
@@ -3923,7 +3928,7 @@ pub struct CacheHashKey {
 }
 
 impl CacheHashKey {
-    const fn from_u128(v: u128) -> CacheHashKey {
+    pub const fn from_u128(v: u128) -> CacheHashKey {
         CacheHashKey { hi: (v >> 64) as u64, lo: v as u64 }
     }
     /// Go `xxh3.Hash128(b)`.

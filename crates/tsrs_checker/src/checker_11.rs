@@ -2612,11 +2612,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             // non-distributed form.
             let instantiations =
                 if self.is_in_distributive_context(declaration, None /*symbol*/) {
-                    PackedMap::default()
+                    crate::packedmap::ObjectInstantiations::default()
                 } else {
                     let initial_key =
                         get_type_instantiation_key(type_parameters, target.alias().into(), false);
-                    PackedMap::from_one(initial_key, target)
+                    crate::packedmap::ObjectInstantiations::from_one(initial_key, target)
                 };
             let own = instantiations.get(&key);
             self.object_type_instantiations.own.insert(target, instantiations);

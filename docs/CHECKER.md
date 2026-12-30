@@ -359,6 +359,10 @@ exactly like Go: `t.as_interface_type().resolved_type_arguments.get()`, `t.as_ob
   `CacheHashKey::hash_128(bytes)` = Go `xxh3.Hash128`, `CacheHashKey::hash_string_128(s)` = `xxh3.HashString128` (const fn),
   `is_zero()`. `keyBuilder` (struct in checker.rs, methods ported in checker_09.rs) keeps Go's byte layout
   (little-endian widths, 192-byte inline buffer, `overflow_buffer: Option<Vec<u8>>`).
+  Union and intersection caches store keys for unaliased pairs in a separate table
+  keyed by the low word. The high word selects the table. A generic object's
+  instantiations share a high word until a second one appears. The cache then
+  restores full keys for every entry. All lookups compare the complete 128 bits.
 
 ## Links
 

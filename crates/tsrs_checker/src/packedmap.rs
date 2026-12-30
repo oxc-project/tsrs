@@ -1,8 +1,9 @@
 //! Hash maps of small `Copy` keys and values whose slots are packed to 4-byte alignment (notes/mem-checker-heap.md).
 //!
-//! A `CacheHashKey` already contains a mixed low word. Hash by that
-//! word and compare both words for equality. A slot with a type handle
-//! takes 24 bytes on a 64-bit host and 20 bytes on a 32-bit host.
+//! Hash a `CacheHashKey` by its already mixed low word. Comparisons
+//! still use both words. A general key with a type handle takes 24
+//! bytes on a 64-bit host and 20 bytes on a 32-bit host. The common
+//! cases with a shared high word use 16 or 12 bytes respectively.
 //! No output depends on iteration order.
 
 use crate::*;
@@ -255,5 +256,108 @@ impl<'db: 'cx, 'cx> TypeCaches<'db, 'cx> {
         {
             entry.remove();
         }
+    }
+}
+
+/// Two unaliased inputs produce a key with a constant high word. Use a
+/// separate table for that word. Lookups still compare all 128 bits,
+/// even if a general key happens to have the same high word.
+#[derive(Default)]
+pub struct TypeSetCache<'db, 'cx, const PAIR: u64> {
+    pairs: crate::basedmap::Based<PackedMap<LowWord, P<'cx, Type<'db, 'cx>>>>,
+    other: crate::basedmap::Based<PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct LowWord(u64);
+impl PackedKey for LowWord {
+    #[inline]
+    fn packed_hash(&self) -> u64 {
+        self.0
+    }
+}
+impl<'db, 'cx, const PAIR: u64> TypeSetCache<'db, 'cx, PAIR> {
+    #[must_use]
+    pub fn fork(&mut self) -> Self {
+        Self { pairs: self.pairs.fork(), other: self.other.fork() }
+    }
+    #[inline]
+    pub fn get(&self, key: &CacheHashKey) -> Option<P<'cx, Type<'db, 'cx>>> {
+        if key.hi == PAIR { self.pairs.get(&LowWord(key.lo)) } else { self.other.get(key) }
+    }
+    #[inline]
+    pub fn insert(&mut self, key: CacheHashKey, value: P<'cx, Type<'db, 'cx>>) {
+        if key.hi == PAIR {
+            self.pairs.insert(LowWord(key.lo), value);
+        } else {
+            self.other.insert(key, value);
+        }
+    }
+}
+
+// Instantiations of the same generic object usually have the same
+// number of arguments and no alias. Their keys then share the high
+// word. Widen the table on the first different high word, including
+// the case where the low words are identical.
+#[derive(Clone)]
+pub enum ObjectInstantiations<V: Copy> {
+    Uniform(u64, PackedMap<LowWord, V>),
+    Mixed(PackedMap<CacheHashKey, V>),
+}
+impl<V: Copy> Default for ObjectInstantiations<V> {
+    fn default() -> Self {
+        Self::Uniform(0, PackedMap::default())
+    }
+}
+impl<V: Copy> ObjectInstantiations<V> {
+    pub fn from_one(key: CacheHashKey, value: V) -> Self {
+        Self::Uniform(key.hi, PackedMap::from_one(LowWord(key.lo), value))
+    }
+    #[inline]
+    pub fn get(&self, key: &CacheHashKey) -> Option<V> {
+        match self {
+            Self::Uniform(hi, table) => {
+                if *hi == key.hi {
+                    table.get(&LowWord(key.lo))
+                } else {
+                    None
+                }
+            }
+            Self::Mixed(table) => table.get(key),
+        }
+    }
+    #[inline]
+    pub fn insert(&mut self, key: CacheHashKey, value: V) {
+        match self {
+            Self::Uniform(hi, table) => {
+                if table.is_empty() {
+                    *hi = key.hi;
+                }
+                if *hi == key.hi {
+                    table.insert(LowWord(key.lo), value);
+                } else {
+                    let mut all = Self::widen(*hi, table);
+                    all.insert(key, value);
+                    *self = Self::Mixed(all);
+                }
+            }
+            Self::Mixed(table) => {
+                table.insert(key, value);
+            }
+        }
+    }
+    #[cold]
+    fn widen(hi: u64, table: &PackedMap<LowWord, V>) -> PackedMap<CacheHashKey, V> {
+        let mut all =
+            PackedMap { table: hashbrown::HashTable::with_capacity(table.table.len() + 1) };
+        for slot in &table.table {
+            let lo = slot.key.0;
+            all.table.insert_unique(
+                lo,
+                PackedSlot { key: CacheHashKey { hi, lo }, value: slot.value },
+                |s| s.key.lo,
+            );
+        }
+        all
     }
 }

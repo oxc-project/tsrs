@@ -631,3 +631,47 @@ instructions on four projects and elapsed time on three.
 | webpack | 9.10 → 9.11 (+0.07%) | 445.6 → 437.3 (-1.86%) | 289.8 → 289.3 (-0.19%) |
 | mikro-orm | 52.17 → 52.95 (+1.49%) | 1778.6 → 1702.5 (-4.28%) | 2042.5 → 2064.2 (+1.06%) |
 | drizzle-orm | 5.19 → 5.20 (+0.26%) | 478.9 → 461.2 (-3.69%) | 251.5 → 255.4 (+1.53%) |
+
+### Sharing the upper word of type cache keys
+
+Unaliased pairs in the union and intersection caches share a high word.
+These entries keep only the low word alongside the type. Instantiations
+of a generic object use the same layout as long as the high word stays
+constant. The first different high word restores full keys throughout that
+object's cache. The comparison still covers all 128 bits, including after
+a fork. On a 64-bit host each compact entry takes 16 bytes, down from 24.
+
+Two interleaved comparisons used the same release configuration and
+machine as the catalog above with `TSRS_FAST=1`. The control has the
+type headers in `f79acb0d5`. Each comparison included one warmup per
+mode, three single-checker runs and six default-checker runs per build
+and project. All 220 invocations in the first comparison and all 330
+in the second matched on output and status within each project and
+checker count. The first VS Code warmup overlapped the end of a lint
+run. In the second comparison some single-checker VS Code runs
+overlapped regression fixtures.
+
+The median reduction in peak RSS was 0.64% and 0.60%. MikroORM and
+Drizzle used less memory in both runs. VS Code took longer both times.
+The median wall time across projects rose 0.27% in the first comparison
+and fell 0.77% in the second. The instruction changes were inconsistent.
+
+First comparison
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 69.27 → 69.28 (+0.01%) | 2799.6 → 2794.3 (-0.19%) | 1322.4 → 1545.3 (+16.86%) |
+| xstate-main | 5.21 → 5.21 (+0.02%) | 294.8 → 292.9 (-0.64%) | 161.6 → 162.0 (+0.27%) |
+| webpack | 8.92 → 8.92 (-0.02%) | 550.3 → 551.7 (+0.25%) | 175.8 → 180.1 (+2.40%) |
+| mikro-orm | 34.82 → 34.84 (+0.06%) | 1906.5 → 1870.7 (-1.88%) | 721.6 → 714.4 (-0.99%) |
+| drizzle-orm | 5.19 → 5.19 (-0.02%) | 639.1 → 632.0 (-1.12%) | 189.9 → 181.8 (-4.29%) |
+
+Second comparison
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 69.29 → 68.39 (-1.30%) | 2797.2 → 2796.6 (-0.02%) | 1041.0 → 1055.7 (+1.41%) |
+| xstate-main | 5.39 → 5.39 (+0.02%) | 295.4 → 293.6 (-0.60%) | 127.6 → 126.5 (-0.81%) |
+| webpack | 9.10 → 8.93 (-1.86%) | 552.0 → 550.4 (-0.27%) | 165.8 → 164.5 (-0.77%) |
+| mikro-orm | 34.80 → 34.81 (+0.03%) | 1907.3 → 1865.6 (-2.19%) | 686.1 → 681.2 (-0.70%) |
+| drizzle-orm | 5.18 → 5.18 (+0.00%) | 653.8 → 634.6 (-2.94%) | 171.7 → 168.4 (-1.93%) |

@@ -840,6 +840,14 @@ const PACKED_CONDITIONAL_KEY_TAG: u64 = 0xc0d7;
 const PACKED_UNION_KEY_TAG: u64 = 0x0b1a;
 const PACKED_INTERSECTION_KEY_TAG: u64 = 0x1a7e;
 
+pub(crate) const UNION_PAIR_HI: u64 = list_key_header(PACKED_UNION_KEY_TAG, 2, false);
+pub(crate) const INTERSECTION_PAIR_HI: u64 = list_key_header(PACKED_INTERSECTION_KEY_TAG, 2, false);
+
+#[inline]
+const fn list_key_header(tag: u64, len: usize, flag: bool) -> u64 {
+    (tag << 48) | ((flag as u64) << 34) | ((len as u64) << 32)
+}
+
 /// A key for a list of at most three types without an alias, computed without the key builder.
 ///
 /// Go hashes the key bytes with xxh3-128 and only compares keys for equality, in caches private to one key family.
@@ -858,7 +866,7 @@ fn packed_type_list_key<'db: 'cx, 'cx>(
         return None;
     }
     let id = |i: usize| types.get(i).map_or(0, |t| u64::from(t.id.0));
-    let hi = (tag << 48) | (u64::from(flag) << 34) | ((types.len() as u64) << 32) | id(2);
+    let hi = list_key_header(tag, types.len(), flag) | id(2);
     let y = ((id(0) | (id(1) << 32)) ^ hi.wrapping_mul(0x9e37_79b9_7f4a_7c15))
         .wrapping_mul(0xbf58_476d_1ce4_e5b9);
     Some(CacheHashKey { hi, lo: y ^ (y >> 32) })

@@ -11,9 +11,9 @@ audit below used a different baseline.
 | --- | ---: | ---: |
 | Compiler logic | 140 | 0 |
 | Ownership | 91 | 0 |
-| Core allocator | 132 | 20 |
+| Core allocator | 132 | 17 |
 | Native boundaries | 103 | 60 |
-| Total | 466 | 80 |
+| Total | 466 | 77 |
 
 The 29 manual `Send` and `Sync` implementations are gone. Both compressed
 offsets and plain pointers carry a borrow, including handles loaded from
@@ -21,11 +21,14 @@ shared fields. The [porting guide](../docs/PORTING.md#memory-model-the-important
 how to choose the owner of a new record. The [migration log](safe-storage-migration.md#borrowed-compiler-graphs)
 records the measurements and tradeoffs.
 
-Of the 20 core sites, ten implement the virtual address reservation,
-six reconstruct typed references or packed views and four manage
-storage and destruction. Rust checks that callers respect the graph
-lifetime. The remaining low-level code must also preserve pointer
-provenance, alignment, publication order and record layout.
+Of the 17 core sites, eight implement the virtual address reservation,
+six reconstruct typed references or packed views and three manage
+storage and destruction. The retirement queue accepts a consumed slab
+or a region whose destructors have run. Only that queue can give the
+reservation a batch of whole pages to discard. Rust checks that callers
+respect the graph lifetime. The remaining low-level code must also
+preserve pointer provenance, alignment, publication order and record
+layout.
 
 ## Original audit
 

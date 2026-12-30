@@ -828,10 +828,7 @@ impl Drop for Slab {
             // Retired addresses must never be reused. Plain pointers keep
             // the allocation. Compressed pointers can discard its pages.
             #[cfg(compressed_ptrs)]
-            {
-                let size = chunk.size();
-                retired::retire(chunk.into_permanent().addr(), size);
-            }
+            retired::retire_slab(chunk);
             #[cfg(not(compressed_ptrs))]
             chunk.into_permanent();
             return;
@@ -1410,10 +1407,10 @@ impl Region {
         }))
     }
 
-    /// When the region is freed, its pages go back to the system and its address range is never handed out again
-    /// (`reserve::discard`), instead of its slabs being reused: for a region freed while tables keyed by the address
-    /// of an object in it may keep stale entries (a checked file's tree, `tsrs_compiler` fileregions.rs). The pages a
-    /// chunk shares with a neighbouring chunk of the slab stay until the whole slab is released.
+    /// Reserve this region's addresses permanently when the last owner drops.
+    /// This keeps stale address keys from matching a later allocation.
+    /// On compressed targets the retirement queue gives back physical pages
+    /// once all the chunks sharing each page have retired.
     pub fn retire_on_free(&self) {
         // Relaxed: read by `Drop`, after the last handle's release, which the `Arc` orders after this store.
         self.0.retire.store(true, Ordering::Relaxed);
@@ -2132,15 +2129,12 @@ impl Drop for Disposal<'_> {
                 slab.retired.store(true, Ordering::Relaxed);
             }
             #[cfg(all(compressed_ptrs, unix))]
-            for &(start, size) in &self.chunks {
-                retired::retire(start, size);
-            }
+            retired::retire_region(self);
         }
     }
 }
 
-/// Gives back the pages of retired regions (`Region::retire_on_free`) that nothing uses any more, without
-/// ever giving their ranges back (`reserve::discard`).
+/// Return the pages of retired regions while keeping their addresses reserved.
 ///
 /// Retired ranges (the chunks of retired regions, and retired slabs once their last chunk goes) are kept as
 /// coalesced spans, so the page that two neighbouring chunks share goes once both are retired: file regions
@@ -2150,6 +2144,7 @@ impl Drop for Disposal<'_> {
 /// core running a thread of the process, and one call per chunk cost the check pass 2-3% at 32 checkers on
 /// Linux, against one per run of neighbouring pages in a batch.
 #[cfg(all(compressed_ptrs, unix))]
+#[forbid(unsafe_code)]
 pub mod retired {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
@@ -2169,8 +2164,33 @@ pub mod retired {
     static STATE: Mutex<State> =
         Mutex::new(State { spans: BTreeMap::new(), pending: Vec::new(), pending_bytes: 0 });
 
-    /// Retires `start .. start + len` (nothing uses it any more, and it is never handed out again).
-    pub(super) fn retire(start: usize, len: usize) {
+    /// Whole pages from the private queue. The public span calculations
+    /// used by the integration suite cannot authorize a page release.
+    pub(crate) struct Pages(Vec<(usize, usize)>);
+
+    impl Pages {
+        pub(crate) fn into_ranges(self) -> Vec<(usize, usize)> {
+            self.0
+        }
+    }
+
+    /// The last slab reference has gone. Consume the reservation owner
+    /// without returning its address to the free list.
+    pub(super) fn retire_slab(chunk: crate::reserve::Chunk) {
+        let size = chunk.size();
+        retire(chunk.into_permanent().addr(), size);
+    }
+
+    /// Destructors have finished and every backing slab has been marked
+    /// for retirement. Neighbors may still be using other parts of a slab.
+    pub(super) fn retire_region(disposal: &mut super::Disposal<'_>) {
+        debug_assert_eq!(disposal.pending.size_hint().1, Some(0));
+        for (start, len) in disposal.chunks.drain(..) {
+            retire(start, len);
+        }
+    }
+
+    fn retire(start: usize, len: usize) {
         let calls = {
             let mut s = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             s.pending.push((start, start + len));
@@ -2179,18 +2199,18 @@ pub mod retired {
                 return;
             }
             let pages = take_pages(&mut s);
-            spans_of(&s, &pages)
+            Pages(spans_of(&s, &pages))
         };
-        give_back(&calls);
+        crate::reserve::discard(calls);
     }
 
     pub(super) fn flush() {
         let calls = {
             let mut s = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let pages = take_pages(&mut s);
-            spans_of(&s, &pages)
+            Pages(spans_of(&s, &pages))
         };
-        give_back(&calls);
+        crate::reserve::discard(calls);
     }
 
     /// The whole pages of each span that `pages` (from `take_pages`) lie in: a span's pages are all retired, and the
@@ -2275,17 +2295,6 @@ pub mod retired {
             }
         }
         merged
-    }
-
-    /// Gives back `calls` (whole pages of retired spans, `spans_of`).
-    fn give_back(calls: &[(usize, usize)]) {
-        for &(first, last) in calls {
-            // SAFETY: whole pages inside retired spans: chunks and slabs nothing uses any more, never handed out
-            // again; `first` is page aligned (and so is `last - first`).
-            unsafe {
-                crate::reserve::discard(crate::reserve::base().with_addr(first), last - first);
-            };
-        }
     }
 }
 

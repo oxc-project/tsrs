@@ -242,7 +242,14 @@ fn commit(p: *mut u8, len: usize, huge: bool, reused: usize) {
 }
 
 #[cfg(unix)]
-fn decommit(p: *mut u8, len: usize) {
+#[derive(Clone, Copy)]
+enum Release {
+    Recycle,
+    Retire,
+}
+
+#[cfg(unix)]
+fn decommit(p: *mut u8, len: usize, release: Release) {
     // Do not replace any part of the original allocation. A later chunk
     // can span multiple coalesced releases, and every compressed handle
     // must still identify a byte of the same mapping as the base.
@@ -255,6 +262,11 @@ fn decommit(p: *mut u8, len: usize) {
     }
     // SAFETY: only unused whole pages in the reservation are discarded.
     let result = unsafe { libc::madvise(p.cast(), len, ADVICE) };
+    // Linux can drop retired pages without splitting the mapping. A
+    // failed hint may leave them resident. Their addresses stay reserved.
+    if cfg!(target_os = "linux") && matches!(release, Release::Retire) {
+        return;
+    }
     // Linux guarantees zero-fill on next access after a successful discard.
     // Other platforms explicitly clear recycled pages before use.
     if cfg!(target_os = "linux") && result != 0 {
@@ -361,7 +373,7 @@ impl Chunk {
 
 impl Drop for Chunk {
     fn drop(&mut self) {
-        decommit(self.as_ptr(), self.size());
+        decommit(self.as_ptr(), self.size(), Release::Recycle);
         CHUNKS
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -399,37 +411,19 @@ pub fn alloc_chunk(size: usize, huge: bool) -> Chunk {
 #[cfg(unix)]
 pub use crate::memsplit::page_size;
 
-/// Gives the memory of the whole pages inside `p .. p + len` (part of a chunk from `alloc_chunk`) back to the
-/// system without returning the range: it is never handed out again, so no later object gets the address of
-/// one that was there (a stale key in a table keyed by address stays stale). For a freed file region whose
-/// neighbours in its slab are alive (`arena::Region::retire_on_free`). Linux: `MADV_DONTNEED` (no mapping
-/// split, so no growth in the number of mappings; a stray read sees zeros). Other platforms also make the pages
-/// inaccessible after asking the kernel to reclaim them.
-///
-/// Discarded ranges still count toward the reservation limit.
-///
-/// # Safety
-/// Nothing may use the memory afterwards.
+/// Consume whole pages from the retirement queue. The queue owns all
+/// contributing ranges permanently, including those of partially live
+/// slabs. Derive each address from the original mapping.
 #[cfg(unix)]
-pub(crate) unsafe fn discard(p: *mut u8, len: usize) {
-    if cfg!(miri) {
-        return;
+pub(crate) fn discard(pages: crate::arena::retired::Pages) {
+    for (first, last) in pages.into_ranges() {
+        let origin = base();
+        assert!(
+            origin.addr() + GRANULE <= first && first < last && last <= origin.addr() + RESERVE
+        );
+        assert!(first.is_multiple_of(page_size()) && last.is_multiple_of(page_size()));
+        decommit(origin.with_addr(first), last - first, Release::Retire);
     }
-    let page = page_size();
-    let start = p.addr().next_multiple_of(page);
-    let end = (p.addr() + len) & !(page - 1);
-    if end <= start {
-        return;
-    }
-    let q = p.with_addr(start);
-    #[cfg(target_os = "linux")]
-    // SAFETY: whole pages inside the reservation that nothing uses any more (this function's contract). Advice
-    // only: if it fails the pages stay resident and nothing else changes.
-    unsafe {
-        libc::madvise(q.cast(), end - start, libc::MADV_DONTNEED)
-    };
-    #[cfg(not(target_os = "linux"))]
-    decommit(q, end - start);
 }
 
 /// Bytes of the reservation handed out as chunks and not released.

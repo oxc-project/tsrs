@@ -40,9 +40,19 @@ export class NotFoundError extends Error {}
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
+const CLOCK_REALTIME = 0;
+const CLOCK_MONOTONIC = 1;
+
+// The nanoseconds since the epoch are beyond the integers a number holds exactly, so whole milliseconds are scaled as
+// a BigInt.
+function msToNs(ms) {
+    const whole = Math.trunc(ms);
+    return BigInt(whole) * 1_000_000n + BigInt(Math.round((ms - whole) * 1e6));
+}
+
 function nowNs(realtime) {
-    const ms = realtime ? performance.timeOrigin + performance.now() : performance.now();
-    return BigInt(Math.round(ms * 1e6));
+    const elapsed = msToNs(performance.now());
+    return realtime ? msToNs(performance.timeOrigin) + elapsed : elapsed;
 }
 
 // The imports for one run, and `start(instance)`, which runs the request in that instance.
@@ -84,10 +94,16 @@ function prepare(module, request, host, io) {
             return ESUCCESS;
         },
         clock_time_get(id, _precision, out) {
-            setBigUint64(out, nowNs(id === 0));
+            if (id !== CLOCK_REALTIME && id !== CLOCK_MONOTONIC) {
+                return EINVAL;
+            }
+            setBigUint64(out, nowNs(id === CLOCK_REALTIME));
             return ESUCCESS;
         },
-        clock_res_get(_id, out) {
+        clock_res_get(id, out) {
+            if (id !== CLOCK_REALTIME && id !== CLOCK_MONOTONIC) {
+                return EINVAL;
+            }
             setBigUint64(out, 1000n);
             return ESUCCESS;
         },

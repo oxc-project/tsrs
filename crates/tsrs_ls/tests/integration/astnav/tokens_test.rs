@@ -577,3 +577,19 @@ export function isAnyDirectorySeparator(charCode: number): boolean {
         assert_eq!(token.kind(), test_case.expected_kind, "{}", test_case.name);
     }
 }
+
+// With several JSDoc comments in a row, the parser (Go's too) also creates a JSDoc node that ends before it starts; tsrs
+// panicked on its width with "attempt to subtract with overflow". The expected tokens are Go's `FindPrecedingToken`.
+#[test]
+fn test_find_preceding_token_after_consecutive_jsdoc_comments() {
+    for (text, position, expected) in [
+        ("/***//***/(", 10, None),
+        ("/***//***/(", 11, Some(Kind::OpenParenToken)),
+        ("/** b\n * c\n *//** b\n * c\n */(x:1<div>", 36, Some(Kind::Identifier)),
+        ("/** b\n * c\n *//** b\n * c\n */(x:1<div>", 37, Some(Kind::GreaterThanToken)),
+    ] {
+        let file = parse_for_test("/file.ts", text, ScriptKind::TS);
+        let token = find_preceding_token(file, position);
+        assert_eq!(token.map(|n| n.kind()), expected, "{text:?} at {position}");
+    }
+}

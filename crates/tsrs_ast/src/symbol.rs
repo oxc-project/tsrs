@@ -1,5 +1,5 @@
 use ref_cast::RefCast;
-use tsrs_core::ptr::record::{Block, Family, Leaf, Link, Path, Record};
+use tsrs_core::ptr::record::{Block, Discriminant, Family, Field, Leaf, Path, Record, Tagged};
 
 use std::hash::BuildHasher;
 use std::sync::atomic::AtomicU32;
@@ -12,14 +12,13 @@ use crate::*;
 
 // Symbol
 //
-// Most symbols need only a parent. A symbol with members, exports or an export
-// symbol gets a separate table record on the first write. At that point the
-// record takes over storage for the parent. A value declaration can use a bit
-// when it is the first declaration (a declarations write that replaces the
-// first declaration moves it to the tail first). Both tags share the check flags word with the immutable
-// bit that marks an instance sharing another symbol's data. Ordinary symbols allocate a header and
-// a SymbolData payload. Instantiated symbols allocate only the header and store the ordinary owner in
-// the link. The owner holds the table and declaration tags for all its instances.
+// An ordinary symbol links to its declaration data in the same allocation.
+// An instance uses the same slot to link to the original symbol and keeps
+// its own flags, check flags and id. The owner's data holds a parent or a
+// table record. Instances therefore never reserve a parent slot.
+//
+// The first declaration can also be the value declaration. Replacing
+// that first element moves the value declaration into the tables.
 
 #[repr(transparent)]
 #[derive(RefCast)]
@@ -39,19 +38,20 @@ pub struct SymbolFields {
     pub(crate) id: AtomicU32, // Low 31 bits for ordinary ids; high bit tags Go's reserved block range.
 }
 
-#[repr(C)]
+#[repr(C, align(8))]
 pub struct SymbolData<'db> {
     // A table can store this symbol directly and cache a fingerprint of
     // its name. Aliases use a name proxy, leaving this key immutable.
     name: &'db str,
     // A single declaration borrows its slot. Appending replaces the list.
     declarations: OwnedCell<PointerSlice<'db, Node<'db>>>,
+    target: OwnedCell<Target<'db>>,
 }
 
 impl<'db> SymbolData<'db> {
     #[inline]
     fn new(name: &'db str) -> Self {
-        Self { name, declarations: OwnedCell::default() }
+        Self { name, declarations: OwnedCell::default(), target: OwnedCell::default() }
     }
 }
 
@@ -59,46 +59,53 @@ impl<'db> SymbolData<'db> {
 pub struct SymbolFamily<'db>(std::marker::PhantomData<&'db ()>);
 impl<'db> Family for SymbolFamily<'db> {
     type Tree = (Leaf<SymbolData<'db>>, Leaf<()>);
-    type Slots = OwnerLink<'db>;
+    type Slots = ();
 }
-type OwnerLink<'db> = tsrs_core::ptr::record::Field<'db, SymbolData<'db>>;
+
+#[doc(hidden)]
+pub struct SymbolOrigin<'db> {
+    source: Field<'db, SymbolWithData<'db>>,
+    checks: OwnedCell<u32>,
+}
+
+impl<'db> SymbolOrigin<'db> {
+    #[inline]
+    fn source(&self) -> &'db SymbolWithData<'db> {
+        self.source.get().expect("unpublished symbol")
+    }
+}
+
+impl Discriminant for SymbolOrigin<'_> {
+    #[inline]
+    fn discriminant(&self) -> u8 {
+        ((self.checks.get() & SHARED_DATA) >> 24) as u8
+    }
+}
+
+type LinkFields<'db> = Tagged<SymbolOrigin<'db>>;
 
 impl<'db> tsrs_core::ptr::record::Project<SymbolFamily<'db>, LinkFields<'db>> for SymbolData<'db> {
     #[inline]
-    fn slots() -> OwnerLink<'db> {
-        OwnerLink::default()
-    }
+    fn slots() {}
     #[inline]
-    fn project<'s>(link: &'s OwnerLink<'db>, _: &'s LinkFields<'db>) -> Option<&'s Self> {
-        link.get()
-    }
-}
-impl<'db> tsrs_core::ptr::record::Publish<'db, SymbolFamily<'db>, LinkFields<'db>>
-    for SymbolData<'db>
-{
-    #[inline]
-    fn publish(&'db self, link: &OwnerLink<'db>, _: &LinkFields<'db>) {
-        link.publish(self);
+    fn project<'s>((): &(), label: &'s LinkFields<'db>) -> Option<&'s Self> {
+        Some(label.source().parts().1)
     }
 }
 
-// An instance has a link to the owner instead of a payload of its own.
 impl<'db> tsrs_core::ptr::record::Project<SymbolFamily<'db>, LinkFields<'db>> for () {
     #[inline]
-    fn slots() -> OwnerLink<'db> {
-        OwnerLink::default()
-    }
+    fn slots() {}
     #[inline]
-    fn project<'s>(_: &'s OwnerLink<'db>, _: &'s LinkFields<'db>) -> Option<&'s Self> {
+    fn project<'s>((): &(), _: &'s LinkFields<'db>) -> Option<&'s Self> {
         Some(&())
     }
 }
 impl<'db> tsrs_core::ptr::record::Publish<'db, SymbolFamily<'db>, LinkFields<'db>> for () {
     #[inline]
-    fn publish(&'db self, _: &OwnerLink<'db>, _: &LinkFields<'db>) {}
+    fn publish(&'db self, (): &(), _: &LinkFields<'db>) {}
 }
 
-type LinkFields<'db> = Link<'db, Symbol<'db>, SymbolTables<'db>, TAG_TABLES>;
 pub type SymbolBlock<'db, D> = Block<SymbolFamily<'db>, SymbolFields, LinkFields<'db>, D>;
 pub type SymbolWithData<'db> = SymbolBlock<'db, SymbolData<'db>>;
 /// Disjoint write cursors for checker-created symbols, including instances
@@ -126,52 +133,23 @@ pub struct SymbolTables<'db> {
 pub const SHARED_DATA: u32 = 1 << 31;
 /// The value declaration is the first declaration.
 const TAG_VALUE_FIRST: u32 = 1 << 30;
-/// The indirect variant holds the `SymbolTables` tail.
+/// Reserved alongside the two layout bits for check flag compatibility.
 const TAG_TABLES: u32 = 1 << 29;
 const LAYOUT_MASK: u32 = SHARED_DATA | TAG_TABLES | TAG_VALUE_FIRST;
 const _: () = assert!(CheckFlags::all().bits() & LAYOUT_MASK == 0);
 const _: () = assert!(SymbolWithData::PAYLOAD_OFFSET == std::mem::size_of::<Symbol>());
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    // A wide parent pointer and its flags occupy two words.
-    let header = if tsrs_core::COMPRESSED_PTRS { 24 } else { 32 };
-    assert!(std::mem::size_of::<Symbol>() == header);
-    // Store the original &str inline. A separate descriptor would cost another word per name.
-    assert!(std::mem::size_of::<SymbolWithData>() == header + 24);
+    assert!(size_of::<Symbol>() == 24);
+    assert!(size_of::<SymbolWithData>() == 56);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    {
-        // An inline string and the declaration link share the data payload.
-        assert!(std::mem::size_of::<Symbol>() == 24);
-        assert!(std::mem::size_of::<SymbolWithData>() == 40);
-    };
+    assert!(size_of::<Symbol>() == 16);
+    assert!(size_of::<SymbolWithData>() == 32);
 };
 
-// A parent and its replacement table always share one atomic slot.
-type SymbolLink<'db> = tsrs_core::ptr::TaggedLink<'db, Symbol<'db>, SymbolTables<'db>, TAG_TABLES>;
-
 impl<'db> Symbol<'db> {
-    #[inline]
-    fn link_owner(link: SymbolLink<'db>) -> Option<P<'db, Symbol<'db>>> {
-        if link.flags() & SHARED_DATA == 0 {
-            return None;
-        }
-        let Target::Direct(Some(owner)) = link.target() else {
-            panic!("instantiated symbol has no shared data");
-        };
-        Some(owner)
-    }
-
-    #[inline]
-    fn link_parent(link: SymbolLink<'db>) -> Option<P<'db, Symbol<'db>>> {
-        debug_assert_eq!(link.flags() & SHARED_DATA, 0);
-        match link.target() {
-            Target::Direct(parent) => parent,
-            Target::Indirect(tables) => tables.parent.get(),
-        }
-    }
-
     /// Allocates a fresh symbol (Go `&ast.Symbol{Flags: flags, Name: name}`).
     pub fn new(db: crate::Db<'db>, flags: SymbolFlags, name: &'db str) -> P<'db, Symbol<'db>> {
         Self::new_with_check_flags(db, flags, name, CheckFlags::None)
@@ -200,16 +178,15 @@ impl<'db> Symbol<'db> {
             0,
             "check flags overlap the symbol layout tags"
         );
-        let link = SymbolLink::new(check_flags.bits(), Target::Direct(None));
+        let checks = check_flags.bits();
+        let data = SymbolData::new(name);
         let s = if let Some(batches) = batches {
-            let data = SymbolData { name, declarations: OwnedCell::default() };
-            let block = Self::owner_block(flags, data, link);
-            block
-                .allocate_batch(&batches.owners, || crate::storage::symbols(db).split().0)
-                .handle(Self::ref_cast)
+            let block = batches.owners.alloc(Self::owner_block(flags, data, checks), || {
+                crate::storage::symbols(db).split().0
+            });
+            Self::publish(block.into_ref())
         } else {
-            let writer = db.into();
-            Symbol::alloc(writer, flags, SymbolData::new(name), link)
+            Symbol::alloc(db.into(), flags, data, checks)
         };
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
@@ -227,10 +204,13 @@ impl<'db> Symbol<'db> {
         declaration: &'db P<'db, Node<'db>>,
     ) -> P<'db, Symbol<'db>> {
         let writer = writer.into();
-        let data =
-            SymbolData { declarations: OwnedCell::new(PointerSlice::single(declaration)), name };
+        let data = SymbolData {
+            declarations: OwnedCell::new(PointerSlice::single(declaration)),
+            name,
+            target: OwnedCell::new(Target::Direct(parent)),
+        };
         let tags = if flags.intersects(SymbolFlags::Value) { TAG_VALUE_FIRST } else { 0 };
-        let s = Symbol::alloc(writer, flags, data, SymbolLink::new(tags, Target::Direct(parent)));
+        let s = Symbol::alloc(writer, flags, data, tags);
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
         }
@@ -252,20 +232,19 @@ impl<'db> Symbol<'db> {
         Symbol::alloc(
             writer,
             SymbolFlags::NameProxy,
-            SymbolData::new(name),
-            SymbolLink::new(0, Target::Direct(Some(target))),
+            SymbolData {
+                target: OwnedCell::new(Target::Direct(Some(target))),
+                ..SymbolData::new(name)
+            },
+            0,
         )
     }
 
     #[inline]
-    fn owner_block(
-        flags: SymbolFlags,
-        data: SymbolData<'db>,
-        link: SymbolLink<'db>,
-    ) -> SymbolWithData<'db> {
+    fn owner_block(flags: SymbolFlags, data: SymbolData<'db>, checks: u32) -> SymbolWithData<'db> {
         Path::<SymbolFamily<'db>, _>::root().split().0.pack(
             SymbolFields { flags: OwnedCell::new(flags), id: AtomicU32::new(0) },
-            LinkFields::new(link),
+            Tagged(SymbolOrigin { source: Field::default(), checks: OwnedCell::new(checks) }),
             data,
         )
     }
@@ -276,14 +255,21 @@ impl<'db> Symbol<'db> {
         writer: crate::FileWriter<'db>,
         flags: SymbolFlags,
         data: SymbolData<'db>,
-        link: SymbolLink<'db>,
+        checks: u32,
     ) -> P<'db, Symbol<'db>> {
-        let block = Self::owner_block(flags, data, link);
-        let record = tsrs_core::shared_graph!(
-            block.allocate(&crate::storage::symbols(writer.db).split().0),
-            block.allocate_local(writer.local)
+        let block = Self::owner_block(flags, data, checks);
+        let allocation = tsrs_core::shared_graph!(
+            crate::storage::symbols(writer.db).split().0.alloc_ref(block),
+            writer.local.alloc_ref_dropless(block)
         );
-        record.handle(Self::ref_cast)
+        Self::publish(allocation)
+    }
+
+    #[inline]
+    fn publish(allocation: &'db SymbolWithData<'db>) -> P<'db, Symbol<'db>> {
+        let header = allocation.parts().0;
+        header.label().source.publish(allocation);
+        header.handle(Self::ref_cast)
     }
 
     /// `new` with the links of the checker that makes the symbol in front of it (`links_offset`), `state` in them.
@@ -356,19 +342,18 @@ impl<'db> Symbol<'db> {
         initial: CheckFlags,
         inherit: CheckFlags,
     ) -> P<'db, Symbol<'db>> {
-        let link = source.0.label().snapshot();
-        let data = Self::link_owner(link).unwrap_or(source);
-        let flags = initial | (CheckFlags::from_bits_retain(link.flags() & !LAYOUT_MASK) & inherit);
+        let data = source.0.label().source();
+        let flags = initial | (source.check_flags() & inherit);
         assert_eq!(flags.bits() & LAYOUT_MASK, 0, "check flags overlap the symbol layout tags");
         let block = Path::<SymbolFamily<'db>, _>::root().split().1.pack(
             SymbolFields {
                 flags: OwnedCell::new(source.flags() | SymbolFlags::Transient),
                 id: AtomicU32::new(0),
             },
-            LinkFields::new(SymbolLink::new(
-                SHARED_DATA | flags.bits(),
-                Target::Direct(Some(data)),
-            )),
+            Tagged(SymbolOrigin {
+                source: Field::new(data),
+                checks: OwnedCell::new(SHARED_DATA | flags.bits()),
+            }),
             (),
         );
         let writer = || crate::storage::symbols(db).split().1;
@@ -385,50 +370,38 @@ impl<'db> Symbol<'db> {
 
     #[inline]
     pub fn shares_data(&self) -> bool {
-        self.0.linked_field().is_none()
-    }
-
-    /// Payload of an ordinary data owner; shared instances never call this on themselves.
-    #[inline]
-    fn own_data(&self) -> &SymbolData<'db> {
-        self.0.linked_field().expect("shared symbol must refer to an ordinary owner")
+        self.0.label().checks.get() & SHARED_DATA != 0
     }
 
     #[inline]
-    fn data(&self) -> &SymbolData<'db> {
-        self.0.linked_field().unwrap_or_else(|| {
-            self.shared_data_owner().expect("missing shared symbol owner").into_ref().own_data()
-        })
+    fn data(&self) -> &'db SymbolData<'db> {
+        self.0.label().source().parts().1
     }
 
-    /// Use the same snapshot to locate the payload and interpret its declarations.
-    #[inline]
-    fn with_data<R>(&self, read: impl FnOnce(&SymbolData<'db>, SymbolLink<'db>) -> R) -> R {
-        let path = Path::<SymbolFamily<'db>, _>::root().split().0;
-        let (data, link) = self.0.try_payload_with_label(path);
-        if let Some(data) = data {
-            return read(data, link);
-        }
-        let owner = Self::link_owner(link).expect("missing shared symbol owner");
-        let (data, link) = owner.0.try_payload_with_label(path);
-        read(data.expect("shared symbol must refer to an ordinary owner"), link)
-    }
-
-    /// The ordinary owner shared by instantiated symbols. Nested instances
-    /// refer directly to this owner, which holds the data payload.
+    /// Nested instances always point at the original owner.
     #[inline]
     pub fn shared_data_owner(&self) -> Option<P<'db, Symbol<'db>>> {
-        Self::link_owner(self.0.label().snapshot())
+        self.shares_data().then(|| self.0.label().source().parts().0.handle(Self::ref_cast))
     }
 
-    /// Read the link of the ordinary data owner, following at most one shared link.
     #[inline]
-    fn data_link(&self) -> (Option<P<'db, Symbol<'db>>>, SymbolLink<'db>) {
-        let link = self.0.label().snapshot();
-        match Self::link_owner(link) {
-            Some(owner) => (Some(owner), owner.0.label().snapshot()),
-            None => (None, link),
-        }
+    fn owner(&self) -> &Self {
+        Self::ref_cast(self.0.label().source().parts().0)
+    }
+
+    #[inline]
+    fn value_first(&self) -> bool {
+        self.owner().0.label().checks.get() & TAG_VALUE_FIRST != 0
+    }
+
+    #[inline]
+    fn mark_first(&self, first: bool) {
+        let checks = &self.owner().0.label().checks;
+        checks.set(if first {
+            checks.get() | TAG_VALUE_FIRST
+        } else {
+            checks.get() & !TAG_VALUE_FIRST
+        });
     }
 
     #[inline]
@@ -441,15 +414,14 @@ impl<'db> Symbol<'db> {
     }
     #[inline]
     pub fn check_flags(&self) -> CheckFlags {
-        CheckFlags::from_bits_retain(self.0.label().snapshot().flags() & !LAYOUT_MASK)
+        CheckFlags::from_bits_retain(self.0.label().checks.get() & !LAYOUT_MASK)
     }
-    /// Updating semantic check flags preserves the allocation, table and declaration tags.
+    /// Updating semantic check flags preserves the ownership and declaration tags.
     #[inline]
     pub fn set_check_flags(&self, flags: CheckFlags) {
         assert_eq!(flags.bits() & LAYOUT_MASK, 0, "check flags overlap the symbol layout tags");
-        let mut link = self.0.label().snapshot();
-        link.set_flags(flags.bits() | (link.flags() & LAYOUT_MASK));
-        self.0.label().publish(link);
+        let checks = &self.0.label().checks;
+        checks.set(flags.bits() | (checks.get() & LAYOUT_MASK));
     }
     #[inline]
     pub fn name(&self) -> &'db str {
@@ -474,17 +446,15 @@ impl<'db> Symbol<'db> {
         db: crate::Db<'db>,
         declarations: &'db [P<'db, Node<'db>>],
     ) {
-        let (owner, mut link) = self.data_link();
-        let data = owner.as_deref().unwrap_or(self);
-        if link.flags() & TAG_VALUE_FIRST != 0 {
-            let value_declaration = data.own_data().declarations.get().get()[0];
+        let data = self.data();
+        if self.value_first() {
+            let value_declaration = data.declarations.get().get()[0];
             if declarations.first() != Some(&value_declaration) {
-                link.set_flags(link.flags() & !TAG_VALUE_FIRST);
-                data.0.label().publish(link);
-                data.tables_for_write(db).value_declaration.set(Some(value_declaration));
+                self.mark_first(false);
+                self.tables_for_write(db).value_declaration.set(Some(value_declaration));
             }
         }
-        data.own_data().declarations.set(PointerSlice::new(db, declarations));
+        data.declarations.set(PointerSlice::new(db, declarations));
     }
     /// Go `append(symbol.Declarations, declarations...)`.
     pub fn append_declarations(&self, db: crate::Db<'db>, declarations: &[P<'db, Node<'db>>]) {
@@ -503,68 +473,64 @@ impl<'db> Symbol<'db> {
     }
     #[inline]
     pub fn value_declaration(&self) -> Option<P<'db, Node<'db>>> {
-        self.with_data(|data, link| {
-            if link.flags() & TAG_VALUE_FIRST != 0 {
-                return data.declarations.get().get().first().copied();
-            }
-            link.indirect()?.value_declaration.get()
-        })
+        if self.value_first() {
+            return self.declarations().first().copied();
+        }
+        self.tables()?.value_declaration.get()
     }
+
     #[inline]
     pub fn declarations_and_value_declaration(
         &self,
     ) -> (&'db [P<'db, Node<'db>>], Option<P<'db, Node<'db>>>) {
-        self.with_data(|data, link| {
-            let declarations = data.declarations.get().get();
-            let value_declaration = if link.flags() & TAG_VALUE_FIRST != 0 {
-                declarations.first().copied()
-            } else {
-                link.indirect().and_then(|t| t.value_declaration.get())
-            };
-            (declarations, value_declaration)
-        })
+        let declarations = self.declarations();
+        let value = if self.value_first() {
+            declarations.first().copied()
+        } else {
+            self.tables().and_then(|tables| tables.value_declaration.get())
+        };
+        (declarations, value)
     }
+
     pub fn set_value_declaration(
         &self,
         db: crate::Db<'db>,
         value_declaration: Option<P<'db, Node<'db>>>,
     ) {
-        let (owner, mut link) = self.data_link();
-        let data = owner.as_deref().unwrap_or(self);
-        if value_declaration.is_some()
-            && data.own_data().declarations.get().get().first().copied() == value_declaration
+        if value_declaration.is_some() && self.declarations().first().copied() == value_declaration
         {
-            link.set_flags(link.flags() | TAG_VALUE_FIRST);
-            data.0.label().publish(link);
-            if let Some(tables) = link.indirect() {
+            self.mark_first(true);
+            if let Some(tables) = self.tables() {
                 tables.value_declaration.set(None);
             }
             return;
         }
-        link.set_flags(link.flags() & !TAG_VALUE_FIRST);
-        data.0.label().publish(link);
-        if value_declaration.is_some() || link.indirect().is_some() {
-            data.tables_for_write(db).value_declaration.set(value_declaration);
+        self.mark_first(false);
+        if value_declaration.is_some() || self.tables().is_some() {
+            self.tables_for_write(db).value_declaration.set(value_declaration);
         }
     }
     #[inline]
     pub fn tables(&self) -> Option<P<'db, SymbolTables<'db>>> {
-        self.data_link().1.indirect()
+        match self.data().target.get() {
+            Target::Direct(_) => None,
+            Target::Indirect(tables) => Some(tables),
+        }
     }
+
     #[inline]
     fn tables_for_write(&self, db: crate::Db<'db>) -> P<'db, SymbolTables<'db>> {
-        let (owner, link) = self.data_link();
-        if let Some(tables) = link.indirect() {
-            return tables;
-        }
-        let tables = crate::store(
-            db,
-            SymbolTables { parent: OwnedCell::new(Self::link_parent(link)), ..Default::default() },
-        );
-        let data = owner.as_deref().unwrap_or(self);
-        data.0.label().publish(SymbolLink::new(link.flags(), Target::Indirect(tables)));
+        let target = &self.data().target;
+        let parent = match target.get() {
+            Target::Direct(parent) => parent,
+            Target::Indirect(tables) => return tables,
+        };
+        let tables =
+            crate::store(db, SymbolTables { parent: OwnedCell::new(parent), ..Default::default() });
+        target.set(Target::Indirect(tables));
         tables
     }
+
     #[inline]
     pub fn members(&self) -> Option<P<'db, SymbolTable<'db>>> {
         let t = self.tables()?;
@@ -614,16 +580,17 @@ impl<'db> Symbol<'db> {
     }
     #[inline]
     pub fn parent(&self) -> Option<P<'db, Symbol<'db>>> {
-        Self::link_parent(self.data_link().1)
+        match self.data().target.get() {
+            Target::Direct(parent) => parent,
+            Target::Indirect(tables) => tables.parent.get(),
+        }
     }
     #[inline]
     pub fn set_parent(&self, parent: Option<P<'db, Symbol<'db>>>) {
-        let (owner, mut link) = self.data_link();
-        if let Some(tables) = link.indirect() {
-            tables.parent.set(parent);
-        } else {
-            link = SymbolLink::new(link.flags(), Target::Direct(parent));
-            owner.as_deref().unwrap_or(self).0.label().publish(link);
+        let target = &self.data().target;
+        match target.get() {
+            Target::Direct(_) => target.set(Target::Direct(parent)),
+            Target::Indirect(tables) => tables.parent.set(parent),
         }
     }
     #[inline]

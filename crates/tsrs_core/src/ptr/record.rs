@@ -25,6 +25,11 @@ impl<T> Default for Field<'_, T> {
 
 impl<'a, T> Field<'a, T> {
     #[inline]
+    pub fn new(value: &'a T) -> Self {
+        Self(atomic_ref::AtomicRef::new(Some(value)))
+    }
+
+    #[inline]
     pub fn publish(&self, value: &'a T) {
         // The record can cross workers only after publication. Release also
         // makes initialization visible through a matching acquire in get.
@@ -203,6 +208,12 @@ pub struct Block<S: Family, H, L, D> {
 }
 
 impl<S: Family, H, L, D> Block<S, H, L, D> {
+    /// A shared view of a whole block preserves the connection between
+    /// the published header and the data borrowed by other records.
+    #[inline]
+    pub fn parts(&self) -> (&Record<S, H, L>, &D) {
+        (&self.record, &self.data)
+    }
     pub const HEADER_OFFSET: usize = std::mem::offset_of!(Self, record);
     pub const PAYLOAD_OFFSET: usize = std::mem::offset_of!(Self, data);
 }

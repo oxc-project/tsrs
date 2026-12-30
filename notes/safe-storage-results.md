@@ -110,3 +110,47 @@ in the median and rose most on drizzle-orm.
 | webpack | −4.15% | −0.64% | −7.04% |
 | mikro-orm | −4.68% | +0.12% | −7.67% |
 | drizzle-orm | −4.24% | +1.23% | −2.29% |
+
+### Symbol owners
+
+A shared symbol can borrow the block that owns both its header and
+declaration data. Each instance keeps separate flags and an ID. Only
+the owner needs storage for the parent or symbol tables. On native
+64-bit builds an instance takes 24 bytes instead of 32. A symbol with
+its own declaration data stays at 56 bytes. The longer recursive type
+chain required a higher limit when checking thread-safety traits.
+
+Both runs below compare the previous direct-borrow build to this
+change alone. The first used the benchmark default `TSRS_FAST=1` with
+two measured single-checker and four measured default-checker runs.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.77 → 70.44 (-1.85%) | 2996.1 → 2983.1 (-0.43%) | 1453.8 → 1453.5 (-0.02%) |
+| xstate-main | 5.30 → 5.32 (+0.44%) | 315.7 → 312.8 (-0.91%) | 161.7 → 165.2 (+2.17%) |
+| webpack | 9.23 → 9.03 (-2.13%) | 596.0 → 594.4 (-0.27%) | 298.7 → 327.7 (+9.73%) |
+| mikro-orm | 36.26 → 35.52 (-2.06%) | 2142.0 → 2118.0 (-1.12%) | 1247.6 → 1268.7 (+1.68%) |
+| drizzle-orm | 5.37 → 5.42 (+0.95%) | 730.8 → 720.1 (-1.45%) | 293.3 → 283.4 (-3.35%) |
+
+With `TSRS_FAST` unset there were two measured single-checker runs and
+six measured default-checker runs.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.85 → 71.12 (-2.37%) | 2771.8 → 2764.1 (-0.28%) | 2703.2 → 3048.4 (+12.77%) |
+| xstate-main | 5.41 → 5.43 (+0.47%) | 293.3 → 291.4 (-0.67%) | 220.4 → 213.8 (-3.01%) |
+| webpack | 9.41 → 9.21 (-2.13%) | 467.6 → 464.6 (-0.64%) | 406.8 → 405.5 (-0.32%) |
+| mikro-orm | 54.06 → 52.78 (-2.37%) | 1935.6 → 1920.4 (-0.79%) | 2382.7 → 2231.8 (-6.33%) |
+| drizzle-orm | 5.36 → 5.35 (-0.12%) | 512.2 → 508.9 (-0.65%) | 275.8 → 266.3 (-3.46%) |
+
+All 360 invocations matched on output and exit status within each group.
+Both modes used less peak memory on every project. The instruction count
+rose on xstate-main in both runs. Wall times varied with concurrent
+builds. The VS Code samples for the changed binary in the second run
+ranged from 2.36 to 3.98 seconds.
+
+An alternative used three alignment bits to encode common flag sets and
+allocated a separate record for the other combinations. It reduced
+median peak RSS by 1.87% and 1.69% in the two modes. The corresponding
+median instruction changes were +0.04% and −0.15%. Keeping the flags
+separate saved more instructions on the larger workloads.

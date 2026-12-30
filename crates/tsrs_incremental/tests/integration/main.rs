@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 mod affectedfileshandler_test;
 mod build_identity_test;
 mod buildinfo_contentmapper_test;

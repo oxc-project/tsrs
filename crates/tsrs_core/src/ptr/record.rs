@@ -5,14 +5,56 @@
 //! the same path, so a caller cannot choose a byte offset or attach the
 //! wrong type to a discriminant.
 
+#![forbid(unsafe_code)]
+
 use crate::arena::{RecordArena, RecordWriter};
 use std::marker::PhantomData;
+use std::sync::atomic::Ordering;
 
+/// A typed link from the common header to its concrete payload.
+///
+/// The block installs the link only after it reaches its final address. All reads use
+/// the original borrow, including for over-aligned and zero-sized payloads.
+pub struct Field<'a, T>(atomic_ref::AtomicRef<'a, T>);
+
+impl<T> Default for Field<'_, T> {
+    fn default() -> Self {
+        Self(atomic_ref::AtomicRef::new(None))
+    }
+}
+
+impl<'a, T> Field<'a, T> {
+    #[inline]
+    pub fn publish(&self, value: &'a T) {
+        // The record can cross workers only after publication. Release also
+        // makes initialization visible through a matching acquire in get.
+        self.0.store(Some(value), Ordering::Release);
+    }
+
+    #[inline]
+    pub fn get(&self) -> Option<&'a T> {
+        // Acquire pairs with the publication of the initialized block.
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+/// A family can keep a typed field in its label or directly in the header.
+/// Projection borrows the header. Only publishing needs the longer lifetime
+/// of the allocation containing the payload.
+pub trait Project<S: Family, L>: Sized {
+    fn slots() -> S::Slots;
+    fn project<'s>(slots: &'s S::Slots, label: &'s L) -> Option<&'s Self>;
+}
+
+pub trait Publish<'a, S: Family, L>: Project<S, L> {
+    fn publish(&'a self, slots: &S::Slots, label: &L);
+}
 /// A fixed binary tree whose leaves identify the possible payloads.
 pub trait Family {
     /// Number of significant bits in a path. A complete tree can use dense labels.
     const BITS: u8 = 8;
     type Tree;
+    type Slots: Send + Sync;
 }
 
 /// A terminal in a family's tree. Internal branches are pairs.
@@ -75,6 +117,7 @@ use sealed::Label;
 pub struct Record<S: Family, H, L> {
     label: L,
     fields: H,
+    slots: S::Slots,
     invariant: PhantomData<fn(S) -> S>,
 }
 
@@ -115,43 +158,27 @@ impl<S: Family, H, L: Label> Record<S, H, L> {
     }
 
     #[inline]
-    pub fn payload<D>(&self, path: Variant<S, D>) -> &D {
+    pub fn payload<D: Project<S, L>>(&self, path: Variant<S, D>) -> &D {
         self.try_payload(path).expect("wrong record variant")
     }
 
     /// Read the label once when it also decides which representation to use.
     #[inline]
-    pub fn try_payload<D>(&self, path: Variant<S, D>) -> Option<&D> {
+    pub fn try_payload<D: Project<S, L>>(&self, path: Variant<S, D>) -> Option<&D> {
         self.try_payload_with_label(path).0
     }
 
     /// Read the variant and any link stored alongside it in the same snapshot.
     #[inline]
-    #[expect(unsafe_code, reason = "project the checked payload from its containing allocation")]
-    pub fn try_payload_with_label<D>(&self, path: Variant<S, D>) -> (Option<&D>, L::Snapshot) {
+    pub fn try_payload_with_label<D: Project<S, L>>(
+        &self,
+        path: Variant<S, D>,
+    ) -> (Option<&D>, L::Snapshot) {
         let (tag, snapshot) = self.label.read();
         if tag != path.tag {
             return (None, snapshot);
         }
-        let offset = Block::<S, H, L, D>::PAYLOAD_OFFSET;
-        let start = std::ptr::from_ref(self).addr();
-        // SAFETY: records are published only by Block::allocate[_local].
-        // They are the first field of a live Block. Both construction and
-        // this check use a path through the same invariant family. A leaf
-        // cannot be split and distinct leaves differ at a branch, so the
-        // tag identifies exactly D. The reservation or containing slab
-        // supplies the provenance of the entire allocation. Its owner
-        // outlives this borrow of the header.
-        // Publication of the record follows the sole write to the mapping
-        // slot. Concurrent readers cannot race with any later write.
-        let data = unsafe {
-            #[cfg(compressed_ptrs)]
-            let origin = crate::reserve::base_slot().read();
-            #[cfg(not(compressed_ptrs))]
-            let origin = crate::arena::origins::containing(start);
-            &*origin.with_addr(start).add(offset).cast::<D>()
-        };
-        (Some(data), snapshot)
+        (D::project(&self.slots, &self.label), snapshot)
     }
 }
 
@@ -163,10 +190,15 @@ impl<S: Family, D> Variant<S, D> {
     #[inline]
     pub fn pack<H, L: Label>(self, fields: H, label: L, data: D) -> Block<S, H, L, D>
     where
-        D: Send + Sync,
+        D: Send + Sync + Project<S, L>,
     {
         Block {
-            record: Record { fields, label: label.with_tag(self.tag), invariant: PhantomData },
+            record: Record {
+                fields,
+                label: label.with_tag(self.tag),
+                slots: D::slots(),
+                invariant: PhantomData,
+            },
             data,
         }
     }
@@ -174,9 +206,19 @@ impl<S: Family, D> Variant<S, D> {
 
 impl<S: Family, H: Send, L: Label + Send, D: Send + Sync> Block<S, H, L, D> {
     #[inline]
+    fn publish<'a>(&'a self) -> (&'a Record<S, H, L>, &'a D)
+    where
+        D: Publish<'a, S, L>,
+    {
+        self.data.publish(&self.record.slots, &self.record.label);
+        (&self.record, &self.data)
+    }
+
+    #[inline]
     pub fn allocate_local<'a>(self, local: &'a RecordArena) -> &'a Record<S, H, L>
     where
         Self: 'a,
+        D: Publish<'a, S, L>,
     {
         self.allocate_local_pair(local).0
     }
@@ -187,17 +229,19 @@ impl<S: Family, H: Send, L: Label + Send, D: Send + Sync> Block<S, H, L, D> {
     pub fn allocate_local_pair<'a>(self, local: &'a RecordArena) -> (&'a Record<S, H, L>, &'a D)
     where
         Self: 'a,
+        D: Publish<'a, S, L>,
     {
         let block = local.alloc_ref_dropless(self);
-        (&block.record, &block.data)
+        block.publish()
     }
 
     #[inline]
     pub fn allocate<'a>(self, writer: &RecordWriter<'a, Self>) -> &'a Record<S, H, L>
     where
         Self: 'a,
+        D: Publish<'a, S, L>,
     {
-        &writer.alloc_ref(self).record
+        writer.alloc_ref(self).publish().0
     }
 
     /// Publish a typed header from a batch without exposing the backing slots.
@@ -209,8 +253,9 @@ impl<S: Family, H: Send, L: Label + Send, D: Send + Sync> Block<S, H, L, D> {
     ) -> &'a Record<S, H, L>
     where
         Self: 'a,
+        D: Publish<'a, S, L>,
     {
-        &batch.write(self, writer).get().record
+        batch.write(self, writer).get().publish().0
     }
 
     /// Publish a handle to the payload together with the header. Both fields
@@ -223,6 +268,7 @@ impl<S: Family, H: Send, L: Label + Send, D: Send + Sync> Block<S, H, L, D> {
     ) -> (&'a Record<S, H, L>, crate::ArenaPtr<'a, D>)
     where
         Self: 'a,
+        D: Publish<'a, S, L>,
     {
         const {
             assert!(Self::PAYLOAD_OFFSET.is_multiple_of(8));
@@ -236,9 +282,10 @@ impl<S: Family, H: Send, L: Label + Send, D: Send + Sync> Block<S, H, L, D> {
     pub fn allocate_pair<'a>(self, writer: &RecordWriter<'a, Self>) -> (&'a Record<S, H, L>, &'a D)
     where
         Self: 'a,
+        D: Publish<'a, S, L>,
     {
         let block = writer.alloc_ref(self);
-        (&block.record, &block.data)
+        block.publish()
     }
 }
 
@@ -268,14 +315,15 @@ use crate::OwnedCell;
 
 /// A parent, a small kind, the payload index and two marker bits.
 /// Only the parent and markers can change after allocation.
-pub struct Parent<'a, N, K, T = u8> {
+pub struct Parent<'a, N, K, T = u8, U = ()> {
     parent: OwnedCell<Option<ArenaPtr<'a, N>>>,
     kind: K,
     tag: T,
+    slots: U,
     markers: OwnedCell<u8>,
 }
 
-impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable> Label for Parent<'_, N, K, T> {
+impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable, U> Label for Parent<'_, N, K, T, U> {
     #[inline]
     fn with_tag(self, tag: u8) -> Self {
         assert_eq!(self.tag(), tag, "wrong record variant");
@@ -291,12 +339,16 @@ impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable> Label for Parent<'_, N,
     }
 }
 
-impl<'a, N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable>
-    Parent<'a, N, K, T>
+impl<'a, N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable, U>
+    Parent<'a, N, K, T, U>
 {
     #[inline]
-    pub fn new(kind: K, markers: u8, tag: T) -> Self {
-        Self { parent: OwnedCell::new(None), kind, tag, markers: OwnedCell::new(markers) }
+    pub fn with_slots(kind: K, markers: u8, tag: T, slots: U) -> Self {
+        Self { parent: OwnedCell::new(None), kind, tag, slots, markers: OwnedCell::new(markers) }
+    }
+    #[inline]
+    pub fn slots(&self) -> &U {
+        &self.slots
     }
 
     #[inline]
@@ -330,17 +382,22 @@ impl<'a, N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable>
     }
 }
 
-/// With full-width pointers a dropless node borrows its typed parent state.
-///
-/// Four-byte handles keep it inline. Overlay builds own their cells
-/// directly so their destructors still run.
-#[cfg(all(not(compressed_ptrs), target_pointer_width = "64", not(feature = "shared-graph")))]
-pub type NodeParent<'a, N, K, T> = &'a Parent<'a, N, K, T>;
-#[cfg(any(compressed_ptrs, target_pointer_width = "32", feature = "shared-graph"))]
-pub type NodeParent<'a, N, K, T> = Parent<'a, N, K, T>;
+impl<N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable> Parent<'_, N, K, T> {
+    #[inline]
+    pub fn new(kind: K, markers: u8, tag: T) -> Self {
+        Self::with_slots(kind, markers, tag, ())
+    }
+}
 
-#[cfg(all(not(compressed_ptrs), target_pointer_width = "64", not(feature = "shared-graph")))]
-impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable> Label for &Parent<'_, N, K, T> {
+/// A dropless node borrows its typed parent state and payload slot.
+/// Overlay builds own their cells directly so their destructors run.
+#[cfg(not(feature = "shared-graph"))]
+pub type NodeParent<'a, N, K, T, U> = &'a Parent<'a, N, K, T, U>;
+#[cfg(feature = "shared-graph")]
+pub type NodeParent<'a, N, K, T, U> = Parent<'a, N, K, T, U>;
+
+#[cfg(not(feature = "shared-graph"))]
+impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable, U> Label for &Parent<'_, N, K, T, U> {
     #[inline]
     fn with_tag(self, tag: u8) -> Self {
         assert_eq!(self.tag(), tag, "wrong record variant");
@@ -353,16 +410,16 @@ impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable> Label for &Parent<'_, N
     }
 }
 
-impl<'a, N, K, T> Parent<'a, N, K, T> {
-    #[cfg(all(not(compressed_ptrs), target_pointer_width = "64", not(feature = "shared-graph")))]
+impl<'a, N, K, T, U> Parent<'a, N, K, T, U> {
+    #[cfg(not(feature = "shared-graph"))]
     #[inline]
-    pub fn in_node(self, local: &'a RecordArena) -> NodeParent<'a, N, K, T> {
+    pub fn in_node(self, local: &'a RecordArena) -> NodeParent<'a, N, K, T, U> {
         local.alloc_ref_dropless(self)
     }
-    #[cfg(any(compressed_ptrs, target_pointer_width = "32", feature = "shared-graph"))]
+    #[cfg(feature = "shared-graph")]
     #[must_use]
     #[inline]
-    pub fn in_node(self, _local: &'a RecordArena) -> NodeParent<'a, N, K, T> {
+    pub fn in_node(self, _local: &'a RecordArena) -> NodeParent<'a, N, K, T, U> {
         self
     }
 }

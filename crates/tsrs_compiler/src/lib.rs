@@ -1,4 +1,6 @@
 #![forbid(unsafe_code)]
+// Check Send and Sync through the checker pool and its typed graph payloads.
+#![recursion_limit = "256"]
 
 pub mod affinity;
 mod checker_program;

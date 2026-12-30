@@ -10,11 +10,41 @@ struct Payloads<'a>(std::marker::PhantomData<&'a ()>);
 struct Aligned<'a>(&'a str);
 
 impl<'a> Family for Payloads<'a> {
-    type Tree = (Leaf<Aligned<'a>>, (Leaf<Arc<String>>, Leaf<()>));
+    type Slots = TestFields<'a>;
+    type Tree = (Leaf<Aligned<'a>>, (Leaf<Arc<str>>, Leaf<()>));
 }
 
+use tsrs_core::ptr::record::{Field, Project, Publish};
+enum TestFields<'a> {
+    Aligned(Field<'a, Aligned<'a>>),
+    Shared(Field<'a, Arc<str>>),
+    Empty(Field<'a, ()>),
+}
+
+macro_rules! test_field {
+    ($family:ident, $slots:ident, $variant:ident, $data:ty) => {
+        impl<'a, L> Project<$family<'a>, L> for $data {
+            fn slots() -> $slots<'a> {
+                $slots::$variant(Field::default())
+            }
+            fn project<'s>(fields: &'s $slots<'a>, _: &'s L) -> Option<&'s Self> {
+                if let $slots::$variant(field) = fields { field.get() } else { None }
+            }
+        }
+        impl<'a, L> Publish<'a, $family<'a>, L> for $data {
+            fn publish(&'a self, fields: &$slots<'a>, _: &L) {
+                let $slots::$variant(field) = fields else { unreachable!() };
+                field.publish(self);
+            }
+        }
+    };
+}
+test_field!(Payloads, TestFields, Aligned, Aligned<'a>);
+test_field!(Payloads, TestFields, Shared, Arc<str>);
+test_field!(Payloads, TestFields, Empty, ());
+
 type Header<'a> = Parent<'a, u64, u16>;
-type OwnedBlock<'a> = Block<Payloads<'a>, u32, Header<'a>, Arc<String>>;
+type OwnedBlock<'a> = Block<Payloads<'a>, u32, Header<'a>, Arc<str>>;
 
 #[test]
 fn typed_block_keeps_padded_and_empty_payloads_with_their_headers() {
@@ -48,7 +78,7 @@ fn typed_block_keeps_padded_and_empty_payloads_with_their_headers() {
 
 #[test]
 fn typed_block_keeps_the_payload_live_on_other_workers_and_drops_it_once() {
-    let data = Arc::new(String::from("retained"));
+    let data = Arc::<str>::from("retained");
     {
         let graph = GraphArena::<OwnedBlock<'_>>::new(4096);
         let (header, payload) = std::thread::scope(|scope| {
@@ -122,9 +152,20 @@ fn payload_handle_borrows_the_published_block() {
     });
 }
 
-struct Dense;
+struct Dense<'a>(std::marker::PhantomData<&'a ()>);
+enum DenseFields<'a> {
+    A(Field<'a, u32>),
+    B(Field<'a, u16>),
+    C(Field<'a, u8>),
+    D(Field<'a, bool>),
+}
+test_field!(Dense, DenseFields, A, u32);
+test_field!(Dense, DenseFields, B, u16);
+test_field!(Dense, DenseFields, C, u8);
+test_field!(Dense, DenseFields, D, bool);
 
-impl Family for Dense {
+impl<'a> Family for Dense<'a> {
+    type Slots = DenseFields<'a>;
     const BITS: u8 = 2;
     type Tree = ((Leaf<u32>, Leaf<u16>), (Leaf<u8>, Leaf<bool>));
 }
@@ -151,6 +192,7 @@ fn dense_choices_project_only_the_matching_payload() {
 fn too_few_bits_cannot_alias_two_record_types() {
     struct Narrow;
     impl Family for Narrow {
+        type Slots = ();
         const BITS: u8 = 1;
         type Tree = (Leaf<u8>, (Leaf<u16>, Leaf<u32>));
     }
@@ -159,9 +201,9 @@ fn too_few_bits_cannot_alias_two_record_types() {
 
 #[test]
 fn records_inside_large_slabs_keep_their_payload_across_threads_and_reuse() {
-    let path = Path::<Payloads<'_>, _>::root().split().0;
     for name in ["first", "second", "third"] {
         const SIZE: usize = (1 << 20) + 4096;
+        let path = Path::<Payloads<'_>, _>::root().split().0;
         let owner = RecordArena::new(SIZE);
         let first = path.pack(1, Header::new(9, 0, 0), Aligned("prefix")).allocate(&owner.writer());
         // Cross multiple lookup spans while staying within a single slab.
@@ -172,11 +214,13 @@ fn records_inside_large_slabs_keep_their_payload_across_threads_and_reuse() {
                 assert_eq!(first.payload(path).0, "prefix");
                 assert_eq!(last.payload(path).0, name);
             });
-            let other = RecordArena::new(1 << 20);
-            let another =
-                path.pack(3, Header::new(9, 0, 0), Aligned("other")).allocate(&other.writer());
-            assert_eq!(another.payload(path).0, "other");
-            drop(other);
+            {
+                let other = RecordArena::new(1 << 20);
+                let path = Path::<Payloads<'_>, _>::root().split().0;
+                let another =
+                    path.pack(3, Header::new(9, 0, 0), Aligned("other")).allocate(&other.writer());
+                assert_eq!(another.payload(path).0, "other");
+            }
             reader.join().unwrap();
         });
         assert_eq!(last.payload(path).0, name);

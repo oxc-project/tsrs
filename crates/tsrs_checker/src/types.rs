@@ -1334,7 +1334,14 @@ impl<'db: 'cx, 'cx> std::ops::Deref for Type<'db, 'cx> {
     }
 }
 const _: () = assert!(
-    std::mem::size_of::<Type>() == if std::mem::size_of::<P<Type>>() == 4 { 24 } else { 40 }
+    std::mem::size_of::<Type>()
+        == if cfg!(target_pointer_width = "32") {
+            32
+        } else if tsrs_core::COMPRESSED_PTRS {
+            40
+        } else {
+            56
+        }
 );
 
 pub(crate) mod payload {
@@ -1343,6 +1350,7 @@ pub(crate) mod payload {
     pub struct Family<'db, 'cx>(std::marker::PhantomData<&'cx &'db ()>);
     impl<'db: 'cx, 'cx> record::Family for Family<'db, 'cx> {
         const BITS: u8 = 5;
+        type Slots = TypeLinks<'db, 'cx>;
         type Tree = (
             (
                 (
@@ -1443,7 +1451,7 @@ pub(crate) mod payload {
         }
     }
 
-    type Label = record::Choice<TypeDataTag, Properties>;
+    pub(super) type Label = record::Choice<TypeDataTag, Properties>;
     pub type Header<'db, 'cx> = record::Record<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label>;
     pub type Block<'db, 'cx, D> = record::Block<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label, D>;
 
@@ -1489,7 +1497,26 @@ macro_rules! type_payloads {
         }
         #[derive(Clone, Copy)]
         pub enum TypeData<'db,'cx,'a> { $($tag(&'a $record<'db,'cx>),)+ }
+        #[doc(hidden)]
+        pub enum TypeLinks<'db,'cx> {
+            $($tag(tsrs_core::ptr::record::Field<'cx,$record<'db,'cx>>),)+
+        }
         $(
+            impl<'db:'cx,'cx> tsrs_core::ptr::record::Project<payload::Family<'db,'cx>,payload::Label> for $record<'db,'cx> {
+                #[inline]
+                fn slots()->TypeLinks<'db,'cx> {TypeLinks::$tag(Default::default())}
+                #[inline]
+                fn project<'s>(links:&'s TypeLinks<'db,'cx>,_:&'s payload::Label)->Option<&'s Self>{
+                    if let TypeLinks::$tag(field)=links {field.get()} else {None}
+                }
+            }
+            impl<'db:'cx,'cx> tsrs_core::ptr::record::Publish<'cx,payload::Family<'db,'cx>,payload::Label> for $record<'db,'cx> {
+                #[inline]
+                fn publish(&'cx self,links:&TypeLinks<'db,'cx>,_:&payload::Label) {
+                    let TypeLinks::$tag(field)=links else{unreachable!()};
+                    field.publish(self);
+                }
+            }
             impl<'db:'cx,'cx> $record<'db,'cx> {
                 const PATH: tsrs_core::ptr::record::Variant<payload::Family<'db,'cx>,Self> =
                     tsrs_core::ptr::record::Path::<payload::Family<'db,'cx>,_>::root()$(.split().$branch)+;

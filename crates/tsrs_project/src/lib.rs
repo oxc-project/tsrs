@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![recursion_limit = "256"]
 
 // Go internal/project (+ dirty, logging, background) (docs/LSP.md).
 

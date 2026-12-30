@@ -138,13 +138,12 @@ fn node_fields(loc: TextRange, flags: NodeFlags) -> NodeFields {
     NodeFields { flags: OwnedCell::new(flags), id: AtomicU32::new(0), loc: LocationCell::new(loc) }
 }
 
-fn new_header(
-    local: &tsrs_core::arena::RecordArena,
+fn new_header<'db, T: NodePayload<'db>>(
+    local: &'db tsrs_core::arena::RecordArena,
     kind: Kind,
     marker: u8,
-    tag: NodeDataTag,
-) -> NodeHeader<'_> {
-    tsrs_core::ptr::record::Parent::new(kind, marker << 1, tag).in_node(local)
+) -> NodeHeader<'db> {
+    tsrs_core::ptr::record::Parent::with_slots(kind, marker << 1, T::TAG, T::links()).in_node(local)
 }
 
 /// Creates a node that no factory makes (flow data), whose data struct is `data`.
@@ -156,7 +155,7 @@ pub(crate) fn new_node<'db, T: NodePayload<'db>>(
     data.allocate(
         db,
         db.local(),
-        new_header(db.local(), kind, 0, T::TAG),
+        new_header::<T>(db.local(), kind, 0),
         node_fields(undefined_text_range(), NodeFlags::None),
     )
     .0
@@ -195,7 +194,7 @@ impl<'db> NodeFactory<'db> {
         let (node, payload) = data.allocate(
             self.db,
             self.local,
-            new_header(self.local, kind, tag, T::TAG),
+            new_header::<T>(self.local, kind, tag),
             node_fields(loc, flags),
         );
         (self.created(node), payload)
@@ -529,7 +528,7 @@ pub struct SyntheticTypeId {
 /// `NodeData`, `as_*()` and the generated accessors read it in place. Data structs without fields (`Token`,
 /// `KeywordTypeNode`, ...) allocate only the header.
 ///
-/// The header is 24 bytes: the kind, the data tag and the parent pointer share one word (`NodeHeader`),
+/// The header is 24 bytes: one word borrows the parent state and typed payload link (`NodeHeader`),
 /// and the id is stored in 32 bits (ordinary ids are 31-bit; the high bit tags ids from a checker's reserved
 /// 64-bit block range, decoded by `get_node_id`).
 #[repr(transparent)]
@@ -552,7 +551,8 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     };
 };
 
-type NodeHeader<'db> = tsrs_core::ptr::record::NodeParent<'db, Node<'db>, Kind, NodeDataTag>;
+pub(crate) type NodeHeader<'db> =
+    tsrs_core::ptr::record::NodeParent<'db, Node<'db>, Kind, NodeDataTag, NodeLinks<'db>>;
 type NodeRecord<'db> = tsrs_core::ptr::record::Record<NodeFamily<'db>, NodeFields, NodeHeader<'db>>;
 pub type NodeAlloc<'db, T> =
     tsrs_core::ptr::record::Block<NodeFamily<'db>, NodeFields, NodeHeader<'db>, T>;
@@ -2139,7 +2139,7 @@ impl<'db> NodeFactory<'db> {
         }
         let block = <SourceFile<'db> as NodePayload<'db>>::VARIANT.pack(
             node_fields(undefined_text_range(), NodeFlags::None),
-            new_header(self.local, Kind::SourceFile, 0, NodeDataTag::SourceFile),
+            new_header::<SourceFile<'db>>(self.local, Kind::SourceFile, 0),
             SourceFile {
                 db: self.db,
                 handles: OnceLock::new(),

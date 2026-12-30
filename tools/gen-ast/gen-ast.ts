@@ -1280,25 +1280,51 @@ function genNodeDataEnum() {
         const mid = Math.ceil(names.length / 2);
         return `(${blocks(names.slice(0, mid), [...path, 0])}, ${blocks(names.slice(mid), [...path, 1])})`;
     }
+    w("#[doc(hidden)]");
+    w("pub enum NodeLinks<'db> {");
+    for (const name of tags) {
+        const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
+        w(`    ${name}(tsrs_core::ptr::record::Field<'db, ${name}${suffix}>),`);
+    }
+    w("}");
     w(`#[doc(hidden)]
     pub struct NodeFamily<'db>(std::marker::PhantomData<&'db ()>);
     impl<'db> tsrs_core::ptr::record::Family for NodeFamily<'db> {
         type Tree = ${tree(leaves)};
+        type Slots = ();
     }
     #[doc(hidden)]
     pub type NodeBlocks<'db> = tsrs_core::shared_graph!(storage ${blocks(tags)});
     mod sealed {
         pub trait Sealed {}
     }
-    pub(crate) trait NodePayload<'db>: sealed::Sealed + Sized + Send + Sync + 'db {
+    pub(crate) trait NodePayload<'db>: sealed::Sealed + tsrs_core::ptr::record::Project<NodeFamily<'db>,NodeHeader<'db>> + Sized + Send + Sync + 'db {
+        fn links() -> NodeLinks<'db>;
         const TAG:NodeDataTag;
         const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self>;
-        fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::NodeParent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self);
+        fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: NodeHeader<'db>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self);
     }
     macro_rules! payload {
         ($name:ident $(<$lt:lifetime>)?, [$($step:tt),+], $($side:tt),+) => {
             impl $(<$lt>)? sealed::Sealed for $name $(<$lt>)? {}
+            impl<'db> tsrs_core::ptr::record::Project<NodeFamily<'db>,NodeHeader<'db>> for $name $(<$lt>)? {
+                #[inline]
+                fn slots() {}
+                #[inline]
+                fn project<'s>(():&'s (),header:&'s NodeHeader<'db>) -> Option<&'s Self> {
+                    if let NodeLinks::$name(link)=header.slots() {link.get()} else {None}
+                }
+            }
+            impl<'db> tsrs_core::ptr::record::Publish<'db,NodeFamily<'db>,NodeHeader<'db>> for $name $(<$lt>)? {
+                #[inline]
+                fn publish(&'db self,():&(), header:&NodeHeader<'db>) {
+                    let NodeLinks::$name(link)=header.slots() else {unreachable!()};
+                    link.publish(self);
+                }
+            }
             impl<'db> NodePayload<'db> for $name $(<$lt>)? {
+                #[inline]
+                fn links() -> NodeLinks<'db> { NodeLinks::$name(Default::default()) }
                 const TAG:NodeDataTag=NodeDataTag::$name;
                 const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self> = {
                     let path = tsrs_core::ptr::record::Path::<NodeFamily<'db>,_>::root()$(.split().$step)+;
@@ -1306,7 +1332,7 @@ function genNodeDataEnum() {
                     path
                 };
                 #[inline]
-                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::NodeParent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
+                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: NodeHeader<'db>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
                     let block = Self::VARIANT.pack(fields, label, self);
                     let (record, payload) = tsrs_core::shared_graph!(

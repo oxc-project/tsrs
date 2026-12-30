@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 mod arena_range_test;
 mod batch_test;
 mod build_test;

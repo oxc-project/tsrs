@@ -24,8 +24,6 @@ pub(crate) mod ranges;
 #[cfg(any(debug_assertions, feature = "checked-cells"))]
 pub(crate) use audit::contains as in_bound_file;
 #[cfg(not(compressed_ptrs))]
-pub(crate) mod origins;
-#[cfg(not(compressed_ptrs))]
 mod plain;
 #[cfg(compressed_ptrs)]
 use crate::reserve::{Backing as Chunk, alloc_backing as alloc_chunk};
@@ -698,8 +696,6 @@ struct Slab {
 
 impl Slab {
     fn from_chunk(chunk: Chunk, size: usize) -> Arc<Self> {
-        #[cfg(not(compressed_ptrs))]
-        origins::register(chunk.as_ptr(), size);
         Arc::new(Self { chunk: Some(chunk), size, retired: AtomicBool::new(false) })
     }
 
@@ -829,8 +825,6 @@ fn slab_trim(slab: &Arc<Slab>, end: usize, new_end: usize, large: bool) -> bool 
 impl Drop for Slab {
     fn drop(&mut self) {
         let chunk = self.chunk.take().unwrap();
-        #[cfg(not(compressed_ptrs))]
-        origins::remove(chunk.as_ptr());
         if *self.retired.get_mut() {
             // Retired addresses must never be reused. Plain pointers keep
             // the allocation. Compressed pointers can discard its pages.

@@ -58,6 +58,43 @@ impl<'db> SymbolData<'db> {
 pub struct SymbolFamily<'db>(std::marker::PhantomData<&'db ()>);
 impl<'db> Family for SymbolFamily<'db> {
     type Tree = (Leaf<SymbolData<'db>>, Leaf<()>);
+    type Slots = OwnerLink<'db>;
+}
+type OwnerLink<'db> = tsrs_core::ptr::record::Field<'db, SymbolData<'db>>;
+
+impl<'db> tsrs_core::ptr::record::Project<SymbolFamily<'db>, LinkFields<'db>> for SymbolData<'db> {
+    #[inline]
+    fn slots() -> OwnerLink<'db> {
+        OwnerLink::default()
+    }
+    #[inline]
+    fn project<'s>(link: &'s OwnerLink<'db>, _: &'s LinkFields<'db>) -> Option<&'s Self> {
+        link.get()
+    }
+}
+impl<'db> tsrs_core::ptr::record::Publish<'db, SymbolFamily<'db>, LinkFields<'db>>
+    for SymbolData<'db>
+{
+    #[inline]
+    fn publish(&'db self, link: &OwnerLink<'db>, _: &LinkFields<'db>) {
+        link.publish(self);
+    }
+}
+
+// An instance has a link to the owner instead of a payload of its own.
+impl<'db> tsrs_core::ptr::record::Project<SymbolFamily<'db>, LinkFields<'db>> for () {
+    #[inline]
+    fn slots() -> OwnerLink<'db> {
+        OwnerLink::default()
+    }
+    #[inline]
+    fn project<'s>(_: &'s OwnerLink<'db>, _: &'s LinkFields<'db>) -> Option<&'s Self> {
+        Some(&())
+    }
+}
+impl<'db> tsrs_core::ptr::record::Publish<'db, SymbolFamily<'db>, LinkFields<'db>> for () {
+    #[inline]
+    fn publish(&'db self, _: &OwnerLink<'db>, _: &LinkFields<'db>) {}
 }
 
 type LinkFields<'db> = Link<'db, Symbol<'db>, SymbolTables<'db>, TAG_TABLES>;
@@ -96,7 +133,7 @@ const _: () = assert!(SymbolWithData::PAYLOAD_OFFSET == std::mem::size_of::<Symb
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     // A wide parent pointer and its flags occupy two words.
-    let header = if tsrs_core::COMPRESSED_PTRS { 16 } else { 24 };
+    let header = if tsrs_core::COMPRESSED_PTRS { 24 } else { 32 };
     assert!(std::mem::size_of::<Symbol>() == header);
     // Store the original &str inline. A separate descriptor would cost another word per name.
     assert!(std::mem::size_of::<SymbolWithData>() == header + 24);
@@ -105,8 +142,8 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     {
         // A fat string and a fat slice each need a four-byte borrow counter.
-        assert!(std::mem::size_of::<Symbol>() == 16);
-        assert!(std::mem::size_of::<SymbolWithData>() == 40);
+        assert!(std::mem::size_of::<Symbol>() == 24);
+        assert!(std::mem::size_of::<SymbolWithData>() == 48);
     };
 };
 

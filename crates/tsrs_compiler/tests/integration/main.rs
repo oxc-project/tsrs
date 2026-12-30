@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 mod affinity_test;
 mod arena_leak_889_test;
 mod checker_test;

@@ -4301,6 +4301,220 @@ pub enum NodeDataTag {
 }
 
 #[doc(hidden)]
+pub enum NodeLinks<'db> {
+    Token(tsrs_core::ptr::record::Field<'db, Token>),
+    Identifier(tsrs_core::ptr::record::Field<'db, Identifier<'db>>),
+    PrivateIdentifier(tsrs_core::ptr::record::Field<'db, PrivateIdentifier<'db>>),
+    QualifiedName(tsrs_core::ptr::record::Field<'db, QualifiedName<'db>>),
+    ComputedPropertyName(tsrs_core::ptr::record::Field<'db, ComputedPropertyName<'db>>),
+    Decorator(tsrs_core::ptr::record::Field<'db, Decorator<'db>>),
+    EmptyStatement(tsrs_core::ptr::record::Field<'db, EmptyStatement<'db>>),
+    IfStatement(tsrs_core::ptr::record::Field<'db, IfStatement<'db>>),
+    DoStatement(tsrs_core::ptr::record::Field<'db, DoStatement<'db>>),
+    WhileStatement(tsrs_core::ptr::record::Field<'db, WhileStatement<'db>>),
+    ForStatement(tsrs_core::ptr::record::Field<'db, ForStatement<'db>>),
+    ForInOrOfStatement(tsrs_core::ptr::record::Field<'db, ForInOrOfStatement<'db>>),
+    BreakStatement(tsrs_core::ptr::record::Field<'db, BreakStatement<'db>>),
+    ContinueStatement(tsrs_core::ptr::record::Field<'db, ContinueStatement<'db>>),
+    ReturnStatement(tsrs_core::ptr::record::Field<'db, ReturnStatement<'db>>),
+    WithStatement(tsrs_core::ptr::record::Field<'db, WithStatement<'db>>),
+    SwitchStatement(tsrs_core::ptr::record::Field<'db, SwitchStatement<'db>>),
+    CaseBlock(tsrs_core::ptr::record::Field<'db, CaseBlock<'db>>),
+    CaseClause(tsrs_core::ptr::record::Field<'db, CaseClause<'db>>),
+    DefaultClause(tsrs_core::ptr::record::Field<'db, DefaultClause<'db>>),
+    ThrowStatement(tsrs_core::ptr::record::Field<'db, ThrowStatement<'db>>),
+    TryStatement(tsrs_core::ptr::record::Field<'db, TryStatement<'db>>),
+    CatchClause(tsrs_core::ptr::record::Field<'db, CatchClause<'db>>),
+    DebuggerStatement(tsrs_core::ptr::record::Field<'db, DebuggerStatement<'db>>),
+    LabeledStatement(tsrs_core::ptr::record::Field<'db, LabeledStatement<'db>>),
+    ExpressionStatement(tsrs_core::ptr::record::Field<'db, ExpressionStatement<'db>>),
+    Block(tsrs_core::ptr::record::Field<'db, Block<'db>>),
+    VariableStatement(tsrs_core::ptr::record::Field<'db, VariableStatement<'db>>),
+    VariableDeclaration(tsrs_core::ptr::record::Field<'db, VariableDeclaration<'db>>),
+    VariableDeclarationList(tsrs_core::ptr::record::Field<'db, VariableDeclarationList<'db>>),
+    BindingPattern(tsrs_core::ptr::record::Field<'db, BindingPattern<'db>>),
+    ParameterDeclaration(tsrs_core::ptr::record::Field<'db, ParameterDeclaration<'db>>),
+    BindingElement(tsrs_core::ptr::record::Field<'db, BindingElement<'db>>),
+    MissingDeclaration(tsrs_core::ptr::record::Field<'db, MissingDeclaration<'db>>),
+    FunctionDeclaration(tsrs_core::ptr::record::Field<'db, FunctionDeclaration<'db>>),
+    ClassDeclaration(tsrs_core::ptr::record::Field<'db, ClassDeclaration<'db>>),
+    ClassExpression(tsrs_core::ptr::record::Field<'db, ClassExpression<'db>>),
+    HeritageClause(tsrs_core::ptr::record::Field<'db, HeritageClause<'db>>),
+    InterfaceDeclaration(tsrs_core::ptr::record::Field<'db, InterfaceDeclaration<'db>>),
+    TypeAliasDeclaration(tsrs_core::ptr::record::Field<'db, TypeAliasDeclaration<'db>>),
+    EnumMember(tsrs_core::ptr::record::Field<'db, EnumMember<'db>>),
+    EnumDeclaration(tsrs_core::ptr::record::Field<'db, EnumDeclaration<'db>>),
+    ModuleBlock(tsrs_core::ptr::record::Field<'db, ModuleBlock<'db>>),
+    NotEmittedStatement(tsrs_core::ptr::record::Field<'db, NotEmittedStatement<'db>>),
+    NotEmittedTypeElement(tsrs_core::ptr::record::Field<'db, NotEmittedTypeElement<'db>>),
+    ImportDeclaration(tsrs_core::ptr::record::Field<'db, ImportDeclaration<'db>>),
+    ExternalModuleReference(tsrs_core::ptr::record::Field<'db, ExternalModuleReference<'db>>),
+    NamespaceImport(tsrs_core::ptr::record::Field<'db, NamespaceImport<'db>>),
+    NamedImports(tsrs_core::ptr::record::Field<'db, NamedImports<'db>>),
+    ExportAssignment(tsrs_core::ptr::record::Field<'db, ExportAssignment<'db>>),
+    NamespaceExportDeclaration(tsrs_core::ptr::record::Field<'db, NamespaceExportDeclaration<'db>>),
+    NamespaceExport(tsrs_core::ptr::record::Field<'db, NamespaceExport<'db>>),
+    NamedExports(tsrs_core::ptr::record::Field<'db, NamedExports<'db>>),
+    ExportSpecifier(tsrs_core::ptr::record::Field<'db, ExportSpecifier<'db>>),
+    CallSignatureDeclaration(tsrs_core::ptr::record::Field<'db, CallSignatureDeclaration<'db>>),
+    ConstructSignatureDeclaration(
+        tsrs_core::ptr::record::Field<'db, ConstructSignatureDeclaration<'db>>,
+    ),
+    ConstructorDeclaration(tsrs_core::ptr::record::Field<'db, ConstructorDeclaration<'db>>),
+    GetAccessorDeclaration(tsrs_core::ptr::record::Field<'db, GetAccessorDeclaration<'db>>),
+    SetAccessorDeclaration(tsrs_core::ptr::record::Field<'db, SetAccessorDeclaration<'db>>),
+    IndexSignatureDeclaration(tsrs_core::ptr::record::Field<'db, IndexSignatureDeclaration<'db>>),
+    MethodSignatureDeclaration(tsrs_core::ptr::record::Field<'db, MethodSignatureDeclaration<'db>>),
+    MethodDeclaration(tsrs_core::ptr::record::Field<'db, MethodDeclaration<'db>>),
+    PropertySignatureDeclaration(
+        tsrs_core::ptr::record::Field<'db, PropertySignatureDeclaration<'db>>,
+    ),
+    PropertyDeclaration(tsrs_core::ptr::record::Field<'db, PropertyDeclaration<'db>>),
+    SemicolonClassElement(tsrs_core::ptr::record::Field<'db, SemicolonClassElement<'db>>),
+    ClassStaticBlockDeclaration(
+        tsrs_core::ptr::record::Field<'db, ClassStaticBlockDeclaration<'db>>,
+    ),
+    OmittedExpression(tsrs_core::ptr::record::Field<'db, OmittedExpression>),
+    KeywordExpression(tsrs_core::ptr::record::Field<'db, KeywordExpression<'db>>),
+    StringLiteral(tsrs_core::ptr::record::Field<'db, StringLiteral<'db>>),
+    NumericLiteral(tsrs_core::ptr::record::Field<'db, NumericLiteral<'db>>),
+    BigIntLiteral(tsrs_core::ptr::record::Field<'db, BigIntLiteral<'db>>),
+    RegularExpressionLiteral(tsrs_core::ptr::record::Field<'db, RegularExpressionLiteral<'db>>),
+    NoSubstitutionTemplateLiteral(
+        tsrs_core::ptr::record::Field<'db, NoSubstitutionTemplateLiteral<'db>>,
+    ),
+    BinaryExpression(tsrs_core::ptr::record::Field<'db, BinaryExpression<'db>>),
+    PrefixUnaryExpression(tsrs_core::ptr::record::Field<'db, PrefixUnaryExpression<'db>>),
+    PostfixUnaryExpression(tsrs_core::ptr::record::Field<'db, PostfixUnaryExpression<'db>>),
+    YieldExpression(tsrs_core::ptr::record::Field<'db, YieldExpression<'db>>),
+    ArrowFunction(tsrs_core::ptr::record::Field<'db, ArrowFunction<'db>>),
+    FunctionExpression(tsrs_core::ptr::record::Field<'db, FunctionExpression<'db>>),
+    AsExpression(tsrs_core::ptr::record::Field<'db, AsExpression<'db>>),
+    SatisfiesExpression(tsrs_core::ptr::record::Field<'db, SatisfiesExpression<'db>>),
+    ConditionalExpression(tsrs_core::ptr::record::Field<'db, ConditionalExpression<'db>>),
+    PropertyAccessExpression(tsrs_core::ptr::record::Field<'db, PropertyAccessExpression<'db>>),
+    ElementAccessExpression(tsrs_core::ptr::record::Field<'db, ElementAccessExpression<'db>>),
+    CallExpression(tsrs_core::ptr::record::Field<'db, CallExpression<'db>>),
+    NewExpression(tsrs_core::ptr::record::Field<'db, NewExpression<'db>>),
+    MetaProperty(tsrs_core::ptr::record::Field<'db, MetaProperty<'db>>),
+    NonNullExpression(tsrs_core::ptr::record::Field<'db, NonNullExpression<'db>>),
+    SpreadElement(tsrs_core::ptr::record::Field<'db, SpreadElement<'db>>),
+    TemplateExpression(tsrs_core::ptr::record::Field<'db, TemplateExpression<'db>>),
+    TemplateSpan(tsrs_core::ptr::record::Field<'db, TemplateSpan<'db>>),
+    TaggedTemplateExpression(tsrs_core::ptr::record::Field<'db, TaggedTemplateExpression<'db>>),
+    ParenthesizedExpression(tsrs_core::ptr::record::Field<'db, ParenthesizedExpression<'db>>),
+    ArrayLiteralExpression(tsrs_core::ptr::record::Field<'db, ArrayLiteralExpression<'db>>),
+    ObjectLiteralExpression(tsrs_core::ptr::record::Field<'db, ObjectLiteralExpression<'db>>),
+    SpreadAssignment(tsrs_core::ptr::record::Field<'db, SpreadAssignment<'db>>),
+    PropertyAssignment(tsrs_core::ptr::record::Field<'db, PropertyAssignment<'db>>),
+    ShorthandPropertyAssignment(
+        tsrs_core::ptr::record::Field<'db, ShorthandPropertyAssignment<'db>>,
+    ),
+    DeleteExpression(tsrs_core::ptr::record::Field<'db, DeleteExpression<'db>>),
+    TypeOfExpression(tsrs_core::ptr::record::Field<'db, TypeOfExpression<'db>>),
+    VoidExpression(tsrs_core::ptr::record::Field<'db, VoidExpression<'db>>),
+    AwaitExpression(tsrs_core::ptr::record::Field<'db, AwaitExpression<'db>>),
+    TypeAssertion(tsrs_core::ptr::record::Field<'db, TypeAssertion<'db>>),
+    KeywordTypeNode(tsrs_core::ptr::record::Field<'db, KeywordTypeNode>),
+    UnionTypeNode(tsrs_core::ptr::record::Field<'db, UnionTypeNode<'db>>),
+    IntersectionTypeNode(tsrs_core::ptr::record::Field<'db, IntersectionTypeNode<'db>>),
+    ConditionalTypeNode(tsrs_core::ptr::record::Field<'db, ConditionalTypeNode<'db>>),
+    TypeOperatorNode(tsrs_core::ptr::record::Field<'db, TypeOperatorNode<'db>>),
+    InferTypeNode(tsrs_core::ptr::record::Field<'db, InferTypeNode<'db>>),
+    ArrayTypeNode(tsrs_core::ptr::record::Field<'db, ArrayTypeNode<'db>>),
+    IndexedAccessTypeNode(tsrs_core::ptr::record::Field<'db, IndexedAccessTypeNode<'db>>),
+    TypeReferenceNode(tsrs_core::ptr::record::Field<'db, TypeReferenceNode<'db>>),
+    ExpressionWithTypeArguments(
+        tsrs_core::ptr::record::Field<'db, ExpressionWithTypeArguments<'db>>,
+    ),
+    LiteralTypeNode(tsrs_core::ptr::record::Field<'db, LiteralTypeNode<'db>>),
+    ThisTypeNode(tsrs_core::ptr::record::Field<'db, ThisTypeNode>),
+    TypePredicateNode(tsrs_core::ptr::record::Field<'db, TypePredicateNode<'db>>),
+    ImportAttribute(tsrs_core::ptr::record::Field<'db, ImportAttribute<'db>>),
+    ImportAttributes(tsrs_core::ptr::record::Field<'db, ImportAttributes<'db>>),
+    TypeQueryNode(tsrs_core::ptr::record::Field<'db, TypeQueryNode<'db>>),
+    MappedTypeNode(tsrs_core::ptr::record::Field<'db, MappedTypeNode<'db>>),
+    TypeLiteralNode(tsrs_core::ptr::record::Field<'db, TypeLiteralNode<'db>>),
+    TupleTypeNode(tsrs_core::ptr::record::Field<'db, TupleTypeNode<'db>>),
+    NamedTupleMember(tsrs_core::ptr::record::Field<'db, NamedTupleMember<'db>>),
+    OptionalTypeNode(tsrs_core::ptr::record::Field<'db, OptionalTypeNode<'db>>),
+    RestTypeNode(tsrs_core::ptr::record::Field<'db, RestTypeNode<'db>>),
+    ParenthesizedTypeNode(tsrs_core::ptr::record::Field<'db, ParenthesizedTypeNode<'db>>),
+    FunctionTypeNode(tsrs_core::ptr::record::Field<'db, FunctionTypeNode<'db>>),
+    ConstructorTypeNode(tsrs_core::ptr::record::Field<'db, ConstructorTypeNode<'db>>),
+    TemplateHead(tsrs_core::ptr::record::Field<'db, TemplateHead<'db>>),
+    TemplateMiddle(tsrs_core::ptr::record::Field<'db, TemplateMiddle<'db>>),
+    TemplateTail(tsrs_core::ptr::record::Field<'db, TemplateTail<'db>>),
+    TemplateLiteralTypeNode(tsrs_core::ptr::record::Field<'db, TemplateLiteralTypeNode<'db>>),
+    TemplateLiteralTypeSpan(tsrs_core::ptr::record::Field<'db, TemplateLiteralTypeSpan<'db>>),
+    SyntheticExpression(tsrs_core::ptr::record::Field<'db, SyntheticExpression<'db>>),
+    PartiallyEmittedExpression(tsrs_core::ptr::record::Field<'db, PartiallyEmittedExpression<'db>>),
+    JsxElement(tsrs_core::ptr::record::Field<'db, JsxElement<'db>>),
+    JsxAttributes(tsrs_core::ptr::record::Field<'db, JsxAttributes<'db>>),
+    JsxNamespacedName(tsrs_core::ptr::record::Field<'db, JsxNamespacedName<'db>>),
+    JsxOpeningElement(tsrs_core::ptr::record::Field<'db, JsxOpeningElement<'db>>),
+    JsxSelfClosingElement(tsrs_core::ptr::record::Field<'db, JsxSelfClosingElement<'db>>),
+    JsxFragment(tsrs_core::ptr::record::Field<'db, JsxFragment<'db>>),
+    JsxOpeningFragment(tsrs_core::ptr::record::Field<'db, JsxOpeningFragment>),
+    JsxClosingFragment(tsrs_core::ptr::record::Field<'db, JsxClosingFragment>),
+    JsxAttribute(tsrs_core::ptr::record::Field<'db, JsxAttribute<'db>>),
+    JsxSpreadAttribute(tsrs_core::ptr::record::Field<'db, JsxSpreadAttribute<'db>>),
+    JsxClosingElement(tsrs_core::ptr::record::Field<'db, JsxClosingElement<'db>>),
+    JsxExpression(tsrs_core::ptr::record::Field<'db, JsxExpression<'db>>),
+    JsxText(tsrs_core::ptr::record::Field<'db, JsxText<'db>>),
+    SyntaxList(tsrs_core::ptr::record::Field<'db, SyntaxList<'db>>),
+    JSDoc(tsrs_core::ptr::record::Field<'db, JSDoc<'db>>),
+    JSDocTypeExpression(tsrs_core::ptr::record::Field<'db, JSDocTypeExpression<'db>>),
+    JSDocNonNullableType(tsrs_core::ptr::record::Field<'db, JSDocNonNullableType<'db>>),
+    JSDocNullableType(tsrs_core::ptr::record::Field<'db, JSDocNullableType<'db>>),
+    JSDocAllType(tsrs_core::ptr::record::Field<'db, JSDocAllType>),
+    JSDocVariadicType(tsrs_core::ptr::record::Field<'db, JSDocVariadicType<'db>>),
+    JSDocOptionalType(tsrs_core::ptr::record::Field<'db, JSDocOptionalType<'db>>),
+    JSDocTypeTag(tsrs_core::ptr::record::Field<'db, JSDocTypeTag<'db>>),
+    JSDocUnknownTag(tsrs_core::ptr::record::Field<'db, JSDocUnknownTag<'db>>),
+    JSDocTemplateTag(tsrs_core::ptr::record::Field<'db, JSDocTemplateTag<'db>>),
+    JSDocReturnTag(tsrs_core::ptr::record::Field<'db, JSDocReturnTag<'db>>),
+    JSDocPublicTag(tsrs_core::ptr::record::Field<'db, JSDocPublicTag<'db>>),
+    JSDocPrivateTag(tsrs_core::ptr::record::Field<'db, JSDocPrivateTag<'db>>),
+    JSDocProtectedTag(tsrs_core::ptr::record::Field<'db, JSDocProtectedTag<'db>>),
+    JSDocReadonlyTag(tsrs_core::ptr::record::Field<'db, JSDocReadonlyTag<'db>>),
+    JSDocOverrideTag(tsrs_core::ptr::record::Field<'db, JSDocOverrideTag<'db>>),
+    JSDocDeprecatedTag(tsrs_core::ptr::record::Field<'db, JSDocDeprecatedTag<'db>>),
+    JSDocSeeTag(tsrs_core::ptr::record::Field<'db, JSDocSeeTag<'db>>),
+    JSDocImplementsTag(tsrs_core::ptr::record::Field<'db, JSDocImplementsTag<'db>>),
+    JSDocAugmentsTag(tsrs_core::ptr::record::Field<'db, JSDocAugmentsTag<'db>>),
+    JSDocSatisfiesTag(tsrs_core::ptr::record::Field<'db, JSDocSatisfiesTag<'db>>),
+    JSDocThrowsTag(tsrs_core::ptr::record::Field<'db, JSDocThrowsTag<'db>>),
+    JSDocThisTag(tsrs_core::ptr::record::Field<'db, JSDocThisTag<'db>>),
+    JSDocImportTag(tsrs_core::ptr::record::Field<'db, JSDocImportTag<'db>>),
+    JSDocCallbackTag(tsrs_core::ptr::record::Field<'db, JSDocCallbackTag<'db>>),
+    JSDocOverloadTag(tsrs_core::ptr::record::Field<'db, JSDocOverloadTag<'db>>),
+    JSDocTypedefTag(tsrs_core::ptr::record::Field<'db, JSDocTypedefTag<'db>>),
+    JSDocSignature(tsrs_core::ptr::record::Field<'db, JSDocSignature<'db>>),
+    JSDocNameReference(tsrs_core::ptr::record::Field<'db, JSDocNameReference<'db>>),
+    SourceFile(tsrs_core::ptr::record::Field<'db, SourceFile<'db>>),
+    ModuleDeclaration(tsrs_core::ptr::record::Field<'db, ModuleDeclaration<'db>>),
+    ImportEqualsDeclaration(tsrs_core::ptr::record::Field<'db, ImportEqualsDeclaration<'db>>),
+    ExportDeclaration(tsrs_core::ptr::record::Field<'db, ExportDeclaration<'db>>),
+    ImportTypeNode(tsrs_core::ptr::record::Field<'db, ImportTypeNode<'db>>),
+    ImportClause(tsrs_core::ptr::record::Field<'db, ImportClause<'db>>),
+    ImportSpecifier(tsrs_core::ptr::record::Field<'db, ImportSpecifier<'db>>),
+    JSDocText(tsrs_core::ptr::record::Field<'db, JSDocText<'db>>),
+    JSDocLink(tsrs_core::ptr::record::Field<'db, JSDocLink<'db>>),
+    JSDocLinkPlain(tsrs_core::ptr::record::Field<'db, JSDocLinkPlain<'db>>),
+    JSDocLinkCode(tsrs_core::ptr::record::Field<'db, JSDocLinkCode<'db>>),
+    TypeParameterDeclaration(tsrs_core::ptr::record::Field<'db, TypeParameterDeclaration<'db>>),
+    SyntheticReferenceExpression(
+        tsrs_core::ptr::record::Field<'db, SyntheticReferenceExpression<'db>>,
+    ),
+    JSDocTypeLiteral(tsrs_core::ptr::record::Field<'db, JSDocTypeLiteral<'db>>),
+    JSDocParameterOrPropertyTag(
+        tsrs_core::ptr::record::Field<'db, JSDocParameterOrPropertyTag<'db>>,
+    ),
+    FlowSwitchClauseData(tsrs_core::ptr::record::Field<'db, FlowSwitchClauseData<'db>>),
+    FlowReduceLabelData(tsrs_core::ptr::record::Field<'db, FlowReduceLabelData<'db>>),
+}
+#[doc(hidden)]
 pub struct NodeFamily<'db>(std::marker::PhantomData<&'db ()>);
 impl<'db> tsrs_core::ptr::record::Family for NodeFamily<'db> {
     type Tree = (
@@ -4914,6 +5128,7 @@ impl<'db> tsrs_core::ptr::record::Family for NodeFamily<'db> {
             ),
         ),
     );
+    type Slots = ();
 }
 #[doc(hidden)]
 pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
@@ -5672,21 +5887,46 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
 mod sealed {
     pub trait Sealed {}
 }
-pub(crate) trait NodePayload<'db>: sealed::Sealed + Sized + Send + Sync + 'db {
+pub(crate) trait NodePayload<'db>:
+    sealed::Sealed
+    + tsrs_core::ptr::record::Project<NodeFamily<'db>, NodeHeader<'db>>
+    + Sized
+    + Send
+    + Sync
+    + 'db
+{
+    fn links() -> NodeLinks<'db>;
     const TAG: NodeDataTag;
     const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>, Self>;
     fn allocate(
         self,
         db: crate::Db<'db>,
         local: &'db tsrs_core::arena::RecordArena,
-        label: tsrs_core::ptr::record::NodeParent<'db, Node<'db>, Kind, NodeDataTag>,
+        label: NodeHeader<'db>,
         fields: NodeFields,
     ) -> (P<'db, Node<'db>>, &'db Self);
 }
 macro_rules! payload {
         ($name:ident $(<$lt:lifetime>)?, [$($step:tt),+], $($side:tt),+) => {
             impl $(<$lt>)? sealed::Sealed for $name $(<$lt>)? {}
+            impl<'db> tsrs_core::ptr::record::Project<NodeFamily<'db>,NodeHeader<'db>> for $name $(<$lt>)? {
+                #[inline]
+                fn slots() {}
+                #[inline]
+                fn project<'s>(():&'s (),header:&'s NodeHeader<'db>) -> Option<&'s Self> {
+                    if let NodeLinks::$name(link)=header.slots() {link.get()} else {None}
+                }
+            }
+            impl<'db> tsrs_core::ptr::record::Publish<'db,NodeFamily<'db>,NodeHeader<'db>> for $name $(<$lt>)? {
+                #[inline]
+                fn publish(&'db self,():&(), header:&NodeHeader<'db>) {
+                    let NodeLinks::$name(link)=header.slots() else {unreachable!()};
+                    link.publish(self);
+                }
+            }
             impl<'db> NodePayload<'db> for $name $(<$lt>)? {
+                #[inline]
+                fn links() -> NodeLinks<'db> { NodeLinks::$name(Default::default()) }
                 const TAG:NodeDataTag=NodeDataTag::$name;
                 const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self> = {
                     let path = tsrs_core::ptr::record::Path::<NodeFamily<'db>,_>::root()$(.split().$step)+;
@@ -5694,7 +5934,7 @@ macro_rules! payload {
                     path
                 };
                 #[inline]
-                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::NodeParent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
+                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: NodeHeader<'db>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
                     let block = Self::VARIANT.pack(fields, label, self);
                     let (record, payload) = tsrs_core::shared_graph!(

@@ -940,8 +940,6 @@ pub(crate) struct RegionInner {
     arena: Box<Arena>,
     /// Held by the thread that has the region entered: a region's arena is used by one thread at a time.
     lock: OwnerLock,
-    /// Addresses of objects outside the region registered as owned by it (`adopt_owner`).
-    owners: Mutex<Vec<usize>>,
     /// Run when the region is freed, before anything else (`on_free`).
     on_free: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
     /// `retire_on_free`.
@@ -1013,7 +1011,6 @@ impl Region {
                 large_slabs,
             )),
             lock: OwnerLock { state: Mutex::new((None, 0, 0)), released: Condvar::new() },
-            owners: Mutex::new(Vec::new()),
             on_free: Mutex::new(Vec::new()),
             retire: AtomicBool::new(false),
             escaped: AtomicBool::new(false),
@@ -1070,16 +1067,6 @@ impl Region {
     /// outside the region that must forget pointers into it.
     pub fn on_free(&self, f: Box<dyn FnOnce() + Send>) {
         self.0.on_free.lock().unwrap().push(f);
-    }
-
-    /// Registers the object at `addr` (not in any region, e.g. a heap object shared by several region owners) as owned
-    /// by this region, so `enter_owner(addr)` routes to it while the region lives.
-    pub fn adopt_owner(&self, addr: usize) {
-        self.0.owners.lock().unwrap().push(addr);
-        REGISTRY
-            .write()
-            .unwrap()
-            .insert(reg_key(addr), (reg_key(addr + 1), Arc::downgrade(&self.0)));
     }
 
     /// Total size of the region's chunks.
@@ -1525,13 +1512,10 @@ impl Drop for RegionInner {
         }
         let arena = &*self.arena;
         let chunks = arena.chunks();
-        if arena.registered || !self.owners.get_mut().unwrap().is_empty() {
+        if arena.registered {
             let mut reg = REGISTRY.write().unwrap();
             for &(start, _) in &chunks {
                 reg.remove(&reg_key(start));
-            }
-            for addr in self.owners.get_mut().unwrap().drain(..) {
-                reg.remove(&reg_key(addr));
             }
         }
         let drops = std::mem::take(&mut *arena.drops.borrow_mut());

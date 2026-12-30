@@ -230,6 +230,9 @@ fn own_stack_resident() -> Option<usize> {
 pub fn page_size() -> usize {
     static PAGE_SIZE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *PAGE_SIZE.get_or_init(|| {
+        #[cfg(all(not(target_os = "linux"), target_pointer_width = "64"))]
+        let size = region::page::size();
+        #[cfg(any(target_os = "linux", target_pointer_width = "32"))]
         let size = rustix::param::page_size();
         if size.is_power_of_two() { size } else { 4096 }
     })

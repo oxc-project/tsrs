@@ -1,11 +1,10 @@
-//! Publish a parent pointer and the metadata of its child in one word.
+//! Publish a parent pointer and the metadata of its child in one snapshot.
 
 #![forbid(unsafe_code)]
 
 use super::ArenaPtr;
 
-/// A parent and 19 bits of metadata. Plain 64-bit parents must be aligned
-/// to eight bytes and have an address below 2^48.
+/// A parent and 19 bits of metadata.
 pub struct HeaderLink<'owner, T> {
     parent: Option<ArenaPtr<'owner, T>>,
     metadata: u32,
@@ -39,8 +38,6 @@ impl<'owner, T> HeaderLink<'owner, T> {
     }
 }
 
-// The AST stores a four-byte parent and its fields directly in these modes.
-#[cfg(any(compressed_ptrs, target_pointer_width = "32"))]
 impl<T> crate::frozen::SharedValue for HeaderLink<'_, T> {
     crate::shared_fallback!(@body);
 }

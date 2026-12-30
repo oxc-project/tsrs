@@ -1256,18 +1256,7 @@ function genNodeDataEnum() {
     for (const e of EXTRA_DATA) w(`    ${e},`);
     w("}");
     w();
-    w("impl NodeDataTag {");
-    w("    /// Decode the index of an allocated payload.");
-    w("    #[inline]");
-    w("    pub(crate) fn from_u8(tag: u8) -> Self {");
-    w("        match tag {");
     const tags = [...nodes.map(n => n.name), ...EXTRA_DATA];
-    tags.forEach((name, index) => w(`            ${index} => Self::${name},`));
-    w('            _ => panic!("invalid node data tag {tag}"),');
-    w("        }");
-    w("    }");
-    w("}");
-    w();
     // Leaf indices are the payload tags. Fill the last level to get a complete tree.
     const leaves = tags.map(name => {
         const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
@@ -1304,7 +1293,7 @@ function genNodeDataEnum() {
     pub(crate) trait NodePayload<'db>: sealed::Sealed + Sized + Send + Sync + 'db {
         const TAG:NodeDataTag;
         const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self>;
-        fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self);
+        fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::NodeParent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self);
     }
     macro_rules! payload {
         ($name:ident $(<$lt:lifetime>)?, [$($step:tt),+], $($side:tt),+) => {
@@ -1317,7 +1306,7 @@ function genNodeDataEnum() {
                     path
                 };
                 #[inline]
-                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
+                fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, label: tsrs_core::ptr::record::NodeParent<'db, Node<'db>, Kind, NodeDataTag>, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
                     let block = Self::VARIANT.pack(fields, label, self);
                     let (record, payload) = tsrs_core::shared_graph!(

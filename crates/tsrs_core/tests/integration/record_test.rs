@@ -22,17 +22,17 @@ fn typed_block_keeps_padded_and_empty_payloads_with_their_headers() {
     let owner = RecordArena::new(4096);
     let (padded, empty) = owner.writer().split();
     let (left, right) = Path::<Payloads<'_>, _>::root().split();
-    let record = left.pack(7, Header::new(9, 9, 0, 0), Aligned(&source)).allocate(&padded);
-    let empty = right.split().1.pack(3, Header::new(8, 8, 0, 192), ()).allocate(&empty);
+    let record = left.pack(7, Header::new(9, 0, 0), Aligned(&source)).allocate(&padded);
+    let empty = right.split().1.pack(3, Header::new(8, 0, 192), ()).allocate(&empty);
     let parent = owner.alloc_copy(73_u64);
     record.label().set_parent(Some(parent));
     record.label().mark(1);
     assert_eq!(record.label().markers(), 1);
-    assert_eq!(record.label().kind(|code| code), 9);
+    assert_eq!(record.label().kind(), 9);
     assert_eq!(record.label().parent(), Some(parent));
     assert_eq!(*record.fields(), 7);
     assert_eq!(record.tag(), 0);
-    assert_eq!(record.label().variant(|tag| tag), 0);
+    assert_eq!(record.label().variant(), 0);
     assert_eq!(record.handle(|header| header).addr(), std::ptr::from_ref(record).addr());
     assert!(empty.try_payload(left).is_none());
     assert_eq!(empty.tag(), 192);
@@ -52,7 +52,7 @@ fn typed_block_keeps_the_payload_live_on_other_workers_and_drops_it_once() {
             scope
                 .spawn(|| {
                     let path = Path::<Payloads<'_>, _>::root().split().1.split().0;
-                    path.pack(42, Header::new(1, 1, 0, 128), Arc::clone(&data))
+                    path.pack(42, Header::new(1, 0, 128), Arc::clone(&data))
                         .allocate_pair(&graph.writer())
                 })
                 .join()
@@ -71,7 +71,7 @@ fn typed_block_keeps_the_payload_live_on_other_workers_and_drops_it_once() {
 fn typed_block_rejects_a_wrong_payload_even_on_the_same_branch() {
     let owner = RecordArena::new(4096);
     let (wrong, right) = Path::<Payloads<'_>, _>::root().split().1.split();
-    let record = right.pack(7, Header::new(9, 9, 0, 192), ()).allocate(&owner.writer());
+    let record = right.pack(7, Header::new(9, 0, 192), ()).allocate(&owner.writer());
     let _ = record.payload(wrong);
 }
 
@@ -92,7 +92,7 @@ fn changing_link_flags_cannot_change_the_payload_type() {
 #[should_panic(expected = "wrong record variant")]
 fn mismatched_typed_label_cannot_publish_a_block() {
     let path = Path::<Payloads<'_>, _>::root().split().0;
-    let _ = path.pack(7, Header::new(9, 9, 0, 128), Aligned("hello"));
+    let _ = path.pack(7, Header::new(9, 0, 128), Aligned("hello"));
 }
 
 #[test]
@@ -100,7 +100,7 @@ fn mismatched_typed_label_cannot_publish_a_block() {
 fn a_nontransparent_projection_cannot_supply_a_handle() {
     let owner = RecordArena::new(4096);
     let path = Path::<Payloads<'_>, _>::root().split().0;
-    let record = path.pack(7, Header::new(1, 1, 0, 0), Aligned("hello")).allocate(&owner.writer());
+    let record = path.pack(7, Header::new(1, 0, 0), Aligned("hello")).allocate(&owner.writer());
     let _ = record.handle(|header| header.fields());
 }
 
@@ -110,7 +110,7 @@ fn payload_handle_borrows_the_published_block() {
     let text = String::from("visible");
     let path = Path::<Payloads<'_>, _>::root().split().0;
     let (record, payload) =
-        path.pack(7, Header::new(1, 1, 0, 0), Aligned(&text)).allocate_with_handle(&owner.writer());
+        path.pack(7, Header::new(1, 0, 0), Aligned(&text)).allocate_with_handle(&owner.writer());
     std::thread::scope(|scope| {
         scope.spawn(move || {
             assert_eq!(payload.0, "visible");
@@ -160,11 +160,10 @@ fn records_inside_large_slabs_keep_their_payload_across_threads_and_reuse() {
     for name in ["first", "second", "third"] {
         const SIZE: usize = (1 << 20) + 4096;
         let owner = RecordArena::new(SIZE);
-        let first =
-            path.pack(1, Header::new(9, 9, 0, 0), Aligned("prefix")).allocate(&owner.writer());
+        let first = path.pack(1, Header::new(9, 0, 0), Aligned("prefix")).allocate(&owner.writer());
         // Cross multiple lookup spans while staying within a single slab.
         owner.alloc_slice(&vec![0_u8; SIZE - 512]);
-        let last = path.pack(2, Header::new(9, 9, 0, 0), Aligned(name)).allocate(&owner.writer());
+        let last = path.pack(2, Header::new(9, 0, 0), Aligned(name)).allocate(&owner.writer());
         std::thread::scope(|scope| {
             let reader = scope.spawn(|| {
                 assert_eq!(first.payload(path).0, "prefix");
@@ -172,7 +171,7 @@ fn records_inside_large_slabs_keep_their_payload_across_threads_and_reuse() {
             });
             let other = RecordArena::new(1 << 20);
             let another =
-                path.pack(3, Header::new(9, 9, 0, 0), Aligned("other")).allocate(&other.writer());
+                path.pack(3, Header::new(9, 0, 0), Aligned("other")).allocate(&other.writer());
             assert_eq!(another.payload(path).0, "other");
             drop(other);
             reader.join().unwrap();
@@ -190,7 +189,7 @@ fn batched_payloads_keep_padding_and_borrows_across_refills() {
     let mut records = Vec::new();
     for n in 0..65_u32 {
         let record = path
-            .pack(n, Header::new(9, 9, 0, 0), Aligned(&text))
+            .pack(n, Header::new(9, 0, 0), Aligned(&text))
             .allocate_batch(&batch, || graph.writer());
         records.push(record.handle(|header| header));
     }

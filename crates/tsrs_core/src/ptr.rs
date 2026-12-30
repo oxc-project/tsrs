@@ -646,7 +646,7 @@ pub struct PointerStorage<T, A>(A, std::marker::PhantomData<T>, std::marker::Pha
 // Only compressed handles are integers. Release publishes the referent's
 // initialization, Acquire observes it, and a swap performs both roles.
 macro_rules! shared_pointer {
-    ([$($generics:tt)*] $ty:ty, $atomic:ty, |$value:ident| $pack:expr, |$bits:ident $(, $origin:ident)?| $unpack:expr) => {
+    ([$($generics:tt)*] $ty:ty, $atomic:ty, |$value:ident| $pack:expr, |$bits:ident | $unpack:expr) => {
         impl $($generics)* crate::frozen::SharedValue for $ty {
             type Storage = PointerStorage<Self, $atomic>;
 
@@ -660,7 +660,6 @@ macro_rules! shared_pointer {
             fn load_from(cell: &Self::Storage) -> Self {
                 // Acquire observes initialization of the published referent.
                 let $bits = cell.0.load(std::sync::atomic::Ordering::Acquire);
-                $(let $origin = cell;)?
                 $unpack
             }
 
@@ -669,7 +668,6 @@ macro_rules! shared_pointer {
                 let $value = self;
                 // Publish the new referent and acquire the one returned.
                 let $bits = cell.0.swap($pack, std::sync::atomic::Ordering::AcqRel);
-                $(let $origin = cell;)?
                 $unpack
             }
 

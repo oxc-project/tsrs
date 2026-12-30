@@ -138,8 +138,13 @@ fn node_fields(loc: TextRange, flags: NodeFlags) -> NodeFields {
     NodeFields { flags: OwnedCell::new(flags), id: AtomicU32::new(0), loc: LocationCell::new(loc) }
 }
 
-fn new_header<'db>(kind: Kind, marker: u8, tag: NodeDataTag) -> NodeHeader<'db> {
-    NodeHeader::new(kind, kind as u16, marker << 1, tag)
+fn new_header(
+    local: &tsrs_core::arena::RecordArena,
+    kind: Kind,
+    marker: u8,
+    tag: NodeDataTag,
+) -> NodeHeader<'_> {
+    tsrs_core::ptr::record::Parent::new(kind, marker << 1, tag).in_node(local)
 }
 
 /// Creates a node that no factory makes (flow data), whose data struct is `data`.
@@ -151,7 +156,7 @@ pub(crate) fn new_node<'db, T: NodePayload<'db>>(
     data.allocate(
         db,
         db.local(),
-        new_header(kind, 0, T::TAG),
+        new_header(db.local(), kind, 0, T::TAG),
         node_fields(undefined_text_range(), NodeFlags::None),
     )
     .0
@@ -190,7 +195,7 @@ impl<'db> NodeFactory<'db> {
         let (node, payload) = data.allocate(
             self.db,
             self.local,
-            new_header(kind, tag, T::TAG),
+            new_header(self.local, kind, tag, T::TAG),
             node_fields(loc, flags),
         );
         (self.created(node), payload)
@@ -547,7 +552,7 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     };
 };
 
-type NodeHeader<'db> = tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag>;
+type NodeHeader<'db> = tsrs_core::ptr::record::NodeParent<'db, Node<'db>, Kind, NodeDataTag>;
 type NodeRecord<'db> = tsrs_core::ptr::record::Record<NodeFamily<'db>, NodeFields, NodeHeader<'db>>;
 pub type NodeAlloc<'db, T> =
     tsrs_core::ptr::record::Block<NodeFamily<'db>, NodeFields, NodeHeader<'db>, T>;
@@ -582,13 +587,13 @@ impl<'db> Node<'db> {
 impl<'db> Node<'db> {
     #[inline]
     pub fn kind(&self) -> Kind {
-        self.0.label().kind(|code| Kind::from_i16(code as i16))
+        self.0.label().kind()
     }
 
     /// Which data struct follows this node's header.
     #[inline]
     pub fn data_tag(&self) -> NodeDataTag {
-        self.0.label().variant(NodeDataTag::from_u8)
+        self.0.label().variant()
     }
 
     #[inline]
@@ -2134,7 +2139,7 @@ impl<'db> NodeFactory<'db> {
         }
         let block = <SourceFile<'db> as NodePayload<'db>>::VARIANT.pack(
             node_fields(undefined_text_range(), NodeFlags::None),
-            new_header(Kind::SourceFile, 0, NodeDataTag::SourceFile),
+            new_header(self.local, Kind::SourceFile, 0, NodeDataTag::SourceFile),
             SourceFile {
                 db: self.db,
                 handles: OnceLock::new(),

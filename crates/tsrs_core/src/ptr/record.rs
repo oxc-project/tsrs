@@ -264,13 +264,10 @@ impl<T: zerocopy::IntoBytes + zerocopy::Immutable, F> Label for Choice<T, F> {
     }
 }
 use super::ArenaPtr;
-#[cfg(all(not(compressed_ptrs), target_pointer_width = "64"))]
-use super::HeaderLink;
 use crate::OwnedCell;
 
 /// A parent, a small kind, the payload index and two marker bits.
 /// Only the parent and markers can change after allocation.
-#[cfg(any(compressed_ptrs, target_pointer_width = "32"))]
 pub struct Parent<'a, N, K, T = u8> {
     parent: OwnedCell<Option<ArenaPtr<'a, N>>>,
     kind: K,
@@ -278,7 +275,6 @@ pub struct Parent<'a, N, K, T = u8> {
     markers: OwnedCell<u8>,
 }
 
-#[cfg(any(compressed_ptrs, target_pointer_width = "32"))]
 impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable> Label for Parent<'_, N, K, T> {
     #[inline]
     fn with_tag(self, tag: u8) -> Self {
@@ -295,22 +291,21 @@ impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable> Label for Parent<'_, N,
     }
 }
 
-#[cfg(any(compressed_ptrs, target_pointer_width = "32"))]
 impl<'a, N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable>
     Parent<'a, N, K, T>
 {
     #[inline]
-    pub fn new(kind: K, _code: u16, markers: u8, tag: T) -> Self {
+    pub fn new(kind: K, markers: u8, tag: T) -> Self {
         Self { parent: OwnedCell::new(None), kind, tag, markers: OwnedCell::new(markers) }
     }
 
     #[inline]
-    pub fn variant(&self, _decode: impl FnOnce(u8) -> T) -> T {
+    pub fn variant(&self) -> T {
         self.tag
     }
 
     #[inline]
-    pub fn kind(&self, _decode: impl FnOnce(u16) -> K) -> K {
+    pub fn kind(&self) -> K {
         self.kind
     }
 
@@ -335,72 +330,40 @@ impl<'a, N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable>
     }
 }
 
-#[cfg(all(not(compressed_ptrs), target_pointer_width = "64"))]
-pub struct Parent<'a, N, K, T = u8> {
-    link: OwnedCell<HeaderLink<'a, N>>,
-    kind: PhantomData<(K, T)>,
-}
+/// With full-width pointers a dropless node borrows its typed parent state.
+///
+/// Four-byte handles keep it inline. Overlay builds own their cells
+/// directly so their destructors still run.
+#[cfg(all(not(compressed_ptrs), target_pointer_width = "64", not(feature = "shared-graph")))]
+pub type NodeParent<'a, N, K, T> = &'a Parent<'a, N, K, T>;
+#[cfg(any(compressed_ptrs, target_pointer_width = "32", feature = "shared-graph"))]
+pub type NodeParent<'a, N, K, T> = Parent<'a, N, K, T>;
 
-#[cfg(all(not(compressed_ptrs), target_pointer_width = "64"))]
-impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable> Label for Parent<'_, N, K, T> {
+#[cfg(all(not(compressed_ptrs), target_pointer_width = "64", not(feature = "shared-graph")))]
+impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable> Label for &Parent<'_, N, K, T> {
     #[inline]
     fn with_tag(self, tag: u8) -> Self {
         assert_eq!(self.tag(), tag, "wrong record variant");
         self
     }
-
     type Snapshot = ();
-
     #[inline]
     fn read(&self) -> (u8, ()) {
-        ((self.link.get().metadata() >> 9) as u8, ())
+        (**self).read()
     }
 }
 
-#[cfg(all(not(compressed_ptrs), target_pointer_width = "64"))]
-impl<'a, N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable>
-    Parent<'a, N, K, T>
-{
+impl<'a, N, K, T> Parent<'a, N, K, T> {
+    #[cfg(all(not(compressed_ptrs), target_pointer_width = "64", not(feature = "shared-graph")))]
     #[inline]
-    pub fn new(_kind: K, code: u16, markers: u8, tag: T) -> Self {
-        assert!(code < 512);
-        let markers = (markers & 1) | (u8::from(markers > 1) << 1);
-        const { assert!(size_of::<T>() == 1) };
-        let bits =
-            u32::from(code) | (u32::from(tag.as_bytes()[0]) << 9) | (u32::from(markers) << 17);
-        Self { link: OwnedCell::new(HeaderLink::new(None, bits)), kind: PhantomData }
+    pub fn in_node(self, local: &'a RecordArena) -> NodeParent<'a, N, K, T> {
+        local.alloc_ref_dropless(self)
     }
-
+    #[cfg(any(compressed_ptrs, target_pointer_width = "32", feature = "shared-graph"))]
+    #[must_use]
     #[inline]
-    pub fn variant(&self, decode: impl FnOnce(u8) -> T) -> T {
-        decode(self.tag())
-    }
-
-    #[inline]
-    pub fn kind(&self, decode: impl FnOnce(u16) -> K) -> K {
-        decode((self.link.get().metadata() & 511) as u16)
-    }
-
-    #[inline]
-    pub fn parent(&self) -> Option<ArenaPtr<'a, N>> {
-        self.link.get().parent()
-    }
-
-    #[inline]
-    pub fn set_parent(&self, parent: Option<ArenaPtr<'a, N>>) {
-        self.link.set(HeaderLink::new(parent, self.link.get().metadata()));
-    }
-
-    #[inline]
-    pub fn markers(&self) -> u8 {
-        (self.link.get().metadata() >> 17) as u8
-    }
-
-    #[inline]
-    pub fn mark(&self, mask: u8) {
-        assert!(mask < 4);
-        let link = self.link.get();
-        self.link.set(HeaderLink::new(link.parent(), link.metadata() | (u32::from(mask) << 17)));
+    pub fn in_node(self, _local: &'a RecordArena) -> NodeParent<'a, N, K, T> {
+        self
     }
 }
 

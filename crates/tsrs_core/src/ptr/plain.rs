@@ -2,37 +2,9 @@
 //! in this module can decode the words in their invariant `PointerStorage`.
 //! Ordinary handles hold shared references directly.
 
-#[cfg(target_pointer_width = "64")]
-use super::HeaderLink;
+#![forbid(unsafe_code)]
 use super::{ArenaPtr, PointerPair, PointerStorage};
-use std::{ptr::NonNull, sync::atomic::AtomicPtr};
-
-#[inline]
-fn publish<T>(p: ArenaPtr<'_, T>) -> *mut T {
-    std::ptr::from_ref(p.0).cast_mut()
-}
-
-// Bind the decoded reference to the lifetime carried by the stored value,
-// independently of how long the atomic cell itself is borrowed.
-trait Published<'owner> {}
-impl<'owner, A, B> Published<'owner> for PointerPair<'owner, A, B> {}
-#[cfg(target_pointer_width = "64")]
-impl<'owner, T> Published<'owner> for HeaderLink<'owner, T> {}
-
-#[inline]
-#[expect(
-    unsafe_code,
-    reason = "recover the typed borrow published in the matching pointer storage"
-)]
-fn read_published<'owner, T>(
-    _: &PointerStorage<impl Published<'owner>, impl Sized>,
-    ptr: NonNull<T>,
-) -> ArenaPtr<'owner, T> {
-    // SAFETY: the private decoders below read only pointers published from
-    // a shared reference of this type and lifetime. The matching storage
-    // preserves both, and each decoder removes its own tags with map_addr.
-    ArenaPtr(unsafe { ptr.as_ref() })
-}
+use std::sync::atomic::AtomicPtr;
 
 shared_pointer!([<'owner, T>] ArenaPtr<'owner, T>, atomic_ref::AtomicRef<'owner, T>,
     |p| Some(p.0),
@@ -43,61 +15,72 @@ shared_pointer!([<'owner, T>] Option<ArenaPtr<'owner, T>>, atomic_ref::AtomicRef
     |value| value.map(ArenaPtr)
 );
 
-impl<A, B> PointerPair<'_, A, B> {
+// Both variants borrow for the lifetime carried by the cell. Compact stores
+// the discriminant in an alignment bit, including for a null direct link.
+#[derive(enum_ptr::EnumPtr)]
+#[enum_ptr(copy)]
+#[repr(C, usize)]
+pub enum Selection<'owner, A, B> {
+    Direct(Option<&'owner A>),
+    Indirect(&'owner B),
+}
+
+impl<A, B> Copy for Selection<'_, A, B> {}
+impl<A, B> Clone for Selection<'_, A, B> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+type Packed<'owner, A, B> = enum_ptr::Compact<Selection<'owner, A, B>>;
+
+impl<'owner, A, B> PointerPair<'owner, A, B> {
     #[inline]
-    fn pack(self) -> *mut () {
-        const { assert!(std::mem::align_of::<A>() >= 2 && std::mem::align_of::<B>() >= 2) };
+    fn pack(self) -> Packed<'owner, A, B> {
         match self {
-            Self::Direct(None) => std::ptr::null_mut(),
-            Self::Direct(Some(p)) => publish(p).cast(),
-            Self::Indirect(p) => publish(p).cast::<()>().map_addr(|addr| addr | 1),
+            Self::Direct(p) => Selection::Direct(p.map(|p| p.0)),
+            Self::Indirect(p) => Selection::Indirect(p.0),
         }
+        .into()
     }
 
-    // Only the private, invariant PointerStorage for this pair supplies a
-    // pointer. Clear the tag without losing the original pointer's provenance.
     #[inline]
-    fn unpack(origin: &PointerStorage<Self, AtomicPtr<()>>, ptr: *mut ()) -> Self {
-        let Some(raw) = NonNull::new(ptr.map_addr(|addr| addr & !1)) else {
-            return Self::Direct(None);
-        };
-        if ptr.addr() & 1 == 0 {
-            Self::Direct(Some(read_published(origin, raw.cast())))
-        } else {
-            Self::Indirect(read_published(origin, raw.cast()))
+    fn unpack(bits: Packed<'owner, A, B>) -> Self {
+        match bits.extract() {
+            Selection::Direct(p) => Self::Direct(p.map(ArenaPtr)),
+            Selection::Indirect(p) => Self::Indirect(ArenaPtr(p)),
         }
     }
 }
 
-shared_pointer!([<'owner, A, B>] PointerPair<'owner, A, B>, AtomicPtr<()>,
-    |pair| pair.pack(),
-    |ptr, origin| Self::unpack(origin, ptr)
-);
-
-#[cfg(target_pointer_width = "64")]
-impl<T> HeaderLink<'_, T> {
-    const PARENT_BITS: u32 = usize::BITS - Self::METADATA_BITS;
+impl<'owner, A, B> crate::frozen::SharedValue for PointerPair<'owner, A, B> {
+    // The compact value is Copy, so dropping the atomic can never be
+    // necessary. Use pointer storage to preserve the borrow's provenance.
+    type Storage = PointerStorage<
+        Self,
+        std::mem::ManuallyDrop<atomic_cell::AtomicCell<Packed<'owner, A, B>, AtomicPtr<()>>>,
+    >;
 
     #[inline]
-    fn pack(self) -> *mut () {
-        const { assert!(std::mem::align_of::<T>() >= 8) };
-        let ptr = self.parent().map_or(std::ptr::null_mut(), |p| publish(p).cast::<()>());
-        assert_eq!(ptr.addr() >> 48, 0, "parent pointer exceeds 48 bits");
-        ptr.map_addr(|addr| (addr >> 3) | ((self.metadata() as usize) << Self::PARENT_BITS))
+    fn store_new(self) -> Self::Storage {
+        PointerStorage(
+            std::mem::ManuallyDrop::new(atomic_cell::AtomicCell::new(self.pack())),
+            std::marker::PhantomData,
+            std::marker::PhantomData,
+        )
+    }
+    #[inline]
+    fn load_from(cell: &Self::Storage) -> Self {
+        Self::unpack(cell.0.load())
     }
 
-    // Only the private PointerStorage of this exact type can supply the
-    // packed pointer. Both address transformations preserve its provenance.
     #[inline]
-    fn unpack(origin: &PointerStorage<Self, AtomicPtr<()>>, ptr: *mut ()) -> Self {
-        let metadata = (ptr.addr() >> Self::PARENT_BITS) as u32;
-        let target = ptr.map_addr(|addr| (addr & ((1 << Self::PARENT_BITS) - 1)) << 3);
-        let parent = NonNull::new(target.cast::<T>()).map(|p| read_published(origin, p));
-        Self::new(parent, metadata)
+    fn swap_into(self, cell: &Self::Storage) -> Self {
+        Self::unpack(cell.0.swap(self.pack()))
+    }
+
+    #[inline]
+    fn store_into(self, cell: &Self::Storage) {
+        cell.0.store(self.pack());
     }
 }
-
-#[cfg(target_pointer_width = "64")]
-shared_pointer!([<'owner, T>] HeaderLink<'owner, T>, AtomicPtr<()>,
-    |link| link.pack(), |ptr, origin| Self::unpack(origin, ptr)
-);

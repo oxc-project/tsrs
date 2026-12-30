@@ -1126,7 +1126,7 @@ impl Orchestrator {
             if let (true, Some(program)) = (self.frees_built_programs(), program) {
                 // Keep the free thread's overlap with building, but bound the completed programs it retains when
                 // builders outpace it. Watch-mode frees still run in FIFO order (`Freer::run`).
-                self.freer.run_bounded(4, move || task.free_built_program(program, regions));
+                self.freer.run_bounded(4, move || BuildTask::free_built_program(program, regions));
             } else if let (true, Some(program)) = (self.api_mode.load(Ordering::SeqCst), program) {
                 // API builds free each project's program once it is built (its arenas go with the task region when
                 // the orchestrator is freed; this frees the heap side: program, checkers, processed data). It is a

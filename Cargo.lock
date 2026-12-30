@@ -1300,6 +1300,7 @@ version = "7.1.0"
 dependencies = [
  "bitflags",
  "indexmap",
+ "memchr",
  "rayon",
  "rustc-hash",
  "tsrs_ast",

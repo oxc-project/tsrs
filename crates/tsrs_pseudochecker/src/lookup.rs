@@ -7,7 +7,7 @@ impl PseudoChecker {
     // lookup.go:11
     pub fn get_return_type_of_signature(&self, signature_node: P<Node>) -> Option<P<PseudoType>> {
         match signature_node.kind() {
-            Kind::GetAccessor => self.get_type_of_accessor(signature_node),
+            Kind::GetAccessor => Some(self.get_type_of_accessor(signature_node)),
             Kind::MethodDeclaration
             | Kind::FunctionDeclaration
             | Kind::Constructor
@@ -29,7 +29,7 @@ impl PseudoChecker {
     }
 
     // lookup.go:26
-    pub fn get_type_of_accessor(&self, accessor: P<Node>) -> Option<P<PseudoType>> {
+    pub fn get_type_of_accessor(&self, accessor: P<Node>) -> P<PseudoType> {
         self.type_from_accessor(accessor)
     }
 
@@ -165,11 +165,7 @@ impl PseudoChecker {
     }
 
     // lookup.go:146
-    #[expect(
-        clippy::unnecessary_wraps,
-        reason = "The pseudo-checker accessor hook returns None to let the caller fall back to full checker inference."
-    )]
-    fn type_from_accessor(&self, accessor: P<Node>) -> Option<P<PseudoType>> {
+    fn type_from_accessor(&self, accessor: P<Node>) -> P<PseudoType> {
         let accessor_declarations = {
             let decls = accessor.declaration_data().unwrap().symbol().unwrap().declarations();
             get_all_accessor_declarations_for_declaration(accessor, decls)
@@ -181,7 +177,7 @@ impl PseudoChecker {
         if let Some(accessor_type) = accessor_type
             && !is_type_predicate_node(accessor_type)
         {
-            return Some(new_pseudo_type_direct(accessor_type));
+            return new_pseudo_type_direct(accessor_type);
         }
         if let Some(get_accessor) = accessor_declarations.get_accessor {
             let mut res = self.create_return_from_signature(get_accessor).unwrap();
@@ -198,9 +194,9 @@ impl PseudoChecker {
                     &error_nodes,
                 ); // Move error up to the accessor
             }
-            return Some(res);
+            return res;
         }
-        Some(new_pseudo_type_no_result(accessor))
+        new_pseudo_type_no_result(accessor)
     }
 
     // lookup.go:166
@@ -498,7 +494,7 @@ impl PseudoChecker {
                         accessor,
                         name,
                         false,
-                        self.type_from_accessor(accessor).unwrap(),
+                        self.type_from_accessor(accessor),
                     ));
                 }
                 return Some(new_pseudo_set_accessor(
@@ -516,12 +512,7 @@ impl PseudoChecker {
             let accessor_type = self.type_from_accessor(accessor);
             let readonly =
                 is_get_accessor_declaration(accessor) && all_accessors.second_accessor.is_none();
-            return Some(new_pseudo_property_assignment(
-                readonly,
-                name,
-                false,
-                accessor_type.unwrap(),
-            ));
+            return Some(new_pseudo_property_assignment(readonly, name, false, accessor_type));
         }
         None
     }
@@ -802,7 +793,7 @@ impl PseudoChecker {
     fn type_from_parameter(&self, node: P<Node>) -> Option<P<PseudoType>> {
         let parent = node.parent().unwrap();
         if parent.kind() == Kind::SetAccessor {
-            return self.get_type_of_accessor(parent);
+            return Some(self.get_type_of_accessor(parent));
         }
         // Fast path: no initializer means we never need parameter position info.
         let p_decl = node.as_parameter_declaration();
@@ -830,7 +821,7 @@ impl PseudoChecker {
     ) -> Option<P<PseudoType>> {
         let parent = node.parent().unwrap();
         if parent.kind() == Kind::SetAccessor {
-            return self.get_type_of_accessor(parent);
+            return Some(self.get_type_of_accessor(parent));
         }
         let has_required_after = self_idx + 1 < last_required;
         let p_decl = node.as_parameter_declaration();

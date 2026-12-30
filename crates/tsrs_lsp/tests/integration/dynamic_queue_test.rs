@@ -65,5 +65,5 @@ fn test_dynamic_queue_get_blocks_until_put_or_cancel() {
     std::thread::sleep(std::time::Duration::from_millis(20));
     cancel.call();
     assert_eq!(t.join().unwrap(), Err(ContextError::Canceled));
-    assert_eq!(q.len(), 0);
+    assert!(q.is_empty());
 }

@@ -252,7 +252,7 @@ fn close_api_sessions_stops_pending_and_connected_sessions() {
     client.server.close_api_sessions();
     assert!(client.server.api_sessions.lock().unwrap().is_empty());
     // The pending session's socket is gone and the connected one is closed.
-    assert!(std::os::unix::net::UnixStream::connect(&pending.pipe).is_err());
+    std::os::unix::net::UnixStream::connect(&pending.pipe).unwrap_err();
     let mut buf = [0; 1];
     assert_eq!(api.reader.get_mut().read(&mut buf).unwrap(), 0);
     let _ = close_client.close();

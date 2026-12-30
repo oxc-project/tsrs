@@ -101,9 +101,8 @@ impl<T: Send + 'static> DynamicQueue<T> {
         )
     }
 
-    #[expect(clippy::len_without_is_empty, reason = "Public for the integration tests.")]
-    pub fn len(&self) -> usize {
-        self.inner.state.lock().unwrap().items.len()
+    pub fn is_empty(&self) -> bool {
+        self.inner.state.lock().unwrap().items.is_empty()
     }
 }
 

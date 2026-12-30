@@ -536,7 +536,7 @@ fn test_runner_transform_response_validation() {
         })))),
         Locale::DEFAULT,
     );
-    assert!(host.transform(mapper, request("/a.vue", "a")).is_err());
+    host.transform(mapper, request("/a.vue", "a")).unwrap_err();
     host.close().unwrap();
 }
 
@@ -759,7 +759,7 @@ fn test_host_closes_process_when_read_loop_fails() {
         }));
     let host = new_host(&Context::background(), spawner, Locale::DEFAULT);
     let mapper = leak(new_mapper("", &[], "mapper", "", &["mapper"]));
-    assert!(host.transform(mapper, request("/a.vue", "")).is_err());
+    host.transform(mapper, request("/a.vue", "")).unwrap_err();
     // Go waits without a deadline in a synctest bubble, which reports a deadlock rather than slowness; the long
     // deadline only keeps a regression from hanging the test.
     closed

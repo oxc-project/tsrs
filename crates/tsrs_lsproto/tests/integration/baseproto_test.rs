@@ -95,8 +95,8 @@ fn test_base_reader_content_length_trim_space() {
             String::from_utf8_lossy(input)
         );
     }
-    assert!(new_base_reader(&b"Content-Length: 2\x85\r\n\r\n{}"[..]).read().is_err());
-    assert!(new_base_reader(&b"Content-Length: 2\x1c\r\n\r\n{}"[..]).read().is_err());
+    new_base_reader(&b"Content-Length: 2\x85\r\n\r\n{}"[..]).read().unwrap_err();
+    new_base_reader(&b"Content-Length: 2\x1c\r\n\r\n{}"[..]).read().unwrap_err();
 }
 
 // baseproto_test.go:79

@@ -259,7 +259,7 @@ pub(crate) fn format_on_semicolon(
 }
 
 // api.go:152
-pub(crate) fn format_on_enter(
+pub fn format_on_enter(
     ctx: &FormatContext,
     source_file: P<SourceFile>,
     position: u32,
@@ -292,15 +292,11 @@ pub(crate) fn format_on_enter(
     // touch the current line at all. Also, on some OSes the line break consists of two characters (\r\n), we should test if the
     // previous character before the end of format span is line break character as well.
     let (ch, _) = decode_rune(&text[end_of_format_span as usize..]);
-    if is_line_break(ch) {
-        end_of_format_span -= 1;
-    }
+    // end value is exclusive so add 1 to the result. Go subtracts 1 for a line break first, which gives -1 when the
+    // file starts with one.
+    let end = if is_line_break(ch) { end_of_format_span } else { end_of_format_span + 1 };
 
-    let span = TextRange::new(
-        start_pos,
-        // end value is exclusive so add 1 to the result
-        end_of_format_span + 1,
-    );
+    let span = TextRange::new(start_pos, end);
 
     format_span(ctx, span, source_file, FormatRequestKind::FormatOnEnter)
 }

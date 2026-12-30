@@ -1166,8 +1166,8 @@ impl<'db> CheckerPoolImpl<'db> {
                     program.checker_host().as_ref(),
                     self.checker_count,
                 );
-                let watch = program.scoped_watch_checkers();
-                let use_scoped = watch
+                let build = program.scoped_build_checkers();
+                let use_scoped = build
                     || !shared
                         && program.options().no_emit.is_true()
                         && !program.options().get_emit_declarations()
@@ -1177,7 +1177,8 @@ impl<'db> CheckerPoolImpl<'db> {
                 // Create one owner now so that global diagnostics always have
                 // a checker, even when the file pass is canceled.
                 if let InitialPass::Query(Some(file)) = first
-                    && watch
+                    && build
+                    && program.db.watch_bindings().is_some()
                     && !program.options().diagnostics_enabled()
                     && let Some(&i) = file_indices.get(&file)
                 {
@@ -1690,12 +1691,12 @@ impl<'db> CheckerPoolImpl<'db> {
             if let FilePass::Scoped(kind, action) = pass
                 && let Worker::Scoped(local) = &mut *guard
                 && (kind == CheckerPass::Query
-                    || (program.scoped_watch_checkers()
+                    || (program.scoped_build_checkers()
                         && (!program.options().no_emit.is_true()
                             || program.options().get_emit_declarations())))
             {
                 // Signature generation and emit may need the preceding pass's type decisions.
-                // These watch programs keep their private worker across passes.
+                // Each project keeps its private worker until those passes finish.
                 let again =
                     local.with(|checker| run_batch(Batch { checker, action, region: None }));
                 debug_assert!(!again);

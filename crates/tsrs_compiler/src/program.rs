@@ -79,9 +79,9 @@ pub struct ProgramOptions<'db> {
     /// tsrs-only: use virtual four-checker reporting sites and their incremental cache proof. API builds
     /// disable this to retain per-file diagnostics and Go-shaped build info; external pools opt out too.
     pub canonical_diagnostics: bool,
-    /// Use per-slot scratch storage for watch and build. For semantic checks
-    /// without emit or declarations the pool can release the batch's types
-    /// after collecting diagnostics. The program keeps its file records.
+    /// Give watch and build workers private checker storage. Keep it through
+    /// declaration and JavaScript emit. A worker with neither can release its
+    /// types after semantic checks. The program keeps its file records.
     pub checker_regions: bool,
     /// Loader state shared by the program and outstanding resolution requests.
     pub regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
@@ -1421,8 +1421,8 @@ impl<'db> Program<'db> {
         true
     }
 
-    pub(crate) fn scoped_watch_checkers(&self) -> bool {
-        self.db.watch_bindings().is_some() && self.checker_regions && !self.checker_recycling
+    pub(crate) fn scoped_build_checkers(&self) -> bool {
+        self.checker_regions && !self.checker_recycling && !tsrs_core::sharedgraph::COMPILED_IN
     }
 
     /// Run queries in file order on each worker. Only results borrowing the
@@ -1433,7 +1433,7 @@ impl<'db> Program<'db> {
         files: &[P<'db, SourceFile<'db>>],
         cb: impl Fn(&mut tsrs_checker::PooledChecker<'db, '_>, usize, P<'db, SourceFile<'db>>) + Sync,
     ) -> bool {
-        if !self.scoped_watch_checkers() {
+        if !self.scoped_build_checkers() {
             return self.for_each_checker_group(ctx, files, cb);
         }
         let Some(pool) = self.compiler_checker_pool() else {

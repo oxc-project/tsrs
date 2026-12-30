@@ -583,7 +583,7 @@ export declare class C implements NS.Bar { b: string }",
 }
 
 #[test]
-fn no_emit_diagnostics_leave_no_types_in_the_program_checker_graph() {
+fn checker_storage_and_retirement_across_diagnostic_passes() {
     use crate::program_test::{config_for, host_for};
 
     let source = "interface Array<T> {}
@@ -598,7 +598,7 @@ interface RegExp {}
 interface String {}
 interface Box<T> { value: T }
 const bad: Box<number> = { value: 'not a number' };";
-    for (extra, incremental, recycling, scoped) in [
+    for (extra, incremental, recycling, retire) in [
         (r#""noEmit":true"#, false, false, true),
         (r#""noEmit":true"#, false, true, true),
         (r#""noEmit":true,"incremental":true"#, true, false, true),
@@ -620,7 +620,10 @@ const bad: Box<number> = { value: 'not a number' };";
         let before = storage.used_bytes();
         assert_eq!(program.get_global_diagnostics(&ctx), []);
         let types = program.type_count();
-        assert_eq!(storage.used_bytes() == before, scoped, "globals {extra}");
+        // A private checker can survive until emit. Direct handles and
+        // shared graph forks may return program-lifetime types.
+        let private = retire || !tsrs_core::sharedgraph::COMPILED_IN;
+        assert_eq!(storage.used_bytes() == before, private, "globals {extra}");
         let reports = if incremental {
             program.get_semantic_diagnostics_for_incremental(&ctx, &[file]).remove(&file).unwrap()
         } else {
@@ -630,8 +633,8 @@ const bad: Box<number> = { value: 'not a number' };";
         assert_eq!(reports[0].code(), 2322);
         assert_eq!(reports[0].file(), Some(file));
         assert!(program.type_count() > types, "{extra}");
-        assert_eq!(storage.used_bytes() == before, scoped, "{extra}");
-        if scoped {
+        assert_eq!(storage.used_bytes() == before, private, "{extra}");
+        if retire {
             let counts =
                 || (program.type_count(), program.symbol_count(), program.instantiation_count());
             let checked = counts();
@@ -650,6 +653,14 @@ const bad: Box<number> = { value: 'not a number' };";
             assert!(storage.used_bytes() > before);
             drop(checker);
             assert_eq!(counts(), checked, "reopened checker {extra}");
+        } else {
+            let checked = program.type_count();
+            assert_eq!(
+                program.with_type_checker(&ctx, Some(file), |c| c.type_count as usize),
+                checked,
+                "preserved for emit {extra}"
+            );
+            assert_eq!(storage.used_bytes() == before, private, "preserved for emit {extra}");
         }
     }
 }

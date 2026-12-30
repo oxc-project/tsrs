@@ -217,6 +217,65 @@ fn program_emit_returns_the_maps_written_for_javascript_and_declarations() {
     assert_eq!(api_output, file_output);
 }
 
+// A one-shot builder releases a finished project while other projects
+// still use the same ProgramStorage. Only file data can stay behind.
+#[test]
+fn build_releases_checker_records_after_declaration_emit() {
+    if tsrs_core::sharedgraph::COMPILED_IN {
+        return;
+    }
+    let config = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":[],"declaration":true},"files":["b.ts"]}"#,
+        ),
+        ("/src/b.ts", "export const b: string = 2;"),
+    ];
+    let ctx = Context::default();
+    let mut opts = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
+    opts.checker_regions = true;
+    opts.single_threaded = tsrs_core::Tristate::True;
+    let program = new_program(db, &ctx, opts).unwrap();
+    let file = program.get_source_file("/src/b.ts").unwrap();
+    let before = db.checker.local_records().used_bytes();
+    let (owner, marker) = program.with_type_checker(&ctx, Some(file), |c| {
+        let marker = Arc::new(());
+        let weak = Arc::downgrade(&marker);
+        let _ = c.db.local_records().alloc_owned(marker);
+        (c.owner_id(), weak)
+    });
+    let diagnostics = program.get_semantic_diagnostics_for_incremental(&ctx, &[file]);
+    assert_eq!(diagnostics[&file].len(), 1);
+    assert_eq!(program.get_declaration_diagnostics(&ctx, None), []);
+    let output = Mutex::new(Vec::new());
+    let result = program
+        .emit(
+            &ctx,
+            &tsrs_compiler::EmitOptions {
+                write_file: Some(&|_, text, _| {
+                    output.lock().unwrap().push(text.to_owned());
+                    Ok(())
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(!result.emit_skipped);
+    assert_eq!(result.diagnostics, []);
+    assert_eq!(program.with_type_checker(&ctx, Some(file), |c| c.owner_id()), owner);
+    assert!(marker.upgrade().is_some());
+    drop(program);
+    assert!(marker.upgrade().is_none());
+    assert_eq!(db.checker.local_records().used_bytes(), before);
+    assert_eq!(diagnostics[&file][0].code(), 2322);
+    assert_eq!(diagnostics[&file][0].file().unwrap().text(), files[1].1);
+    let mut output = output.into_inner().unwrap();
+    output.sort();
+    assert_eq!(output, ["export const b = 2;\n", "export declare const b: string;\n"]);
+}
+
 // Watch can ask for globals after checking only one module. A later
 // query on an idle slot must run, count its checker and keep its owner.
 #[test]

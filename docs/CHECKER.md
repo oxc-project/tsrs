@@ -325,10 +325,12 @@ exactly like Go: `t.as_interface_type().resolved_type_arguments.get()`, `t.as_ob
   `t.distributed()` via `trait TypeExt` on `P<Type>`; Go's nil-receiver `alias.Symbol()` works on
   `Option<P<TypeAlias>>` via `TypeAliasOptExt`. `TypeFlags`/`VarianceFlags` implement `Display` (Go `String()`),
   `format_type_flags(flags)`.
-- `TypeMapper` holds a typed variant with its escape marker. It occupies 16 bytes on 32-bit
-  targets and 24 bytes on 64-bit targets. Array mappers with matching lists of two to
-  four elements borrow both fixed-size arrays directly. Other lengths use
-  slice descriptors. Both forms preserve slice identity in `m.data()`.
+- `TypeMapper` occupies two words, 16 bytes on 64-bit targets and 8 bytes on 32-bit
+  targets. The first word selects the mapper kind. The second stores its other
+  operand and escape bit. Arrays of two or three substitutions borrow both input
+  arrays directly on 64-bit hosts. On 32-bit targets an aligned descriptor holds
+  each borrow. Other lengths use a pair of slice descriptors. All lengths preserve
+  the original slice identities in `m.data()`.
   The checker reuses simple, merged and composite mappers only after
   the owning call finishes and only in the same allocator. Temporary conditional mappings
   have a non-copyable owner. A temporary array of two to four targets uses initialized
@@ -384,6 +386,12 @@ An ID belongs to the checker and store that issued it. Stores append records and
 indices. A fork clones the initialized records, including mutable side records for value symbols and
 outer type parameters. Frozen graph objects referenced by those records still use the graph's overlay
 rules. The memory limiter includes heap capacity for link storage when choosing a checker to retire.
+
+Identity tables omit the common upper bits of aligned addresses. A second table stores keys outside
+that range in full. Addresses only identify entries. The table's lifetime stays tied to the graph.
+Stores indexed by node or symbol IDs divide them into groups of 128. A group can use the ID offset directly
+until an insertion skips an offset. It then records the insertion order separately so existing IDs
+still select the same values.
 
 Lazy mapped types keep their member tables in the checker. A pending member or index lookup is recorded
 before recursion. Carry only the immutable mapping parameters through that call. Full resolution can take

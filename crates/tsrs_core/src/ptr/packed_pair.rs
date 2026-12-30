@@ -310,3 +310,187 @@ impl<'a: 'b, 'b, A, B> SparsePair<'a, 'b, A, B> {
         self.0.set(pair.into());
     }
 }
+
+// An eight-way link occupies one word when all targets have eight-byte alignment.
+// Keep the compact representation private to the cell storage.
+macro_rules! variants {
+    ($($name:ident),+) => {
+        /// An arena handle to one of eight types with at least eight-byte alignment.
+        pub enum PointerVariants<'a, $($name),+> {
+            $($name(P<'a, $name>),)+
+        }
+        impl<$($name),+> Copy for PointerVariants<'_, $($name),+> {}
+        impl<$($name),+> Clone for PointerVariants<'_, $($name),+> {
+            #[inline]
+            fn clone(&self) -> Self { *self }
+        }
+
+        #[derive(enum_ptr::EnumPtr)]
+        #[enum_ptr(copy)]
+        #[repr(C, usize)]
+        pub enum Variants<'a, $($name),+> {
+            $($name(&'a $name),)+
+        }
+        impl<$($name),+> Copy for Variants<'_, $($name),+> {}
+        impl<$($name),+> Clone for Variants<'_, $($name),+> {
+            #[inline]
+            fn clone(&self) -> Self { *self }
+        }
+        type VariantsWord<'a, $($name),+> = enum_ptr::Compact<Variants<'a, $($name),+>>;
+        impl<'a, $($name),+> PointerVariants<'a, $($name),+> {
+            #[inline]
+            fn pack(self) -> VariantsWord<'a, $($name),+> {
+                match self {
+                    $(Self::$name(p) => Variants::$name(p.into_ref()),)+
+                }.into()
+            }
+            #[inline]
+            fn unpack(bits: VariantsWord<'a, $($name),+>) -> Self {
+                match bits.extract() {
+                    $(Variants::$name(p) => Self::$name(P(p)),)+
+                }
+            }
+        }
+        impl<'a, $($name),+> crate::frozen::SharedValue for PointerVariants<'a, $($name),+> {
+            type Storage = <VariantsWord<'a, $($name),+> as crate::frozen::SharedValue>::Storage;
+            #[inline]
+            fn store_new(self) -> Self::Storage {
+                self.pack().store_new()
+            }
+            #[inline]
+            fn load_from(cell: &Self::Storage) -> Self {
+                Self::unpack(VariantsWord::load_from(cell))
+            }
+            #[inline]
+            fn swap_into(self, cell: &Self::Storage) -> Self {
+                Self::unpack(self.pack().swap_into(cell))
+            }
+            #[inline]
+            fn store_into(self, cell: &Self::Storage) {
+                self.pack().store_into(cell);
+            }
+        }
+    }
+}
+variants!(A, B, C, D, E, F, G, H);
+
+/// One of four typed links and an independent marker. The first two
+/// alternatives can be absent. Each target requires eight-byte alignment.
+pub enum MarkedChoice<'a, A, B, C, D> {
+    First(Option<P<'a, A>>, bool),
+    Second(Option<P<'a, B>>, bool),
+    Third(P<'a, C>, bool),
+    Fourth(P<'a, D>, bool),
+}
+impl<A, B, C, D> Copy for MarkedChoice<'_, A, B, C, D> {}
+impl<A, B, C, D> Clone for MarkedChoice<'_, A, B, C, D> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+#[derive(enum_ptr::EnumPtr)]
+#[enum_ptr(copy)]
+#[repr(C, usize)]
+pub enum ChoiceTag<'a, A, B, C, D> {
+    Left(Option<&'a A>),
+    LeftMarked(Option<&'a A>),
+    Right(Option<&'a B>),
+    RightMarked(Option<&'a B>),
+    Three(&'a C),
+    ThreeMarked(&'a C),
+    Four(&'a D),
+    FourMarked(&'a D),
+}
+impl<A, B, C, D> Copy for ChoiceTag<'_, A, B, C, D> {}
+impl<A, B, C, D> Clone for ChoiceTag<'_, A, B, C, D> {
+    #[inline]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+type MarkedWord<'a, A, B, C, D> = enum_ptr::Compact<ChoiceTag<'a, A, B, C, D>>;
+impl<'a, A, B, C, D> MarkedChoice<'a, A, B, C, D> {
+    #[inline]
+    fn pack(self) -> MarkedWord<'a, A, B, C, D> {
+        match self {
+            Self::Third(p, false) => ChoiceTag::Three(p.into_ref()),
+            Self::Third(p, true) => ChoiceTag::ThreeMarked(p.into_ref()),
+            Self::Fourth(p, false) => ChoiceTag::Four(p.into_ref()),
+            Self::Fourth(p, true) => ChoiceTag::FourMarked(p.into_ref()),
+            Self::First(p, false) => ChoiceTag::Left(p.map(P::into_ref)),
+            Self::First(p, true) => ChoiceTag::LeftMarked(p.map(P::into_ref)),
+            Self::Second(p, false) => ChoiceTag::Right(p.map(P::into_ref)),
+            Self::Second(p, true) => ChoiceTag::RightMarked(p.map(P::into_ref)),
+        }
+        .into()
+    }
+    #[inline]
+    fn unpack(bits: MarkedWord<'a, A, B, C, D>) -> Self {
+        match bits.extract() {
+            ChoiceTag::Three(p) => Self::Third(P(p), false),
+            ChoiceTag::ThreeMarked(p) => Self::Third(P(p), true),
+            ChoiceTag::Four(p) => Self::Fourth(P(p), false),
+            ChoiceTag::FourMarked(p) => Self::Fourth(P(p), true),
+            ChoiceTag::Left(p) => Self::First(p.map(P), false),
+            ChoiceTag::LeftMarked(p) => Self::First(p.map(P), true),
+            ChoiceTag::Right(p) => Self::Second(p.map(P), false),
+            ChoiceTag::RightMarked(p) => Self::Second(p.map(P), true),
+        }
+    }
+}
+impl<'a, A, B, C, D> crate::frozen::SharedValue for MarkedChoice<'a, A, B, C, D> {
+    type Storage = <MarkedWord<'a, A, B, C, D> as crate::frozen::SharedValue>::Storage;
+    #[inline]
+    fn store_new(self) -> Self::Storage {
+        self.pack().store_new()
+    }
+    #[inline]
+    fn load_from(cell: &Self::Storage) -> Self {
+        Self::unpack(MarkedWord::load_from(cell))
+    }
+    #[inline]
+    fn swap_into(self, cell: &Self::Storage) -> Self {
+        Self::unpack(self.pack().swap_into(cell))
+    }
+    #[inline]
+    fn store_into(self, cell: &Self::Storage) {
+        self.pack().store_into(cell);
+    }
+}
+
+// A short array keeps its own address. On 32-bit targets the array
+// itself may only have four-byte alignment, so tag a descriptor instead.
+#[cfg(target_pointer_width = "64")]
+pub type FixedArray<'a, T, const N: usize> = [P<'a, T>; N];
+#[cfg(target_pointer_width = "32")]
+#[repr(align(8))]
+pub struct FixedArray<'a, T, const N: usize>(&'a [P<'a, T>; N]);
+
+impl<'a, T: Sync, const N: usize> P<'a, FixedArray<'a, T, N>> {
+    #[inline]
+    pub fn borrow_array(db: &'a crate::arena::Graph<impl Sized>, array: &'a [P<'a, T>; N]) -> Self {
+        #[cfg(target_pointer_width = "32")]
+        {
+            P::new(db, FixedArray(array))
+        }
+        #[cfg(target_pointer_width = "64")]
+        {
+            let _ = db;
+            P(array)
+        }
+    }
+    #[inline]
+    pub fn array(self) -> &'a [P<'a, T>; N] {
+        #[cfg(target_pointer_width = "32")]
+        {
+            self.into_ref().0
+        }
+        #[cfg(target_pointer_width = "64")]
+        {
+            self.into_ref()
+        }
+    }
+}

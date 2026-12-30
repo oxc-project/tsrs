@@ -564,7 +564,8 @@ pub use link::TaggedLink;
 #[forbid(unsafe_code)]
 mod packed_pair;
 pub use packed_pair::{
-    FlaggedPointer, LinkChoice, PackedLink, PackedPair, PairValue, PointerChoice, SparsePair,
+    FixedArray, FlaggedPointer, LinkChoice, MarkedChoice, PackedLink, PackedPair, PairValue,
+    PointerChoice, PointerVariants, SparsePair,
 };
 #[forbid(unsafe_code)]
 mod pair;

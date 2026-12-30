@@ -90,38 +90,98 @@ impl<V> std::ops::IndexMut<usize> for Records<V> {
 /// so recursive checks save the key and borrow again to publish their result. No record can
 /// outlive its store. A fork takes an independent clone, including any mutable side objects.
 pub struct LinkStore<'db, K: 'db, V> {
-    slots: hashbrown::HashTable<LinkSlot<P<'db, K>>>,
+    slots: IdentityTable<u32>,
+    marker: std::marker::PhantomData<P<'db, K>>,
     records: Records<V>,
 }
 
-#[repr(C, packed(4))]
-#[derive(Clone, Copy)]
-struct LinkSlot<T> {
-    key: Option<T>,
-    index: u32,
+// The two halves of a pointer identity are compared separately. Objects
+// in one aligned range share the high half. A second table keeps full
+// identities everywhere else. Neither table turns an integer into a borrow.
+#[derive(Clone)]
+pub struct IdentityTable<V> {
+    first: usize,
+    compact: hashbrown::HashTable<(u32, V)>,
+    other: Option<Box<hashbrown::HashTable<(usize, V)>>>,
 }
-
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<LinkSlot<P<()>>>() == 12);
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(size_of::<LinkSlot<P<()>>>() == 8);
-
+impl<V> Default for IdentityTable<V> {
+    fn default() -> Self {
+        Self { first: 0, compact: hashbrown::HashTable::new(), other: None }
+    }
+}
+impl<V> IdentityTable<V> {
+    #[inline]
+    fn hash(k: usize) -> u64 {
+        use std::hash::BuildHasher;
+        rustc_hash::FxBuildHasher.hash_one(k)
+    }
+    #[inline]
+    fn index<T>(key: Option<P<T>>) -> usize {
+        P::key_opt(key) >> align_of::<T>().trailing_zeros()
+    }
+    #[inline]
+    pub fn get(&self, word: usize) -> Option<&V> {
+        let hash = Self::hash(word);
+        if let Ok(id) = u32::try_from(word.wrapping_sub(self.first)) {
+            return self.compact.find(hash, |s| s.0 == id).map(|s| &s.1);
+        }
+        self.other.as_deref()?.find(hash, |s| s.0 == word).map(|s| &s.1)
+    }
+    #[inline]
+    fn get_mut(&mut self, word: usize) -> Option<&mut V> {
+        let hash = Self::hash(word);
+        if let Ok(id) = u32::try_from(word.wrapping_sub(self.first)) {
+            return self.compact.find_mut(hash, |s| s.0 == id).map(|s| &mut s.1);
+        }
+        self.other.as_deref_mut()?.find_mut(hash, |s| s.0 == word).map(|s| &mut s.1)
+    }
+    /// Add an identity that the caller has already established is absent.
+    #[inline]
+    pub fn insert_absent(&mut self, word: usize, value: V) {
+        if self.compact.is_empty() {
+            self.first = word & !(u32::MAX as usize);
+        }
+        let hash = Self::hash(word);
+        let first = self.first;
+        if let Ok(id) = u32::try_from(word.wrapping_sub(first)) {
+            self.compact.insert_unique(hash, (id, value), |s| Self::hash(first | s.0 as usize));
+        } else {
+            self.other
+                .get_or_insert_default()
+                .insert_unique(hash, (word, value), |s| Self::hash(s.0));
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.compact.len() + self.other.as_deref().map_or(0, hashbrown::HashTable::len)
+    }
+    pub fn is_empty(&self) -> bool {
+        self.compact.is_empty()
+    }
+}
+impl<V> StorageBytes for IdentityTable<V> {
+    fn storage_bytes(&self) -> usize {
+        self.compact.capacity() * size_of::<(u32, V)>()
+            + self
+                .other
+                .as_deref()
+                .map_or(0, |t| size_of_val(t) + t.capacity() * size_of::<(usize, V)>())
+    }
+}
+const _: () = assert!(size_of::<(u32, SymbolFlags)>() == 8);
 impl<K, V> Default for LinkStore<'_, K, V> {
     fn default() -> Self {
-        Self { slots: hashbrown::HashTable::new(), records: Records::default() }
+        Self {
+            slots: IdentityTable::default(),
+            marker: std::marker::PhantomData,
+            records: Records::default(),
+        }
     }
 }
 
 impl<'db, K, V> LinkStore<'db, K, V> {
     #[inline]
-    fn hash(key: Option<P<'db, K>>) -> u64 {
-        use std::hash::BuildHasher;
-        rustc_hash::FxBuildHasher.hash_one(P::key_opt(key))
-    }
-
-    #[inline]
     fn index(&self, key: Option<P<'db, K>>) -> Option<u32> {
-        self.slots.find(Self::hash(key), |slot| ({ slot.key }) == key).map(|slot| slot.index)
+        self.slots.get(IdentityTable::<u32>::index(key)).copied()
     }
 
     #[inline]
@@ -139,7 +199,11 @@ impl<'db, K, V> LinkStore<'db, K, V> {
     where
         V: Clone,
     {
-        Self { slots: self.slots.clone(), records: self.records.clone() }
+        Self {
+            slots: self.slots.clone(),
+            marker: std::marker::PhantomData,
+            records: self.records.clone(),
+        }
     }
 }
 
@@ -166,8 +230,7 @@ impl<'db, K, V: Default> LinkStore<'db, K, V> {
     fn create(&mut self, key: Option<P<'db, K>>, value: V) -> u32 {
         crate::sitecount::hit("links", std::any::type_name::<V>());
         let index = self.records.push(value);
-        self.slots
-            .insert_unique(Self::hash(key), LinkSlot { key, index }, |slot| Self::hash(slot.key));
+        self.slots.insert_absent(IdentityTable::<u32>::index(key), index);
         index
     }
 }
@@ -181,7 +244,7 @@ impl<'db, K, V: Default> LinkStore<'db, K, V> {
 /// on the spot.
 #[derive(Default)]
 pub struct SymbolReferenceLinkStore<'db> {
-    pub slots: hashbrown::HashTable<ReferenceKindsSlot<'db>>,
+    pub slots: IdentityTable<SymbolFlags>,
     last_key: Option<P<'db, Symbol<'db>>>,
     last_kinds: SymbolFlags,
 }
@@ -198,24 +261,7 @@ impl SymbolReferenceLinkStore<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
-pub struct ReferenceKindsSlot<'db> {
-    key: P<'db, Symbol<'db>>,
-    kinds: SymbolFlags,
-}
-
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<ReferenceKindsSlot>() == 16);
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<ReferenceKindsSlot>() == 8);
-
 impl<'db> SymbolReferenceLinkStore<'db> {
-    #[inline]
-    fn hash(key: P<'db, Symbol<'db>>) -> u64 {
-        use std::hash::BuildHasher;
-        rustc_hash::FxBuildHasher.hash_one(key)
-    }
-
     /// Go `c.symbolReferenceLinks.Get(symbol).referenceKinds |= meaning`: creates the record on first use.
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
@@ -223,17 +269,17 @@ impl<'db> SymbolReferenceLinkStore<'db> {
         if Some(key) == self.last_key && self.last_kinds.contains(meaning) {
             return;
         }
-        let hash = Self::hash(key);
-        if let Some(slot) = self.slots.find_mut(hash, |s| s.key == key) {
-            let kinds = slot.kinds | meaning;
-            if kinds != slot.kinds {
-                slot.kinds = kinds;
+        let word = IdentityTable::<SymbolFlags>::index(Some(key));
+        if let Some(slot) = self.slots.get_mut(word) {
+            let kinds = *slot | meaning;
+            if kinds != *slot {
+                *slot = kinds;
             }
             self.last_key = Some(key);
             self.last_kinds = kinds;
             return;
         }
-        self.insert_reference_kinds(key, hash, meaning);
+        self.insert_reference_kinds(key, word, meaning);
     }
 
     #[cold]
@@ -242,12 +288,11 @@ impl<'db> SymbolReferenceLinkStore<'db> {
     fn insert_reference_kinds(
         &mut self,
         key: P<'db, Symbol<'db>>,
-        hash: u64,
+        word: usize,
         meaning: SymbolFlags,
     ) {
         crate::sitecount::hit("links", "SymbolReferenceLinks");
-        self.slots
-            .insert_unique(hash, ReferenceKindsSlot { key, kinds: meaning }, |s| Self::hash(s.key));
+        self.slots.insert_absent(word, meaning);
         self.last_key = Some(key);
         self.last_kinds = meaning;
     }
@@ -256,7 +301,10 @@ impl<'db> SymbolReferenceLinkStore<'db> {
     /// referenced (`SymbolFlags::None` either way).
     #[inline]
     pub fn reference_kinds(&self, key: P<'db, Symbol<'db>>) -> SymbolFlags {
-        self.slots.find(Self::hash(key), |s| s.key == key).map_or(SymbolFlags::None, |s| s.kinds)
+        self.slots
+            .get(IdentityTable::<SymbolFlags>::index(Some(key)))
+            .copied()
+            .unwrap_or(SymbolFlags::None)
     }
 }
 
@@ -273,18 +321,39 @@ pub struct IdLinkStore<V> {
 
 #[derive(Clone)]
 pub struct IdGroup<V> {
-    slots: [u8; ID_GROUP],
+    // A dense prefix has the same offsets as the ID range. Allocate a
+    // permutation only when an insertion skips a position. Values stay
+    // in insertion order, so all previously issued links keep working.
+    slots: Option<Box<[u8; ID_GROUP]>>,
     values: Vec<V>,
+}
+
+impl<V> IdGroup<V> {
+    #[inline]
+    fn slot(&self, offset: usize) -> usize {
+        self.slots.as_deref().map_or(offset, |slots| usize::from(slots[offset]))
+    }
+
+    fn storage_bytes(&self) -> usize {
+        size_of::<Self>()
+            + self.values.capacity() * size_of::<V>()
+            + usize::from(self.slots.is_some()) * ID_GROUP
+    }
+
+    #[cold]
+    fn materialize(&mut self) {
+        let mut slots = Box::new([MISSING; ID_GROUP]);
+        for (i, slot) in slots[..self.values.len()].iter_mut().enumerate() {
+            *slot = i as u8;
+        }
+        self.slots = Some(slots);
+    }
 }
 
 impl<V: Clone> Clone for IdLinkStore<V> {
     fn clone(&self) -> Self {
         let index = self.index.clone();
-        let group_bytes = index
-            .iter()
-            .flatten()
-            .map(|g| size_of::<IdGroup<V>>() + g.values.capacity() * size_of::<V>())
-            .sum();
+        let group_bytes = index.iter().flatten().map(|group| group.storage_bytes()).sum();
         Self { index, group_bytes, first_group: self.first_group }
     }
 }
@@ -321,7 +390,7 @@ impl<V> IdLinkStore<V> {
     #[inline]
     pub fn try_get(&self, id: u32) -> Option<&V> {
         let group = self.group(id)?;
-        group.values.get(usize::from(group.slots[(id & ID_MASK) as usize]))
+        group.values.get(group.slot((id & ID_MASK) as usize))
     }
 
     #[inline]
@@ -340,11 +409,15 @@ impl<V> IdLinkStore<V> {
         let at = grow_index(&mut self.index, &mut self.first_group, at);
         let group = self.index[at].get_or_insert_with(|| {
             self.group_bytes += size_of::<IdGroup<V>>();
-            Box::new(IdGroup { slots: [MISSING; ID_GROUP], values: Vec::new() })
+            Box::new(IdGroup { slots: None, values: Vec::new() })
         });
         let i = (id & ID_MASK) as usize;
         let n = group.values.len();
-        assert_eq!(group.slots[i], MISSING);
+        assert!(group.slot(i) >= n);
+        if i != n && group.slots.is_none() {
+            group.materialize();
+            self.group_bytes += ID_GROUP;
+        }
         if n == group.values.capacity() {
             // The ninth insertion landing at offset eight predicts a dense
             // block of IDs. Reserve the rest once. Earlier IDs can still be
@@ -360,7 +433,9 @@ impl<V> IdLinkStore<V> {
             self.group_bytes += (group.values.capacity() - n) * size_of::<V>();
         }
         group.values.push(value);
-        group.slots[i] = n as u8;
+        if let Some(slots) = &mut group.slots {
+            slots[i] = n as u8;
+        }
         (id & !ID_MASK) | n as u32
     }
 }
@@ -370,9 +445,9 @@ impl<V: Default> IdLinkStore<V> {
     #[cfg_attr(feature = "site-counts", track_caller)]
     fn ensure(&mut self, id: u32) -> u32 {
         if let Some(group) = self.group(id) {
-            let slot = group.slots[(id & ID_MASK) as usize];
-            if slot != MISSING {
-                return (id & !ID_MASK) | u32::from(slot);
+            let slot = group.slot((id & ID_MASK) as usize);
+            if slot < group.values.len() {
+                return (id & !ID_MASK) | slot as u32;
             }
         }
         self.create(id, V::default())
@@ -881,7 +956,7 @@ trait StorageBytes {
 
 impl<K, V> StorageBytes for LinkStore<'_, K, V> {
     fn storage_bytes(&self) -> usize {
-        self.slots.capacity() * size_of::<LinkSlot<P<K>>>() + self.records.storage_bytes()
+        self.slots.storage_bytes() + self.records.storage_bytes()
     }
 }
 
@@ -926,7 +1001,7 @@ impl Checker<'_, '_> {
             + self.switch_statement_links.storage_bytes()
             + self.jsx_element_links.storage_bytes()
             + self.computed_name_links.storage_bytes()
-            + self.symbol_reference_links.slots.capacity() * size_of::<ReferenceKindsSlot>()
+            + self.symbol_reference_links.slots.storage_bytes()
             + self.value_symbol_links.storage_bytes()
             + self.deferred_symbol_links.storage_bytes()
             + self.alias_symbol_links.storage_bytes()

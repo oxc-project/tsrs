@@ -2339,6 +2339,15 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:14289
     pub fn is_deprecated_symbol(&mut self, symbol: P<'db, Symbol<'db>>) -> bool {
         let (declarations, value_declaration) = symbol.declarations_and_value_declaration();
+        self.deprecated_from_declarations(symbol, declarations, value_declaration)
+    }
+    #[inline]
+    pub(crate) fn deprecated_from_declarations(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+        declarations: &[P<'db, Node<'db>>],
+        value_declaration: Option<P<'db, Node<'db>>>,
+    ) -> bool {
         if declarations.len() > 1 {
             return self.is_deprecated_symbol_multi(symbol, declarations, value_declaration);
         }

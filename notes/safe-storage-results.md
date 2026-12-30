@@ -675,3 +675,55 @@ Second comparison
 | webpack | 9.10 → 8.93 (-1.86%) | 552.0 → 550.4 (-0.27%) | 165.8 → 164.5 (-0.77%) |
 | mikro-orm | 34.80 → 34.81 (+0.03%) | 1907.3 → 1865.6 (-2.19%) | 686.1 → 681.2 (-0.70%) |
 | drizzle-orm | 5.18 → 5.18 (+0.00%) | 653.8 → 634.6 (-2.94%) | 171.7 → 168.4 (-1.93%) |
+
+### Two-word mappers and compact checker links
+
+A type mapper takes two words on both pointer widths. Its first word
+identifies the kind and the first operand. The second carries the other
+operand and the escape marker. A checker keeps the upper bits of a group
+of aligned addresses once and stores outliers in full. An ID group needs
+an explicit lookup table only when entries arrive out of order. Checking
+an identifier also reuses its syntax parent and declaration information
+across reads that cannot change them.
+
+This comparison includes the cache change at `50b389c60`. The previous
+safe control has the runtime code of `f79acb0d5`. The other two builds
+were the original compiler at `9cb24ea7c20d` and a separate experiment
+changing how a symbol finds its declaration owner. That experiment raised
+median instructions 0.45% and RSS 0.22% over the safe control, with a
+0.04% drop in elapsed time. It stayed out of this change.
+
+The release builds used Rust 1.100.1, full debug information, fat LTO,
+one codegen unit and no stripping. Cargo's profile fingerprint differed
+across the workspace lint change. The release profiles in the Cargo unit
+graphs matched, as did the compiler, features, target and Rust flags.
+For each project and build there was a warmup in each mode, four measured
+single-checker runs and eight at the default checker count. The four
+builds rotated through all positions with `TSRS_FAST=1`. No builds or
+fixture runs overlapped this comparison. All 280 invocations agreed on
+output and exit status within each project and checker count.
+
+Against the previous safe control the median changes were +0.25% in
+single-checker instructions, -1.84% in default peak RSS and -1.69% in
+default elapsed time. RSS fell on all five projects. Instructions rose
+on all five, and VS Code also took longer.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 69.30 → 69.53 (+0.33%) | 2799.0 → 2758.7 (-1.44%) | 2091.5 → 2121.6 (+1.44%) |
+| xstate-main | 5.21 → 5.22 (+0.25%) | 294.4 → 292.0 (-0.82%) | 198.0 → 196.8 (-0.59%) |
+| webpack | 8.92 → 9.04 (+1.28%) | 550.1 → 539.9 (-1.84%) | 424.5 → 370.9 (-12.64%) |
+| mikro-orm | 34.84 → 34.86 (+0.05%) | 1905.3 → 1830.6 (-3.92%) | 1292.3 → 1250.8 (-3.21%) |
+| drizzle-orm | 5.18 → 5.19 (+0.14%) | 643.1 → 623.5 (-3.05%) | 269.1 → 264.6 (-1.69%) |
+
+Against the original compiler, median instructions fell 1.48%. Peak RSS
+rose 30.91% and elapsed time rose 4.54%. Wall times varied substantially
+between comparisons, particularly on webpack.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.47 → 69.53 (-1.33%) | 1861.1 → 2758.7 (+48.23%) | 1886.2 → 2121.6 (+12.48%) |
+| xstate-main | 5.38 → 5.22 (-2.92%) | 223.1 → 292.0 (+30.91%) | 193.0 → 196.8 (+2.01%) |
+| webpack | 9.17 → 9.04 (-1.48%) | 441.8 → 539.9 (+22.22%) | 283.2 → 370.9 (+30.96%) |
+| mikro-orm | 36.87 → 34.86 (-5.47%) | 1430.9 → 1830.6 (+27.93%) | 1233.2 → 1250.8 (+1.42%) |
+| drizzle-orm | 5.24 → 5.19 (-1.07%) | 469.3 → 623.5 (+32.85%) | 253.1 → 264.6 (+4.54%) |

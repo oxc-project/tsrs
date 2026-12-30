@@ -564,3 +564,50 @@ fn a_late_group_can_extend_both_ends_after_a_fork() {
         assert!(index.indexed_groups().len() < 512);
     }
 }
+
+#[test]
+fn link_identity_keys_survive_growth_outside_the_first_range() {
+    let mut slots = IdentityTable::default();
+    let first = usize::MAX & !(u32::MAX as usize);
+    for low in 0..2048usize {
+        slots.insert_absent(first | low, low);
+        if first != 0 {
+            slots.insert_absent(low, low + 2048);
+        }
+    }
+    let copy = slots.clone();
+    for low in 0..2048usize {
+        assert_eq!(copy.get(first | low), Some(&low));
+        if first != 0 {
+            assert_eq!(copy.get(low), Some(&(low + 2048)));
+        }
+    }
+    assert!(copy.get(2048).is_none());
+    assert_eq!(copy.len(), if first == 0 { 2048 } else { 4096 });
+}
+
+#[test]
+fn prefix_becomes_sparse_without_renumbering_existing_links() {
+    let mut prefix = IdLinkStore::<Cell<u32>>::default();
+    for k in 0..64 {
+        prefix.get(k).set(k + 10);
+    }
+    let mut fork = prefix.clone();
+    prefix.get(127).set(137);
+    for k in 64..127 {
+        assert!(prefix.try_get(k).is_none());
+    }
+    fork.get(64).set(640);
+    assert!(fork.try_get(127).is_none());
+    assert!(prefix.try_get(64).is_none());
+    for k in (64..127).rev() {
+        prefix.get(k).set(k + 10);
+    }
+    for k in 0..128 {
+        assert_eq!(prefix.try_get(k).map(Cell::get), Some(k + 10));
+    }
+    for k in 0..64 {
+        assert_eq!(fork.try_get(k).map(Cell::get), Some(k + 10));
+    }
+    assert_eq!(fork.try_get(64).map(Cell::get), Some(640));
+}

@@ -330,6 +330,7 @@ bitflags! {
 // 64 bytes on a 64-bit target.
 
 #[derive(Default)]
+#[repr(align(8))]
 pub struct InferenceContext<'db, 'cx> {
     pub inferences: ListCell<'cx, P<'cx, InferenceInfo<'db, 'cx>>>, // Inferences made for each type parameter
     pub(crate) flags: tsrs_core::SharedCell<InferenceFlags>,        // Inference flags

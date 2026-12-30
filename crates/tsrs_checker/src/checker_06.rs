@@ -761,30 +761,33 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         let local_or_export_symbol =
             self.get_export_symbol_of_value_symbol_if_exported(Some(symbol)).unwrap();
-        if self.wants_suggestions {
-            self.check_deprecated_identifier(node, local_or_export_symbol);
-        } else {
-            let target_symbol = if local_or_export_symbol.flags().intersects(SymbolFlags::Alias)
-                && Self::get_declaration_of_alias_symbol(local_or_export_symbol).is_some()
-            {
-                self.resolve_alias(local_or_export_symbol)
-            } else {
-                local_or_export_symbol
-            };
-            if tsrs_core::compat::go_compatible_history() && target_symbol.declarations().len() > 1
-            {
-                self.get_parent_of_symbol(target_symbol);
-            }
+        let target_symbol = self.resolve_alias_with_deprecation_check(local_or_export_symbol, node);
+        let (declarations, value) = target_symbol.declarations_and_value_declaration();
+        let deprecated = !declarations.is_empty()
+            && self.deprecated_from_declarations(target_symbol, declarations, value);
+        if deprecated && self.is_uncalled_function_reference(node, target_symbol) {
+            let declarations = target_symbol.declarations();
+            self.add_deprecated_suggestion(node, declarations, node.text());
         }
-        let mut declaration = local_or_export_symbol.value_declaration();
+        // A single declaration's flags are read from the syntax tree.
+        // Multiple declarations can require resolving a parent symbol,
+        // and a suggestion can query the checker again.
+        let mut declaration =
+            if !deprecated && declarations.len() <= 1 && target_symbol == local_or_export_symbol {
+                value
+            } else {
+                local_or_export_symbol.value_declaration()
+            };
         let immediate_declaration = declaration;
         // If the identifier is declared in a binding pattern for which we're currently computing the implied type and the
         // reference occurs with the same binding pattern, return the non-inferrable any type. This for example occurs in
         // 'const [a, b = a + 1] = [2]' when we're computing the contextual type for the array literal '[2]'.
-        if let Some(decl) = declaration
+        if !self.contextual_binding_patterns.is_empty()
+            && let Some(decl) = declaration
             && decl.kind() == Kind::BindingElement
-            && decl.parent().is_some_and(|p| self.contextual_binding_patterns.contains(&p))
-            && ast::find_ancestor(node, |parent| Some(parent) == decl.parent()).is_some()
+            && let Some(pattern) = decl.parent()
+            && self.contextual_binding_patterns.contains(&pattern)
+            && ast::find_ancestor(node, |parent| parent == pattern).is_some()
         {
             return self.non_inferrable_any_type;
         }
@@ -831,10 +834,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 return self.error_type;
             }
         }
-        let is_alias = local_or_export_symbol.flags().intersects(SymbolFlags::Alias);
+        let reference_flags = local_or_export_symbol.flags();
+        let is_alias = reference_flags.intersects(SymbolFlags::Alias);
         // We only narrow variables and parameters occurring in a non-assignment position. For all other
         // entities we simply return the declared type.
-        if local_or_export_symbol.flags().intersects(SymbolFlags::Variable) {
+        if reference_flags.intersects(SymbolFlags::Variable) {
             if assignment_kind == AssignmentKind::Definite {
                 if is_in_compound_like_assignment(node) {
                     return self.get_base_type_of_literal_type(t);
@@ -854,18 +858,19 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         // or parameter. The flow container is the innermost function starting with which we analyze the control
         // flow graph to determine the control flow based type.
         let is_parameter = ast::get_root_declaration(declaration).kind() == Kind::Parameter;
-        let mut flow_container = Self::get_control_flow_container(node);
+        let parent = node.parent();
+        let mut flow_container = Self::flow_container_from(parent);
         let declaration_container =
             Self::get_control_flow_container_with_hint(declaration, flow_container);
         let is_outer_variable = flow_container != declaration_container;
-        let is_spread_destructuring_assignment_target = node.parent().is_some()
-            && node.parent().unwrap().parent().is_some()
-            && ast::is_spread_assignment(node.parent().unwrap())
-            && Self::is_destructuring_assignment_target(node.parent().unwrap().parent().unwrap());
+        let is_spread_destructuring_assignment_target = parent.is_some_and(|p| {
+            ast::is_spread_assignment(p)
+                && p.parent().is_some_and(Self::is_destructuring_assignment_target)
+        });
         let is_module_exports = symbol.flags().intersects(SymbolFlags::ModuleExports);
         let type_is_automatic = t == self.auto_type || t == self.auto_array_type;
         let is_automatic_type_in_non_null =
-            type_is_automatic && node.parent().unwrap().kind() == Kind::NonNullExpression;
+            type_is_automatic && parent.unwrap().kind() == Kind::NonNullExpression;
         // When the control flow originates in a function expression, arrow function, method, or accessor, and
         // we are referencing a closed-over const variable or parameter or mutable local variable past its last
         // assignment, we extend the origin of the control flow analysis to include the immediately enclosing
@@ -907,8 +912,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     || t.flags().intersects(TypeFlags::AnyOrUnknown | TypeFlags::Void)
                     || crate::is_in_type_query(node)
                     || Self::is_in_ambient_or_type_node(node)
-                    || node.parent().unwrap().kind() == Kind::ExportSpecifier)
-            || ast::is_non_null_expression(node.parent().unwrap())
+                    || parent.unwrap().kind() == Kind::ExportSpecifier)
+            || ast::is_non_null_expression(parent.unwrap())
             || ast::is_variable_declaration(declaration)
                 && declaration.as_variable_declaration().exclamation_token().is_some()
             || declaration.flags().intersects(NodeFlags::Ambient);
@@ -1456,7 +1461,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
     // checker.go:11639
     pub(crate) fn get_control_flow_container(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
-        ast::find_ancestor(node.parent(), |node| match node.kind() {
+        Self::flow_container_from(node.parent())
+    }
+
+    fn flow_container_from(parent: Option<P<'db, Node<'db>>>) -> Option<P<'db, Node<'db>>> {
+        ast::find_ancestor(parent, |node| match node.kind() {
             Kind::ModuleBlock | Kind::SourceFile | Kind::PropertyDeclaration => true,
             kind => {
                 ast::is_function_like_kind(kind)

@@ -78,7 +78,7 @@ fn pair_mapper_preserves_unaligned_and_longer_target_slices() {
     let c = mapper_type(db, 3);
     let sources = db.local_records().alloc_slice(&[a, b]);
     let all = db.local_records().alloc_slice(&[c, b, a]);
-    // Skipping one four-byte handle places this pair between compressed handle positions.
+    // On 32-bit targets the second slot may only be four-byte aligned.
     let pair: &[P<Type>; 2] = all[1..].try_into().unwrap();
     for targets in [pair.as_slice(), all] {
         let mapper = new_array_type_mapper(db, sources, targets);
@@ -101,10 +101,7 @@ fn compact_mapper_kinds_and_payloads_survive_arena_growth() {
     let db = &tsrs_checker::CheckerStorage::new(&config_storage);
     let pool = MapperPool::new(db);
 
-    assert_eq!(
-        std::mem::size_of::<TypeMapper>(),
-        if std::mem::size_of::<tsrs_core::P<Type>>() == 4 { 16 } else { 24 }
-    );
+    assert_eq!(std::mem::size_of::<TypeMapper>(), 2 * std::mem::size_of::<usize>());
     let source = Type::alloc(
         db,
         TypeFlags::TypeParameter,
@@ -413,6 +410,14 @@ fn short_mappers_keep_slice_identity_and_copy_temporary_targets() {
         let copy = new_array_type_mapper_copying_targets(db, sources, &buf);
         buf.fill(a);
         for mapper in [m, copy] {
+            assert!(!mapper.escaped());
+            escape_mapper(mapper);
+            assert!(mapper.escaped());
+            let TypeMapperData::Array { sources: x, targets: y } = mapper.data() else {
+                panic!("expected array mapper");
+            };
+            assert!(std::ptr::eq(x, sources));
+            assert_eq!(y, targets);
             assert_eq!(mapper.map_known(a), Some(b));
             assert_eq!(mapper.map_known(b), Some(c));
             assert_eq!(mapper.map_known(other), Some(other));

@@ -71,16 +71,19 @@ impl System for OsSys {
 // descriptors 1 or 2 will cause the program to exit with a SIGPIPE signal"), so `tsc | head` stops tsc with status
 // 141. Rust ignores SIGPIPE; this restores the default action and raises it. Other write errors are ignored, as Go's
 // fmt.Fprint callers do.
-#[cfg_attr(unix, expect(unsafe_code, reason = "restores the POSIX signal disposition"))]
 fn exit_on_broken_pipe(result: &std::io::Result<()>) {
     if !matches!(result, Err(err) if err.kind() == std::io::ErrorKind::BrokenPipe) {
         return;
     }
     #[cfg(unix)]
-    // SAFETY: signal and raise take integer arguments only; the default action of SIGPIPE ends the process.
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-        libc::raise(libc::SIGPIPE);
+    {
+        use nix::sys::signal::{SigSet, Signal};
+
+        // Emulation unblocks the signal. Keep the ordinary exit status
+        // when the caller deliberately blocked SIGPIPE.
+        if !SigSet::thread_get_mask().is_ok_and(|mask| mask.contains(Signal::SIGPIPE)) {
+            let _ = signal_hook::low_level::emulate_default_handler(signal_hook::consts::SIGPIPE);
+        }
     }
     std::process::exit(crate::tsc::ExitStatus::DiagnosticsPresentOutputsSkipped as i32);
 }

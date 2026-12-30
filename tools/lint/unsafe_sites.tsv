@@ -45,9 +45,6 @@ crates/tsrs_core/src/reserve.rs	decommit	block	core-allocator	there are no live 
 crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	a fresh anonymous mapping with no access at a hint; nothing else refers to it.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	the mapping just made, unused.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/sigmask.rs	restore_in_child	block	boundary	between fork and exec the closure calls only sigemptyset, sigaddset and sigprocmask, which are	keep	OS, FFI or allocator call
-crates/tsrs_execute/src/sys.rs	exit_on_broken_pipe	block	boundary	signal and raise take integer arguments only; the default action of SIGPIPE ends the process.	keep	libc call with plain-data arguments
-crates/tsrs_execute/src/tsc/compile.rs	format_local_time_03_04_05_pm	block	boundary	`libc::tm` is C integers (and, on some platforms, a nullable `char *`), for which all zeros is valid.	keep	libc call with plain-data arguments
-crates/tsrs_execute/src/tsc/compile.rs	format_local_time_03_04_05_pm	block	boundary	both pointers are to live locals; localtime_r reads `secs` and writes only into `tm`.	keep	libc call with plain-data arguments
 crates/tsrs_fswatch/src/canonicalize.rs	path_comparer_for_path	block	boundary	`cpath` is a valid NUL-terminated string for the duration of the call.	keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	(file)	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	(file)	extern	boundary	#2	keep	OS, FFI or allocator call

@@ -11,13 +11,13 @@ pub fn in_child(test: &str) -> bool {
     in_child_with_env(test, &[])
 }
 
-/// `in_child`, with `env` set in the child process.
 pub fn in_child_with_env(test: &str, env: &[(&str, &str)]) -> bool {
     if std::env::var_os(CHILD).is_some_and(|name| name == test) {
         return true;
     }
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
+        .envs(env.iter().copied())
         .env(CHILD, test)
         .envs(env.iter().copied())
         .output()

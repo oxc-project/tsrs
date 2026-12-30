@@ -6,3 +6,4 @@ mod build {
 }
 mod isolated;
 mod tsctests;
+mod watch_time;

@@ -31,7 +31,9 @@ tsrs_fswatch.workspace = true
 rustc-hash.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-libc.workspace = true
+nix = { workspace = true, features = ["signal"] }
+signal-hook.workspace = true
+tz-rs.workspace = true
 
 [dev-dependencies]
 similar.workspace = true

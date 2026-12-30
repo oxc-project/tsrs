@@ -149,31 +149,24 @@ impl Drop for ContentMapperCloser {
     }
 }
 
-#[cfg(unix)]
-#[expect(unsafe_code, reason = "formats system time through localtime_r")]
-fn format_local_time_03_04_05_pm(t: std::time::SystemTime) -> String {
-    let secs = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as _);
-    // SAFETY: `libc::tm` is C integers (and, on some platforms, a nullable `char *`), for which all zeros is valid.
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    // SAFETY: both pointers are to live locals; localtime_r reads `secs` and writes only into `tm`.
-    unsafe { libc::localtime_r(&raw const secs, &raw mut tm) };
-    let hour12 = match tm.tm_hour % 12 {
-        0 => 12,
-        h => h,
-    };
-    format!(
-        "{:02}:{:02}:{:02} {}",
-        hour12,
-        tm.tm_min,
-        tm.tm_sec,
-        if tm.tm_hour < 12 { "AM" } else { "PM" }
-    )
-}
-
-/// Targets without `localtime_r` (WASI has no time zone): UTC, as Go's js/wasm reports it.
-#[cfg(not(unix))]
+/// Go's watch timestamp. Cache the zone rules like time.Local, and
+/// resolve the offset at each instant so a watch can span a DST change.
 pub fn format_local_time_03_04_05_pm(t: std::time::SystemTime) -> String {
-    let secs = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()) % 86_400;
+    let secs = t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    #[cfg(unix)]
+    let secs = {
+        static ZONE: std::sync::LazyLock<tz::TimeZone> = std::sync::LazyLock::new(|| {
+            match std::env::var("TZ") {
+                Ok(zone) => tz::TimeZone::from_posix_tz(&zone),
+                Err(_) => tz::TimeZone::local(),
+            }
+            .unwrap_or_else(|_| tz::TimeZone::utc())
+        });
+        let offset = ZONE.find_local_time_type(secs).map_or(0, tz::LocalTimeType::ut_offset);
+        secs % 86_400 + i64::from(offset)
+    };
+    // Targets without a local zone (including WASI) use UTC.
+    let secs = secs.rem_euclid(86_400);
     let (hour, min, sec) = (secs / 3600, secs / 60 % 60, secs % 60);
     let hour12 = match hour % 12 {
         0 => 12,

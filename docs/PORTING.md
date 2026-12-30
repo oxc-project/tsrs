@@ -101,6 +101,10 @@ Choose the lifetime by what needs to read the result.
   types and signatures with the checker. The compiler keeps each worker's
   caches across reference queries, checking and emit on a project build when
   `checker_regions` is enabled and the shared graph is compiled out.
+  For an eligible parallel one-shot `--noEmit` check in Go-compatible
+  history mode, the CLI also enables `checker_regions`. Each worker keeps
+  the same checker until it finishes its queue. At that point it can release
+  private types and links while other workers are still checking.
   A direct checker handle or `for_each_checker_group` can expose semantic
   handles for `'db` and requires a retained checker. An external pool handles
   its own checkout when either traversal returns `false`.

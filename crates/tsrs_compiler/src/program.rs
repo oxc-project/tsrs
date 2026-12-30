@@ -79,7 +79,7 @@ pub struct ProgramOptions<'db> {
     /// tsrs-only: use virtual four-checker reporting sites and their incremental cache proof. API builds
     /// disable this to retain per-file diagnostics and Go-shaped build info; external pools opt out too.
     pub canonical_diagnostics: bool,
-    /// Give watch and build workers private checker storage. Keep it through
+    /// Give single-pass, watch and build workers private checker storage. Keep it through
     /// declaration and JavaScript emit. A worker with neither can release its
     /// types after semantic checks. The program keeps its file records.
     pub checker_regions: bool,

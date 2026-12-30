@@ -528,10 +528,9 @@ fn perform_compilation<'db>(
     let options = config.compiler_options().unwrap();
     let testing = testing.map(AsRef::as_ref);
     let leaf_freeing_allowed = leaf_freeing_allowed(&options, testing);
+    let checker_limit = tsrs_compiler::checker_count_upper_bound(&options, false);
     let leaf_settings = if leaf_freeing_allowed {
-        tsrs_compiler::leaf_settings_from_env(tsrs_compiler::checker_count_upper_bound(
-            &options, false,
-        ))
+        tsrs_compiler::leaf_settings_from_env(checker_limit)
     } else {
         tsrs_compiler::LeafSettings::default()
     };
@@ -556,6 +555,13 @@ fn perform_compilation<'db>(
     // checker has seen before a file: Go's check history keeps one checker per queue.
     program_options.checker_recycling =
         leaf_freeing_allowed && !tsrs_core::compat::go_compatible_history();
+    // A Go-history worker keeps its checker for the entire queue. In a
+    // parallel diagnostic pass its private types can go away as soon as
+    // the queue finishes, while other workers are still checking files.
+    program_options.checker_regions = leaf_freeing_allowed
+        && checker_limit > 1
+        && !program_options.checker_recycling
+        && !tsrs_core::sharedgraph::COMPILED_IN;
 
     tsrs_compiler::checkerpool::with_cli_workers(
         leaf_freeing_allowed && !options.single_threaded.is_true(),

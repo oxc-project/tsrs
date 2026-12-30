@@ -727,3 +727,103 @@ between comparisons, particularly on webpack.
 | webpack | 9.17 → 9.04 (-1.48%) | 441.8 → 539.9 (+22.22%) | 283.2 → 370.9 (+30.96%) |
 | mikro-orm | 36.87 → 34.86 (-5.47%) | 1430.9 → 1830.6 (+27.93%) | 1233.2 → 1250.8 (+1.42%) |
 | drizzle-orm | 5.24 → 5.19 (-1.07%) | 469.3 → 623.5 (+32.85%) | 253.1 → 264.6 (+4.54%) |
+
+### Normal mode with compact mappers and links
+
+All 330 runs used the five projects and release settings above with
+`TSRS_FAST` unset. Output and exit status matched for each project and
+checker count. Six builds rotated through one warmup per mode, three
+measured runs with one checker and six with the default checker count.
+No compiler builds or test suites ran during this comparison. The machine
+was busy. Compare times within this run only.
+
+From `9cb24ea7c20d` to `72953cbf8` the median project retired 2.72%
+fewer instructions. Its peak RSS rose 29.47% and elapsed time rose
+10.95%. Only MikroORM was faster in this run.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.05 → 70.92 (-1.57%) | 1707.6 → 2563.9 (+50.15%) | 3517.8 → 3920.9 (+11.46%) |
+| xstate-main | 5.59 → 5.33 (-4.58%) | 209.4 → 273.7 (+30.72%) | 305.8 → 339.3 (+10.95%) |
+| webpack | 9.40 → 9.14 (-2.72%) | 344.3 → 431.0 (+25.20%) | 459.2 → 510.5 (+11.18%) |
+| mikro-orm | 55.83 → 53.01 (-5.05%) | 1388.4 → 1638.3 (+18.00%) | 2660.2 → 2590.6 (-2.62%) |
+| drizzle-orm | 5.30 → 5.21 (-1.66%) | 349.2 → 452.2 (+29.47%) | 307.2 → 328.0 (+6.75%) |
+
+From the previous safe control (`f79acb0d5`) to `72953cbf8`, median
+instructions rose 0.18%, peak RSS fell 1.70% and elapsed time fell 0.98%.
+XState took longer. This includes the change to cache keys.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.80 → 70.92 (+0.18%) | 2608.2 → 2563.9 (-1.70%) | 3921.6 → 3920.9 (-0.02%) |
+| xstate-main | 5.31 → 5.33 (+0.30%) | 276.4 → 273.7 (-0.98%) | 335.5 → 339.3 (+1.15%) |
+| webpack | 9.13 → 9.14 (+0.15%) | 437.4 → 431.0 (-1.47%) | 516.6 → 510.5 (-1.17%) |
+| mikro-orm | 53.20 → 53.01 (-0.35%) | 1701.6 → 1638.3 (-3.72%) | 2793.6 → 2590.6 (-7.27%) |
+| drizzle-orm | 5.20 → 5.21 (+0.21%) | 461.3 → 452.2 (-1.97%) | 331.2 → 328.0 (-0.98%) |
+
+Two experiments left the control's memory use essentially unchanged.
+Changing symbol owner lookup increased instructions on all five projects
+(median +0.42%) and so did a two-byte identifier lookup table (+0.10%).
+Neither change is in the compiler.
+
+### Releasing a diagnostic worker's storage
+
+The remaining build gave each eligible one-shot `--noEmit` worker private
+storage in Go-compatible history mode. Each checker kept its entire
+queue, including its earlier type decisions. Once that queue had returned
+its diagnostics, the worker could release the storage for its types and
+links. Source files, symbols, file diagnostics and the assignment of files
+to checkers were unchanged.
+
+Against the same `f79acb0d5` control, this experiment reduced default
+peak RSS on VS Code, XState and webpack. The change on MikroORM and
+Drizzle was within 0.02%. The median instruction count went up 0.15%.
+There is no other checker to overlap with when only one is running.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.80 → 70.91 (+0.15%) | 2608.2 → 2547.4 (-2.33%) | 3921.6 → 3885.3 (-0.92%) |
+| xstate-main | 5.31 → 5.33 (+0.32%) | 276.4 → 262.0 (-5.23%) | 335.5 → 324.0 (-3.41%) |
+| webpack | 9.13 → 9.17 (+0.43%) | 437.4 → 399.2 (-8.73%) | 516.6 → 503.9 (-2.45%) |
+| mikro-orm | 53.20 → 53.28 (+0.15%) | 1701.6 → 1701.8 (+0.01%) | 2793.6 → 2721.9 (-2.57%) |
+| drizzle-orm | 5.20 → 5.20 (-0.02%) | 461.3 → 461.2 (-0.02%) | 331.2 → 330.2 (-0.32%) |
+
+A second run compared the same code restricted to parallel checks
+with its direct parent, `72953cbf8`. The CLI gives private storage to
+a one-shot worker only when it could run with at least one other
+worker. Explicitly single-threaded checks keep their existing storage.
+Four builds rotated through one warmup per mode, four single-checker
+runs and eight default-checker runs. All 280 invocations agreed on
+output, diagnostics and exit status within each project and mode.
+
+On VS Code, XState and webpack, all eight paired peak measurements
+improved. MikroORM and Drizzle changed by less than 0.03%. The median
+project used 1.94% less peak memory, retired 0.02% more instructions
+and took 1.12% longer. The timing differences changed sign across
+repetitions on each project. There was no consistent speedup.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 69.86 → 69.86 (+0.00%) | 2564.1 → 2514.5 (-1.94%) | 2866.1 → 2899.1 (+1.15%) |
+| xstate-main | 5.32 → 5.32 (+0.09%) | 273.7 → 257.0 (-6.07%) | 254.0 → 249.4 (-1.79%) |
+| webpack | 9.13 → 9.23 (+1.12%) | 431.6 → 392.4 (-9.09%) | 392.4 → 391.6 (-0.21%) |
+| mikro-orm | 52.72 → 52.70 (-0.04%) | 1638.8 → 1639.1 (+0.02%) | 2564.7 → 2622.3 (+2.24%) |
+| drizzle-orm | 5.22 → 5.22 (+0.02%) | 452.7 → 452.8 (+0.02%) | 327.9 → 331.6 (+1.12%) |
+
+### Conditional result allocation
+
+The other comparison in the four-build run deferred allocation of the
+five cached branch and constraint results on a conditional type. The
+control was `f79acb0d5`. This experiment reduced median peak RSS by
+0.21% and elapsed time by 0.24%. Instructions increased on all five
+projects, with a median change of +0.25%. Peak RSS was lower in all
+eight pairs for MikroORM and Drizzle. This change is separate from
+the diagnostic worker change.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.22 → 70.69 (+0.67%) | 2607.7 → 2605.2 (-0.09%) | 2838.4 → 2850.6 (+0.43%) |
+| xstate-main | 5.31 → 5.32 (+0.17%) | 276.7 → 276.1 (-0.21%) | 257.2 → 254.6 (-1.01%) |
+| webpack | 9.12 → 9.21 (+1.03%) | 437.3 → 437.1 (-0.04%) | 384.9 → 394.8 (+2.57%) |
+| mikro-orm | 52.89 → 53.02 (+0.25%) | 1701.7 → 1691.7 (-0.59%) | 2671.6 → 2639.9 (-1.19%) |
+| drizzle-orm | 5.21 → 5.22 (+0.08%) | 461.6 → 457.0 (-1.00%) | 330.1 → 329.3 (-0.24%) |

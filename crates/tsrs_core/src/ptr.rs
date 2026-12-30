@@ -22,6 +22,12 @@ thread_local! {
     static ARENA: std::cell::Cell<Option<&'static ThreadArena>> = const { std::cell::Cell::new(None) };
 }
 
+/// Whether this thread currently holds a permanent arena. Checking the
+/// lease does not acquire one or change the current allocation target.
+pub fn has_thread_arena() -> bool {
+    ARENA.get().is_some()
+}
+
 /// The thread's scope stack has been cleared. Even forgotten guards no
 /// longer name this arena, so the next worker may take it over.
 pub(crate) fn release_at_exit() {
@@ -87,8 +93,7 @@ pub fn allocated_here<T>(value: ArenaPtr<'_, T>) -> bool {
 /// independently remain live.
 #[inline]
 pub fn enter_cache_owner<T>(owner: &T) -> Option<arena::RegionScope> {
-    let addr = std::ptr::from_ref(owner).addr();
-    with_arena(|a| a.is_region() && !a.owns(addr)).then(|| arena::enter_outer_owner(addr))
+    arena::enter_cache_owner(std::ptr::from_ref(owner).addr())
 }
 
 /// Save a typed reuse token in the active allocator. A private token type
@@ -893,9 +898,13 @@ pub fn alloc<'db, T: Send + 'db>(
     db.local().alloc_ref_dropless(value)
 }
 
-/// Bytes in use in the current allocation target (the thread's arena or an entered region), for measurements.
+/// Bytes in the active region or the thread's own arena. An idle thread
+/// reports zero without taking a spare arena away from another worker.
 pub fn arena_used_bytes() -> usize {
-    with_arena(|a| a.used_ranges().iter().map(|&(_, len)| len).sum())
+    if let Some(region) = arena::current_region() {
+        return region.used_bytes();
+    }
+    ARENA.get().map_or(0, |thread| thread.inspect(arena::Arena::used_bytes))
 }
 
 /// Compressed pointers: (bytes of the reserved range handed out as chunks now, how far into it chunks were ever

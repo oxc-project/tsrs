@@ -951,6 +951,61 @@ fn allocation_regions_retain_only_reachable_diagnostic_routes() {
 }
 
 #[test]
+fn routing_scratch_and_diagnostics_does_not_acquire_a_thread_arena() {
+    use tsrs_core::arena::{
+        Region, allocation_regions, current_region, enter_thread_arena, escape_for_diagnostic,
+        escape_scratch,
+    };
+    use tsrs_core::ptr::{
+        arena_used_bytes, enter_cache_owner, has_thread_arena, release_own_arena,
+    };
+
+    std::thread::spawn(|| {
+        assert!(!has_thread_arena());
+        let scratch = Region::new_scratch(0);
+        let diagnostics = Region::new(0);
+        let guard = scratch.enter_scratch();
+        assert!(!has_thread_arena());
+        scratch.allocator().alloc_copy(17u32);
+        assert!(arena_used_bytes() >= 4);
+        assert_eq!(arena_used_bytes(), scratch.used_bytes());
+        drop(guard);
+        let route = diagnostics.route_diagnostics();
+        assert!(!has_thread_arena());
+        let guard = scratch.enter_scratch();
+        let owners = allocation_regions();
+        assert_eq!(owners.len(), 2);
+        assert!(owners.iter().any(|owner| owner.ptr_eq(&scratch)));
+        assert!(owners.iter().any(|owner| owner.ptr_eq(&diagnostics)));
+        let outside = escape_scratch().unwrap();
+        assert!(current_region().is_none());
+        assert!(escape_scratch().is_none());
+        let redirected = escape_for_diagnostic().unwrap();
+        assert!(current_region().unwrap().ptr_eq(&diagnostics));
+        drop(guard);
+        drop(outside);
+        drop(route);
+        assert!(current_region().unwrap().ptr_eq(&diagnostics));
+        drop(redirected);
+        let explicit = enter_thread_arena();
+        assert!(enter_cache_owner(&42).is_none());
+        assert_eq!(arena_used_bytes(), 0);
+        drop(explicit);
+        assert!(!has_thread_arena());
+
+        let value = P::new_permanent(42u32);
+        assert!(has_thread_arena());
+        assert!(arena_used_bytes() >= 4);
+        release_own_arena();
+        assert_eq!(arena_used_bytes(), 0);
+        assert!(!has_thread_arena());
+        assert_eq!(*value, 42);
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
 fn scratch_escape_keeps_its_destination_after_out_of_order_drop() {
     use tsrs_core::arena::{Region, current_region, escape_scratch};
     let outer = Region::new(4096);

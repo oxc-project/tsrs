@@ -320,7 +320,7 @@ impl Arena {
     }
 
     #[inline]
-    pub(crate) fn is_region(&self) -> bool {
+    fn is_region(&self) -> bool {
         self.is_region
     }
 
@@ -640,6 +640,13 @@ impl Arena {
         self.capacity.get()
     }
 
+    /// Sum the current and retired cursors without allocating a range list.
+    pub(crate) fn used_bytes(&self) -> usize {
+        let current = self.ptr.get().addr() - self.start.get().addr();
+        current
+            + self.retired.borrow().iter().map(|&(start, _, finger)| finger - start).sum::<usize>()
+    }
+
     /// A thread arena's chunks for `TSRS_MEM_SPLIT` (`memsplit`): capacity, used bytes, the unused range of the
     /// current chunk and of each retired chunk (start, len), and whether the current chunk is a huge-page chunk.
     pub(crate) fn residency(&self) -> Residency {
@@ -649,7 +656,7 @@ impl Arena {
         let retired = self.retired.borrow();
         Residency {
             capacity: self.capacity.get(),
-            used: (ptr - start) + retired.iter().map(|&(s, _, f)| f - s).sum::<usize>(),
+            used: self.used_bytes(),
             current_unused: (ptr < end).then_some((ptr, end - ptr)),
             retired_unused: retired
                 .iter()
@@ -875,15 +882,12 @@ static REGISTRY: RwLock<BTreeMap<usize, (usize, Weak<RegionInner>)>> = RwLock::n
 static ANY_REGION: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
-    /// The arena allocations go to: null until the thread first allocates (then its own arena), or a region.
-    static CURRENT: Cell<*const SharedArena> = const { Cell::new(std::ptr::null()) };
-    /// The stacks own the targets. The cached addresses are only compared
-    /// for identity. Resolving a target always goes through its owner.
+    /// The scope stack owns the destinations and their allocation locks.
     static SCOPES: RefCell<ScopeStack> = const { RefCell::new(ScopeStack {
         next: 0, targets: Vec::new(), scratch: Vec::new(), routes: Vec::new(),
     }) };
-    static SCRATCH: Cell<*const SharedArena> = const { Cell::new(std::ptr::null()) };
-    static ROUTE_FROM: Cell<*const SharedArena> = const { Cell::new(std::ptr::null()) };
+    /// A single load on the parser's fast path outside scratch scopes.
+    static SCRATCH_ACTIVE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Each active region owns one level of its reentrant lock. An escape can
@@ -914,15 +918,25 @@ impl Drop for EnteredRegion {
 
 #[derive(Clone)]
 enum Target {
-    Thread(&'static ThreadArena),
+    // A thread-bound scope prevents handoff. Resolving its destination
+    // doesn't need to acquire an arena until one is actually used.
+    Thread,
     Region(EnteredRegion),
 }
 
 impl Target {
-    fn arena(&self) -> &SharedArena {
+    fn region(&self) -> Option<&Region> {
         match self {
-            Self::Thread(arena) => arena.inner(),
-            Self::Region(entered) => &entered.region.0.arena,
+            Self::Thread => None,
+            Self::Region(entered) => Some(&entered.region),
+        }
+    }
+
+    fn matches(&self, region: Option<&Region>) -> bool {
+        match (self.region(), region) {
+            (Some(a), Some(b)) => a.ptr_eq(b),
+            (None, None) => true,
+            _ => false,
         }
     }
 }
@@ -946,32 +960,37 @@ impl ScopeStack {
         ScopeToken { id: self.next, _thread: std::marker::PhantomData }
     }
 
+    fn current(&self) -> &Target {
+        self.targets.last().map_or(&Target::Thread, |(_, target)| target)
+    }
+
+    fn scratch_target(&self, frame: &ScratchFrame) -> &Target {
+        let (_, target) = self
+            .targets
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == frame.token)
+            .expect("active scratch target");
+        target
+    }
+
     fn push(&mut self, target: Target) -> ScopeToken {
         let token = self.token();
-        let ptr = std::ptr::from_ref(target.arena());
         self.targets.push((token.id, target));
-        CURRENT.set(ptr);
         token
     }
 
     fn pop(&mut self, token: &ScopeToken) -> Target {
         let i = self.targets.iter().rposition(|(id, _)| *id == token.id).unwrap();
-        let (_, removed) = self.targets.remove(i);
-        CURRENT.set(
-            self.targets.last().map_or(std::ptr::null(), |(_, t)| std::ptr::from_ref(t.arena())),
-        );
-        removed
+        self.targets.remove(i).1
     }
 }
 
 impl Drop for ScopeStack {
     fn drop(&mut self) {
         // A forgotten guard, or a guard in another thread local, can outlive
-        // this stack. Invalidate all caches before freeing any owner. Region
-        // destructors may allocate in the thread arena during cleanup.
-        CURRENT.set(std::ptr::null());
-        SCRATCH.set(std::ptr::null());
-        ROUTE_FROM.set(std::ptr::null());
+        // this stack. Region destructors may allocate in the thread arena.
+        SCRATCH_ACTIVE.set(false);
         self.routes.clear();
         self.scratch.clear();
         self.targets.clear();
@@ -1117,7 +1136,7 @@ impl<T> RecordArena<T> {
 
     /// Allocated bytes in the current and completed chunks, including padding.
     pub fn used_bytes(&self) -> usize {
-        self.storage.arena.used_ranges().into_iter().map(|(_, len)| len).sum()
+        self.storage.arena.used_bytes()
     }
 
     /// Bytes reserved by this worker, including the unused ends of its chunks.
@@ -1480,7 +1499,7 @@ impl Region {
     /// Bytes in use in the region's chunks.
     pub fn used_bytes(&self) -> usize {
         let _entered = EnteredRegion::new(self);
-        self.0.arena.read(Arena::used_ranges).iter().map(|&(_, len)| len).sum()
+        self.0.arena.read(Arena::used_bytes)
     }
 
     /// Forgets the values waiting to be dropped (and frees the list): for a region that will never be freed, whose
@@ -1585,10 +1604,6 @@ impl ThreadArena {
         ROOTS.writer().alloc_ref(Self(region))
     }
 
-    fn inner(&self) -> &SharedArena {
-        &self.0.0.arena
-    }
-
     pub(crate) fn inspect<R>(&self, read: impl FnOnce(&Arena) -> R) -> R {
         let guard = self.0.allocator();
         guard.arena.access(read)
@@ -1616,34 +1631,23 @@ pub(crate) fn no_scope_open() -> bool {
 }
 
 pub(crate) fn give_spare_arena(arena: &'static ThreadArena) {
-    CURRENT.with(|c| c.set(std::ptr::null()));
     SPARE_ARENAS.lock().unwrap().push(arena);
 }
 
-/// Resolve the active scope through its owner. The cached pointer is
-/// only an identity and is never dereferenced.
-pub(crate) fn with_current<R>(f: impl FnOnce(&Arena) -> R) -> R {
-    if CURRENT.get().is_null() {
-        return crate::ptr::own_arena().inspect(f);
-    }
-    SCOPES.with_borrow(|stack| match &stack.targets.last().expect("active arena scope").1 {
-        Target::Thread(thread) => thread.inspect(f),
-        Target::Region(entered) => entered.region.0.arena.read(f),
-    })
+/// Resolve the active scope through its owner. During thread teardown
+/// the stack may already be gone, leaving the thread arena as fallback.
+pub(crate) fn with_current<R>(f: impl Fn(&Arena) -> R) -> R {
+    with_current_region(|region| region.0.arena.read(&f))
+        .unwrap_or_else(|| crate::ptr::own_arena().inspect(f))
 }
 
-fn with_current_region<T>(f: impl FnOnce(&EnteredRegion) -> T) -> Option<T> {
-    SCOPES
-        .try_with(|s| match s.borrow().targets.last() {
-            Some((_, Target::Region(entered))) => Some(f(entered)),
-            _ => None,
-        })
-        .unwrap_or_default()
+fn with_current_region<T>(f: impl FnOnce(&Region) -> T) -> Option<T> {
+    SCOPES.try_with(|s| s.borrow().current().region().map(f)).unwrap_or_default()
 }
 
 /// The region that is the current thread's allocation target, if any.
 pub fn current_region() -> Option<Region> {
-    with_current_region(|entered| entered.region.clone())
+    with_current_region(Clone::clone)
 }
 
 /// Retain the current allocation targets without keeping their allocation
@@ -1662,33 +1666,26 @@ pub fn allocation_regions() -> Vec<Region> {
                     regions.push(region.clone());
                 }
             };
-            if let Some((_, Target::Region(current))) = scopes.targets.last() {
-                retain(&current.region);
-            }
-            let scratch = scopes.scratch.last();
-            if let Some(frame) = scratch {
-                if let Some((_, Target::Region(scratch))) =
-                    scopes.targets.iter().rev().find(|(token, _)| *token == frame.token)
+            let route = scopes.routes.last();
+            let mut destination = None;
+            let mut visit = |target: &Target| {
+                if let Some(region) = target.region() {
+                    retain(region);
+                }
+                if let Some(route) = route
+                    && target.matches(route.from.as_ref())
                 {
-                    retain(&scratch.region);
+                    destination = Some(&route.to);
                 }
-                for target in [&frame.outer, &frame.root] {
-                    if let Target::Region(owner) = target {
-                        retain(&owner.region);
-                    }
-                }
+            };
+            visit(scopes.current());
+            if let Some(frame) = scopes.scratch.last() {
+                visit(scopes.scratch_target(frame));
+                visit(&frame.outer);
+                visit(&frame.root);
             }
-            if let Some(route) = scopes.routes.last() {
-                let source = route.source();
-                if source == current_target()
-                    || scratch.is_some_and(|frame| {
-                        source == frame.scratch
-                            || std::ptr::eq(source, frame.outer.arena())
-                            || std::ptr::eq(source, frame.root.arena())
-                    })
-                {
-                    retain(&route.to);
-                }
+            if let Some(region) = destination {
+                retain(region);
             }
             regions
         })
@@ -1723,7 +1720,7 @@ pub fn route_by_owner() {
 /// Makes the current thread's own (never freed) arena the allocation target until the scope is dropped: for data
 /// that outlives any region, such as process-wide lazily initialized statics.
 pub fn enter_thread_arena() -> RegionScope {
-    RegionScope::push(Target::Thread(crate::ptr::own_arena()))
+    RegionScope::push(Target::Thread)
 }
 
 /// Keeps lazily allocated data in its owning object's region.
@@ -1754,14 +1751,21 @@ pub fn enter_owner(addr: usize) -> Option<RegionScope> {
 // so the scratch cache cannot identify them. Their lock is already held.
 // Check the current chunk first, then earlier chunks of this same region.
 fn current_region_contains(addr: usize) -> bool {
-    with_current_region(|entered| entered.region.0.arena.owns(addr)).unwrap_or(false)
+    with_current_region(|region| region.0.arena.owns(addr)).unwrap_or(false)
+}
+
+pub(crate) fn enter_cache_owner(addr: usize) -> Option<RegionScope> {
+    if with_current_region(|region| region.0.arena.owns(addr)).unwrap_or(true) {
+        return None;
+    }
+    Some(enter_outer_owner(addr))
 }
 
 // The active region does not contain the owner. Only reenter regions
 // already locked by this thread. In particular, an outer loader or
 // scratch region can be absent from the address registry.
 #[cold]
-pub(crate) fn enter_outer_owner(addr: usize) -> RegionScope {
+fn enter_outer_owner(addr: usize) -> RegionScope {
     let target = SCOPES.with_borrow(|stack| {
         stack.targets.iter().rev().skip(1).find_map(|(_, target)| match target {
             Target::Region(entered) if entered.region.0.arena.owns(addr) => Some(target.clone()),
@@ -1785,9 +1789,8 @@ pub fn enter_table_owner(addr: usize) -> Option<RegionScope> {
     if !ANY_REGION.load(Ordering::Relaxed) {
         return escape_scratch_unless_inside(addr);
     }
-    let current = CURRENT.with(std::cell::Cell::get);
     match Region::containing(addr) {
-        Some(region) if std::ptr::eq(&raw const region.0.arena, current) => None,
+        Some(region) if with_current_region(|owner| owner.ptr_eq(&region)) == Some(true) => None,
         // The current target may be an unregistered scratch or program loader region.
         None if current_region_contains(addr) => None,
         _ => Some(enter_thread_arena()),
@@ -1798,23 +1801,18 @@ pub fn enter_table_owner(addr: usize) -> Option<RegionScope> {
 // Scratch regions (per-file emit, notes/mem-emit-regions.md)
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Reclaims temporary allocations together when a scratch scope ends.
+/// Selects a scratch region and remembers the destinations for escaping allocations.
 ///
-/// While alive, the region it was made from is the thread's allocation target as with `Region::enter`, and
-/// also the thread's **scratch region**: code that knows its allocations die with the scratch region
-/// allocates there even while escaped (`P::new_scratch`, `alloc_str_scratch`, ...), and code whose
-/// allocations must outlive it escapes to the target that was current before it (`escape_scratch`).
-///
-/// Emit uses one per file: the transformers, the printer and the node builder's per-call state allocate in
-/// it, the checker escapes (its types, symbols and caches outlive the file).
+/// `escape_scratch` restores the outermost destination temporarily. Explicit
+/// allocations through `Region::allocator` still borrow their region, even
+/// while escaped. Dropping this guard removes its scope. Allocations remain
+/// live until the last owner drops the region.
 pub struct ScratchScope {
     token: ScopeToken,
 }
 
 struct ScratchFrame {
     token: u64,
-    // The matching target in ScopeStack::targets owns this pointer.
-    scratch: *const SharedArena,
     outer: Target,
     root: Target,
 }
@@ -1835,21 +1833,17 @@ impl Region {
 
     fn enter_scratch_impl<const ROOT: bool>(&self) -> ScratchScope {
         let target = Target::Region(EnteredRegion::new(self));
-        let scratch = std::ptr::from_ref(target.arena());
         let token = SCOPES.with_borrow_mut(|s| {
             let (outer, root) = if ROOT {
                 (target.clone(), target.clone())
             } else {
-                let outer = s.targets.last().map_or_else(
-                    || Target::Thread(crate::ptr::own_arena()),
-                    |(_, target)| target.clone(),
-                );
+                let outer = s.current().clone();
                 let root = s.scratch.last().map_or(&outer, |frame| &frame.root).clone();
                 (outer, root)
             };
             let token = s.push(target);
-            s.scratch.push(ScratchFrame { token: token.id, scratch, outer, root });
-            SCRATCH.set(scratch);
+            s.scratch.push(ScratchFrame { token: token.id, outer, root });
+            SCRATCH_ACTIVE.set(true);
             token
         });
         ScratchScope { token }
@@ -1862,7 +1856,7 @@ impl Drop for ScratchScope {
             let mut s = s.borrow_mut();
             let i = s.scratch.iter().rposition(|frame| frame.token == self.token.id).unwrap();
             let frame = s.scratch.remove(i);
-            SCRATCH.set(s.scratch.last().map_or(std::ptr::null(), |f| f.scratch));
+            SCRATCH_ACTIVE.set(!s.scratch.is_empty());
             (s.pop(&self.token), frame)
         });
     }
@@ -1875,7 +1869,7 @@ fn escape_to(select: impl FnOnce(&ScratchFrame) -> &Target) -> Option<RegionScop
     }
     SCOPES.with_borrow_mut(|s| {
         let target = select(s.scratch.last()?);
-        if std::ptr::eq(CURRENT.get(), target.arena()) {
+        if target.matches(s.current().region()) {
             return None;
         }
         let target = target.clone();
@@ -1921,15 +1915,6 @@ struct DiagnosticFrame {
     to: Region,
 }
 
-impl DiagnosticFrame {
-    fn source(&self) -> *const SharedArena {
-        self.from.as_ref().map_or_else(
-            || std::ptr::from_ref(crate::ptr::own_arena().inner()),
-            |region| &raw const region.0.arena,
-        )
-    }
-}
-
 impl Region {
     /// Redirect diagnostics made in the current allocation target to this
     /// region. Work done for another owner keeps that owner's routing.
@@ -1937,10 +1922,7 @@ impl Region {
         let from = current_region();
         let token = SCOPES.with_borrow_mut(|s| {
             let token = s.token();
-            let route = DiagnosticFrame { token: token.id, from, to: self.clone() };
-            let source = route.source();
-            s.routes.push(route);
-            ROUTE_FROM.set(source);
+            s.routes.push(DiagnosticFrame { token: token.id, from, to: self.clone() });
             token
         });
         DiagnosticRoute { token }
@@ -1952,9 +1934,7 @@ impl Drop for DiagnosticRoute {
         let _removed = SCOPES.try_with(|s| {
             let mut s = s.borrow_mut();
             let i = s.routes.iter().rposition(|r| r.token == self.token.id).unwrap();
-            let frame = s.routes.remove(i);
-            ROUTE_FROM.set(s.routes.last().map_or(std::ptr::null(), DiagnosticFrame::source));
-            frame
+            s.routes.remove(i)
         });
     }
 }
@@ -1966,24 +1946,24 @@ impl Drop for DiagnosticRoute {
 /// and takes the same allocation lock as any other region entry.
 #[inline]
 pub fn escape_for_diagnostic() -> Option<RegionScope> {
-    let from = ROUTE_FROM.get();
-    if !from.is_null() && current_target() == from {
-        let target = SCOPES.with_borrow(|s| EnteredRegion::new(&s.routes.last().unwrap().to));
-        return Some(RegionScope::push(Target::Region(target)));
+    let target = SCOPES
+        .try_with(|s| {
+            let stack = s.borrow();
+            let route = stack.routes.last()?;
+            stack.current().matches(route.from.as_ref()).then(|| EnteredRegion::new(&route.to))
+        })
+        .ok()
+        .flatten();
+    match target {
+        Some(target) => Some(RegionScope::push(Target::Region(target))),
+        None => escape_scratch(),
     }
-    escape_scratch()
-}
-
-/// The allocation target: the current region's arena, or the thread's own.
-fn current_target() -> *const SharedArena {
-    let cur = CURRENT.with(std::cell::Cell::get);
-    if cur.is_null() { std::ptr::from_ref(crate::ptr::own_arena().inner()) } else { cur }
 }
 
 /// `escape_scratch` unless the object at `addr` lives in the scratch region (`enter_owner` without registered regions).
 #[inline]
 fn escape_scratch_unless_inside(addr: usize) -> Option<RegionScope> {
-    if scratch_arena().is_null() {
+    if !scratch_active() {
         return None;
     }
     if scratch_contains(addr) {
@@ -1995,12 +1975,11 @@ fn escape_scratch_unless_inside(addr: usize) -> Option<RegionScope> {
 // A different, shorter-lived allocation target may be active while a scratch
 // scope is open. Keep a scratch owner's cache in the owner's region.
 fn enter_scratch_owner() -> Option<RegionScope> {
-    if CURRENT.get() == scratch_arena() {
-        return None;
-    }
     SCOPES.with_borrow_mut(|s| {
-        let token = s.scratch.last().expect("active scratch scope").token;
-        let (_, target) = s.targets.iter().rev().find(|(id, _)| *id == token).unwrap();
+        let target = s.scratch_target(s.scratch.last()?);
+        if target.matches(s.current().region()) {
+            return None;
+        }
         let owner = target.clone();
         Some(RegionScope { token: s.push(owner) })
     })
@@ -2009,27 +1988,19 @@ fn enter_scratch_owner() -> Option<RegionScope> {
 /// Whether a scratch region is entered on this thread.
 #[inline]
 pub fn scratch_active() -> bool {
-    !scratch_arena().is_null()
+    SCRATCH_ACTIVE.get()
 }
 
 /// Whether `addr` lies in the thread's scratch region (for caches outside it that must forget keys in it).
 pub fn scratch_contains(addr: usize) -> bool {
-    let s = scratch_arena();
-    if s.is_null() {
+    if !scratch_active() {
         return false;
     }
     SCOPES.with_borrow(|stack| {
-        let token = stack.scratch.last().expect("active scratch region").token;
-        let (_, target) =
-            stack.targets.iter().rev().find(|(id, _)| *id == token).expect("scratch target");
-        target.arena().owns(addr)
+        let frame = stack.scratch.last().expect("active scratch region");
+        let region = stack.scratch_target(frame).region().expect("scratch region");
+        region.0.arena.owns(addr)
     })
-}
-
-/// The thread's scratch region's arena, if one is entered.
-#[inline]
-fn scratch_arena() -> *const SharedArena {
-    SCRATCH.get()
 }
 
 impl Drop for RegionInner {

@@ -154,3 +154,39 @@ allocated a separate record for the other combinations. It reduced
 median peak RSS by 1.87% and 1.69% in the two modes. The corresponding
 median instruction changes were +0.04% and −0.15%. Keeping the flags
 separate saved more instructions on the larger workloads.
+
+### Type nodes and intersection identity checks
+
+A type node now uses one word. When the checker needs outer type
+parameters, the list descriptor also holds the resolved type. Cloning a
+cache creates a separate descriptor. An intersection keeps pending
+constituents only while a search is incomplete. A finished search
+stores a slice of identity keys. The address bits in these keys serve
+only for equality checks during the graph's lifetime.
+
+These measurements isolate the two changes against the same direct-borrow
+build as the symbol comparison above. They exclude the symbol change.
+Both comparisons rotated four builds, and all outputs and exit statuses
+agreed. The first used fast mode and four measured default-checker runs.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.20 → 71.04 (-0.22%) | 2994.5 → 2983.3 (-0.37%) | 1574.6 → 1576.7 (+0.13%) |
+| xstate-main | 5.42 → 5.42 (-0.18%) | 315.3 → 313.2 (-0.65%) | 172.9 → 178.7 (+3.35%) |
+| webpack | 9.29 → 9.30 (+0.09%) | 595.8 → 589.5 (-1.05%) | 289.6 → 250.4 (-13.53%) |
+| mikro-orm | 36.22 → 36.26 (+0.11%) | 2117.7 → 2117.8 (+0.00%) | 1090.7 → 1019.3 (-6.54%) |
+| drizzle-orm | 5.43 → 5.42 (-0.14%) | 723.7 → 689.9 (-4.68%) | 228.1 → 221.7 (-2.79%) |
+
+The repeat used six measured default-checker runs with `TSRS_FAST` unset.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.85 → 72.45 (-0.55%) | 2771.8 → 2762.3 (-0.34%) | 2703.2 → 2819.7 (+4.31%) |
+| xstate-main | 5.41 → 5.42 (+0.24%) | 293.3 → 292.8 (-0.18%) | 220.4 → 221.8 (+0.62%) |
+| webpack | 9.41 → 9.38 (-0.32%) | 467.6 → 465.2 (-0.51%) | 406.8 → 414.9 (+1.98%) |
+| mikro-orm | 54.06 → 54.10 (+0.07%) | 1935.6 → 1902.4 (-1.72%) | 2382.7 → 2161.9 (-9.27%) |
+| drizzle-orm | 5.36 → 5.35 (-0.12%) | 512.2 → 510.1 (-0.42%) | 275.8 → 274.0 (-0.65%) |
+
+The median peak RSS reduction was 0.65% in fast mode and 0.42% in the
+repeat. Instruction counts changed by less than 0.6% on each project.
+Median elapsed time moved in opposite directions across the two runs.

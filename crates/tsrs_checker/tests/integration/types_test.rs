@@ -16,19 +16,25 @@ fn compact_type_node_links_keep_nil_distinct_from_empty() {
     links.resolved_type.set(Some(t1));
     assert!(links.outer_type_parameters().is_none());
     links.set_outer_type_parameters(db, None);
-    assert!(links.outer_type_parameters.get().is_none());
+    assert!(links.outer_type_parameter_record().is_none());
 
     links.set_outer_type_parameters(db, Some(&[]));
     assert_eq!(links.outer_type_parameters().unwrap().len(), 0);
-    let header = links.outer_type_parameters.get().unwrap();
+    let header = links.outer_type_parameter_record().unwrap();
     let list = db.local_records().alloc_slice(&[t1, t2]);
     links.set_outer_type_parameters(db, Some(list));
-    assert_eq!(links.outer_type_parameters.get(), Some(header));
+    assert_eq!(links.outer_type_parameter_record(), Some(header));
     assert_eq!(links.outer_type_parameters().unwrap().as_ptr(), list.as_ptr());
     for _ in 0..1024 {
         let other = TypeNodeLinks::default();
         other.set_outer_type_parameters(db, Some(list));
     }
+    let fork = links.clone();
+    assert_ne!(fork.outer_type_parameter_record(), Some(header));
+    assert_eq!(fork.resolved_type.replace(Some(t2)), Some(t1));
+    fork.set_outer_type_parameters(db, Some(&[]));
+    assert_eq!(fork.outer_type_parameters(), Some(&[][..]));
+    assert_eq!(fork.resolved_type.get(), Some(t2));
     assert_eq!(links.outer_type_parameters(), Some(list));
     assert_eq!(links.resolved_type.get(), Some(t1));
     links.set_outer_type_parameters(db, None);

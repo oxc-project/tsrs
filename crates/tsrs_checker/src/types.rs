@@ -808,17 +808,60 @@ pub struct SymbolNodeLinks<'db> {
 pub struct OuterTypeParameters<'db, 'cx> {
     db: crate::CheckerDb<'db, 'cx>,
     list: crate::storage::ListCell<'cx, P<'cx, Type<'db, 'cx>>>,
+    resolved: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>,
 }
+
+// Only anonymous object types need outer parameters. The common case
+// stores just the resolved type. When a list is present, its existing
+// descriptor carries the type as well, including for a computed empty list.
+type TypeResolution<'db, 'cx> =
+    tsrs_core::ptr::PointerPair<'cx, Type<'db, 'cx>, OuterTypeParameters<'db, 'cx>>;
+
+#[derive(Default)]
+pub struct ResolvedNodeType<'db, 'cx>(tsrs_core::SharedCell<TypeResolution<'db, 'cx>>);
+
+impl<'db: 'cx, 'cx> ResolvedNodeType<'db, 'cx> {
+    #[inline]
+    pub fn get(&self) -> Option<P<'cx, Type<'db, 'cx>>> {
+        match self.0.get() {
+            TypeResolution::Direct(t) => t,
+            TypeResolution::Indirect(stored) => stored.resolved.get(),
+        }
+    }
+
+    #[inline]
+    pub fn set(&self, value: Option<P<'cx, Type<'db, 'cx>>>) {
+        match self.0.get() {
+            TypeResolution::Direct(_) => self.0.set(TypeResolution::Direct(value)),
+            TypeResolution::Indirect(stored) => stored.resolved.set(value),
+        }
+    }
+
+    #[inline]
+    pub fn replace(&self, value: Option<P<'cx, Type<'db, 'cx>>>) -> Option<P<'cx, Type<'db, 'cx>>> {
+        let old = self.get();
+        self.set(value);
+        old
+    }
+}
+
 #[derive(Default)]
 pub struct TypeNodeLinks<'db, 'cx> {
-    pub resolved_type: Cell<Option<P<'cx, Type<'db, 'cx>>>>, // Resolved type associated with node
-    pub outer_type_parameters: Cell<Option<P<'cx, OuterTypeParameters<'db, 'cx>>>>, // Outer type parameters of anonymous object type; nil means not computed
+    pub resolved_type: ResolvedNodeType<'db, 'cx>,
 }
 
 impl<'db: 'cx, 'cx> TypeNodeLinks<'db, 'cx> {
     #[inline]
+    pub fn outer_type_parameter_record(&self) -> Option<P<'cx, OuterTypeParameters<'db, 'cx>>> {
+        match self.resolved_type.0.get() {
+            TypeResolution::Direct(_) => None,
+            TypeResolution::Indirect(stored) => Some(stored),
+        }
+    }
+
+    #[inline]
     pub fn outer_type_parameters(&self) -> Option<&'cx [P<'cx, Type<'db, 'cx>>]> {
-        self.outer_type_parameters.get().map(|types| types.list.get())
+        self.outer_type_parameter_record().map(|types| types.list.get())
     }
 
     #[inline]
@@ -827,32 +870,29 @@ impl<'db: 'cx, 'cx> TypeNodeLinks<'db, 'cx> {
         db: crate::CheckerDb<'db, 'cx>,
         types: Option<&'cx [P<'cx, Type<'db, 'cx>>]>,
     ) {
-        match types {
-            Some(types) => {
-                if let Some(stored) = self.outer_type_parameters.get() {
-                    stored.list.set(&db.data, types);
-                } else {
-                    self.outer_type_parameters.set(Some(P::new(
-                        &db.data,
-                        OuterTypeParameters {
-                            db,
-                            list: crate::storage::ListCell::new(&db.data, types),
-                        },
-                    )));
-                }
+        let cell = &self.resolved_type.0;
+        match (cell.get(), types) {
+            (TypeResolution::Direct(_), None) => {}
+            (TypeResolution::Indirect(stored), Some(types)) => stored.list.set(&db.data, types),
+            (TypeResolution::Indirect(stored), None) => {
+                cell.set(TypeResolution::Direct(stored.resolved.get()));
             }
-            None => self.outer_type_parameters.set(None),
+            (TypeResolution::Direct(t), Some(types)) => {
+                let stored = P::new(
+                    &db.data,
+                    OuterTypeParameters {
+                        db,
+                        list: crate::storage::ListCell::new(&db.data, types),
+                        resolved: tsrs_core::SharedCell::new(t),
+                    },
+                );
+                cell.set(TypeResolution::Indirect(stored));
+            }
         }
     }
 }
 
-// The optional outer list stays in one handle, alongside the resolved type.
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(
-    std::mem::size_of::<TypeNodeLinks>() == if tsrs_core::COMPRESSED_PTRS { 8 } else { 16 }
-);
-#[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<TypeNodeLinks>() == 8);
+const _: () = assert!(size_of::<TypeNodeLinks>() == size_of::<usize>());
 
 #[derive(Clone, Default)]
 pub struct ComputedNameNodeLinks<'db> {
@@ -4289,11 +4329,9 @@ pub(crate) static LANGUAGE_FEATURE_MINIMUM_TARGET: LanguageFeatureMinimumTargetM
 // Each checker owns the mutable indirection as well as the link record.
 impl Clone for TypeNodeLinks<'_, '_> {
     fn clone(&self) -> Self {
-        let copy = Self {
-            resolved_type: self.resolved_type.clone(),
-            outer_type_parameters: Cell::new(None),
-        };
-        if let Some(stored) = self.outer_type_parameters.get() {
+        let copy = Self::default();
+        copy.resolved_type.set(self.resolved_type.get());
+        if let Some(stored) = self.outer_type_parameter_record() {
             copy.set_outer_type_parameters(stored.db, Some(stored.list.get()));
         }
         copy

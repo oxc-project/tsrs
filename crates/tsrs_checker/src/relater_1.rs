@@ -1843,53 +1843,78 @@ fn intersection_has_matching_recursion_identity<'db: 'cx, 'cx>(
     target: P<'cx, Type<'db, 'cx>>,
     identity: RecursionId<'db, 'cx>,
 ) -> bool {
+    let key = recursion_key(identity);
     match c.intersection_recursion_ids.get(&target) {
-        Some(keys) if keys.keys.contains(&identity) => true,
-        Some(keys) if keys.pending.is_empty() => false,
-        _ => extend_intersection_recursion_keys(c, target, identity),
+        Some(IntersectionRecursionKeys::Complete(keys)) => keys.contains(&key),
+        Some(IntersectionRecursionKeys::Partial(walk)) if walk.keys.contains(&key) => true,
+        _ => extend_intersection_recursion_keys(c, target, key),
     }
 }
 
-/// The identities of an intersection recursion identity target's constituents (nested
-/// intersections' included). tsrs: kept per intersection; the deeply-nested tests ask about them again and again, and
-/// they never change. Go's walk stops at the first constituent that matches, and the first identity computed for an
-/// instantiated mapped constituent instantiates its modifiers type, so they are computed in Go's order and only as far
-/// as a test needs: each instantiation happens when Go makes it.
-pub(crate) struct IntersectionRecursionKeys<'db, 'cx> {
-    /// The keys computed so far, in Go's walk order.
-    keys: Vec<RecursionId<'db, 'cx>>,
-    /// The constituents not reached yet, the next one last.
-    pending: Vec<P<'cx, Type<'db, 'cx>>>,
+// These keys are only compared, never used to recover a borrow. The
+// checker's graphs keep all three kinds of referent alive for the cache.
+#[inline]
+fn recursion_key(id: RecursionId<'_, '_>) -> usize {
+    const {
+        assert!(align_of::<Node>() >= 4);
+        assert!(align_of::<Symbol>() >= 4);
+        assert!(align_of::<Type>() >= 4);
+    }
+    match id {
+        RecursionId::Node(p) => p.addr(),
+        RecursionId::Symbol(p) => p.addr() | 1,
+        RecursionId::Type(p) => p.addr() | 2,
+    }
 }
 
-/// Continues the walk of an intersection's constituents past the keys computed so far, to the first one that matches
-/// `key` or to the end.
+/// An intersection's recursion identities never change. Keep the worklist
+/// only while the walk is incomplete. Unwrapping a mapped constituent can
+/// instantiate its modifiers type, so stop at the same match as Go and
+/// resume in the same order on the next miss.
+pub(crate) enum IntersectionRecursionKeys<'db, 'cx> {
+    Complete(&'cx [usize]),
+    Partial(Box<RecursionWalk<'db, 'cx>>),
+}
+
+pub(crate) struct RecursionWalk<'db, 'cx> {
+    keys: smallvec::SmallVec<[usize; 4]>,
+    pending: smallvec::SmallVec<[P<'cx, Type<'db, 'cx>>; 4]>,
+}
+
 #[inline(never)]
 fn extend_intersection_recursion_keys<'db: 'cx, 'cx>(
     c: &mut Checker<'db, 'cx>,
     target: P<'cx, Type<'db, 'cx>>,
-    key: RecursionId<'db, 'cx>,
+    key: usize,
 ) -> bool {
-    let mut keys =
-        c.intersection_recursion_ids.remove(&target).unwrap_or_else(|| IntersectionRecursionKeys {
-            keys: Vec::new(),
+    let mut walk = match c.intersection_recursion_ids.remove(&target) {
+        Some(IntersectionRecursionKeys::Partial(saved)) => *saved,
+        Some(IntersectionRecursionKeys::Complete(_)) => unreachable!(),
+        None => RecursionWalk {
+            keys: smallvec::SmallVec::new(),
             pending: target.types().iter().rev().copied().collect(),
-        });
+        },
+    };
     let mut found = false;
-    while let Some(t) = keys.pending.pop() {
+    while let Some(t) = walk.pending.pop() {
         let t = get_recursion_identity_target(c, t);
         if t.flags().intersects(TypeFlags::Intersection) {
-            keys.pending.extend(t.types().iter().rev().copied());
+            walk.pending.extend(t.types().iter().rev().copied());
             continue;
         }
-        let k = get_recursion_identity_from_target(t);
-        keys.keys.push(k);
+        let k = recursion_key(get_recursion_identity_from_target(t));
+        walk.keys.push(k);
         if k == key {
             found = true;
             break;
         }
     }
-    c.intersection_recursion_ids.insert(target, keys);
+    let cached = if walk.pending.is_empty() {
+        IntersectionRecursionKeys::Complete(c.db.local_records().alloc_slice(&walk.keys))
+    } else {
+        IntersectionRecursionKeys::Partial(Box::new(walk))
+    };
+    c.intersection_recursion_ids.insert(target, cached);
     found
 }
 

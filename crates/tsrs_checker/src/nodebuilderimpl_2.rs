@@ -790,7 +790,7 @@ impl NodeBuilderImpl {
                 remove = Some(self.add_symbol_type_to_context(c, symbol, t));
             }
             let mut pt = if ast::is_accessor(declaration) {
-                self.pc.get_type_of_accessor(declaration)
+                Some(self.pc.get_type_of_accessor(declaration))
             } else {
                 self.pc.get_type_of_declaration(declaration)
             };

@@ -31,7 +31,7 @@ fn api_flags() {
     assert!(f.is_async && !f.case_sensitive);
     assert_eq!(f.cwd, "/x");
     assert_eq!(f.callbacks, vec!["readFile", "fileExists"]);
-    assert!(parse_api_flags(&["--nope".into()]).is_err());
+    assert!(parse_api_flags(&["--nope".into()]).is_none());
 }
 
 #[test]
@@ -304,8 +304,6 @@ fn build_orchestrator_builds_references_and_cleans() {
         call(&s, "disposeBuildOrchestrator", &format!("{{\"buildOrchestratorID\":{id}}}")),
         Value::Bool(true)
     );
-    assert!(
-        s.handle_request("build", format!("{{\"buildOrchestratorID\":{id}}}").as_bytes()).is_err()
-    );
+    s.handle_request("build", format!("{{\"buildOrchestratorID\":{id}}}").as_bytes()).unwrap_err();
     let _ = std::fs::remove_dir_all(&dir);
 }

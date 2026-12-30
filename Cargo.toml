@@ -216,6 +216,8 @@ unused_peekable = "deny"
 suspicious_operation_groupings = "deny"
 return_and_then = "deny"
 needless_raw_strings = "deny"
+# `unwrap`/`unwrap_err` print the value a failed test got; `assert!(r.is_ok())` does not.
+assertions_on_result_states = "deny"
 
 # A `.clone()` that remains is a real copy.
 redundant_clone = "deny"

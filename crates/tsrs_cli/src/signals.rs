@@ -45,47 +45,41 @@ fn lock() -> std::sync::MutexGuard<'static, State> {
 pub fn notify_interrupts() {
     #[cfg(unix)]
     {
-        // SAFETY: sigaction with a null new action only reads the disposition; signal only changes the disposition
-        // of these two signals; sigset_t is a plain bit set that sigemptyset initializes; pthread_sigmask only
-        // changes this thread's signal mask and reports the old one; sigismember only reads a set.
-        let set = unsafe {
-            for sig in [libc::SIGINT, libc::SIGTERM] {
-                let mut old: libc::sigaction = std::mem::zeroed();
-                libc::sigaction(sig, std::ptr::null(), &raw mut old);
-                // Go's Notify catches a signal that was ignored at startup too: an ignored signal is discarded
-                // before sigwait could see it.
-                if old.sa_sigaction == libc::SIG_IGN {
-                    if sig == libc::SIGINT {
-                        SIGINT_IGNORED.store(true, std::sync::atomic::Ordering::Relaxed);
-                    }
-                    libc::signal(sig, libc::SIG_DFL);
-                }
+        use nix::sys::signal::{SigSet, SigmaskHow, Signal};
+
+        let watched = [Signal::SIGINT, Signal::SIGTERM];
+        let mut set = SigSet::empty();
+        for signal in watched {
+            set.add(signal);
+        }
+        let old = set.thread_swap_mask(SigmaskHow::SIG_BLOCK).expect("failed to block interrupts");
+        for signal in watched {
+            // Go's Notify also catches signals ignored by the launching shell.
+            // An ignored signal would be discarded before sigwait could see it.
+            // SAFETY: startup runs before other threads. Both signals are
+            // blocked and SIG_DFL installs no callback.
+            let previous = unsafe { libc::signal(signal as i32, libc::SIG_DFL) };
+            assert_ne!(previous, libc::SIG_ERR, "failed to reset {signal}");
+            if signal == Signal::SIGINT && previous == libc::SIG_IGN {
+                // Relaxed is enough. Startup writes this once before spawning any readers.
+                SIGINT_IGNORED.store(true, std::sync::atomic::Ordering::Relaxed);
             }
-            let mut set: libc::sigset_t = std::mem::zeroed();
-            libc::sigemptyset(&raw mut set);
-            libc::sigaddset(&raw mut set, libc::SIGINT);
-            libc::sigaddset(&raw mut set, libc::SIGTERM);
-            let mut old: libc::sigset_t = std::mem::zeroed();
-            libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, &raw mut old);
-            let newly_blocked: Vec<i32> = [libc::SIGINT, libc::SIGTERM]
-                .into_iter()
-                .filter(|&sig| libc::sigismember(&raw const old, sig) == 0)
-                .collect();
-            tsrs_core::sigmask::blocked_by_process(&newly_blocked);
-            set
-        };
+            if !old.contains(signal) {
+                tsrs_core::sigmask::blocked_by_process(&[signal as i32]);
+            }
+        }
         std::thread::Builder::new()
             .name("signals".to_string())
             .spawn(move || {
                 loop {
-                    let mut signal = 0;
-                    // SAFETY: `set` and `signal` are valid for the call.
-                    if unsafe { libc::sigwait(&raw const set, &raw mut signal) } == 0
-                        && !received(signal)
-                        // After signal.Stop the signal takes its default action (or none, if it was ignored at
-                        // startup).
-                        && !(signal == libc::SIGINT
-                            && SIGINT_IGNORED.load(std::sync::atomic::Ordering::Relaxed))
+                    let Ok(signal) = set.wait() else { continue };
+                    let signal = signal as i32;
+                    if received(signal) {
+                        continue;
+                    }
+                    // After signal.Stop, restore the startup behavior for SIGINT.
+                    if signal != libc::SIGINT
+                        || !SIGINT_IGNORED.load(std::sync::atomic::Ordering::Relaxed)
                     {
                         exit_with_signal(signal);
                     }
@@ -108,8 +102,7 @@ pub fn notify_interrupts() {
     clippy::infinite_loop,
     reason = "Windows ends the process once the handler returns from a close, logoff or shutdown event"
 )]
-#[expect(unsafe_code, reason = "implements the Windows console callback ABI")]
-unsafe extern "system" fn console_ctrl_handler(ctrl_type: u32) -> windows_sys::core::BOOL {
+extern "system" fn console_ctrl_handler(ctrl_type: u32) -> windows_sys::core::BOOL {
     use windows_sys::Win32::System::Console::{
         CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
     };
@@ -197,31 +190,13 @@ pub fn run_with_signals(
 /// Go `osutil.ExitWithSignal` (`signal_unix.go`): terminates with `sig`, falling back to an exit code if the signal is
 /// ignored or cannot terminate the process.
 #[cfg(unix)]
-#[expect(unsafe_code, reason = "restores and raises a POSIX signal")]
 pub fn exit_with_signal(sig: i32) -> ! {
-    // signal.Reset: SIGINT gets back the disposition the process started with, SIGTERM its default (Go keeps its own
-    // handler for SIGTERM, which then dies from the signal).
+    // A shell that ignored SIGINT expects an ordinary exit with status
+    // 128 + SIGINT. Otherwise restore the default and raise it on this
+    // thread, so the sigwait thread cannot consume it a second time.
     let ignored = sig == libc::SIGINT && SIGINT_IGNORED.load(std::sync::atomic::Ordering::Relaxed);
-    // SAFETY: signal, sigemptyset, sigaddset, pthread_sigmask and raise take a signal number and local values only.
-    unsafe {
-        libc::signal(sig, if ignored { libc::SIG_IGN } else { libc::SIG_DFL });
-        if !ignored {
-            // Unblocked in this thread and sent to it alone, so the signal thread's sigwait cannot take it.
-            let mut set: libc::sigset_t = std::mem::zeroed();
-            libc::sigemptyset(&raw mut set);
-            libc::sigaddset(&raw mut set, sig);
-            libc::pthread_sigmask(libc::SIG_UNBLOCK, &raw const set, std::ptr::null_mut());
-            if libc::raise(sig) != 0 {
-                eprintln!(
-                    "Cannot re-raise signal {}: {}",
-                    signal_name(sig),
-                    std::io::Error::last_os_error()
-                );
-            } else {
-                // Signal delivery is asynchronous, but must not leave shutdown stuck.
-                std::thread::sleep(std::time::Duration::from_secs(1));
-            }
-        }
+    if !ignored && let Err(err) = signal_hook::low_level::emulate_default_handler(sig) {
+        eprintln!("Cannot re-raise signal {}: {err}", signal_name(sig));
     }
     std::process::exit(128 + sig)
 }

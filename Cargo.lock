@@ -1340,7 +1340,9 @@ version = "7.1.1"
 dependencies = [
  "libc",
  "mimalloc-safe",
+ "nix",
  "rustix",
+ "signal-hook",
  "tsrs_api",
  "tsrs_api_transport",
  "tsrs_compiler",

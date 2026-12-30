@@ -18,11 +18,8 @@ crates/tsrs_cli/src/main.rs	mimalloc_collect	block	boundary	collects the calling
 crates/tsrs_cli/src/main.rs	mimalloc_heap_stats	block	boundary	`mi_heap_main` is the live main heap; the visitor only reads areas, and other threads are parked.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	mimalloc_heap_stats	extern	boundary		keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	visit	block	boundary	mimalloc passes a valid area and our `arg`, a `HeapStats`.	keep	OS, FFI or allocator call
-crates/tsrs_cli/src/signals.rs	console_ctrl_handler	extern	boundary	implements the Windows console callback ABI	keep	OS, FFI or allocator call
-crates/tsrs_cli/src/signals.rs	exit_with_signal	block	boundary	signal, sigemptyset, sigaddset, pthread_sigmask and raise take a signal number and local values only.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	`console_ctrl_handler` has the signature Windows calls and stays valid for the process.	keep	OS, FFI or allocator call
-crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	`set` and `signal` are valid for the call.	keep	OS, FFI or allocator call
-crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	sigaction with a null new action only reads the disposition; signal only changes the disposition	keep	OS, FFI or allocator call
+crates/tsrs_cli/src/signals.rs	notify_interrupts	block	boundary	startup runs before other threads. Both signals are	keep	Reset inherited process signal dispositions
 crates/tsrs_core/src/arena.rs	Disposal::drop	block	core-allocator	the used part of a chunk of this region; nothing may use it any more.	keep	Only used ranges are poisoned, after the last destructor and with all slabs retained.
 crates/tsrs_core/src/arena/records.rs	Initialized::register	block	core-allocator	each entry owns one initialized T until disposal.	keep	A consumed entry owns the original allocation and its matching destructor until teardown.
 crates/tsrs_core/src/arena/records.rs	Storage::with_slots	block	core-allocator	the selected layout covers len aligned elements of T	keep	one fresh aligned allocation borrowed exclusively for the writer, with its original pointer retained for destruction

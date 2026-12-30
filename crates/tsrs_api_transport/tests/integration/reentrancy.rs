@@ -193,7 +193,7 @@ fn sync_nested_request_gets_a_deliberate_error_not_a_hang() {
         w.write_tuple(MessageType::Request, b"needsLock", b"").unwrap();
         assert_eq!(recv(), (MessageType::Response, "needsLock".into(), "1".into()));
         drop(w);
-        assert!(run.join().unwrap().is_ok());
+        run.join().unwrap().unwrap();
     });
 }
 
@@ -263,7 +263,7 @@ fn async_nested_request_gets_a_deliberate_error_after_the_grace_period_not_a_han
         .unwrap();
         assert_eq!(json(&mut r), serde_json::json!({"jsonrpc": "2.0", "id": 1, "result": "done"}));
         drop(w);
-        assert!(run.join().unwrap().is_ok());
+        run.join().unwrap().unwrap();
     });
 }
 
@@ -279,7 +279,7 @@ fn async_plain_contention_waits_instead_of_failing() {
         assert_eq!(got[0]["result"], "held");
         assert_eq!(got[1]["result"], 0, "{got:?}");
         drop(w);
-        assert!(run.join().unwrap().is_ok());
+        run.join().unwrap().unwrap();
     });
 }
 
@@ -320,7 +320,7 @@ fn closing_while_a_handler_waits_on_a_callback_is_bounded() {
         drop(r);
         let _ = run.join().unwrap();
         // The lock was released on the way out: nothing stays wedged.
-        assert!(session.registry.try_lock().is_ok());
+        drop(session.registry.try_lock().unwrap());
     });
 }
 
@@ -347,7 +347,7 @@ fn async_unrelated_slow_callback_does_not_reject_ordinary_contention() {
         .unwrap();
         assert_eq!(json(&mut r)["result"], "late");
         drop(w);
-        assert!(run.join().unwrap().is_ok());
+        run.join().unwrap().unwrap();
     });
 }
 
@@ -383,7 +383,7 @@ fn async_unrelated_attributed_callback_longer_than_grace_does_not_reject_a_waite
         .unwrap();
         assert_eq!(json(&mut r)["result"], "late");
         drop(w);
-        assert!(run.join().unwrap().is_ok());
+        run.join().unwrap().unwrap();
     });
 }
 
@@ -415,7 +415,7 @@ fn async_unattributed_callback_longer_than_grace_rejects_after_grace_documented_
         .unwrap();
         assert_eq!(json(&mut r)["result"], "late");
         drop(w);
-        assert!(run.join().unwrap().is_ok());
+        run.join().unwrap().unwrap();
     });
 }
 
@@ -439,7 +439,7 @@ fn genuine_reentry_through_a_worker_callback_still_fails_boundedly() {
         .unwrap();
         assert_eq!(json(&mut r)["result"], "ok");
         drop(w);
-        assert!(run.join().unwrap().is_ok());
+        run.join().unwrap().unwrap();
     });
     bounded("sync worker re-entry", || {
         let (server_r, client_w) = std::io::pipe().unwrap();
@@ -475,7 +475,7 @@ fn genuine_reentry_through_a_worker_callback_still_fails_boundedly() {
         w.write_tuple(MessageType::CallResponse, b"cb", b"\"ok\"").unwrap();
         assert_eq!(r.read_tuple().unwrap().msg_type, MessageType::Response);
         drop(w);
-        assert!(run.join().unwrap().is_ok());
+        run.join().unwrap().unwrap();
     });
 }
 
@@ -511,7 +511,7 @@ fn sequential_acquisitions_do_not_inherit_a_previous_wait() {
         .unwrap();
         assert_eq!(json(&mut r)["result"], "late");
         drop(w);
-        assert!(run.join().unwrap().is_ok());
+        run.join().unwrap().unwrap();
     });
 }
 
@@ -535,6 +535,6 @@ fn scoped_worker_callback_is_attributed_and_does_not_reject_an_unrelated_waiter(
         .unwrap();
         assert_eq!(json(&mut r)["result"], "late");
         drop(w);
-        assert!(run.join().unwrap().is_ok());
+        run.join().unwrap().unwrap();
     });
 }

@@ -112,7 +112,7 @@ fn test_os_rejects_network_paths() {
     assert!(fs.chtimes(&network_file, SystemTime::now(), SystemTime::now()).is_err());
     assert!(fs.remove(&network_file).is_err());
 
-    assert!(std::fs::metadata(format!("{dir}/a.txt")).is_ok());
+    std::fs::metadata(format!("{dir}/a.txt")).unwrap();
     assert!(!std::path::Path::new(&format!("{dir}/b.txt")).exists());
     std::fs::remove_dir_all(dir).unwrap();
 }

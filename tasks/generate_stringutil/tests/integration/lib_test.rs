@@ -8,7 +8,7 @@ fn pool_deduplicates_and_checks_utf8_byte_bounds() {
     assert_eq!(slice, Slice { offset: 0, length: 7 });
     assert_eq!(pool.insert(text).unwrap(), slice);
     assert_eq!(pool.insert("").unwrap(), Slice { offset: 7, length: 0 });
-    assert!(pool.insert(&"x".repeat(256)).is_err());
+    pool.insert(&"x".repeat(256)).unwrap_err();
     pool.validate().unwrap();
 
     let mut full = Pool::default();
@@ -16,7 +16,7 @@ fn pool_deduplicates_and_checks_utf8_byte_bounds() {
         full.insert(&format!("{i:x<255}")).unwrap();
     }
     assert_eq!(full.text.len(), usize::from(u16::MAX));
-    assert!(full.insert("y").is_err());
+    full.insert("y").unwrap_err();
     full.validate().unwrap();
 }
 

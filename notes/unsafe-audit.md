@@ -1,13 +1,33 @@
 # unsafe-audit: every unsafe site and lifetime escape, classified
 
-The tables below are the original audit. For the current site list see
-[`unsafe_sites.tsv`](../tools/lint/unsafe_sites.tsv) and the
-[graph migration](safe-storage-migration.md#borrowed-compiler-graphs).
-The old unbounded `P<T>` alias is gone. Both compressed offsets and plain
-pointers now carry a borrow, including handles loaded from shared fields.
-Only the typed handle and publication code can recover one from storage.
-The allocator still has to preserve pointer provenance, alignment and valid
-record layouts. The lifetime checks alone do not establish those properties.
+## After the borrowed graph migration
+
+The [source inventory](../tools/lint/unsafe_sites.tsv) counts each block,
+function, implementation, extern declaration and lifetime escape once.
+The baseline here is the revision used for performance comparisons. The older
+audit below used a different baseline.
+
+| Class | `9cb24ea7c20d` | After migration |
+| --- | ---: | ---: |
+| Compiler logic | 140 | 0 |
+| Ownership | 91 | 0 |
+| Core allocator | 132 | 20 |
+| Native boundaries | 103 | 60 |
+| Total | 466 | 80 |
+
+The 29 manual `Send` and `Sync` implementations are gone. Both compressed
+offsets and plain pointers carry a borrow, including handles loaded from
+shared fields. The [porting guide](../docs/PORTING.md#memory-model-the-important-part) explains
+how to choose the owner of a new record. The [migration log](safe-storage-migration.md#borrowed-compiler-graphs)
+records the measurements and tradeoffs.
+
+Of the 20 core sites, ten implement the virtual address reservation,
+six reconstruct typed references or packed views and four manage
+storage and destruction. Rust checks that callers respect the graph
+lifetime. The remaining low-level code must also preserve pointer
+provenance, alignment, publication order and record layout.
+
+## Original audit
 
 The inventory the soundness tracker (issue #646) asks for: each `unsafe` block, `unsafe fn`, `unsafe impl`,
 `unsafe extern`, `Box::leak`, `Box::from_raw`, `mem::forget`, `transmute` and `assume_static` in
@@ -16,7 +36,7 @@ a verdict and a note. The table is `tools/lint/unsafe_sites.tsv`; `tools/lint/so
 in its docstring; docs/RUST.md "Source checks"). Taken at commit 357d1d3 on 2026-10-21, before #638 and #645 land
 (#645 adds a `reason` to every `Box::leak`, which becomes those rows' safety text; one `--update` after it merges).
 
-## Totals
+### Totals
 
 498 sites in 666 source files (572k lines). By class and verdict:
 
@@ -39,7 +59,7 @@ tsrs_cli 16, tsrs_ls 12, tsrs_project 10, tsrs_api 7, the rest 28. By kind: 345 
 fns, 34 `unsafe impl` (the Send/Sync inventory), 13 `Box::from_raw`, 11 `unsafe extern`, 5 lifetime extensions,
 4 transmutes, 1 `mem::forget`.
 
-## The defect-risk sites
+### The defect-risk sites
 
 These are the places where the `'static` convention of docs/PORTING.md ("Memory model") is minted or shared, so they
 are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
@@ -53,7 +73,7 @@ are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
 | `FrozenCell::borrow` / `borrow_mut` and its `Sync` (`tsrs_core/src/frozen.rs`) | a `RefCell` API without a borrow flag in release builds; the owner rule is checked only with `checked-cells`. Two of its three users moved to std locks (the `SourceFile` JSDoc caches: a `OnceLock` and an `RwLock`ed map; `TsConfigSourceFile`: two `Mutex`es) and `borrow_mut_locked` is gone; `SymbolTable` is the one user left | thread-sharing invariants (after milestone 1). The honest fix for `SymbolTable` is a borrow flag, and the flag is not free: `checked-cells` (the atomic counter always on) costs +5.3% single-threaded instructions on webpack (5/5 pairs), +2.5% on typeorm (3/5, noisy), +3.9% / +3.6% across all threads at default checkers, +0.5% peak RSS. Readers pay, so it wants an owner-based design (the binder holds the table until the file is bound, checkers write only tables they created), not a counter. Miri cannot see this, the checked build can |
 | `Send` / `Sync` for `P<T>`, `SP<T>`, `ThinSlice<T>`, `StaticSlicePtr<T>`, `SlicePair<A, B>` (`tsrs_core/src/ptr.rs`) | by decree: safe code can hand a checker-owned object to another thread | same |
 
-## The safe-api-possible sites
+### The safe-api-possible sites
 
 - **Program and mapper ownership (35 in `tsrs_compiler`, 19 in `tsrs_execute`, 2 in `tsrs_project`, 3 in
   `tsrs_cli`, 1 in `tsrs_api`).** `free_program`, `free_unshared_program`, `SharedProgramData::free`,
@@ -88,7 +108,7 @@ are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
   non-overlapping webpack runs carry the verdict. The only free safe form left for `data_tag` would pad
   `NodeDataTag` to 256 variants so the identity `match` is total; not done.
 
-## Kept as they are
+### Kept as they are
 
 - **Boundary (86):** fswatch's kqueue, inotify and FSEvents FFI (51), libc calls with plain-data arguments
   (`sysconf`, `clock_gettime`, `localtime_r`, `proc_pidinfo`, `kill`, `setrlimit`, `malloc_trim`), mimalloc, the
@@ -105,7 +125,7 @@ are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
   region (`mem::forget`), the thread arenas, the test runner's, bench's and wasm one-shot's hosts, `ExtraSlot`'s
   `Box::into_raw` / `from_raw` pair.
 
-## How the ratchet works
+### How the ratchet works
 
 `tools/lint/source.mjs` lists the sites keyed by file, enclosing item, kind and the first line of the site's `SAFETY`
 comment (or `# Safety` doc section, or `#[expect(..., reason = "...")]`), never by line number, so moving code does

@@ -260,7 +260,8 @@ impl<'db> Program<'db> {
         let times =
             EmitTimes { enabled: self.options().diagnostics_enabled(), ..Default::default() };
         let mem_log = crate::emitter::emit_mem_log();
-        let usage = || (self.db.files.local().used_bytes(), self.db.local_records().used_bytes());
+        let usage =
+            || (self.db.files.local().used_bytes(), self.db.checker.local_records().used_bytes());
         let report = |phase: &str, file: P<'db, SourceFile<'db>>, before: (usize, usize)| {
             let (files, checker) = usage();
             eprintln!(

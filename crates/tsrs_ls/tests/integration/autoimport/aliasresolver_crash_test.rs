@@ -95,7 +95,7 @@ fn test_alias_resolver_get_diagnostics_does_not_panic() {
     );
     let r = Arc::new(r);
 
-    let mut ch = tsrs_checker::new_checker(db, r);
+    let mut ch = tsrs_checker::new_checker(&db.checker, r);
 
     // Type-checking this file's diagnostics must not panic.
     ch.get_diagnostics_exported(&Context::background(), source_file);

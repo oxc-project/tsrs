@@ -21,7 +21,7 @@ fn new_checker(db: tsrs_compiler::ProgramDb<'_>) -> Box<tsrs_checker::Checker<'_
         ProgramOptions::new(config_for(db, &files), host_for(db, &files)),
     )
     .unwrap();
-    tsrs_checker::new_checker(db, program)
+    tsrs_checker::new_checker(&db.checker, program)
 }
 
 #[test]
@@ -87,8 +87,8 @@ fn union_intersection_property_cache_modes() {
         assert!(c.get_union_or_intersection_property(t, "missing", false).is_none());
         assert!(data.property_cache(false).is_none(), "intersection={intersection}");
         assert!(data.property_cache(true).is_none(), "intersection={intersection}");
-        let without_augment = data.property_cache_for_write(db, true);
-        let with_augment = data.property_cache_for_write(db, false);
+        let without_augment = data.property_cache_for_write(&db.checker, true);
+        let with_augment = data.property_cache_for_write(&db.checker, false);
         for flags in [CheckFlags::ReadPartial, CheckFlags::WritePartial] {
             let name = alloc_str(db, &flags.bits().to_string());
             let partial = c.new_symbol_ex(SymbolFlags::Property, name, flags);

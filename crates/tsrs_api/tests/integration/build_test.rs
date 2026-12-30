@@ -175,7 +175,7 @@ fn replacement_builds_keep_their_records_out_of_the_session_graph() {
             dir.write("tsconfig.json", r#"{"compilerOptions":{"outDir":"out"},"files":["a.ts"]}"#);
         let session = session(db, &dir.dir(), false);
         let session_bytes =
-            || (db.config.files.local().used_bytes(), db.checker.local_records().used_bytes());
+            || (db.files.local().used_bytes(), db.checker.local_records().used_bytes());
         let before = session_bytes();
         // The API parses response files once. Invalid options produce temporary
         // command diagnostics that are excluded from the build result.

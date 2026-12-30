@@ -338,7 +338,7 @@ impl<'db> CheckerPoolImpl<'db> {
         let checker = {
             let _scope = region.enter();
             Live::Retained(PooledChecker::new(tsrs_checker::new_checker(
-                db,
+                &db.checker,
                 program.checker_host(),
             )))
         };

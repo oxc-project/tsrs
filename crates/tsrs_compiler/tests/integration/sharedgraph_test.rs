@@ -110,7 +110,7 @@ fn lazy_member_slots_are_local_to_each_fork() {
         let (seed, pair, ready, empty) = {
             let _scope = region.enter();
             set_seed_thread(true);
-            let mut seed = tsrs_checker::new_checker(db, program.checker_host());
+            let mut seed = tsrs_checker::new_checker(&db.checker, program.checker_host());
             seed.seed_mode = true;
             let _overlay = enter_overlay(&seed.overlay);
             let pair = seed.get_type_from_type_node(annotation(1));

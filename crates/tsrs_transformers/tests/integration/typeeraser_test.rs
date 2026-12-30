@@ -14,7 +14,7 @@ use tsrs_transformers::resolver::ReferenceResolverRef;
 use tsrs_transformers::tstransforms;
 
 fn parse<'db>(
-    db: tsrs_checker::CheckerDb<'db, 'db>,
+    db: tsrs_ast::Db<'db>,
     file_name: &str,
     text: &str,
     script_kind: ScriptKind,
@@ -32,13 +32,13 @@ fn parse<'db>(
     )
 }
 
-fn parse_js<'db>(db: tsrs_checker::CheckerDb<'db, 'db>, text: &str) -> P<'db, SourceFile<'db>> {
+fn parse_js<'db>(db: tsrs_ast::Db<'db>, text: &str) -> P<'db, SourceFile<'db>> {
     let file = parse(db, "/main.js", text, ScriptKind::JS);
     assert!(file.diagnostics().is_empty(), "parse diagnostics in {text:?}");
     file
 }
 
-fn type_eraser_options<'db>(db: tsrs_checker::CheckerDb<'db, 'db>) -> TransformOptions<'db> {
+fn type_eraser_options(db: tsrs_ast::Db<'_>) -> TransformOptions<'_> {
     let compiler_options = P::new_owned(db, CompilerOptions::default());
     TransformOptions {
         context: printer::new_emit_context(db),
@@ -56,7 +56,7 @@ fn type_eraser_options<'db>(db: tsrs_checker::CheckerDb<'db, 'db>) -> TransformO
 }
 
 fn erase_types<'db>(
-    db: tsrs_checker::CheckerDb<'db, 'db>,
+    db: tsrs_ast::Db<'db>,
     file: P<'db, SourceFile<'db>>,
 ) -> P<'db, SourceFile<'db>> {
     tstransforms::new_type_eraser_transformer(&type_eraser_options(db))
@@ -66,8 +66,7 @@ fn erase_types<'db>(
 
 #[test]
 fn recursive_transformer_releases_emit_context_with_last_handle() {
-    let config_storage = tsrs_tsoptions::ConfigStorage::new();
-    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+    let db = &tsrs_ast::FileStorage::new(8192);
 
     let opts = type_eraser_options(db);
     let context = Rc::downgrade(&opts.context);
@@ -84,7 +83,7 @@ fn recursive_transformer_releases_emit_context_with_last_handle() {
 // Go emittestutil.CheckEmit: prints with LF newlines, trims the trailing newline, and checks that the output reparses
 // without diagnostics.
 fn check_emit<'db>(
-    db: tsrs_checker::CheckerDb<'db, 'db>,
+    db: tsrs_ast::Db<'db>,
     name: &str,
     file: P<'db, SourceFile<'db>>,
     expected: &str,
@@ -103,8 +102,7 @@ fn check_emit<'db>(
 
 #[test]
 fn type_eraser_jsdoc_export_assignment() {
-    let config_storage = tsrs_tsoptions::ConfigStorage::new();
-    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+    let db = &tsrs_ast::FileStorage::new(8192);
 
     for type_text in [r#"import("./a").Foo"#, r#"typeof import("./a")"#] {
         let text = format!("/** @type {{{type_text}}} */\nexport default foo;");
@@ -121,8 +119,7 @@ fn type_eraser_jsdoc_export_assignment() {
 
 #[test]
 fn type_eraser_jsdoc_wrapped_types() {
-    let config_storage = tsrs_tsoptions::ConfigStorage::new();
-    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+    let db = &tsrs_ast::FileStorage::new(8192);
 
     for (name, input) in [
         ("nullable property", "const obj = {\n    /** @type {?number} */\n    p: null\n};"),

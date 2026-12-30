@@ -8,8 +8,7 @@ use tsrs_transformers::is_original_node_single_line;
 
 #[test]
 fn a_synthesized_original_node_is_single_line() {
-    let config_storage = tsrs_tsoptions::ConfigStorage::new();
-    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+    let db = &tsrs_ast::FileStorage::new(8192);
 
     let file_name = "/a.ts";
     let file = tsrs_parser::parse_source_file(

@@ -658,7 +658,10 @@ impl<'db> CheckerPool<'db> for TestPool<'db> {
     ) -> CheckerHandle<'db, '_> {
         self.acquired.fetch_add(1, Ordering::Relaxed);
         let checker = self.idle.lock().unwrap().pop().unwrap_or_else(|| {
-            PooledChecker::new(tsrs_checker::new_checker(self.db, Arc::clone(&self.program)))
+            PooledChecker::new(tsrs_checker::new_checker(
+                &self.db.checker,
+                Arc::clone(&self.program),
+            ))
         });
         CheckerHandle::external(checker, |checker| self.idle.lock().unwrap().push(checker))
     }
@@ -1398,7 +1401,7 @@ fn a_declaration_piece_returns_its_cached_diagnostics() {
     let ctx = Context::default();
     let types = program.get_source_file("/src/types.d.ts").unwrap();
     let augment = program.get_source_file("/src/augment.d.ts").unwrap();
-    let mut worker = tsrs_checker::new_checker(db, program);
+    let mut worker = tsrs_checker::new_checker(&db.checker, program);
     worker.get_diagnostics_exported(&ctx, augment);
     let (diagnostics, _) = worker.check_source_file_piece(&ctx, types, 1..3);
     let reports: Vec<_> = diagnostics.iter().map(|d| (d.file(), d.pos(), d.code())).collect();
@@ -2046,7 +2049,7 @@ fn relation_caches_belong_to_each_checker() {
             .unwrap();
     program.bind_source_files();
     let locals = program.get_source_file("/src/a.ts").unwrap().locals().unwrap();
-    let mut seed = tsrs_checker::new_checker(db, program.checker_host());
+    let mut seed = tsrs_checker::new_checker(&db.checker, program.checker_host());
     let a = seed.get_declared_type_of_symbol_exported(locals.lookup("A").unwrap());
     let b = seed.get_declared_type_of_symbol_exported(locals.lookup("B").unwrap());
     assert!(seed.is_type_assignable_to_exported(a, b));

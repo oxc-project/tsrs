@@ -14,14 +14,9 @@ pub type CheckerDb<'db, 'cx> = &'cx CheckerStorage<'db, 'cx>;
 pub struct CheckerStorage<'db, 'cx> {
     pub(crate) primitive_aliases:
         std::sync::OnceLock<[(&'static str, P<'db, tsrs_ast::Symbol<'db>>); 6]>,
+    /// Select this graph explicitly for records that must outlive the checker.
     pub config: tsrs_tsoptions::ConfigDb<'db>,
     pub(crate) data: tsrs_core::arena::GraphArena<Records<'db, 'cx>>,
-}
-impl<'db: 'cx, 'cx> std::ops::Deref for CheckerStorage<'db, 'cx> {
-    type Target = tsrs_tsoptions::ConfigStorage<'db>;
-    fn deref(&self) -> &Self::Target {
-        self.config
-    }
 }
 impl<'db: 'cx, 'cx> CheckerStorage<'db, 'cx> {
     pub fn count_chunks(&mut self, capacity: &tsrs_core::arena::GraphCapacity) {

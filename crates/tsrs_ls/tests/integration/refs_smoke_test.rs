@@ -142,7 +142,10 @@ impl<'db> CheckerPool<'db> for TestPool<'db> {
         _file: Option<P<'db, tsrs_ast::SourceFile<'db>>>,
     ) -> CheckerHandle<'db, '_> {
         let checker = self.idle.lock().unwrap().pop().unwrap_or_else(|| {
-            PooledChecker::new(tsrs_checker::new_checker(self.db, Arc::clone(&self.program)))
+            PooledChecker::new(tsrs_checker::new_checker(
+                &self.db.checker,
+                Arc::clone(&self.program),
+            ))
         });
         CheckerHandle::external(checker, |checker| self.idle.lock().unwrap().push(checker))
     }

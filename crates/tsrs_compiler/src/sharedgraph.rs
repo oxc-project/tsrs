@@ -135,7 +135,8 @@ impl<'db> Seed<'db> {
                         // region for any extra allocations and cleanup callbacks.
                         let region = tsrs_core::arena::Region::new_scratch(0);
                         let scope = region.enter();
-                        let mut c = tsrs_checker::new_checker(program.db, program.checker_host());
+                        let mut c =
+                            tsrs_checker::new_checker(&program.db.checker, program.checker_host());
                         c.seed_mode = true;
                         let _overlay = tsrs_core::sharedgraph::enter_overlay(&c.overlay);
                         let ctx = tsrs_checker::Context::background();

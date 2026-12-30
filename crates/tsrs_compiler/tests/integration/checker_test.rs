@@ -117,16 +117,16 @@ fn shared_results_follow_the_last_checker_of_each_program_version() {
     let count = |host: &dyn tsrs_checker::Program| host.shared_results().unwrap().active_checkers();
     Checker::note_shared_results_checker_count(a.as_ref(), 2);
     Checker::note_shared_results_checker_count(b.as_ref(), 2);
-    let left = new_checker(db, Arc::clone(&a));
-    let right = new_checker(db, first.checker_host());
-    let other = new_checker(db, Arc::clone(&b));
+    let left = new_checker(&db.checker, Arc::clone(&a));
+    let right = new_checker(&db.checker, first.checker_host());
+    let other = new_checker(&db.checker, Arc::clone(&b));
     assert_eq!((count(a.as_ref()), count(b.as_ref())), (2, 1));
     drop(left);
     assert_eq!(count(a.as_ref()), 1);
     drop(right);
     assert_eq!((count(a.as_ref()), count(b.as_ref())), (0, 1));
     Checker::note_shared_results_checker_count(a.as_ref(), 1);
-    let _single = new_checker(db, Arc::clone(&a));
+    let _single = new_checker(&db.checker, Arc::clone(&a));
     assert_eq!(count(a.as_ref()), 0);
     drop(other);
     assert_eq!(count(b.as_ref()), 0);
@@ -187,7 +187,7 @@ fn checker_moved_out_of_a_pool_retains_its_region_until_drop() {
 
     let program = checker_program(db, "export const a = 1");
     let owner = Arc::downgrade(&program);
-    let mut moved = tsrs_checker::new_checker(db, program.checker_host());
+    let mut moved = tsrs_checker::new_checker(&db.checker, program.checker_host());
     let mut lease = program.get_type_checker(&Context::default());
     let region = tsrs_core::arena::current_region().unwrap().weak();
     let id = lease.owner_id();
@@ -215,7 +215,7 @@ fn forks_keep_the_seed_and_diagnostics_alive_without_keeping_sibling_regions() {
             let diagnostics = Region::new_scratch(64 << 10);
             let _scope = records.enter_scratch();
             let _route = diagnostics.route_diagnostics();
-            let seed = tsrs_checker::new_checker(db, program.checker_host());
+            let seed = tsrs_checker::new_checker(&db.checker, program.checker_host());
             (seed, records.weak(), diagnostics.weak())
         };
         assert!(records.upgrade().is_some());
@@ -673,7 +673,7 @@ fn literal_values_keep_short_and_long_text_after_interning() {
     let db = &tsrs_compiler::ProgramStorage::new(&config);
     let program = checker_program(db, "export {};");
     program.bind_source_files();
-    let mut checker = tsrs_checker::new_checker(db, program.checker_host());
+    let mut checker = tsrs_checker::new_checker(&db.checker, program.checker_host());
     for len in [0, 1, 65_534, 65_535, 65_536] {
         let text = "6".repeat(len);
         let string = checker.get_string_literal_type_exported(&text);

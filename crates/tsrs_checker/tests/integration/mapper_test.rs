@@ -1,6 +1,6 @@
 use tsrs_checker::inference::new_inference_info;
 use tsrs_checker::*;
-use tsrs_core::{P, alloc_slice};
+use tsrs_core::P;
 
 fn mapper_type<'db: 'cx, 'cx>(
     db: tsrs_checker::CheckerDb<'db, 'cx>,
@@ -18,8 +18,8 @@ fn pair_mapper_keeps_both_slices_and_uses_the_first_match() {
     let a = mapper_type(db, 1);
     let b = mapper_type(db, 2);
     let other = mapper_type(db, 1);
-    let sources = alloc_slice(db, &[a, b]);
-    let targets = tsrs_core::alloc(db, [b, a]);
+    let sources = db.local_records().alloc_slice(&[a, b]);
+    let targets = db.local_records().alloc_slice(&[b, a]);
     let mapper = new_array_type_mapper(db, sources, targets);
     let another = new_array_type_mapper(db, sources, targets);
     assert_ne!(mapper, another);
@@ -28,7 +28,7 @@ fn pair_mapper_keeps_both_slices_and_uses_the_first_match() {
     assert_eq!(mapper.map_known(a), Some(b));
     assert_eq!(mapper.map_known(b), Some(a));
     assert_eq!(mapper.map_known(other), Some(other));
-    let duplicate = new_array_type_mapper(db, alloc_slice(db, &[a, a]), targets);
+    let duplicate = new_array_type_mapper(db, db.local_records().alloc_slice(&[a, a]), targets);
     assert_eq!(duplicate.map_known(a), Some(b));
 
     assert!(!mapper.escaped());
@@ -50,7 +50,7 @@ fn copied_pairs_survive_reusing_the_target_buffer() {
     let db = &tsrs_checker::CheckerStorage::new(&config_storage);
     let a = mapper_type(db, 1);
     let b = mapper_type(db, 2);
-    let sources = alloc_slice(db, &[a, b]);
+    let sources = db.local_records().alloc_slice(&[a, b]);
     let (swapped, same) = {
         let mut buffer = [b, a];
         let first = new_array_type_mapper_copying_targets(db, sources, &buffer);
@@ -76,11 +76,11 @@ fn pair_mapper_preserves_unaligned_and_longer_target_slices() {
     let a = mapper_type(db, 1);
     let b = mapper_type(db, 2);
     let c = mapper_type(db, 3);
-    let sources = alloc_slice(db, &[a, b]);
-    let all = tsrs_core::alloc(db, [c, b, a]);
+    let sources = db.local_records().alloc_slice(&[a, b]);
+    let all = db.local_records().alloc_slice(&[c, b, a]);
     // Skipping one four-byte handle places this pair between compressed handle positions.
     let pair: &[P<Type>; 2] = all[1..].try_into().unwrap();
-    for targets in [pair.as_slice(), all.as_slice()] {
+    for targets in [pair.as_slice(), all] {
         let mapper = new_array_type_mapper(db, sources, targets);
         assert_eq!(mapper.map_known(a), Some(targets[0]));
         assert_eq!(mapper.map_known(b), Some(targets[1]));
@@ -121,16 +121,20 @@ fn compact_mapper_kinds_and_payloads_survive_arena_growth() {
     let simple = new_simple_type_mapper(&pool, source, target);
     let array = new_array_type_mapper(
         db,
-        alloc_slice(db, &[source, other]),
-        alloc_slice(db, &[target, source]),
+        db.local_records().alloc_slice(&[source, other]),
+        db.local_records().alloc_slice(&[target, source]),
     );
-    let this_array =
-        new_array_type_mapper(db, alloc_slice(db, &[source]), alloc_slice(db, &[target]));
+    let this_array = new_array_type_mapper(
+        db,
+        db.local_records().alloc_slice(&[source]),
+        db.local_records().alloc_slice(&[target]),
+    );
     let merged = new_merged_type_mapper(&pool, simple, array);
-    let array_to_single = new_array_to_single_type_mapper(db, alloc_slice(db, &[source]), target);
-    let factory = tsrs_ast::NodeFactory::fresh(db);
+    let array_to_single =
+        new_array_to_single_type_mapper(db, db.local_records().alloc_slice(&[source]), target);
+    let factory = tsrs_ast::NodeFactory::fresh(db.config);
     let parent = factory.new_type_reference_node(factory.new_identifier("Foo"), None);
-    let deferred = new_deferred_type_mapper(db, alloc_slice(db, &[source]), parent);
+    let deferred = new_deferred_type_mapper(db, db.local_records().alloc_slice(&[source]), parent);
     assert_eq!(deferred.map_known(source), None);
     assert_eq!(deferred.map_known(other), Some(other));
     let function = new_function_type_mapper(db, |_, t| t);

@@ -106,7 +106,7 @@ fn deferred_binding_uses_the_file_graph() {
         let file = program.get_source_file("/index.ts").unwrap();
         assert!(!file.is_bound());
         program.bind_source_files();
-        assert!(std::ptr::eq(file.db, &raw const db.config.files));
+        assert!(std::ptr::eq(file.db, &raw const db.files));
         assert!(file.locals().unwrap().lookup("value").is_some());
         if single_threaded.is_true() {
             assert!(db.local().contains(file.locals().unwrap().addr()));

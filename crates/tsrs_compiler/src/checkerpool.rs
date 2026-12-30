@@ -14,7 +14,7 @@ pub use tsrs_checker::{Checker, Context, PooledChecker};
 
 fn new_checker<'db>(program: &Program<'db>) -> Box<Checker<'db, 'db>> {
     tsrs_checker::new_checker_with_library(
-        program.db,
+        &program.db.checker,
         program.checker_host(),
         program.db.watch_bindings(),
     )
@@ -356,7 +356,7 @@ impl<'db> Worker<'db> {
         let mut local = match std::mem::replace(self, Self::Finished) {
             Self::Scoped(local) => local,
             Self::Finished => {
-                let storage = tsrs_checker::CheckerStorage::new(program.db.config);
+                let storage = tsrs_checker::CheckerStorage::new(program.db.checker.config);
                 let mut c = PooledChecker::new(tsrs_checker::new_checker_with_library(
                     &storage,
                     program.checker_host(),

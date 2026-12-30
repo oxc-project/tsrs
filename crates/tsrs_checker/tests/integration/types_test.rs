@@ -2,7 +2,6 @@ use tsrs_ast::Symbol;
 use tsrs_ast::SymbolFlags;
 use tsrs_checker::*;
 use tsrs_core::P;
-use tsrs_core::alloc_vec;
 
 #[test]
 fn compact_type_node_links_keep_nil_distinct_from_empty() {
@@ -22,7 +21,7 @@ fn compact_type_node_links_keep_nil_distinct_from_empty() {
     links.set_outer_type_parameters(db, Some(&[]));
     assert_eq!(links.outer_type_parameters().unwrap().len(), 0);
     let header = links.outer_type_parameters.get().unwrap();
-    let list = alloc_vec(db, vec![t1, t2]);
+    let list = db.local_records().alloc_slice(&[t1, t2]);
     links.set_outer_type_parameters(db, Some(list));
     assert_eq!(links.outer_type_parameters.get(), Some(header));
     assert_eq!(links.outer_type_parameters().unwrap().as_ptr(), list.as_ptr());
@@ -46,8 +45,8 @@ fn compact_signature_extra_keeps_optional_state_independent() {
         Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
     let t2 =
         Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
-    let no_predicate = P::new(db, TypePredicate::default());
-    let predicate = P::new(db, TypePredicate::default());
+    let no_predicate = db.local_records().alloc_dropless(TypePredicate::default());
+    let predicate = db.local_records().alloc_dropless(TypePredicate::default());
     let sig = db.record(Signature::default());
     sig.flags.set(SignatureFlags::HasRestParameter);
     sig.resolved_return_type.set(Some(t1));
@@ -69,12 +68,12 @@ fn compact_signature_extra_keeps_optional_state_independent() {
     assert!(sig.resolved_type_predicate(no_predicate).is_none());
     assert!(sig.type_parameters_option().is_some());
     let tail = sig.rare.tail().unwrap();
-    let list = alloc_vec(db, vec![t1, t2]);
+    let list = db.local_records().alloc_slice(&[t1, t2]);
     sig.set_type_parameters(db, Some(list));
     assert_eq!(sig.rare.tail(), Some(tail));
     assert_eq!(sig.type_parameters().as_ptr(), list.as_ptr());
-    let this_parameter = Symbol::new(db, SymbolFlags::None, "");
-    let composite = P::new(db, CompositeSignature::default());
+    let this_parameter = Symbol::new(db.config, SymbolFlags::None, "");
+    let composite = db.local_records().alloc_dropless(CompositeSignature::default());
     sig.set_this_parameter(db, Some(this_parameter));
     sig.set_composite(db, Some(composite));
     sig.set_isolated_signature_type(db, Some(t2));
@@ -280,7 +279,7 @@ fn value_symbol_links_synthetic_mode_keeps_every_field() {
         Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
     let t2 =
         Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
-    let s = Symbol::new(db, SymbolFlags::Property, "p");
+    let s = Symbol::new(db.config, SymbolFlags::Property, "p");
     let m = new_simple_type_mapper(&tsrs_checker::MapperPool::new(db), t1, t2);
 
     // A synthetic property: containing and name type in the words of target and mapper, then a target moves them.
@@ -319,7 +318,7 @@ fn forked_value_symbol_links_own_their_promoted_tail() {
         Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
     let t3 =
         Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(3), IntrinsicType::default());
-    let target = Symbol::new(db, SymbolFlags::Property, "p");
+    let target = Symbol::new(db.config, SymbolFlags::Property, "p");
     let mapper = new_simple_type_mapper(&tsrs_checker::MapperPool::new(db), t1, t2);
 
     let mut seed = IdLinkStore::<ValueSymbolLinks>::default();
@@ -407,7 +406,7 @@ fn wide_symbol_links_keep_both_pairs_when_cloned() {
     let db = &tsrs_checker::CheckerStorage::new(&config);
     let a = Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
     let b = Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
-    let target = Symbol::new(db, SymbolFlags::Property, "p");
+    let target = Symbol::new(db.config, SymbolFlags::Property, "p");
     let mapper = new_simple_type_mapper(&tsrs_checker::MapperPool::new(db), a, b);
     assert!(b.to_bits() >= 1 << 34);
     assert!(mapper.to_bits() >= 1 << 34);

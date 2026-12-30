@@ -62,7 +62,7 @@ pub fn type_predicate_to_string<'db>(
     };
     // Go keeps the raw int32; tsrs's predicate stores Go's -1 (no parameter) as `None`. Printing never reads it.
     let parameter_index = usize::try_from(p.i32("parameterIndex")?).ok();
-    let predicate = new_type_predicate(db, kind, parameter_name, parameter_index, t);
+    let predicate = new_type_predicate(&db.checker, kind, parameter_name, parameter_index, t);
     Ok(Value::String(s.c().type_predicate_to_string_ex_exported(predicate, location, flags)))
 }
 
@@ -84,7 +84,8 @@ pub fn index_info_to_index_signature_declaration<'db>(
         ));
     }
     let location = s.resolve_location(p.string("location")?, None, None)?;
-    let info = new_index_info(db, key_type, value_type, p.bool("isReadonly")?, declaration);
+    let info =
+        new_index_info(&db.checker, key_type, value_type, p.bool("isReadonly")?, declaration);
     let flags = NodeBuilderFlags::from_bits_retain(p.u32("flags")?);
     let node = s.c().index_info_to_index_signature_declaration(info, location, flags);
     encode_checker_node(host, node)

@@ -3,14 +3,15 @@ pub type ProgramDb<'db> = &'db ProgramStorage<'db>;
 pub struct ProgramStorage<'db> {
     pub workers: tsrs_core::scoped::Workers<'db>,
     pub watch_libraries: crate::WatchLibraries,
+    /// Retained checkers share this storage. Private checkers only borrow its configuration.
     pub checker: tsrs_checker::CheckerStorage<'db, 'db>,
     pub(crate) library: tsrs_checker::LibraryBindings<'db>,
     data: tsrs_core::arena::GraphArena<JsxRuntimeImportSpecifier<'db>>,
 }
 impl<'db> std::ops::Deref for ProgramStorage<'db> {
-    type Target = tsrs_checker::CheckerStorage<'db, 'db>;
+    type Target = tsrs_tsoptions::ConfigStorage<'db>;
     fn deref(&self) -> &Self::Target {
-        &self.checker
+        self.checker.config
     }
 }
 impl<'db> ProgramStorage<'db> {

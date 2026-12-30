@@ -90,6 +90,13 @@ Choose the lifetime by what needs to read the result.
   `P<'cx, Type<'db, 'cx>>`. Retained checkers use the same lifetime for
   both. A diagnostic batch can use a shorter `'cx`. Return file diagnostics
   from that batch and keep all semantic handles inside it.
+  Access a retained checker through `&program_db.checker`. A program
+  still borrows its configuration and file graph directly. A checker
+  does not coerce to either. Inside the checker, pass `&db.data` for
+  semantic records, including the storage argument of a packed slice.
+  A slice with more than 65,535 entries can allocate a descriptor even
+  if the elements already live in the graph. Pass `db.config` explicitly
+  for file records that must outlive the checker.
 - Use `Program::for_each_checker_query` when a callback can leave its
   types and signatures with the checker. The compiler keeps each worker's
   caches across reference queries, checking and emit on a project build when

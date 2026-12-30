@@ -70,8 +70,8 @@ whole transform, and `Resolver` borrows it per call, the mechanism `get_declarat
 ### Threading
 
 `Program::emit` (`tsrs_compiler/src/program_emit.rs`) transforms the files of each checker in one task, as Go does
-(microsoft/TypeScript#64922): the groups run on the checker threads (`for_each_checker_group_do`, Go's
-`groupFilesByChecker`), each in reverse program order, the order of Go's single-threaded work group, so that one
+(microsoft/TypeScript#64922). `Program::for_each_checker_query` runs the groups on the checker threads
+in reverse program order within each group. This matches Go's single-threaded work group, so that one
 checker gives the same output whether or not the program is single-threaded. The same worker prints and writes
 each file before starting the next one. Single-threaded programs process files last first. Each file's
 `EmitResult` goes into a slot indexed by its position in the emit list, and `combine_emit_results` runs in input
@@ -82,7 +82,9 @@ from the pool one by one, as in Go. Each file has a fresh text writer and a cont
 
 ### File and checker ownership
 
-The emitter owns the context, visitors and reference resolver for one file.
+A transform borrows the checker and its resolver for one file. The emitter keeps the context and
+transformed trees for printing. In a project with private checker storage, references, declaration
+diagnostics and transforms can use the same checker without moving semantic records into the file graph.
 `CheckerSlot::lend_for_emit` starts a fresh set of JSX import links and
 accessible symbol chains for synthesized scopes. Resolvers share these
 links during a transform. Finishing or unwinding the transform drops its

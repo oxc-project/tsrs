@@ -29,11 +29,12 @@ range contains its first line.
 
 ## Checker
 
-`pub struct Checker` (checker.rs) has every Go field (snake_case: `TypeCount` -> `type_count`,
-`ReverseMappedSymbolLinks` -> `reverse_mapped_symbol_links`), plain (non-`Cell`) types; all methods take `&mut self`.
-Go `c.foo(x)` -> `self.foo(x)`. `new_checker(program: &'static dyn Program) -> Box<Checker>` is Go `NewChecker`
-(tracer and mutex dropped). Before Go assigns them, pointer fields hold placeholder objects (never observable after
-`new_checker` returns).
+`Checker` in `checker.rs` follows Go's fields and methods. For example, `TypeCount` becomes `type_count` and
+`c.foo(x)` becomes `self.foo(x)`. Go's `NewChecker` is `new_checker(db, program)`. It takes a
+`CheckerDb<'db, 'cx>` and an `Arc<dyn Program<'db> + 'db>` and returns a `Box<Checker<'db, 'cx>>`.
+The checker borrows semantic storage for `'cx` and can read the program's files for `'db`.
+The constructor initializes pointer fields with placeholders until their values are available.
+
 Where Go tests such a field against nil (`c.globalObjectType != nil`), compare with `self.unassigned_type` (the placeholder).
 
 - **Function-valued fields** are methods with the snake_case name and the same arguments, all implemented in checker.rs

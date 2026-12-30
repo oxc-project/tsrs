@@ -90,6 +90,13 @@ Choose the lifetime by what needs to read the result.
   `P<'cx, Type<'db, 'cx>>`. Retained checkers use the same lifetime for
   both. A diagnostic batch can use a shorter `'cx`. Return file diagnostics
   from that batch and keep all semantic handles inside it.
+- Use `Program::for_each_checker_query` when a callback can leave its
+  types and signatures with the checker. The compiler keeps each worker's
+  caches across reference queries, checking and emit on a project build when
+  `checker_regions` is enabled and the shared graph is compiled out.
+  A direct checker handle or `for_each_checker_group` can expose semantic
+  handles for `'db` and requires a retained checker. An external pool handles
+  its own checkout when either traversal returns `false`.
 - Use `ScopedNodeVisitor<'db, 'v>` when the visitor captures a borrow
   that ends before the returned tree is read. In an emit transform,
   pass `ScopedTransformOptions<'db, 'cx>` and a

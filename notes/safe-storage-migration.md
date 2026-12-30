@@ -1,5 +1,39 @@
 # Safe storage migration
 
+## Keeping semantic records with a build worker
+
+A watch session or project builder can keep file storage across programs.
+That used to keep semantic records from completed projects as well.
+A direct checker handle can expose a type for the lifetime of that
+storage. Reference collection, declaration signatures and transforms
+only need a checker while the callback runs. The compiler now gives
+these callbacks a separate borrow through `for_each_checker_query`.
+
+With private checker storage, each worker keeps its types across the
+passes that use them. Projects that require emit can reuse earlier
+checking decisions. Dropping the project releases the remaining private
+workers. The shared graph build and external pools keep their own
+checkout rules. A watch query that starts with one file creates that
+file's worker first. Other workers start on demand, using the original
+file assignments. Requested phase diagnostics still initialize the full
+pool for consistent reporting.
+
+The regression `build_releases_checker_records_after_declaration_emit`
+keeps the compiler storage alive after dropping the program. A weak
+reference to a marker on the checker could still be upgraded before
+the change. It now expires, the outer checker arena stays at its
+initial size and TS2322 still points at the original file. The checker
+identity stays the same through checking and both output formats.
+
+The compiler, incremental and project integration runs for the watch
+change passed 359 cases. The project build change passed 189 checker,
+compiler and incremental cases. A separate compiler run passed 108 cases
+with the shared graph feature compiled in. The pinned Go compiler
+and TSRS agreed on emitted JavaScript, declarations, both map formats
+and build info for two ten-project layouts, sharing one dependency
+or forming a chain. The comparison excluded the extra `tsrsVersion`
+field. Both a single checker and the default checker count were covered.
+
 ## Releasing checker borrows after a transform
 
 A visitor can capture a resolver for one query and return a tree that

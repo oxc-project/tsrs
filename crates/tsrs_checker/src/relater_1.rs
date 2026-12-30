@@ -2703,7 +2703,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let links = self.value_symbol_links.ensure(prop);
             if self.value_symbol_links[links].resolved_type.get().is_none() {
                 let uninstantiated = if check_flags.intersects(CheckFlags::Instantiated) {
-                    self.get_type_of_symbol(self.value_symbol_links[links].target().unwrap())
+                    self.get_type_of_symbol(self.value_symbol_links[links].target(prop).unwrap())
                 } else {
                     let mapped_type = self.value_symbol_links[links].containing_type().unwrap();
                     self.get_template_type_from_mapped_type(

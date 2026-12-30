@@ -272,8 +272,8 @@ type SymbolFields<'db> = (
     Option<P<'db, Type<'db, 'db>>>,
     Option<P<'db, Type<'db, 'db>>>,
 );
-fn fields<'db>(l: &ValueSymbolLinks<'db, 'db>) -> SymbolFields<'db> {
-    (l.target(), l.mapper(), l.containing_type(), l.name_type(), l.write_type())
+fn fields<'db>(l: &ValueSymbolLinks<'db, 'db>, symbol: P<'db, Symbol<'db>>) -> SymbolFields<'db> {
+    (l.target(symbol), l.mapper(), l.containing_type(), l.name_type(), l.write_type())
 }
 
 #[test]
@@ -293,14 +293,14 @@ fn value_symbol_links_synthetic_mode_keeps_every_field() {
     l.set_containing_type(db, Some(t1));
     l.set_name_type(db, Some(t2));
     l.set_target(db, None);
-    assert_eq!(fields(&l), (None, None, Some(t1), Some(t2), None));
+    assert_eq!(fields(&l, s), (None, None, Some(t1), Some(t2), None));
     l.set_write_type(db, Some(t1));
-    assert_eq!(fields(&l), (None, None, Some(t1), Some(t2), Some(t1)));
+    assert_eq!(fields(&l, s), (None, None, Some(t1), Some(t2), Some(t1)));
     l.set_mapper(db, Some(m));
-    assert_eq!(fields(&l), (None, Some(m), Some(t1), Some(t2), Some(t1)));
+    assert_eq!(fields(&l, s), (None, Some(m), Some(t1), Some(t2), Some(t1)));
     l.set_target(db, Some(s));
     l.set_containing_type(db, None);
-    assert_eq!(fields(&l), (Some(s), Some(m), None, Some(t2), Some(t1)));
+    assert_eq!(fields(&l, s), (Some(s), Some(m), None, Some(t2), Some(t1)));
 
     // An instantiated symbol keeps containing/name types in the tail.
     let l = ValueSymbolLinks::default();
@@ -308,9 +308,9 @@ fn value_symbol_links_synthetic_mode_keeps_every_field() {
     l.set_name_type(db, Some(t2));
     l.set_target(db, None);
     l.set_containing_type(db, Some(t1));
-    assert_eq!(fields(&l), (None, None, Some(t1), Some(t2), None));
+    assert_eq!(fields(&l, s), (None, None, Some(t1), Some(t2), None));
     l.set_mapper(db, Some(m));
-    assert_eq!(fields(&l), (None, Some(m), Some(t1), Some(t2), None));
+    assert_eq!(fields(&l, s), (None, Some(m), Some(t1), Some(t2), None));
 }
 
 #[test]
@@ -335,18 +335,18 @@ fn forked_value_symbol_links_own_their_promoted_tail() {
     links.set_name_type(db, Some(t2));
     links.set_write_type(db, Some(t3));
     let original = (Some(target), Some(mapper), Some(t1), Some(t2), Some(t3));
-    assert_eq!(fields(links), original);
+    assert_eq!(fields(links, target), original);
 
     let mut fork = seed.clone();
     let copied = fork.get(1);
-    assert_eq!(fields(copied), original);
+    assert_eq!(fields(copied, target), original);
     copied.set_target(db, None);
     copied.set_mapper(db, None);
     copied.set_containing_type(db, None);
     copied.set_name_type(db, None);
     copied.set_write_type(db, None);
-    assert_eq!(fields(copied), (None, None, None, None, None));
-    assert_eq!(fields(seed.get(1)), original);
+    assert_eq!(fields(copied, target), (None, None, None, None, None));
+    assert_eq!(fields(seed.get(1), target), original);
 }
 
 #[test]
@@ -413,19 +413,73 @@ fn symbol_links_keep_both_pairs_when_cloned() {
         if synthetic_first {
             links.set_containing_type(db, Some(a));
             links.set_name_type(db, Some(b));
-            assert_eq!(fields(&links), (None, None, Some(a), Some(b), None));
+            assert_eq!(fields(&links, target), (None, None, Some(a), Some(b), None));
         }
         links.set_target(db, Some(target));
         links.set_mapper(db, Some(mapper));
         if !synthetic_first {
-            assert_eq!(fields(&links), (Some(target), Some(mapper), None, None, None));
+            assert_eq!(fields(&links, target), (Some(target), Some(mapper), None, None, None));
             links.set_name_type(db, Some(b));
             links.set_containing_type(db, Some(a));
         }
         let fork = links.clone();
         fork.set_target(db, None);
         fork.set_name_type(db, None);
-        assert_eq!(fields(&fork), (None, Some(mapper), Some(a), None, None));
-        assert_eq!(fields(&links), (Some(target), Some(mapper), Some(a), Some(b), None));
+        assert_eq!(fields(&fork, target), (None, Some(mapper), Some(a), None, None));
+        assert_eq!(fields(&links, target), (Some(target), Some(mapper), Some(a), Some(b), None));
     }
+}
+
+#[test]
+fn an_instantiated_target_survives_promotion_and_a_fork() {
+    let storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&storage);
+    let a = Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    let b = Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
+    let source = Symbol::new(db.config, SymbolFlags::Property, "p");
+    let first = Symbol::new_shared_data(db.config, source);
+    let mapper = new_simple_type_mapper(&tsrs_checker::MapperPool::new(db), a, b);
+    for target in [source, first] {
+        let symbol = Symbol::new_shared_data(db.config, target);
+        let links = ValueSymbolLinks::instantiated(db, symbol, target, mapper, None);
+        assert_eq!(fields(&links, symbol), (Some(target), Some(mapper), None, None, None));
+        links.set_write_type(db, Some(a));
+        let fork = links.clone();
+        fork.set_target(db, None);
+        fork.set_write_type(db, Some(b));
+        assert_eq!(fields(&links, symbol), (Some(target), Some(mapper), None, None, Some(a)));
+        assert_eq!(fields(&fork, symbol), (None, Some(mapper), None, None, Some(b)));
+    }
+}
+
+#[test]
+fn mapped_keys_and_origins_survive_writes_and_checker_forks() {
+    let storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&storage);
+    let a = Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());
+    let b = Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(2), IntrinsicType::default());
+    let source = Symbol::new(db.config, SymbolFlags::Property, "p");
+    let other = Symbol::new(db.config, SymbolFlags::Property, "q");
+    for key in [a, b] {
+        let links = ValueSymbolLinks::mapped(db, b, a, key, Some(source));
+        let fork = links.clone();
+        fork.set_name_type(db, Some(b));
+        assert_eq!(fork.mapped_key(), Some(key));
+        assert_eq!(fork.synthetic_origin(), Some(source));
+        fork.set_origin(db, other);
+        fork.set_mapped_key(db, b);
+        assert_eq!(links.name_type(), Some(a));
+        assert_eq!(links.mapped_key(), Some(key));
+        assert_eq!(links.synthetic_origin(), Some(source));
+        assert_eq!(fork.synthetic_origin(), Some(other));
+        assert_eq!(fork.mapped_key(), Some(b));
+        assert_eq!(fork.containing_type(), Some(b));
+    }
+    let spread = ValueSymbolLinks::default();
+    spread.set_origin(db, source);
+    assert_eq!(spread.synthetic_origin(), Some(source));
+    assert_eq!(spread.target(other), None);
+    spread.set_name_type(db, Some(a));
+    assert_eq!(spread.synthetic_origin(), Some(source));
+    assert_eq!(spread.mapped_key(), None);
 }

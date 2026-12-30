@@ -3201,7 +3201,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if let Some(loc) = self.inst_symbol_sites.remove(&symbol) {
             crate::sitecount::hit_at("inst-symbol-type-resolved", "", loc);
         }
-        let (target, mapper) = record.instantiation();
+        let (target, mapper) = record.instantiation(symbol);
         let target_type = self.get_type_of_symbol(target);
         let t = self.instantiate_type(target_type, mapper);
         self.remember_symbol_type(links, t);
@@ -3218,7 +3218,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if let Some(t) = record.write_type() {
             return t;
         }
-        let (target, mapper) = record.instantiation();
+        let (target, mapper) = record.instantiation(symbol);
         let target_type = self.get_write_type_of_symbol(target).unwrap();
         let t = self.instantiate_type(target_type, mapper);
         self.value_symbol_links[links].set_write_type(self.db, Some(t));

@@ -1243,7 +1243,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 result.set_declarations_static(self.db.config, prop.declarations());
                 let name_type = self.value_symbol_links.get(prop).name_type();
                 self.value_symbol_links[links].set_name_type(self.db, name_type);
-                self.mapped_symbol_links.get(result).synthetic_origin.set(Some(prop));
+                self.value_symbol_links[links].set_origin(self.db, prop);
                 members.set(self.db.config, prop.name(), result);
             }
         }
@@ -1299,7 +1299,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         result.set_declarations_static(self.db.config, prop.declarations());
         let name_type = self.value_symbol_links.get(prop).name_type();
         self.value_symbol_links[links].set_name_type(self.db, name_type);
-        self.mapped_symbol_links.get(result).synthetic_origin.set(Some(prop));
+        self.value_symbol_links[links].set_origin(self.db, prop);
         result
     }
 

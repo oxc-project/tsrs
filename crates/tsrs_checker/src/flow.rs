@@ -4133,9 +4133,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if symbol.flags().intersects(SymbolFlags::Variable | SymbolFlags::Property) {
             if symbol.check_flags().intersects(CheckFlags::Mapped) {
                 let origin = self
-                    .mapped_symbol_links
+                    .value_symbol_links
                     .try_get_if_id_assigned(symbol)
-                    .and_then(|links| links.synthetic_origin.get());
+                    .and_then(crate::types::ValueSymbolLinks::synthetic_origin);
                 if let Some(origin) = origin
                     && self.get_explicit_type_of_symbol(origin, diagnostic).is_some()
                 {

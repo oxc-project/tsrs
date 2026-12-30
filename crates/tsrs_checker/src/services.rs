@@ -572,9 +572,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 return vec![left, spread.right_spread.get().unwrap()];
             }
             if let Some(origin) = self
-                .mapped_symbol_links
+                .value_symbol_links
                 .try_get_if_id_assigned(symbol)
-                .and_then(|m| m.synthetic_origin.get())
+                .and_then(crate::types::ValueSymbolLinks::synthetic_origin)
             {
                 return vec![origin];
             }
@@ -594,7 +594,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let n = next.unwrap();
             // A value record without a target still masks the export record.
             next = if let Some(value) = self.value_symbol_links.try_get(n) {
-                value.target()
+                value.target(n)
             } else {
                 self.export_type_links.try_get(n).and_then(|export| export.target.get())
             };

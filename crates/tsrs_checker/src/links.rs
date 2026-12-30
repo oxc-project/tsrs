@@ -929,7 +929,6 @@ impl Checker<'_, '_> {
             + self.computed_name_links.storage_bytes()
             + self.symbol_reference_links.slots.capacity() * size_of::<ReferenceKindsSlot>()
             + self.value_symbol_links.storage_bytes()
-            + self.mapped_symbol_links.storage_bytes()
             + self.deferred_symbol_links.storage_bytes()
             + self.alias_symbol_links.storage_bytes()
             + self.module_symbol_links.storage_bytes()

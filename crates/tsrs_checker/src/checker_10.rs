@@ -2447,7 +2447,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             // If symbol being instantiated is itself a instantiation, fetch the original target and combine the
             // type mappers. This ensures that original type identities are properly preserved and that aliases
             // always reference a non-aliases.
-            let (target, mapper) = links.unwrap().instantiation();
+            let (target, mapper) = links.unwrap().instantiation(symbol);
             symbol = target;
             m = Self::combine_type_mappers(&self.pool, mapper, m);
         }
@@ -2460,8 +2460,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             crate::sitecount::hit("inst-symbol-created", "");
         }
 
-        self.value_symbol_links
-            .insert_new(result, ValueSymbolLinks::instantiated(self.db, symbol, m, name_type));
+        self.value_symbol_links.insert_new(
+            result,
+            ValueSymbolLinks::instantiated(self.db, result, symbol, m, name_type),
+        );
         result
     }
 }
@@ -2794,13 +2796,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 | if is_readonly { CheckFlags::Readonly } else { CheckFlags::None }
                 | if strip_optional { CheckFlags::StripOptional } else { CheckFlags::None },
         );
-        self.value_symbol_links.insert_new(prop, ValueSymbolLinks::synthetic(t, prop_name_type));
-        self.mapped_symbol_links.insert_new(
+        self.value_symbol_links.insert_new(
             prop,
-            MappedSymbolLinks {
-                key_type: std::cell::Cell::new(Some(key_type)),
-                synthetic_origin: std::cell::Cell::new(modifiers_prop),
-            },
+            ValueSymbolLinks::mapped(self.db, t, prop_name_type, key_type, modifiers_prop),
         );
         if should_link_prop_declarations && let Some(modifiers_prop) = modifiers_prop {
             prop.set_declarations_static(self.db.config, modifiers_prop.declarations());
@@ -3077,12 +3075,11 @@ fn mapped_type_add_member_for_key_type_worker<'db: 'cx, 'cx>(
                 prop_name_type,
             ]);
             c.value_symbol_links[value_links].set_name_type(c.db, Some(name_type));
-            let mapped_links = c.mapped_symbol_links.ensure(existing_prop);
             let key_type_union = c.get_union_type(&[
-                c.mapped_symbol_links[mapped_links].key_type.get().unwrap(),
+                c.value_symbol_links[value_links].mapped_key().unwrap(),
                 key_type,
             ]);
-            c.mapped_symbol_links[mapped_links].key_type.set(Some(key_type_union));
+            c.value_symbol_links[value_links].set_mapped_key(c.db, key_type_union);
         }
     } else if st.lazy.as_ref().is_none_or(|lazy| lazy.index_infos.is_none()) {
         c.append_mapped_type_index_info(
@@ -3182,7 +3179,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 mapped_type.as_mapped_type().target.get().unwrap_or(mapped_type),
             );
             let type_parameter = self.get_type_parameter_from_mapped_type(mapped_type);
-            let key_type = self.mapped_symbol_links.get(symbol).key_type.get().unwrap();
+            let key_type = self.value_symbol_links.get(symbol).mapped_key().unwrap();
             let mapper = InstantiationMapper::append(
                 &self.pool,
                 mapped_type.as_mapped_type().mapper.get(),

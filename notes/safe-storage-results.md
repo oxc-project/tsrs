@@ -379,3 +379,67 @@ on Drizzle and of elapsed time on webpack. VS Code had a slow repetition
 for all four binaries in the second run (1.52–1.71 s, versus 0.96–1.11 s
 in the other repetitions). This is a simplification of the safe storage
 implementation. These data do not establish a wall-time or RSS improvement.
+
+Three further runs compared the same two binaries with four measured
+runs per checker count. The figures below are medians of the changes
+for the same five projects. Each run verified all 200 invocations,
+including two other experiments.
+
+| Run | Single-checker instructions | Peak RSS | Elapsed |
+| --- | ---: | ---: | ---: |
+| 3 | −0.10% | 0.00% | −1.66% |
+| 4 | −0.09% | −0.06% | −1.15% |
+| 5 | −0.04% | −0.30% | +1.33% |
+
+### Value and mapped symbol links
+
+Each checker now keeps the resolved type and a single typed link in the
+value symbol table. A common instantiated symbol inherits its target
+from the owner of its declarations. A nested instance with a different
+target records that target explicitly. The mapped key and synthetic
+origin move into this same table. Where the key equals the property
+name, both can use the same borrowed type until a write changes either
+field. The value record shrank from 24 to 16 bytes on 64-bit targets.
+For the uncommon case with independent fields, the extra record grew
+from 48 to 64 bytes.
+
+The baseline is the safe compiler with the direct headers from `78060d37f`. The comparison uses
+the same release settings as the catalog run above, with a warmup
+and four measured repetitions per checker count in interleaved order.
+All 200 invocations across the four builds matched on output and status.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 68.48 → 68.42 (-0.09%) | 2929.1 → 2887.2 (-1.43%) | 1435.8 → 1059.5 (-26.21%) |
+| xstate-main | 5.29 → 5.38 (+1.53%) | 307.6 → 303.1 (-1.47%) | 127.6 → 125.3 (-1.85%) |
+| webpack | 9.15 → 9.04 (-1.13%) | 584.6 → 564.1 (-3.51%) | 159.7 → 161.9 (+1.37%) |
+| mikro-orm | 35.05 → 35.01 (-0.11%) | 2069.2 → 1999.1 (-3.39%) | 681.9 → 658.2 (-3.48%) |
+| drizzle-orm | 5.28 → 5.17 (-2.08%) | 676.7 → 669.2 (-1.11%) | 165.1 → 166.3 (+0.74%) |
+
+The repeat used another interleaving with two different comparison
+builds. The 200 outputs and exits matched again.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 68.43 → 68.42 (-0.01%) | 2933.4 → 2880.3 (-1.81%) | 963.9 → 955.1 (-0.91%) |
+| xstate-main | 5.20 → 5.19 (-0.16%) | 308.6 → 302.8 (-1.87%) | 127.1 → 125.9 (-0.94%) |
+| webpack | 8.95 → 8.94 (-0.12%) | 579.1 → 570.4 (-1.49%) | 158.3 → 159.8 (+0.93%) |
+| mikro-orm | 34.71 → 34.68 (-0.08%) | 2044.4 → 2009.5 (-1.70%) | 630.5 → 644.7 (+2.25%) |
+| drizzle-orm | 5.17 → 5.17 (-0.01%) | 688.7 → 674.3 (-2.09%) | 168.4 → 164.4 (-2.35%) |
+
+Across the five projects peak RSS fell in both runs, by a median 1.47%
+and 1.81%. VS Code elapsed times varied even for repeated runs of the
+same binary. In the first comparison its baseline ranged from 1.27 to
+1.76 seconds. The second comparison put that project's elapsed change
+at −0.91%, far from the first run's −26.21%.
+
+The first XState comparison increased retired instructions by 1.53%.
+A follow-up on XState alone measured twelve single-checker and eight
+default-checker runs per build, plus two warmups per build. It matched
+output and status on all 88 invocations. The instruction change was
+smaller than in the first comparison. Elapsed time still increased in
+this follow-up.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| xstate-main | 5.21 → 5.21 (+0.11%) | 305.7 → 302.5 (-1.04%) | 173.0 → 178.5 (+3.16%) |

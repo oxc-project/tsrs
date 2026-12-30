@@ -19,6 +19,7 @@ pub enum TypeMapperKind {
 
 /// Go's mapper implementations, passed a checker at the point of use. Every constructor creates
 /// a distinct arena object so active-mapper comparisons see stable identity.
+#[repr(align(8))]
 pub struct TypeMapper<'db, 'cx>(MapperValue<'db, 'cx>);
 
 // Each variant carries the escape marker next to its discriminant.

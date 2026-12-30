@@ -1546,7 +1546,6 @@ pub struct Checker<'db, 'cx> {
     pub(crate) symbol_reference_links: SymbolReferenceLinkStore<'db>,
     pub(crate) value_symbol_links: SymbolArenaLinkStore<'db, ValueSymbolLinks<'db, 'cx>>,
     // Mapped and spread properties already have a value link and its symbol ID.
-    pub(crate) mapped_symbol_links: SymbolArenaLinkStore<'db, MappedSymbolLinks<'db, 'cx>>,
     pub(crate) deferred_symbol_links: LinkStore<'db, Symbol<'db>, DeferredSymbolLinks<'db, 'cx>>,
     pub(crate) alias_symbol_links: LinkStore<'db, Symbol<'db>, AliasSymbolLinks<'db>>,
     pub(crate) module_symbol_links: LinkStore<'db, Symbol<'db>, ModuleSymbolLinks<'db, 'cx>>,
@@ -2160,7 +2159,6 @@ pub fn new_checker_with_library<'db: 'cx, 'cx>(
         computed_name_links: LinkStore::default(),
         symbol_reference_links: SymbolReferenceLinkStore::default(),
         value_symbol_links: SymbolArenaLinkStore::default(),
-        mapped_symbol_links: SymbolArenaLinkStore::default(),
         deferred_symbol_links: LinkStore::default(),
         alias_symbol_links: LinkStore::default(),
         module_symbol_links: LinkStore::default(),

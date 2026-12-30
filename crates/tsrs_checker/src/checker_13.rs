@@ -4668,7 +4668,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         let mut target = prop;
         if prop.check_flags().intersects(CheckFlags::Instantiated) {
-            target = self.value_symbol_links.get(prop).target().unwrap();
+            target = self.value_symbol_links.get(prop).target(prop).unwrap();
         }
         self.symbol_reference_links.add_reference_kinds(target, SymbolFlags::All);
     }

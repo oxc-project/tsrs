@@ -389,7 +389,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         // if symbol is instantiated its flags are not copied from the 'target'
         // so we'll need to get back original 'target' symbol to work with correct set of flags
         if s.check_flags().intersects(CheckFlags::Instantiated) {
-            return self.value_symbol_links.get(s).target();
+            return self.value_symbol_links.get(s).target(s);
         }
         Some(s)
     }

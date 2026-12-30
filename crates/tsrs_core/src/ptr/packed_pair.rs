@@ -1,4 +1,4 @@
-//! Two typed pairs and an indirect form for links that need extra fields.
+//! Typed alternatives for compact compiler links.
 
 use super::ArenaPtr as P;
 
@@ -87,61 +87,8 @@ impl<B, C> Clone for Second<'_, B, C> {
     }
 }
 
-/// The primary pair can borrow two separate graphs. A, C and D need
-/// four-byte alignment and B needs two. The derive checks this at compile time.
-pub struct AlignedPair<'a, 'b, A, B, C, D> {
-    first: enum_ptr::Compact<First<'a, 'b, A, C, D>>,
-    second: enum_ptr::Compact<Second<'b, B, C>>,
-}
-
-impl<A, B, C, D> Copy for AlignedPair<'_, '_, A, B, C, D> {}
-impl<A, B, C, D> Clone for AlignedPair<'_, '_, A, B, C, D> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<A, B, C, D> Default for AlignedPair<'_, '_, A, B, C, D> {
-    fn default() -> Self {
-        Self::pack(PairValue::Primary(None, None))
-    }
-}
-
-impl<'a, 'b, A, B, C, D> AlignedPair<'a, 'b, A, B, C, D> {
-    #[inline]
-    pub fn pack(value: PairValue<'a, 'b, A, B, C, D>) -> Self {
-        let (first, second) = match value {
-            PairValue::Primary(a, b) => {
-                (First::Primary(a.map(P::into_ref)), Second::Primary(b.map(P::into_ref)))
-            }
-            PairValue::Secondary(a, b) => {
-                (First::Secondary(a.map(P::into_ref)), Second::Secondary(b.map(P::into_ref)))
-            }
-            PairValue::Indirect(tail) => (First::Indirect(tail.into_ref()), Second::Primary(None)),
-        };
-        Self { first: first.into(), second: second.into() }
-    }
-    #[inline]
-    pub fn indirect(tail: P<'b, D>) -> Self {
-        Self::pack(PairValue::Indirect(tail))
-    }
-    #[inline]
-    pub fn unpack(self) -> PairValue<'a, 'b, A, B, C, D> {
-        match (self.first.extract(), self.second.extract()) {
-            (First::Primary(a), Second::Primary(b)) => {
-                PairValue::Primary(a.map(super::ArenaPtr), b.map(super::ArenaPtr))
-            }
-            (First::Secondary(a), Second::Secondary(b)) => {
-                PairValue::Secondary(a.map(super::ArenaPtr), b.map(super::ArenaPtr))
-            }
-            (First::Indirect(tail), _) => PairValue::Indirect(super::ArenaPtr(tail)),
-            _ => unreachable!("inconsistent field pair"),
-        }
-    }
-}
-
 /// One optional pointer and a flag, or a record for a more complex state.
-/// Like `AlignedPair`, both referents must have at least four-byte alignment.
+/// Both referents must have at least four-byte alignment.
 pub struct FlaggedPointer<'a, T, U>(enum_ptr::Compact<First<'a, 'a, T, T, U>>);
 
 impl<T, U> Copy for FlaggedPointer<'_, T, U> {}
@@ -231,5 +178,87 @@ impl<'a, A, B> crate::frozen::SharedValue for PointerChoice<'a, A, B> {
     #[inline]
     fn store_into(self, cell: &Self::Storage) {
         self.pack().store_into(cell);
+    }
+}
+
+// One of eight typed borrows. Matching these variants never reconstructs a
+// pointer from an integer. The first two alternatives can also be empty.
+// All referents must be eight-byte aligned.
+pub enum LinkChoice<'a, 'b, A, B, C, D, E> {
+    Target(Option<P<'a, A>>),
+    Mapper(Option<P<'b, B>>),
+    Containing(P<'b, C>),
+    Name(P<'b, C>),
+    Both(P<'b, D>),
+    Mapped(P<'b, D>),
+    Origin(P<'a, A>),
+    Extra(P<'b, E>),
+}
+
+#[derive(enum_ptr::EnumPtr)]
+#[enum_ptr(copy)]
+#[repr(C, usize)]
+enum LinkBits<'a, 'b, A, B, C, D, E> {
+    Target(Option<&'a A>),
+    Mapper(Option<&'b B>),
+    Containing(&'b C),
+    Name(&'b C),
+    Both(&'b D),
+    Mapped(&'b D),
+    Origin(&'a A),
+    Extra(&'b E),
+}
+
+pub struct PackedLink<'a, 'b, A, B, C, D, E>(enum_ptr::Compact<LinkBits<'a, 'b, A, B, C, D, E>>);
+macro_rules! copy_link {
+    ($name:ident) => {
+        impl<A, B, C, D, E> Copy for $name<'_, '_, A, B, C, D, E> {}
+        impl<A, B, C, D, E> Clone for $name<'_, '_, A, B, C, D, E> {
+            #[inline]
+            fn clone(&self) -> Self {
+                *self
+            }
+        }
+    };
+}
+copy_link!(LinkBits);
+copy_link!(LinkChoice);
+copy_link!(PackedLink);
+
+impl<A, B, C, D, E> Default for PackedLink<'_, '_, A, B, C, D, E> {
+    fn default() -> Self {
+        Self::pack(LinkChoice::Target(None))
+    }
+}
+
+impl<'a, 'b, A, B, C, D, E> PackedLink<'a, 'b, A, B, C, D, E> {
+    #[inline]
+    pub fn pack(value: LinkChoice<'a, 'b, A, B, C, D, E>) -> Self {
+        Self(
+            match value {
+                LinkChoice::Target(p) => LinkBits::Target(p.map(P::into_ref)),
+                LinkChoice::Mapper(p) => LinkBits::Mapper(p.map(P::into_ref)),
+                LinkChoice::Containing(p) => LinkBits::Containing(p.into_ref()),
+                LinkChoice::Name(p) => LinkBits::Name(p.into_ref()),
+                LinkChoice::Both(p) => LinkBits::Both(p.into_ref()),
+                LinkChoice::Mapped(p) => LinkBits::Mapped(p.into_ref()),
+                LinkChoice::Origin(p) => LinkBits::Origin(p.into_ref()),
+                LinkChoice::Extra(p) => LinkBits::Extra(p.into_ref()),
+            }
+            .into(),
+        )
+    }
+    #[inline]
+    pub fn unpack(self) -> LinkChoice<'a, 'b, A, B, C, D, E> {
+        match self.0.extract() {
+            LinkBits::Target(p) => LinkChoice::Target(p.map(P)),
+            LinkBits::Mapper(p) => LinkChoice::Mapper(p.map(P)),
+            LinkBits::Containing(p) => LinkChoice::Containing(P(p)),
+            LinkBits::Name(p) => LinkChoice::Name(P(p)),
+            LinkBits::Both(p) => LinkChoice::Both(P(p)),
+            LinkBits::Mapped(p) => LinkChoice::Mapped(P(p)),
+            LinkBits::Origin(p) => LinkChoice::Origin(P(p)),
+            LinkBits::Extra(p) => LinkChoice::Extra(P(p)),
+        }
     }
 }

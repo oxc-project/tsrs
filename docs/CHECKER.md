@@ -384,6 +384,13 @@ Link stores are keyed by the arena object. Most are `LinkStore<K, V>` (links.rs:
 (`reference_kinds`/`add_reference_kinds`); see the field types in checker.rs.
 `MembersAndExportsLinks` derefs to `[Cell<Option<P<SymbolTable>>>; 2]`: `links[kind as usize].get()`.
 
+Mapped keys and synthetic origins use the value symbol links. For a mapped property
+whose key and name are the same type, the immutable property record stores that type
+once. A later write copies both values into independent fields. An instantiated symbol
+can recover its target from the declaration owner only if they are identical. Pass the
+symbol whose links you looked up to `target` and `instantiation` so nested instances
+retain their immediate target. Cloning a link copies any mutable fields into a separate record.
+
 ## Name resolution in module files
 
 Checker files import only what they use. lib.rs re-exports the data model and most checker modules

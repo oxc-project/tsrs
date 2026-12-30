@@ -1,4 +1,4 @@
-//! Standard library symbols shared by scoped project checkers.
+//! Standard library symbols shared by scoped project or watch checkers.
 //!
 //! Binding a library can merge hundreds of declarations. The resulting
 //! symbols, declarations and tables live in the file graph. Rebuilding them

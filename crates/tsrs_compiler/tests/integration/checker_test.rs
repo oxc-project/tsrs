@@ -38,6 +38,64 @@ fn checker_program<'db>(
     new_program(db, &Context::default(), options).unwrap()
 }
 
+// A watch can replace a module and drop its checker while the unedited
+// library files still belong to this graph. Exercise both checker lifetimes.
+#[test]
+fn watch_edits_share_bound_libraries_between_distinct_checkers() {
+    use crate::program_test::{config_for, host_for};
+    use tsrs_compiler::checkerpool::LocalChecker;
+
+    if !bundled::EMBEDDED
+        || tsrs_core::sharedgraph::COMPILED_IN
+        || tsrs_core::ptr::shared_check::enabled()
+        || !super::isolated::in_child(
+            "checker_test::watch_edits_share_bound_libraries_between_distinct_checkers",
+            &[("TSRS_LAZY_DTS", "1")],
+        )
+    {
+        return;
+    }
+
+    let config = tsrs_compiler::ConfigStorage::new();
+    let mut graph = tsrs_compiler::ProgramStorage::new(&config);
+    graph.watch_libraries = tsrs_compiler::WatchLibraries::enabled();
+    let db = &graph;
+    let ctx = Context::default();
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noEmit":true,"strict":true,"types":[]},"files":["a.ts"]}"#,
+        ),
+        ("/src/a.ts", "export const n: number = [42][0];"),
+    ];
+    let fs = Arc::new(bundled::wrap_fs(Arc::new(vfstest::from_map(files, true))));
+    let host = new_compiler_host(db, "/", fs, &bundled::lib_path(), None, None, None);
+    let mut options = ProgramOptions::new(config_for(db, &files), host);
+    options.single_threaded = tsrs_core::Tristate::True;
+    let first = new_program(db, &ctx, options).unwrap();
+    let file = first.get_source_file("/src/a.ts").unwrap();
+    assert_eq!(first.get_semantic_diagnostics(&ctx, Some(file)), []);
+    let (owner, global) = first.with_type_checker(&ctx, Some(file), |c| {
+        let symbol =
+            c.get_global_symbol_exported("globalThis", ast::SymbolFlags::Value, None).unwrap();
+        (c.owner_id(), symbol)
+    });
+
+    let edited = [files[0], ("/src/a.ts", "export const n: number = ['text'][0];")];
+    let (next, changed, reused) =
+        first.reuse_program(file.path(), host_for(db, &edited), None, None);
+    assert!(reused);
+    let next = next.unwrap();
+    let diagnostics = next.get_semantic_diagnostics(&ctx, Some(changed.unwrap()));
+    assert_eq!(diagnostics.iter().map(|d| d.code()).collect::<Vec<_>>(), [2322]);
+    LocalChecker::new(&next).with(|c| {
+        assert_ne!(owner, c.owner_id());
+        let symbol =
+            c.get_global_symbol_exported("globalThis", ast::SymbolFlags::Value, None).unwrap();
+        assert_eq!(symbol, global);
+    });
+}
+
 #[test]
 fn shared_results_follow_the_last_checker_of_each_program_version() {
     use tsrs_checker::{Checker, new_checker};

@@ -25,7 +25,7 @@ pub struct LocalChecker<'db>(Session<'db>);
 
 impl<'db> LocalChecker<'db> {
     pub fn new(program: &Program<'db>) -> Self {
-        Self::create(program, None)
+        Self::create(program, program.db.watch_bindings())
     }
 
     /// Project callbacks can reuse the bound symbols of an unedited library.

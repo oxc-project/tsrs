@@ -51,6 +51,10 @@ type LibraryMap =
     tsrs_core::collections::SyncMap<SourceFileParseOptions, Arc<tsrs_parser::BundledDeclarations>>;
 
 impl WatchLibraries {
+    pub(crate) fn active(&self) -> bool {
+        self.0.is_some()
+    }
+
     pub fn enabled() -> Self {
         if tsrs_core::ptr::shared_check::enabled()
             || std::env::var_os("TSRS_LAZY_DTS").is_some_and(|v| v == "0" || v == "off")

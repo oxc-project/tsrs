@@ -14,6 +14,14 @@ impl<'db> std::ops::Deref for ProgramStorage<'db> {
     }
 }
 impl<'db> ProgramStorage<'db> {
+    /// Reuse a successful merge only within one live watch graph. The
+    /// library cache verifies every contributing bound file in order.
+    /// Only probe results can outlive the graph.
+    pub(crate) fn watch_bindings(&self) -> Option<&tsrs_checker::LibraryBindings<'db>> {
+        (!tsrs_core::sharedgraph::COMPILED_IN && self.watch_libraries.active())
+            .then_some(&self.library)
+    }
+
     pub fn count_chunks(&mut self, capacity: &tsrs_core::arena::GraphCapacity) {
         self.checker.count_chunks(capacity);
         self.data.count_chunks(capacity);

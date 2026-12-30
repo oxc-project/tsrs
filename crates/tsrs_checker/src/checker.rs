@@ -1975,7 +1975,7 @@ pub fn new_checker<'db: 'cx, 'cx>(
     new_checker_with_library(db, program, None)
 }
 
-/// A scoped project checker can reuse the session's library bindings.
+/// Project and watch checkers can reuse their graph's library bindings.
 pub fn new_checker_with_library<'db: 'cx, 'cx>(
     db: crate::CheckerDb<'db, 'cx>,
     program: std::sync::Arc<dyn Program<'db> + 'db>,

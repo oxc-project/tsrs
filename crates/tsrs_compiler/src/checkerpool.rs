@@ -13,7 +13,11 @@ use crate::splitcheck;
 pub use tsrs_checker::{Checker, Context, PooledChecker};
 
 fn new_checker<'db>(program: &Program<'db>) -> Box<Checker<'db, 'db>> {
-    tsrs_checker::new_checker(program.db, program.checker_host())
+    tsrs_checker::new_checker_with_library(
+        program.db,
+        program.checker_host(),
+        program.db.watch_bindings(),
+    )
 }
 
 // checkerpool.go:24
@@ -326,8 +330,11 @@ impl<'db> Worker<'db> {
             Self::Scoped(local) => local,
             Self::Finished => {
                 let storage = tsrs_checker::CheckerStorage::new(program.db.config);
-                let mut c =
-                    PooledChecker::new(tsrs_checker::new_checker(&storage, program.checker_host()));
+                let mut c = PooledChecker::new(tsrs_checker::new_checker_with_library(
+                    &storage,
+                    program.checker_host(),
+                    program.db.watch_bindings(),
+                ));
                 let initial =
                     if replacement { InitialCounts::default() } else { InitialCounts::of(&c) };
                 let again = run(&mut c);

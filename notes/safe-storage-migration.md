@@ -1,5 +1,100 @@
 # Safe storage migration
 
+## Reusing the library merge in watch mode
+
+A watch graph now owns one library merge for its scoped and retained
+checkers. A hit requires the same ordered list of bound files. User
+scripts, global augmentations, UMD exports and pattern ambient modules
+still get a fresh merge. Each checker gets its own links and types.
+Replacing the graph drops the bindings with it. The immutable declaration
+probe results remain in the watch session.
+
+### Watch comparison
+
+I isolated this change on `bc42a3357` and compared both builds with
+the original compiler at `9cb24ea7c20d`. The M3 Max ran each release
+with full debug information and no stripping, with fast mode disabled.
+A save in a two-file project changed one initializer among 710 functions,
+alternating between a clean build and TS2322. Each mode had six warmup
+edits per build followed by three rotated sessions of 64 edits each.
+Elapsed time includes the file notification delay.
+
+The first table starts from the borrowed build. Instructions and
+peak RSS fell in all four modes.
+
+| Command | Instructions, billions | Peak RSS, MiB | Elapsed, ms | CPU time, ms | Median save, ms | p95 save, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| watch, no emit | 7.600 → 6.934 (−8.76%) | 51.70 → 50.84 (−1.66%) | 7409 → 7402 (−0.10%) | 1740 → 1570 (−9.77%) | 110.6 → 109.4 (−1.10%) | 119.1 → 120.7 (+1.30%) |
+| build watch, no emit | 5.312 → 4.930 (−7.18%) | 65.14 → 57.66 (−11.49%) | 7389 → 7347 (−0.57%) | 1730 → 1700 (−1.73%) | 108.7 → 108.5 (−0.16%) | 116.3 → 116.5 (+0.14%) |
+| watch, emit | 11.947 → 11.590 (−2.99%) | 55.56 → 54.17 (−2.50%) | 7818 → 7716 (−1.31%) | 2080 → 1910 (−8.17%) | 116.0 → 115.2 (−0.67%) | 125.1 → 124.4 (−0.63%) |
+| build watch, emit | 10.420 → 10.086 (−3.20%) | 72.83 → 69.22 (−4.96%) | 7748 → 7752 (+0.06%) | 2140 → 2080 (−2.80%) | 115.6 → 114.9 (−0.65%) | 123.7 → 123.8 (+0.12%) |
+
+Against the original, both ordinary watch modes use substantially
+less memory. Build watch with emit still uses 4.48% more, and all
+four modes still retire more instructions.
+
+| Command | Instructions, billions | Peak RSS, MiB | Elapsed, ms | CPU time, ms | Median save, ms | p95 save, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| watch, no emit | 6.276 → 6.934 (+10.49%) | 80.61 → 50.84 (−36.93%) | 7376 → 7402 (+0.35%) | 1310 → 1570 (+19.85%) | 108.8 → 109.4 (+0.55%) | 116.5 → 120.7 (+3.54%) |
+| build watch, no emit | 4.454 → 4.930 (+10.70%) | 58.39 → 57.66 (−1.26%) | 7241 → 7347 (+1.46%) | 1400 → 1700 (+21.43%) | 107.5 → 108.5 (+0.95%) | 113.3 → 116.5 (+2.83%) |
+| watch, emit | 10.934 → 11.590 (+6.00%) | 87.81 → 54.17 (−38.31%) | 7780 → 7716 (−0.83%) | 1720 → 1910 (+11.05%) | 114.8 → 115.2 (+0.35%) | 122.9 → 124.4 (+1.17%) |
+| build watch, emit | 9.401 → 10.086 (+7.29%) | 66.25 → 69.22 (+4.48%) | 7671 → 7752 (+1.06%) | 1800 → 2080 (+15.56%) | 114.6 → 114.9 (+0.23%) | 120.5 → 123.8 (+2.73%) |
+
+### Other workloads
+
+The public catalog uses `TSRS_FAST=1` and the same release settings.
+This is a control for the non-watch paths. I ran the original, the
+borrowed build, the change in isolation and a build that also changed
+session worker startup. One warmup per mode preceded two single-checker
+runs for instructions and four default-checker runs for peak RSS and
+time, with the order rotated. Output and exit status agreed on 320 runs.
+
+Relative to the borrowed build, the median changes were +0.01%
+instructions, +0.05% peak RSS and −0.07% time. Against the original
+compiler they were +1.97%, −2.10% and +6.45%. The VS Code workload still
+used 8.63% more peak memory than the original.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.81 → 71.79 (−0.02%) | 2042.9 → 2043.6 (+0.03%) | 906.3 → 910.7 (+0.49%) |
+| xstate-main | 5.47 → 5.46 (−0.03%) | 217.1 → 217.2 (+0.07%) | 121.2 → 122.1 (+0.71%) |
+| webpack | 9.37 → 9.38 (+0.11%) | 401.8 → 403.4 (+0.41%) | 146.0 → 149.0 (+2.07%) |
+| Compiler | 1.50 → 1.50 (+0.03%) | 72.7 → 72.6 (−0.09%) | 64.3 → 63.4 (−1.33%) |
+| Compiler-Unions | 2.51 → 2.51 (+0.10%) | 77.6 → 78.0 (+0.47%) | 90.6 → 94.6 (+4.33%) |
+| supabase-studio | 38.26 → 38.28 (+0.05%) | 1348.0 → 1346.6 (−0.10%) | 799.0 → 780.9 (−2.27%) |
+| mikro-orm | 38.14 → 37.98 (−0.43%) | 1378.7 → 1388.9 (+0.74%) | 610.9 → 620.5 (+1.57%) |
+| drizzle-orm | 5.45 → 5.44 (−0.07%) | 450.7 → 442.7 (−1.76%) | 158.2 → 154.6 (−2.32%) |
+| date-fns | 4.23 → 4.23 (+0.03%) | 167.6 → 168.1 (+0.27%) | 133.8 → 133.0 (−0.63%) |
+| sentry | 75.43 → 74.86 (−0.75%) | 1930.9 → 1924.2 (−0.35%) | 1188.4 → 1170.7 (−1.49%) |
+
+The editor and snapshot API used the edit workloads and repetition
+counts from the watch graph comparison.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 1.811 → 1.812 (+0.05%) | 43.14 → 43.34 (+0.47%) | 211.4 → 205.3 (−2.85%) |
+| 400, large | 3.324 → 3.329 (+0.14%) | 48.27 → 47.86 (−0.84%) | 263.1 → 260.3 (−1.04%) |
+| 2,000, large | 15.892 → 15.874 (−0.11%) | 50.51 → 50.45 (−0.11%) | 1218.4 → 1217.8 (−0.05%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.607 → 1.608 (+0.06%) | 17.72 → 17.70 (−0.09%) | 149.0 → 151.9 (+1.97%) |
+| 80 × 600 | 1.598 → 1.594 (−0.22%) | 19.86 → 19.81 (−0.24%) | 115.5 → 116.3 (+0.74%) |
+| 60 × 1,200 | 2.279 → 2.279 (−0.00%) | 23.36 → 23.34 (−0.07%) | 152.9 → 150.6 (−1.49%) |
+| 120 × 250 with library | 2.753 → 2.749 (−0.14%) | 77.06 → 77.03 (−0.04%) | 208.7 → 203.1 (−2.71%) |
+| 2,500 × 100 | 11.135 → 11.129 (−0.06%) | 17.63 → 17.62 (−0.04%) | 1073.0 → 1097.1 (+2.25%) |
+
+The compiler and conformance runs covered 15,854 variants per mode.
+The same three known differences remained for checks and forced lazy
+declarations and five for fast mode. FourSlash passed 4,243 with 408
+skipped. The Rust selection passed 1,088 with four ignored and the
+poisoned regression run passed 262. All 22 native macOS watch cases
+passed on the combined tree. The pinned Go compiler and both Rust builds
+reported identical diagnostic lines for 76 builds with changing global
+declarations across all four watch commands. The compiler integration case checks
+that the checker ID changes while the `globalThis` symbol stays the
+same. It failed the symbol comparison before this change.
+
 ## Checker-local symbol and file links
 
 A checker fork copies its link tables. Twelve fields storing handles

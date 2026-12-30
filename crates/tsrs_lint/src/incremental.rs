@@ -11,12 +11,14 @@
 //!
 //! - A rule sees more of another file than its `.d.ts` shows, so the signatures cover more ([`shape`]).
 //! - `tsc` counts each file that leads to a changed one through its imports as affected, which is most of a large project
-//!   for many edits, and misses a few that do not. [`affected_files`] has its own rules.
+//!   for many edits, and misses a few that do not. [`affected_files`] has its own rules, and follows a change by the names
+//!   that files import ([`parts`]).
 //! - An error without a location belongs to no file. A run that has one stores nothing, and one that meets one while it
 //!   reuses results starts over without them ([`Outcome::Rerun`]).
 
 mod affected;
 mod cache;
+mod parts;
 mod shape;
 
 use std::collections::BTreeMap;
@@ -41,9 +43,10 @@ use xxhash_rust::xxh3::{Xxh3, xxh3_64, xxh3_128};
 use crate::engine::Options;
 use crate::payload::{ConfiguredRule, Payload};
 use crate::type_matches_specifier::unexpected_package_name;
-use affected::{Affected, affected_files, far_reaching_files};
+use affected::{Affected, affected_files};
 use cache::{Cache, Entry, Frame};
-use shape::{Shape, module_file, relative_name};
+use parts::{Name, PartHashes, declared_names, names_from_others};
+use shape::{module_file, relative_name};
 
 /// Where `--incremental` keeps its files.
 #[derive(Clone, Debug)]
@@ -194,15 +197,14 @@ impl Session {
                 let state = new_state(program, None);
                 let mut entries = FxHashMap::default();
                 self.update_entries(&mut entries, requested.iter().flatten(), frames);
-                let far_reaching = FxHashSet::default();
-                self.save(program, state, &facts, Affected::default(), far_reaching, entries);
+                let parts = FxHashMap::default();
+                self.save(program, state, &facts, Affected::default(), parts, entries);
             }
             return Ok(Outcome::Done);
         };
 
         let state = new_state(program, Some(old.program));
-        let mut frames = FxHashMap::default();
-        let mut lint_files = |is_linted: &[bool]| -> Result<Option<usize>, String> {
+        let mut lint_files = |is_linted: &[bool]| {
             let names: Vec<String> = files
                 .iter()
                 .zip(is_linted)
@@ -211,14 +213,14 @@ impl Session {
                 .collect();
             let mut output = Vec::new();
             run(&names, &mut output)?;
-            Ok(frames_by_file(&output, program, &names).map(|found| {
-                frames.extend(found);
-                names.len()
-            }))
+            Ok::<_, String>(
+                frames_by_file(&output, program, &names).map(|found| (names.len(), found)),
+            )
         };
 
-        // What a checker reports for a file can depend on what it did before. So the changed files, which are mostly all
-        // there is to lint, come before the shapes, and the others get new checkers.
+        // What a checker reports for a file can depend on what it did before, and which other files it checks. So the
+        // changed files, which are mostly all there is to lint, come before the shapes. If there are others, new checkers
+        // lint all of them together.
         let has_changed: Vec<bool> = requested
             .iter()
             .map(|file| {
@@ -226,9 +228,21 @@ impl Session {
                     .is_some_and(|file| state.snapshot.changed_files_set.has(file.file.path()))
             })
             .collect();
-        let Some(changed_count) = lint_files(&has_changed)? else { return Ok(Outcome::Rerun) };
+        let Some((changed_count, mut frames)) = lint_files(&has_changed)? else {
+            return Ok(Outcome::Rerun);
+        };
 
-        let affected = affected_files(program, &self.root, &old, &state.snapshot, &facts);
+        let has_circle = |frames: &Vec<Frame>| frames.iter().any(Frame::is_about_circle);
+        let circular: FxHashSet<Path> = old
+            .entries
+            .iter()
+            .map(|(path, entry)| (path, &entry.frames))
+            .chain(&frames)
+            .filter(|(_, frames)| has_circle(frames))
+            .map(|(path, _)| path.clone())
+            .collect();
+        let affected =
+            affected_files(program, &self.root, &old, &state.snapshot, &facts, &circular);
         let has_moved = old.root != self.root;
         let is_reusable = |file: &Requested| {
             !affected.contains(file.file.path())
@@ -242,12 +256,12 @@ impl Session {
         };
         let is_reused: Vec<bool> =
             requested.iter().map(|file| file.as_ref().is_some_and(is_reusable)).collect();
-        let is_left: Vec<bool> = is_reused
+        let mut linted_count = changed_count;
+        if is_reused
             .iter()
             .zip(&has_changed)
-            .map(|(&is_reused, &has_changed)| !is_reused && !has_changed)
-            .collect();
-        if is_left.contains(&true) {
+            .any(|(is_reused, has_changed)| !is_reused && !has_changed)
+        {
             let changed =
                 requested.iter().zip(&has_changed).filter(|&(_, &has_changed)| has_changed);
             let used: Vec<P<SourceFile>> = changed
@@ -255,9 +269,11 @@ impl Session {
                 .chain(affected.shapes.keys().copied())
                 .collect();
             program.renew_checkers(&used);
+            let is_linted: Vec<bool> = is_reused.iter().map(|is_reused| !is_reused).collect();
+            let Some((count, found)) = lint_files(&is_linted)? else { return Ok(Outcome::Rerun) };
+            linted_count = count;
+            frames = found;
         }
-        let Some(left_count) = lint_files(&is_left)? else { return Ok(Outcome::Rerun) };
-        let linted_count = changed_count + left_count;
 
         let mut output = Vec::new();
         for (file, &is_reused) in requested.iter().zip(&is_reused) {
@@ -289,7 +305,7 @@ impl Session {
                 linted.filter_map(|(file, _)| file.as_ref()),
                 std::mem::take(&mut frames),
             );
-            self.save(program, state, &facts, affected, old.far_reaching, old.entries);
+            self.save(program, state, &facts, affected, old.parts, old.entries);
         }
         Ok(Outcome::Done)
     }
@@ -321,15 +337,11 @@ impl Session {
         state: P<tsrs_incremental::Program>,
         facts: &ProgramFacts,
         affected: Affected,
-        mut far_reaching: FxHashSet<Path>,
+        mut parts: FxHashMap<Path, PartHashes>,
         mut entries: FxHashMap<Path, Entry>,
     ) {
         let snapshot = state.snapshot;
-        let is_full = affected.files.is_none();
-        let shapes = update_signatures(program, &self.root, &snapshot, facts, affected);
-        if is_full {
-            far_reaching = far_reaching_files(program, &snapshot, facts, &shapes);
-        }
+        update_signatures(program, &self.root, &snapshot, facts, affected, &mut parts);
         // The build info only has to tell the next run what changes affect: the results are in the cache. Every file is
         // up to date with the program now, and a file without results is linted when it is asked for.
         for file in program.get_source_files() {
@@ -359,8 +371,11 @@ impl Session {
                 let targets = targets.iter().filter_map(|path| index_of.get(path).copied());
                 cache.reach.push((index as u32, targets.collect()));
             }
-            if far_reaching.contains(file.path()) {
-                cache.far_reaching.push(index as u32);
+            if !file.ambient_module_names().is_empty() {
+                cache.ambient.push(index as u32);
+            }
+            if let Some(parts) = parts.remove(file.path()) {
+                cache.parts.push((index as u32, parts));
             }
             if let Some(entry) = entries.remove(file.path()) {
                 cache.entries.push((index as u32, entry));
@@ -507,8 +522,8 @@ struct ProgramFacts {
     /// The JavaScript files that import each file. Their references leave out a `require` of a file that has ES exports,
     /// too.
     importing_scripts: FxHashMap<Path, Vec<Path>>,
-    /// The files that change how files look that do not refer to them, and those files: the modules that a file augments.
-    /// An empty list stands for every file.
+    /// The files that change how files look that do not refer to them, and those files: the modules that a file augments,
+    /// in order. An empty list stands for every file.
     reach: FxHashMap<Path, Vec<Path>>,
 }
 
@@ -538,7 +553,7 @@ impl ProgramFacts {
                 .filter(|name| ast::is_string_literal(**name))
                 .map(|&name| {
                     let module = program.get_resolved_module_from_module_specifier(file, name)?;
-                    Some(module_file(program, module.resolved_file_name)?.path().clone())
+                    Some((module_file(program, module.resolved_file_name)?, name.parent()?))
                 })
                 .collect();
             // `export as namespace` makes a global name.
@@ -546,8 +561,9 @@ impl ProgramFacts {
             if file.is_declaration_file() && file.statements().nodes().iter().any(is_global) {
                 of_file.reach = Some(Vec::new());
             } else if !augmented.is_empty() {
-                of_file.reach =
-                    Some(augmented.into_iter().collect::<Option<_>>().unwrap_or_default());
+                let modules = augmented.into_iter().collect::<Option<_>>();
+                let modules = modules.map(|modules| augmented_files(program, modules));
+                of_file.reach = Some(modules.unwrap_or_default());
             }
             let Some(modules) = program.get_resolved_modules().get(file.path()) else {
                 return (file, of_file);
@@ -646,6 +662,42 @@ impl ProgramFacts {
     }
 }
 
+/// The files whose declarations the augmentations add to: the modules that they name, and where those have the names from
+/// that they only export again.
+fn augmented_files(program: &Program, augmentations: Vec<(P<SourceFile>, P<Node>)>) -> Vec<Path> {
+    let mut paths: Vec<Path> = Vec::new();
+    // `None` stands for all names of the module.
+    let mut next: Vec<(P<SourceFile>, Option<Name>)> = Vec::new();
+    for (module, block) in augmentations {
+        paths.push(module.path().clone());
+        let statements =
+            block.as_module_declaration().body().filter(|&body| ast::is_module_block(body));
+        for &statement in statements.iter().flat_map(|block| block.statements()) {
+            match declared_names(statement) {
+                Some(names) => next.extend(names.into_iter().map(|name| (module, Some(name)))),
+                None => next.push((module, None)),
+            }
+        }
+    }
+    let mut seen: FxHashSet<(P<SourceFile>, Option<Name>)> = FxHashSet::default();
+    while let Some((module, name)) = next.pop() {
+        if !seen.insert((module, name)) {
+            continue;
+        }
+        for (specifier, name) in names_from_others(module, name) {
+            let resolved = program.get_resolved_module_from_module_specifier(module, specifier);
+            let target = resolved.and_then(|to| module_file(program, to.resolved_file_name));
+            if let Some(target) = target {
+                paths.push(target.path().clone());
+                next.push((target, name));
+            }
+        }
+    }
+    paths.sort_unstable();
+    paths.dedup();
+    paths
+}
+
 /// Whether a [`Shape`] says what other files see of `file`, and not just its text.
 fn has_shape(file: P<SourceFile>) -> bool {
     !file.is_declaration_file() && !file.is_js() && !ast::is_json_source_file(file)
@@ -657,8 +709,10 @@ struct OldState {
     root: String,
     outside: FxHashMap<Path, u64>,
     reach: FxHashMap<Path, Vec<Path>>,
-    /// [`far_reaching_files`] of the last run that computed the shapes of all files.
-    far_reaching: FxHashSet<Path>,
+    /// The files with a `declare module "name"` that is not an augmentation.
+    ambient: FxHashSet<Path>,
+    /// The hashes of what each name of a module stands for, of those that other files do not see as a whole.
+    parts: FxHashMap<Path, PartHashes>,
     entries: FxHashMap<Path, Entry>,
 }
 
@@ -695,7 +749,12 @@ impl OldState {
                     Some((path(file)?, targets.into_iter().map(path).collect::<Option<_>>()?))
                 })
                 .collect::<Option<_>>()?,
-            far_reaching: cache.far_reaching.into_iter().map(path).collect::<Option<_>>()?,
+            ambient: cache.ambient.into_iter().map(path).collect::<Option<_>>()?,
+            parts: cache
+                .parts
+                .into_iter()
+                .map(|(file, parts)| Some((path(file)?, parts)))
+                .collect::<Option<_>>()?,
             entries: cache
                 .entries
                 .into_iter()
@@ -734,14 +793,15 @@ fn new_state(
     tsrs_incremental::new_program(program, old, host, None, false)
 }
 
-/// Puts the signatures in the snapshot that the next run compares with. Returns the shapes this needed.
+/// Puts the signatures in the snapshot, and the hashes of the names in `parts`, that the next run compares with.
 fn update_signatures(
     program: &'static Program,
     root: &str,
     snapshot: &Snapshot,
     facts: &ProgramFacts,
     affected: Affected,
-) -> FxHashMap<P<SourceFile>, Shape> {
+    parts: &mut FxHashMap<Path, PartHashes>,
+) {
     let mut outdated: Vec<P<SourceFile>> = program.get_source_files().to_vec();
     outdated.retain(|&file| {
         has_shape(file)
@@ -766,8 +826,11 @@ fn update_signatures(
                 .map_or_else(|| info.version.clone(), |shape| shape.signature.clone());
             snapshot.file_infos.store(file.path().clone(), info);
         }
+        match shapes.get(&file).and_then(|shape| shape.parts.as_ref()) {
+            Some(new) => parts.insert(file.path().clone(), new.hashes()),
+            None => parts.remove(file.path()),
+        };
     }
-    shapes
 }
 
 /// The name of a tsconfig's files: readable, and different for each tsconfig that a request from `cwd` can use.

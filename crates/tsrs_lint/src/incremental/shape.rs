@@ -17,6 +17,11 @@ use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_core::{LanguageVariant, P};
 use tsrs_scanner::{get_source_text_of_node_from_source_file, is_identifier_text};
 
+use super::parts::{
+    Different, MODULE_MARK, Name, Names, PartHashes, Parts, declared_names, module_mark, name_of,
+    parts, words_of,
+};
+
 pub(super) struct Shape {
     /// Changes when the file starts to look different to others. The names in the file's declarations stand for
     /// themselves here: what they lead to can change without a change of the signature.
@@ -24,6 +29,43 @@ pub(super) struct Shape {
     /// The modules that those names lead to, but not a file with ambient modules. A change of another file either changes
     /// `signature` or cannot be seen through this file. `None` if they are not known.
     pub(super) shown: Option<FxHashSet<P<SourceFile>>>,
+    /// The same for each name. `None` for a file that others see as a whole: a script, or one with something unknown.
+    pub(super) parts: Option<Parts>,
+}
+
+impl Shape {
+    /// The names that look different. `old` is what the last run stored of the parts, if it did, and `is_same_text` tells
+    /// whether the signature is the same.
+    pub(super) fn different_names(
+        &self,
+        is_same_text: bool,
+        old: Option<&PartHashes>,
+        different: &Different,
+        shapes: &FxHashMap<P<SourceFile>, Shape>,
+    ) -> Names {
+        match (&self.parts, old) {
+            (Some(parts), old) if is_same_text || old.is_some() => {
+                let old = old.filter(|_| !is_same_text);
+                parts.different_names(old, different, |module, name| {
+                    shapes
+                        .get(&module)
+                        .and_then(|shape| shape.parts.as_ref())
+                        .is_some_and(|parts| parts.declares(name))
+                })
+            }
+            _ => {
+                let leads_to_different = self
+                    .shown
+                    .as_ref()
+                    .is_none_or(|shown| shown.iter().any(|module| different.contains_key(module)));
+                if is_same_text && !leads_to_different {
+                    Names::These(FxHashSet::default())
+                } else {
+                    Names::All
+                }
+            }
+        }
+    }
 }
 
 /// The shapes of `files`, which are TypeScript files. One without a declaration output is missing from the result.
@@ -91,13 +133,13 @@ fn shape(
     let source = file.text();
     let mut facts = Facts {
         declarations,
-        names: declarations
-            .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-            .collect(),
+        names: words_of(declarations).collect(),
         text: String::new(),
+        of_names: Vec::new(),
+        is_script: !ast::is_external_or_common_js_module(file),
         is_complete: true,
     };
-    facts.visit(file.as_node());
+    facts.visit_statements(file);
     // Where the declaration emit fails or stops, `any` stands for a type, and nothing shows a change of that type. It
     // leaves out what has a syntax error.
     let is_complete = facts.is_complete
@@ -109,11 +151,16 @@ fn shape(
     let mut shown: FxHashSet<P<SourceFile>> = FxHashSet::default();
     let mut has_unknown_module = !is_complete;
     let mut rest = if is_complete { declarations } else { source };
-    while let Some((before, after)) = rest.split_once(MODULE_MARK) {
-        text.push_str(before);
-        let (name, after) = after.split_once("*/").unwrap_or((after, ""));
-        text.push_str(&relative_name(program, root, name));
-        match program.get_source_file(name) {
+    while let Some(at) = rest.find(MODULE_MARK) {
+        text.push_str(&rest[..at]);
+        let Some((name, module, after)) = module_mark(&rest[at..]) else {
+            has_unknown_module = true;
+            text.push_str(MODULE_MARK);
+            rest = &rest[at + MODULE_MARK.len()..];
+            continue;
+        };
+        text.extend([name, ":", &relative_name(program, root, module)]);
+        match program.get_source_file(module) {
             Some(file) => shown.extend([file]),
             None => has_unknown_module = true,
         }
@@ -121,6 +168,7 @@ fn shape(
     }
     text.push_str(rest);
     has_unknown_module = has_unknown_module || names_an_unmarked_module(file, &text);
+    let printed = declarations;
     let declarations = text.clone();
     // How other files see this one's default export.
     let format = program.get_source_file_meta_data(file.path()).implied_node_format;
@@ -139,18 +187,24 @@ fn shape(
         shown.extend(module_file(program, resolved));
     }
 
-    text.push_str(&facts.text);
+    for (_, facts) in &facts.of_names {
+        text.push_str(facts);
+    }
     let signature = tsrs_incremental::compute_hash(&text, false);
-    Shape { signature, shown: (!has_unknown_module).then_some(shown) }
+    let is_module = ast::is_external_module(file) && !file.is_js();
+    let parts = if is_module && !has_unknown_module {
+        facts.of_names.push((Vec::new(), format!("\0{format:?}")));
+        parts(program, root, file, printed, &facts.of_names)
+    } else {
+        None
+    };
+    Shape { signature, shown: (!has_unknown_module).then_some(shown), parts }
 }
 
 /// Whether an error of the declaration emit is only that another file could not write a name, which the text still has.
 fn is_naming_error(code: i32) -> bool {
     matches!(code, 2742 | 2883 | 4000..=4103 | 4106..=4108)
 }
-
-/// The start of the comment that has the file of a name from another module.
-const MODULE_MARK: &str = "/*module:";
 
 /// Whether the declarations import a type without a mark, from a module that the file does not import otherwise.
 fn names_an_unmarked_module(file: P<SourceFile>, declarations: &str) -> bool {
@@ -169,11 +223,74 @@ struct Facts<'a> {
     /// The words of the declaration text.
     names: FxHashSet<&'a str>,
     text: String,
+    /// The facts of each statement, import and export, with the names that they are about.
+    of_names: Vec<(Vec<Name>, String)>,
+    /// Whether every other file can see the declarations.
+    is_script: bool,
     /// Whether the declaration text has every member that other files can see.
     is_complete: bool,
 }
 
 impl Facts<'_> {
+    fn visit_statements(&mut self, file: P<SourceFile>) {
+        for &statement in file.statements().nodes() {
+            // Of an import or export, only the names in it are declarations.
+            let elements = match statement.kind() {
+                Kind::ImportDeclaration => statement.as_import_declaration().import_clause(),
+                Kind::ExportDeclaration => statement.as_export_declaration().export_clause(),
+                _ => {
+                    self.visit(statement);
+                    self.add_names(declared_names(statement).unwrap_or_default());
+                    continue;
+                }
+            };
+            let Some(clause) = elements else { continue };
+            let mut nodes = vec![clause];
+            while let Some(node) = nodes.pop() {
+                match node.kind() {
+                    Kind::NamedImports | Kind::NamedExports => {}
+                    _ => {
+                        if let Some(name) = node.name() {
+                            self.declare(node);
+                            self.add_names(vec![name_of(name.text())]);
+                        }
+                    }
+                }
+                if !matches!(node.kind(), Kind::ImportSpecifier | Kind::ExportSpecifier) {
+                    node.for_each_child(&mut |child| {
+                        if !ast::is_identifier(child) {
+                            nodes.push(child);
+                        }
+                        false
+                    });
+                }
+            }
+        }
+    }
+
+    /// The facts that were collected since the last call are about `names`.
+    fn add_names(&mut self, names: Vec<Name>) {
+        if !self.text.is_empty() {
+            self.of_names.push((names, std::mem::take(&mut self.text)));
+        }
+    }
+
+    /// Adds the facts of `node`, but not of what is in it. Is `false` if no other file can see it.
+    fn declare(&mut self, node: P<Node>) -> bool {
+        if ast::is_declaration(node) && !ast::is_source_file(node) {
+            let is_hidden = node.name().is_some_and(|name| match name.kind() {
+                Kind::PrivateIdentifier => true,
+                Kind::Identifier => is_statement_like(node) && !self.names.contains(name.text()),
+                _ => false,
+            });
+            if is_hidden {
+                return false;
+            }
+            write_declaration_facts(node, &mut self.text);
+        }
+        true
+    }
+
     fn visit(&mut self, node: P<Node>) {
         match node.kind() {
             Kind::Decorator => return,
@@ -184,6 +301,20 @@ impl Facts<'_> {
             Kind::ExpressionStatement => {
                 self.is_complete &= self.shows_assignment(node.expression().unwrap());
                 return;
+            }
+            // The text leaves out a `var` inside another statement.
+            Kind::VariableDeclarationList => {
+                let is_top_level = node.parent().is_some_and(|statement| {
+                    ast::is_variable_statement(statement)
+                        && statement.parent().is_some_and(|parent| {
+                            matches!(parent.kind(), Kind::SourceFile | Kind::ModuleBlock)
+                        })
+                });
+                if !is_top_level && !node.flags().intersects(NodeFlags::BlockScoped) {
+                    let list = node.as_variable_declaration_list().declarations;
+                    self.is_complete &= !self.is_script
+                        && !list.nodes().iter().any(|&declaration| self.names_bound(declaration));
+                }
             }
             // The text leaves out a member whose computed name is in error.
             Kind::ComputedPropertyName => {
@@ -198,19 +329,20 @@ impl Facts<'_> {
                 matches!(parent.kind(), Kind::SourceFile | Kind::ModuleBlock)
             });
         }
+        // Or a modifier that a member of a type cannot have.
+        if node.parent().is_some_and(|parent| {
+            matches!(parent.kind(), Kind::InterfaceDeclaration | Kind::TypeLiteral)
+        }) {
+            self.is_complete &= !ast::has_syntactic_modifier(
+                node,
+                ModifierFlags::Modifier.difference(ModifierFlags::Readonly),
+            );
+        }
         if has_global_value(node) {
             self.text.extend(["\0", &source_text(node)]);
         }
-        if ast::is_declaration(node) && !ast::is_source_file(node) {
-            let is_hidden = node.name().is_some_and(|name| match name.kind() {
-                Kind::PrivateIdentifier => true,
-                Kind::Identifier => is_statement_like(node) && !self.names.contains(name.text()),
-                _ => false,
-            });
-            if is_hidden {
-                return;
-            }
-            write_declaration_facts(node, &mut self.text);
+        if !self.declare(node) {
+            return;
         }
         let body = if ast::is_function_like(node) { node.body() } else { None };
         let initializer = match node.kind() {
@@ -227,6 +359,18 @@ impl Facts<'_> {
             }
             false
         });
+    }
+
+    /// Whether the text has a name that `declaration` binds.
+    fn names_bound(&self, declaration: P<Node>) -> bool {
+        declaration.name().is_some_and(|name| {
+            if ast::is_binding_pattern(name) {
+                let elements = name.as_binding_pattern().elements();
+                elements.nodes().iter().any(|&element| self.names_bound(element))
+            } else {
+                self.names.contains(name.text())
+            }
+        })
     }
 
     fn shows_text(&self, node: P<Node>) -> bool {

@@ -685,6 +685,22 @@ fn a_file_is_checked_as_in_a_full_run() {
     }
 }
 
+/// The error about `made` is on its declaration, but a checker only finds it at a use in another file.
+#[test]
+fn an_error_that_another_file_leads_to_is_found_again() {
+    let script = "/** Nothing. */\nvar made;\n";
+    let uses = ("src/a.ts", "export const run = () => made;\n");
+    let mut project = Project::new("error-elsewhere", &["no-deprecated"], &[uses]);
+    project.has_one_checker = true;
+    project.write("src/b.ts", script);
+    let first = project.lint();
+    assert_eq!(first.on("src/b.ts").len(), 1, "{}", first.text());
+    project.remove("src/b.ts");
+    project.lint();
+    project.write("src/b.ts", script);
+    assert_eq!(project.lint().text(), first.text());
+}
+
 /// TypeScript cannot print the declarations of `src/b.ts`, and a run without `--incremental` does not have to.
 #[test]
 fn a_member_of_the_global_name_of_a_module_is_linted() {

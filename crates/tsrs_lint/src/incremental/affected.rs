@@ -1,14 +1,13 @@
-//! Which files a change can affect: the changed files, and the files that refer to one that looks different now.
+//! Which files a change can affect: the changed files, and the files that use a name that looks different now.
 //!
-//! Whether a file looks different is decided from its [`Shape`]: it does if its signature is another one, or if it shows a
-//! module that looks different. So a change stops at a file that only uses it, where `tsc` goes on to every file that
-//! leads there. Three kinds of declarations reach files without a reference to them:
+//! Whether a name looks different is decided from the [`Shape`] of its module: it does if what the module declares for it
+//! has another hash, or leads to a name that looks different. So a change stops at a file that only uses it, where `tsc`
+//! goes on to every file that leads there. Three kinds of declarations reach files without a reference to them:
 //!
 //! - Global declarations reach every file.
 //! - The augmentation of a module changes how that module looks.
 //! - An interface that several files declare is checked in one of them.
 
-use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol};
 use tsrs_compiler::Program;
@@ -16,6 +15,10 @@ use tsrs_core::P;
 use tsrs_core::tspath::Path;
 use tsrs_incremental::snapshot::Snapshot;
 
+use super::cache::Entry;
+use super::parts::{
+    Different, Name, Names, is_in_order, name_of, stands_for_all_names, used_names,
+};
 use super::shape::{self, Shape, module_file};
 use super::{OldState, ProgramFacts, has_shape};
 
@@ -34,22 +37,17 @@ impl Affected {
     }
 }
 
-/// The files that look different, as far as the walk has come.
-#[derive(Default)]
-struct Different {
-    paths: FxHashSet<Path>,
-    files: FxHashSet<P<SourceFile>>,
-}
-
+/// `circular` has the files with an error about a declaration that refers to itself.
 pub(super) fn affected_files(
     program: &'static Program,
     root: &str,
     old: &OldState,
     snapshot: &Snapshot,
     facts: &ProgramFacts,
+    circular: &FxHashSet<Path>,
 ) -> Affected {
     let mut shapes = FxHashMap::default();
-    let files = reached_files(program, root, old, snapshot, facts, &mut shapes);
+    let files = reached_files(program, root, old, snapshot, facts, circular, &mut shapes);
     Affected { files, shapes }
 }
 
@@ -60,6 +58,7 @@ fn reached_files(
     old: &OldState,
     snapshot: &Snapshot,
     facts: &ProgramFacts,
+    circular: &FxHashSet<Path>,
     shapes: &mut FxHashMap<P<SourceFile>, Shape>,
 ) -> Option<FxHashSet<Path>> {
     let old_snapshot: &Snapshot = &old.program.snapshot;
@@ -68,9 +67,19 @@ fn reached_files(
     }
     let source_file = |path: &Path| program.get_source_file_by_path(path);
     let shapes_of = |files: Vec<P<SourceFile>>| shape::shapes(program, root, files);
-    let has_old_signature = |file: P<SourceFile>, shape: &Shape| {
-        let info = old_snapshot.file_infos.load(file.path());
-        info.is_some_and(|info| info.signature == shape.signature)
+    // The names of a file that look different, given those of other files.
+    let different_names = |file: P<SourceFile>,
+                           different: &Different,
+                           shapes: &FxHashMap<P<SourceFile>, Shape>| {
+        shapes.get(&file).map_or(Names::All, |shape| {
+            let info = old_snapshot.file_infos.load(file.path());
+            let is_same_text = info.is_some_and(|info| info.signature == shape.signature);
+            let names =
+                shape.different_names(is_same_text, old.parts.get(file.path()), different, shapes);
+            let is_different = !names.is_empty() || snapshot.changed_files_set.has(file.path());
+            // Where a circle is cut depends on what the checker did before, and no text shows it.
+            if is_different && circular.contains(file.path()) { Names::All } else { names }
+        })
     };
 
     // New files, and files with other references, too. So a file that does not refer to a deleted file any more has a new
@@ -82,89 +91,144 @@ fn reached_files(
             .filter(|&file| has_shape(file) && facts.is_visible(file))
             .collect(),
     ));
-    // The files that look different, of which the references are still to follow.
-    let mut next: Vec<Path> = changed
+    let mut different = Different::default();
+    // The files with names that look different, which are still to follow.
+    let mut next: Vec<(Path, Names)> = changed
         .iter()
-        .filter(|&path| {
-            source_file(path).is_none_or(|file| {
-                shapes.get(&file).is_none_or(|shape| !has_old_signature(file, shape))
-            })
+        .map(|path| {
+            let names = source_file(path)
+                .map_or(Names::All, |file| different_names(file, &different, shapes));
+            (path.clone(), names)
         })
-        .cloned()
         .collect();
     for &file in program.get_source_files() {
         if old_snapshot.file_infos.load(file.path()).is_some()
             && facts.outside.get(&file) != old.outside.get(file.path())
         {
-            next.push(file.path().clone());
+            next.push((file.path().clone(), Names::All));
             changed.insert(file.path().clone());
         }
     }
     if old_snapshot.file_order != snapshot.file_order {
         let deleted = old_snapshot.file_order.iter().filter(|path| source_file(path).is_none());
-        next.extend(deleted.cloned());
+        next.extend(deleted.map(|path| (path.clone(), Names::All)));
+    }
+
+    // The modules that a file adds to can change without a change of the file.
+    for file in program.get_source_files() {
+        let Some(reached) = facts.reach.get(file.path()) else { continue };
+        if let Some(old_reached) = old.reach.get(file.path()).filter(|&old| old != reached) {
+            if old_reached.is_empty() || reached.is_empty() {
+                return None;
+            }
+            next.extend(old_reached.iter().chain(reached).map(|path| (path.clone(), Names::All)));
+        }
     }
 
     let mut affected = changed.clone();
-    let mut different = Different::default();
+    // The files whose shape tells what looks different in them.
+    let mut referring: Vec<P<SourceFile>> = Vec::new();
+    let mut deleted: FxHashSet<Path> = FxHashSet::default();
     let augmentations = Augmentations::new(program, facts);
     while !next.is_empty() {
-        // The files whose shape tells whether they look different.
-        let mut referring: Vec<P<SourceFile>> = Vec::new();
-        for path in std::mem::take(&mut next) {
-            if !different.paths.insert(path.clone()) {
+        for (path, names) in std::mem::take(&mut next) {
+            if names.is_empty() {
                 continue;
             }
-            let affects_global_scope = [old_snapshot, snapshot].iter().any(|snapshot| {
-                snapshot.file_infos.load(&path).is_some_and(|info| info.affects_global_scope)
-            });
-            let reach = [&old.reach, &facts.reach].map(|reach| reach.get(&path));
             let file = source_file(&path);
+            let names = match file {
+                Some(file) => {
+                    different.entry(file).or_insert(Names::These(FxHashSet::default())).add(names)
+                }
+                None if deleted.insert(path.clone()) => names,
+                None => continue,
+            };
+            if names.is_empty() {
+                continue;
+            }
+            // Only some names: what the file adds to other files is the same, and leads to nothing that is different.
+            let is_whole = names == Names::All;
+            let affects_global_scope = is_whole
+                && [old_snapshot, snapshot].iter().any(|snapshot| {
+                    snapshot.file_infos.load(&path).is_some_and(|info| info.affects_global_scope)
+                });
+            let reach = [&old.reach, &facts.reach].map(|reach| reach.get(&path));
             let is_same_module =
                 file.is_some_and(ast::is_external_or_common_js_module) && !changed.contains(&path);
-            if old.far_reaching.contains(&path)
-                || affects_global_scope && !is_same_module
-                || reach.contains(&Some(&Vec::new()))
-            {
+            if affects_global_scope && !is_same_module || reach.contains(&Some(&Vec::new())) {
                 return None;
             }
-            if !is_same_module {
-                next.extend(reach.into_iter().flatten().flatten().cloned());
+            if is_whole && !is_same_module {
+                let reached = reach.into_iter().flatten().flatten();
+                next.extend(reached.map(|path| (path.clone(), Names::All)));
             }
-            different.files.extend(file);
-            let has_ambient_modules =
-                file.is_none_or(|file| !file.ambient_module_names().is_empty());
-            for effect in augmentations.that_name(file, has_ambient_modules) {
+            let has_ambient_modules = old.ambient.contains(&path)
+                || file.is_some_and(|file| !file.ambient_module_names().is_empty());
+            for effect in augmentations.that_name(file, &names, has_ambient_modules) {
                 match effect {
                     Effect::EveryFile => return None,
-                    Effect::Modules(modules) => next.extend(modules.iter().cloned()),
+                    Effect::Modules(modules) => {
+                        next.extend(modules.iter().map(|path| (path.clone(), Names::All)));
+                    }
                 }
             }
 
             for path in facts.referring_files(&snapshot.referenced_map, &path) {
-                match source_file(&path) {
+                let referring_file = source_file(&path);
+                let uses_names = has_ambient_modules
+                    || match (referring_file, file) {
+                        (Some(referring), Some(file)) => {
+                            used_names(program, referring, file).has_one_of(&names)
+                        }
+                        _ => true,
+                    };
+                if !uses_names {
+                    continue;
+                }
+                match referring_file {
                     Some(file) if !facts.is_visible(file) => {}
                     // It names only global declarations.
                     Some(file) if file.is_declaration_file() && file.imports().is_empty() => {}
                     Some(file) if has_shape(file) && !has_ambient_modules => referring.push(file),
-                    _ => next.push(path.clone()),
+                    _ => next.push((path.clone(), Names::All)),
                 }
                 affected.insert(path);
             }
             affected.insert(path);
         }
-        referring.retain(|file| !different.files.contains(file));
-        let referring = sorted(referring);
-        let missing = referring.iter().copied().filter(|file| !shapes.contains_key(file));
-        let missing = shapes_of(missing.collect());
+        let referring = sorted(std::mem::take(&mut referring));
+        let missing: Vec<P<SourceFile>> =
+            referring.iter().copied().filter(|file| !shapes.contains_key(file)).collect();
+        // To lint every file takes less time than to find out what more such a change affects. The checkers are new, so
+        // a shape takes as long as to lint several files.
+        let count = program.get_source_files().len();
+        if affected.len() > count / 5 || shapes.len() + missing.len() > (count / 50).max(200) {
+            return None;
+        }
+        let missing = shapes_of(missing);
         shapes.extend(missing);
-        next.extend(referring.into_iter().filter_map(|file| {
-            let is_same = shapes.get(&file).is_some_and(|shape| {
-                has_old_signature(file, shape)
-                    && shape.shown.as_ref().is_some_and(|shown| shown.is_disjoint(&different.files))
-            });
-            (!is_same).then(|| file.path().clone())
+        // Of all files that have been looked at: one can show a module that it does not refer to, and that looks
+        // different only now.
+        next.extend(shapes.keys().filter_map(|&file| {
+            let names = different_names(file, &different, shapes);
+            let is_new = different.get(&file).is_none_or(|known| !known.has_all_of(&names));
+            (is_new && !names.is_empty()).then(|| (file.path().clone(), names))
         }));
+        next.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+    }
+
+    // The types of a union without names are in the order of the files that they are declared in. A type error can be
+    // about the first one, without the others.
+    if !is_in_order(&old_snapshot.file_order, &snapshot.file_order) {
+        let shows_order = |entry: &Entry| {
+            entry.frames.iter().any(|frame| !frame.is_rule_report() || frame.shows_union())
+        };
+        affected.extend(
+            old.entries
+                .iter()
+                .filter(|(_, entry)| shows_order(entry))
+                .map(|(path, _)| path.clone()),
+        );
     }
 
     // An error of an interface that several files declare is reported in one of them. Which one depends on the order that
@@ -196,7 +260,7 @@ fn sorted(mut files: Vec<P<SourceFile>>) -> Vec<P<SourceFile>> {
 
 /// What the augmentations of the program change when a module that they name looks different.
 struct Augmentations<'a> {
-    by_module: FxHashMap<P<SourceFile>, Vec<Effect<'a>>>,
+    by_module: FxHashMap<P<SourceFile>, Vec<(Names, Effect<'a>)>>,
     /// Those that name an ambient module.
     of_ambient_modules: Vec<Effect<'a>>,
 }
@@ -226,7 +290,7 @@ impl<'a> Augmentations<'a> {
                 if blocks.is_empty() {
                     continue;
                 }
-                let mut names = Names::new(program, file);
+                let mut names = Named::new(program, file);
                 for block in blocks {
                     names.visit(block);
                 }
@@ -234,8 +298,8 @@ impl<'a> Augmentations<'a> {
                     clippy::iter_over_hash_type,
                     reason = "adds one effect to the list of each module"
                 )]
-                for module in names.modules {
-                    augmentations.by_module.entry(module).or_default().push(effect);
+                for (module, names) in names.modules {
+                    augmentations.by_module.entry(module).or_default().push((names, effect));
                 }
                 if names.has_ambient_module {
                     augmentations.of_ambient_modules.push(effect);
@@ -248,6 +312,7 @@ impl<'a> Augmentations<'a> {
     fn that_name(
         &self,
         file: Option<P<SourceFile>>,
+        different: &Names,
         has_ambient_modules: bool,
     ) -> impl Iterator<Item = Effect<'a>> {
         let of_ambient_modules =
@@ -255,27 +320,29 @@ impl<'a> Augmentations<'a> {
         file.and_then(|file| self.by_module.get(&file))
             .into_iter()
             .flatten()
+            .filter(|(names, _)| names.has_one_of(different))
+            .map(|(_, effect)| effect)
             .chain(of_ambient_modules)
             .copied()
     }
 }
 
-/// The modules that some declarations of a file depend on through the names in them.
-struct Names<'a> {
+/// The names of modules that some declarations of a file depend on.
+struct Named<'a> {
     program: &'a Program,
     file: P<SourceFile>,
     /// With the file itself for a name that stands for more than a type that is written out.
-    modules: FxHashSet<P<SourceFile>>,
+    modules: FxHashMap<P<SourceFile>, Names>,
     has_ambient_module: bool,
     seen: FxHashSet<P<Symbol>>,
 }
 
-impl Names<'_> {
-    fn new(program: &Program, file: P<SourceFile>) -> Names<'_> {
-        Names {
+impl Named<'_> {
+    fn new(program: &Program, file: P<SourceFile>) -> Named<'_> {
+        Named {
             program,
             file,
-            modules: FxHashSet::default(),
+            modules: FxHashMap::default(),
             has_ambient_module: false,
             seen: FxHashSet::default(),
         }
@@ -285,7 +352,7 @@ impl Names<'_> {
         if ast::is_import_type_node(node) {
             let argument = node.as_import_type_node().argument;
             let is_literal = ast::is_literal_type_node(argument);
-            self.add(is_literal.then(|| argument.as_literal_type_node().literal));
+            self.add_module(is_literal.then(|| argument.as_literal_type_node().literal), None);
         }
         if ast::is_identifier(node) {
             match self.file.locals() {
@@ -294,9 +361,7 @@ impl Names<'_> {
                         self.follow(symbol);
                     }
                 }
-                None => {
-                    self.modules.insert(self.file);
-                }
+                None => self.add(self.file, None),
             }
         }
         node.for_each_child(&mut |child| {
@@ -314,98 +379,40 @@ impl Names<'_> {
                 Kind::InterfaceDeclaration | Kind::TypeAliasDeclaration => self.visit(declaration),
                 Kind::ImportClause | Kind::ImportSpecifier | Kind::NamespaceImport => {
                     let import = ast::find_ancestor(declaration, ast::is_import_declaration);
-                    self.add(import.and_then(|import| import.module_specifier()));
+                    let name = match declaration.kind() {
+                        Kind::ImportClause => Some("default"),
+                        Kind::ImportSpecifier => {
+                            let import = declaration.as_import_specifier();
+                            Some(import.property_name().unwrap_or(import.name()).text())
+                        }
+                        _ => None,
+                    };
+                    let specifier = import.and_then(|import| import.module_specifier());
+                    self.add_module(specifier, name.map(name_of));
                 }
-                _ => {
-                    self.modules.insert(self.file);
-                }
+                _ => self.add(self.file, Some(name_of(symbol.name()))),
             }
         }
     }
 
-    fn add(&mut self, specifier: Option<P<Node>>) {
+    /// `None` stands for all names.
+    fn add(&mut self, module: P<SourceFile>, name: Option<Name>) {
+        let names = name.map_or(Names::All, |name| Names::These(FxHashSet::from_iter([name])));
+        self.modules.entry(module).or_insert(Names::These(FxHashSet::default())).add(names);
+    }
+
+    fn add_module(&mut self, specifier: Option<P<Node>>, name: Option<Name>) {
         let Some(specifier) = specifier.filter(|&node| ast::is_string_literal_like(node)) else {
-            self.modules.insert(self.file);
+            self.add(self.file, None);
             return;
         };
         let module = self.program.get_resolved_module_from_module_specifier(self.file, specifier);
         match module.and_then(|module| module_file(self.program, module.resolved_file_name)) {
-            Some(module) => {
-                self.modules.insert(module);
-            }
+            Some(module) => self.add(
+                module,
+                name.filter(|&name| !stands_for_all_names(self.program, module, name)),
+            ),
             None => self.has_ambient_module = true,
         }
     }
-}
-
-/// The files that reach more than a fifth of the program when they look different. To find what such a change affects
-/// takes longer than to lint every file, so the next run does not try.
-pub(super) fn far_reaching_files(
-    program: &'static Program,
-    snapshot: &Snapshot,
-    facts: &ProgramFacts,
-    shapes: &FxHashMap<P<SourceFile>, Shape>,
-) -> FxHashSet<Path> {
-    let files = program.get_source_files();
-    let index: FxHashMap<&Path, u32> =
-        files.iter().enumerate().map(|(index, file)| (file.path(), index as u32)).collect();
-    let references = &snapshot.referenced_map;
-    // The files that refer to each file, and whether they look different when it does.
-    let referring = |&file: &P<SourceFile>| -> Vec<(u32, bool)> {
-        if !file.ambient_module_names().is_empty() {
-            return Vec::new();
-        }
-        let shows = |other: P<SourceFile>| {
-            facts.is_visible(other)
-                && if has_shape(other) {
-                    let shown = shapes.get(&other).and_then(|shape| shape.shown.as_ref());
-                    shown.is_none_or(|shown| shown.contains(&file))
-                } else {
-                    !other.imports().is_empty()
-                }
-        };
-        facts
-            .referring_files(references, file.path())
-            .iter()
-            .filter_map(|path| index.get(path))
-            .map(|&other| (other, shows(files[other as usize])))
-            .collect()
-    };
-    let mut referring: Vec<Vec<(u32, bool)>> =
-        tsrs_compiler::worker_pool().install(|| files.par_iter().map(referring).collect());
-    let augmentations = Augmentations::new(program, facts);
-    let mut far_reaching = vec![false; files.len()];
-    for (index_of_file, &file) in files.iter().enumerate() {
-        for effect in augmentations.that_name(Some(file), false) {
-            match effect {
-                Effect::EveryFile => far_reaching[index_of_file] = true,
-                Effect::Modules(modules) => referring[index_of_file]
-                    .extend(modules.iter().filter_map(|path| index.get(path)).map(|&i| (i, true))),
-            }
-        }
-    }
-
-    // The start of the last walk that came to a file.
-    let mut last_start = vec![u32::MAX; files.len()];
-    for start in 0..files.len() {
-        let (mut queue, mut count) = (vec![start as u32], 0);
-        last_start[start] = start as u32;
-        while let Some(file) = queue.pop() {
-            for &(other, looks_different) in &referring[file as usize] {
-                if last_start[other as usize] != start as u32 {
-                    last_start[other as usize] = start as u32;
-                    count += 1;
-                    if looks_different {
-                        queue.push(other);
-                    }
-                }
-            }
-            if far_reaching[file as usize] || count > files.len() / 5 {
-                far_reaching[start] = true;
-                break;
-            }
-        }
-    }
-    let is_far_reaching = files.iter().zip(far_reaching).filter(|&(_, far_reaching)| far_reaching);
-    is_far_reaching.map(|(file, _)| file.path().clone()).collect()
 }

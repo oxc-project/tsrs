@@ -170,8 +170,11 @@ TSRS_LINT_INCREMENTAL=1 TSRS_LINT_BUILD_INFO_DIR=.cache/tsrs-lint oxlint --type-
 `node_modules/.cache/tsrs-lint`. Each tsconfig has two files there. Changes are found by content, not by modification
 time, and paths are relative to the tsconfig, so CI can save the directory and restore it in another checkout.
 
-- A change is followed to the files that import what it changes. An edit inside a function lints one file. An edit of an
-  exported type also lints the files that use the module, and those that see the type through other modules.
+- A change is followed by name, to the files that import what it changes. An edit inside a function lints one file. An
+  edit of an exported type also lints the files that import that name, and those that see the type through other names.
+  A new export, or a deleted file, lints the files that import it.
+- A change of a global declaration lints every file, and so does one that reaches more than a fifth of the project, which
+  takes longer to follow than to lint.
 - A change of the rules, their order or their options lints the files that they apply to. A change of a tsconfig, or another build of
   tsrs, lints every file.
 - With `--fix`, a file with a report is linted again, because the edits are not stored.

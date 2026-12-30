@@ -4,6 +4,7 @@ mod engine_test;
 mod headless;
 mod incremental;
 mod incremental_declarations;
+mod incremental_names;
 mod isolated;
 mod lifecycle;
 mod protocol;

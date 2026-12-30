@@ -7,10 +7,11 @@ use rustc_hash::FxHashMap;
 use tsrs_core::json;
 use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
 
+use super::parts::PartHashes;
 use crate::protocol::{self, MessageType};
 
 /// Changes with the format of the file. What the diagnostics in it mean is covered by the build info's `tsrsVersion`.
-const MAGIC: &[u8; 8] = b"tsrlint1";
+const MAGIC: &[u8; 8] = b"tsrlint2";
 
 /// A diagnostic frame without its file path, which depends on where the project is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,19 +47,40 @@ impl Frame {
         has_absolute_path(&self.before_path) || has_absolute_path(&self.after_path)
     }
 
-    /// Whether this is a type error about how an import resolves. Its message can name what a package has or lacks, or
-    /// the nearest `package.json`, which no file of the program shows a change of.
-    pub(super) fn is_resolution_error(&self) -> bool {
-        const CODES: [&str; 14] = [
-            "1479", "1541", "1542", "1543", "2307", "2732", "2792", "2834", "2835", "2882", "6137",
-            "6305", "7016", "7058",
+    /// Whether this is a type error about a declaration that refers to itself.
+    pub(super) fn is_about_circle(&self) -> bool {
+        const CODES: [&str; 17] = [
+            "1062", "2303", "2310", "2313", "2456", "2502", "2506", "2577", "2589", "2615", "2716",
+            "2751", "4109", "4110", "7022", "7023", "7024",
         ];
+        self.has_code(&CODES)
+    }
+
+    /// Whether a message has a union or an intersection.
+    pub(super) fn shows_union(&self) -> bool {
+        [&self.before_path, &self.after_path].iter().any(|text| text.contains(['|', '&']))
+    }
+
+    /// Whether this is a type error about how an import resolves. Its message can name what a package has or lacks, or
+    /// the nearest `package.json`, which no file of the program shows a change of, or another name of the module that is
+    /// like the one it lacks.
+    pub(super) fn is_resolution_error(&self) -> bool {
+        const CODES: [&str; 33] = [
+            "1192", "1259", "1479", "1541", "1542", "1543", "2305", "2306", "2307", "2459", "2460",
+            "2497", "2498", "2594", "2595", "2596", "2597", "2598", "2613", "2614", "2616", "2617",
+            "2694", "2724", "2732", "2792", "2834", "2835", "2882", "6137", "6305", "7016", "7058",
+        ];
+        self.has_code(&CODES)
+    }
+
+    /// Whether this is a type error with one of `codes`.
+    fn has_code(&self, codes: &[&str]) -> bool {
         !self.is_rule_report()
             && self
                 .before_path
                 .split_once("\"id\":\"TS")
                 .and_then(|(_, rest)| rest.split_once('"'))
-                .is_some_and(|(code, _)| CODES.contains(&code))
+                .is_some_and(|(code, _)| codes.contains(&code))
     }
 }
 
@@ -110,8 +132,10 @@ pub(super) struct Cache {
     pub(super) outside: Vec<(u32, u64)>,
     /// By position in the build info: `ProgramFacts::reach`.
     pub(super) reach: Vec<(u32, Vec<u32>)>,
-    /// By position in the build info: `OldState::far_reaching`.
-    pub(super) far_reaching: Vec<u32>,
+    /// By position in the build info: `OldState::ambient`.
+    pub(super) ambient: Vec<u32>,
+    /// By position in the build info: `OldState::parts`.
+    pub(super) parts: Vec<(u32, PartHashes)>,
     /// By position in the build info.
     pub(super) entries: Vec<(u32, Entry)>,
 }
@@ -140,11 +164,20 @@ impl Cache {
                 out.number(target as usize);
             }
         }
-        out.number(self.far_reaching.len());
+        out.number(self.ambient.len());
+        for &file in &self.ambient {
+            out.number(file as usize);
+        }
+        out.number(self.parts.len());
         let mut last = 0;
-        for &file in &self.far_reaching {
+        for (file, parts) in &self.parts {
             out.number((file - last) as usize);
-            last = file;
+            out.number(parts.len());
+            for &(name, hash) in parts {
+                out.0.extend_from_slice(&name.to_le_bytes());
+                out.0.extend_from_slice(&hash.to_le_bytes());
+            }
+            last = *file;
         }
         let mut rule_sets: Vec<u128> = Vec::new();
         let mut rule_set_ids: FxHashMap<u128, usize> = FxHashMap::default();
@@ -201,11 +234,20 @@ impl Cache {
             }
             reach.push((file, targets));
         }
+        let mut ambient = Vec::new();
+        for _ in 0..input.number()? {
+            ambient.push(input.next_file(0)?);
+        }
         let mut last = 0;
-        let mut far_reaching = Vec::new();
+        let mut parts = Vec::new();
         for _ in 0..input.number()? {
             last = input.next_file(last)?;
-            far_reaching.push(last);
+            let mut hashes = PartHashes::new();
+            for _ in 0..input.number()? {
+                hashes
+                    .push((u32::from_le_bytes(input.bytes()?), u64::from_le_bytes(input.bytes()?)));
+            }
+            parts.push((last, hashes));
         }
         let mut rule_sets = Vec::new();
         for _ in 0..input.number()? {
@@ -230,7 +272,8 @@ impl Cache {
             root,
             outside,
             reach,
-            far_reaching,
+            ambient,
+            parts,
             entries,
         })
     }

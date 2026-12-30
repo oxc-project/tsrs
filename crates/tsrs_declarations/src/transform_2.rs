@@ -606,7 +606,7 @@ impl DeclarationTransformer {
         // if (isJSDocImportTag(input)) return;
 
         // Elide implementation signatures from overload sets
-        if ast::is_function_like(input) && self.resolver.is_implementation_of_overload(input) {
+        if ast::is_function_like(input) && self.omits_implementation(input) {
             return None;
         }
         let original = self.emit_context().most_original(Some(input)).unwrap();

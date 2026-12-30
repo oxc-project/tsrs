@@ -79,7 +79,7 @@ impl Project {
         std::fs::write(path, text).unwrap();
     }
 
-    fn remove(&self, file: &str) {
+    pub(crate) fn remove(&self, file: &str) {
         std::fs::remove_file(self.directory.join(file)).unwrap();
     }
 
@@ -552,6 +552,7 @@ fn a_change_is_followed_through_each_way_to_show_it() {
             "export interface Job { run(): Promise<void> }\n".into(),
         ),
     ];
+    let make = "import { Job } from './c';\nexport function make(): Job { return null!; }\n";
     for (name, rule, a, b, before, after) in cases {
         let project = Project::new(
             name,
@@ -560,10 +561,7 @@ fn a_change_is_followed_through_each_way_to_show_it() {
                 ("src/a.ts", a),
                 ("src/b.ts", b),
                 ("src/c.ts", &before),
-                (
-                    "src/make.ts",
-                    "import { Job } from './c';\nexport function make(): Job { return null!; }\n",
-                ),
+                ("src/make.ts", if b.contains("./make") { make } else { "export {};\n" }),
                 ("src/other.ts", "export {};\n"),
             ],
         );
@@ -1061,7 +1059,7 @@ fn a_cache_with_impossible_numbers_is_not_used() {
         + if cache[48] < 0x80 { 0 } else { usize::from(cache[49]) << 7 };
     let start = 48 + if cache[48] < 0x80 { 1 } else { 2 } + length;
     let largest = [0xff, 0xff, 0xff, 0xff, 0x0f];
-    let numbers: [&[u8]; 6] = [
+    let numbers: [&[u8]; 8] = [
         // Two files after the last one there can be.
         &[&[2][..], &largest, &[0; 8], &largest, &[0; 8]].concat(),
         // Two numbers that take more than 64 bits, and one that takes more than 32.
@@ -1069,8 +1067,11 @@ fn a_cache_with_impossible_numbers_is_not_used() {
         &[&[0x80; 10][..], &[0], &cache[start + 1..]].concat(),
         &[1, 0xff, 0xff, 0xff, 0xff, 0x7f, 0, 0, 0, 0, 0, 0, 0, 0],
         // A module that is not there, and results of a file that is not there.
-        &[&[0, 1, 0, 1][..], &largest, &[0, 0, 0]].concat(),
-        &[&[0, 0, 0, 1][..], &[0; 16], &[1], &largest, &[0, 0]].concat(),
+        &[&[0, 1, 0, 1][..], &largest, &[0, 0, 0, 0]].concat(),
+        &[&[0, 0, 0, 0, 1][..], &[0; 16], &[1], &largest, &[0, 0]].concat(),
+        // Ambient modules and names in a file that is not there.
+        &[&[0, 0, 1][..], &largest, &[0, 0, 0]].concat(),
+        &[&[0, 0, 0, 1][..], &largest, &[0, 0, 0]].concat(),
     ];
     for (case, numbers) in numbers.iter().enumerate() {
         write([&cache[..start], numbers].concat(), &build_info);

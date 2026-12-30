@@ -892,7 +892,7 @@ impl NodeBuilderImpl {
             let lit = self
                 .f
                 .new_literal_type_node(self.new_string_literal(c, specifier_result.specifier));
-            self.mark_module(lit, chain[0]);
+            self.mark_module(lit, chain[0], chain.get(1).copied());
             let ctx = self.ctx();
             ctx.approximate_length
                 .set(ctx.approximate_length.get() + specifier_result.specifier.len() + 10); // specifier + import("")
@@ -939,7 +939,7 @@ impl NodeBuilderImpl {
         let entity_name =
             self.create_access_from_symbol_chain(c, &chain, chain.len() - 1, 0, type_arguments);
         if is_indexed_access_type_node(entity_name) {
-            self.mark_module(entity_name, chain[0]);
+            self.mark_module(entity_name, chain[0], None);
             return Some(entity_name); // Indexed accesses can never be `typeof`
         }
         assert!(is_entity_name(entity_name));
@@ -949,7 +949,7 @@ impl NodeBuilderImpl {
             self.f.new_type_reference_node(entity_name, type_arguments)
         };
         // Declared here, or imported, unless the name is one that this file cannot write.
-        self.mark_module(node, chain[0]);
+        self.mark_module(node, chain[0], None);
         Some(node)
     }
 }

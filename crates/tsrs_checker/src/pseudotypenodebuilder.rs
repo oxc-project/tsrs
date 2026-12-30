@@ -468,6 +468,8 @@ impl NodeBuilderImpl {
         // if type_ resolves to an error, we charitably assume equality, since we might be in a single-file checking mode
         if let Some(ty) = type_
             && c.is_error_type(ty)
+            // tsrs-only: of a name that an object has twice, this can be the type of one and the pseudo type of the other.
+            && !self.prints_shape_text()
         {
             return true;
         }
@@ -556,6 +558,15 @@ impl NodeBuilderImpl {
                         target_decl_count
                     });
                 if pt.elements.len() != target_decl_count {
+                    return false;
+                }
+                // tsrs-only: both members of a name that the literal has twice would get the type of the first one.
+                if self.prints_shape_text()
+                    && target_props.iter().any(|prop| {
+                        prop.declarations().len() > 1
+                            && !prop.flags().intersects(SymbolFlags::Accessor)
+                    })
+                {
                     return false;
                 }
                 for &e in pt.elements {

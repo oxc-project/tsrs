@@ -154,6 +154,12 @@ impl DeclarationTransformer {
         }
     }
 
+    // Whether `node` is the implementation of a function with overloads, which a declaration file leaves out.
+    pub(crate) fn omits_implementation(&self, node: P<Node>) -> bool {
+        self.resolver.is_implementation_of_overload(node)
+            && !(self.shape_text.get() && self.resolver.shows_implementation(node))
+    }
+
     // Whether `node` is a private member, whose types a declaration file leaves out.
     pub(crate) fn omits_types_of(&self, node: P<Node>) -> bool {
         !self.shape_text.get()
@@ -737,7 +743,7 @@ impl DeclarationTransformer {
         }
 
         // Elide implementation signatures from overload sets
-        if ast::is_function_like(input) && self.resolver.is_implementation_of_overload(input) {
+        if ast::is_function_like(input) && self.omits_implementation(input) {
             return None;
         }
 

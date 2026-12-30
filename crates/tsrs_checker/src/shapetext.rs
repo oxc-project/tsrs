@@ -6,7 +6,9 @@
 //! it prints:
 //!
 //! - `/*<hash>*/`: the declarations of a type's members, or of a signature ([`write_declaration_facts`]).
-//! - `/*module:<file>*/`: another file that a name, a member or a signature comes from.
+//! - `/*module:<name>:<file>*/`: another file that a name, a member or a signature comes from. The name is that of the
+//!   statement at the top level of the file, which can be hidden from others, or empty if there is none. After an `=`, it
+//!   is one that the file exports.
 //! - `/*#<number>*/`: a type that is printed again, without the comments inside it.
 //! - `/*=<value>*/`: the value of a constant, which an enum of another file can use.
 //! - `/*widening*/`: a type with literals that a `.d.ts` widens.
@@ -139,12 +141,47 @@ pub fn write_declaration_facts(declaration: P<Node>, out: &mut String) {
     }
 }
 
+/// The name of the statement at the top level of a file that `declaration` is in. Empty if it has none, or several.
+fn top_level_name(declaration: P<Node>) -> &'static str {
+    let mut variable = None;
+    let mut node = declaration;
+    while let Some(parent) = node.parent().filter(|&parent| !ast::is_source_file(parent)) {
+        if ast::is_variable_declaration(node) {
+            variable = node.name();
+        }
+        node = parent;
+    }
+    let name = match node.kind() {
+        Kind::VariableStatement => variable,
+        Kind::FunctionDeclaration
+        | Kind::ClassDeclaration
+        | Kind::InterfaceDeclaration
+        | Kind::TypeAliasDeclaration
+        | Kind::EnumDeclaration
+        | Kind::ModuleDeclaration
+            if !ast::is_global_scope_augmentation(node) =>
+        {
+            match node.name() {
+                None => return "default",
+                name => name,
+            }
+        }
+        Kind::ExportAssignment if !node.as_export_assignment().is_export_equals() => {
+            return "default";
+        }
+        _ => None,
+    };
+    name.filter(|&name| ast::is_identifier(name)).map_or("", |name| name.text())
+}
+
 /// What the comments before one printed node say.
 struct Marks {
     enclosing_file: Option<P<SourceFile>>,
     text: String,
     /// The other files that the declarations are in, which `text` names by their position here.
     files: Vec<P<SourceFile>>,
+    /// Those files, with the names that the declarations are under.
+    names: Vec<(P<SourceFile>, &'static str)>,
     seen: FxHashSet<P<Node>>,
 }
 
@@ -158,6 +195,10 @@ impl Marks {
                 self.files.len() - 1
             });
             let _ = write!(self.text, "\0@{index}");
+            let name = (file, top_level_name(declaration));
+            if !self.names.contains(&name) {
+                self.names.push(name);
+            }
         }
     }
 
@@ -214,6 +255,18 @@ impl Marks {
     }
 }
 
+/// Whether another file can see the implementation `node` of a function with overloads.
+///
+/// One that does not directly follow them counts as one more, and an overload that another file adds is compared with it.
+pub fn shows_implementation(c: &mut Checker, node: P<Node>) -> bool {
+    let Some(symbol) = c.get_symbol_of_declaration(node) else { return false };
+    let file = ast::get_source_file_of_node(node);
+    symbol.declarations().iter().any(|&other| ast::get_source_file_of_node(other) != file)
+        || c.get_signatures_of_symbol(Some(symbol))
+            .iter()
+            .any(|signature| signature.declaration() == Some(node))
+}
+
 impl NodeBuilderImpl {
     pub(crate) fn prints_shape_text(&self) -> bool {
         self.ctx().internal_flags.get().intersects(InternalFlags::ShapeText)
@@ -236,19 +289,20 @@ impl NodeBuilderImpl {
             enclosing_file: self.ctx().enclosing_file.get(),
             text: String::new(),
             files: Vec::new(),
+            names: Vec::new(),
             seen: FxHashSet::default(),
         };
         add(&mut marks);
-        for file in marks.files {
-            self.mark(node, &format!("module:{}", file.file_name()));
+        for (file, name) in marks.names {
+            self.mark(node, &format!("module:{name}:{}", file.file_name()));
         }
         if !marks.text.is_empty() {
             self.mark(node, &format!("{:x}", xxhash_rust::xxh3::xxh3_64(marks.text.as_bytes())));
         }
     }
 
-    /// `node` starts with the name of `symbol`.
-    pub(crate) fn mark_module(&self, node: P<Node>, symbol: P<Symbol>) {
+    /// `node` starts with the name of `symbol`. If that is a module, `member` is the name in it that `node` goes on with.
+    pub(crate) fn mark_module(&self, node: P<Node>, symbol: P<Symbol>, member: Option<P<Symbol>>) {
         if !self.prints_shape_text() || symbol.flags().intersects(SymbolFlags::TypeParameter) {
             return;
         }
@@ -268,7 +322,18 @@ impl NodeBuilderImpl {
                 && (ast::is_external_or_common_js_module(file)
                     || ast::is_module_declaration(declaration))
             {
-                self.mark(node, &format!("module:{}", file.file_name()));
+                let (kind, name) = match member.filter(|_| ast::is_source_file(declaration)) {
+                    Some(member)
+                        if tsrs_scanner::is_identifier_text(
+                            member.name(),
+                            tsrs_core::LanguageVariant::Standard,
+                        ) =>
+                    {
+                        ("=", member.name())
+                    }
+                    _ => ("", top_level_name(declaration)),
+                };
+                self.mark(node, &format!("module:{kind}{name}:{}", file.file_name()));
             }
             last = file;
         }

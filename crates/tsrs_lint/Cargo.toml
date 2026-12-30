@@ -30,6 +30,7 @@ tsrs_contentmapper.workspace = true
 tsrs_diagnostics.workspace = true
 tsrs_incremental.workspace = true
 tsrs_module.workspace = true
+tsrs_parser.workspace = true
 tsrs_scanner.workspace = true
 tsrs_spanmap.workspace = true
 tsrs_tsoptions.workspace = true

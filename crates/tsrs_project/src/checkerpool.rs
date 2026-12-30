@@ -241,17 +241,12 @@ pub fn with_checker_data_lease(ctx: &Context) -> Context {
     ctx.with_value(CheckerDataLeaseKey(Arc::new(CheckerDataLease::default())))
 }
 
-// mergeGlobalDiagnosticsFromCheckerLocked's merge. Region hook: the pool keeps the regions of the diagnostics it
-// accumulates, including those a merged copy refers to (`compact_and_merge_related_infos` clones a diagnostic outside
-// the checker's region, sharing its text, chain and related information).
+// mergeGlobalDiagnosticsFromCheckerLocked. The merged records and their
+// related information borrow the file graph even after the checker drops.
 pub fn accumulate_global_diagnostics<'db>(
     all: &[P<'db, Diagnostic<'db>>],
 ) -> Vec<P<'db, Diagnostic<'db>>> {
-    let accumulated = sort_and_deduplicate_diagnostics(all);
-    for &d in &accumulated {
-        tsrs_ast::note_diagnostic_escape(d);
-    }
-    accumulated
+    sort_and_deduplicate_diagnostics(all)
 }
 
 // checkerpool.go:84

@@ -313,8 +313,8 @@ impl<'db> DiagnosticExt<'db> for P<'db, Diagnostic<'db>> {
         )
     }
 
-    /// Watch sessions copy the diagnostic, its chain and related information out of a retiring
-    /// region. Only the file still needs its original region. Immutable text is shared by its owners.
+    /// Copy the diagnostic, its chain and related information within the same
+    /// file graph. Copies share immutable text and keep the original file.
     fn copy_deep(self) -> P<'db, Diagnostic<'db>> {
         let message_chain: Vec<P<'db, Diagnostic<'db>>> =
             self.message_chain.get().iter().map(|d| d.copy_deep()).collect();
@@ -741,28 +741,6 @@ fn get_diagnostic_path<'s>(d: Option<&'s SourceFile<'_>>) -> &'s str {
     match d {
         Some(file) => file.file_name(),
         None => "",
-    }
-}
-
-/// Mark the diagnostic and its arena-backed records, message chain and related information as escaped.
-/// Runtime message text and build-info keys are independently owned.
-///
-/// A diagnostic can share those with one made elsewhere: `clone_diagnostic` copies the references, so a
-/// merged copy in another region (or the thread arena) still points into the region of the diagnostic it was
-/// cloned from.
-pub fn note_diagnostic_escape<'db>(d: P<'db, Diagnostic<'db>>) {
-    use tsrs_core::arena::note_escape;
-    note_escape(d.addr());
-    if let Some(info) = d.repopulate_info() {
-        note_escape(info.addr());
-    }
-    for list in [d.message_chain(), d.related_information()] {
-        if !list.is_empty() {
-            note_escape(list.as_ptr().addr());
-        }
-        for &item in list {
-            note_diagnostic_escape(item);
-        }
     }
 }
 

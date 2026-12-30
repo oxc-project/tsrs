@@ -158,9 +158,7 @@ impl<'db> CompilerHost<'db> for CompilerHostImpl<'db> {
         file_name: &str,
         path: Path,
     ) -> Option<P<'db, ParsedCommandLine<'db>>> {
-        // Config files outlive the program that asks for them (the registry keeps them): never in the program's
-        // memory region.
-        let _arena = tsrs_core::arena::enter_thread_arena();
+        // The registry borrows the session's configuration graph through self.db.
         let builder = self.builder.read().unwrap();
         match builder.as_ref() {
             None => self.config_file_registry.read().unwrap().as_ref().unwrap().get_config(&path),

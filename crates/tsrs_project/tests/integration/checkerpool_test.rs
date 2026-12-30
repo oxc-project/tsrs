@@ -1138,9 +1138,8 @@ fn checker_pool_thread_lease_for_background_context() {
     });
 }
 
-// tsrs-only (memory regions): global diagnostics that differ only in related information are merged into a copy made
-// outside the checker's region (the pool merges after the checker's region scope ends), which still refers to the
-// originals' related information; the pool must keep that region.
+// The pool merges global diagnostics after the checker leaves its region.
+// Both sets of related messages must remain readable through the file graph.
 #[test]
 fn merged_global_diagnostic_outlives_the_checker_region() {
     tsrs_compiler::with_session(|db| {
@@ -1168,6 +1167,9 @@ fn merged_global_diagnostic_outlives_the_checker_region() {
         let information = merged[0].related_information();
         assert_eq!(information.len(), 2);
         assert!(information.iter().all(|item| db.local().contains(item.addr())));
+        let mut messages = information.iter().map(|item| item.localize()).collect::<Vec<_>>();
+        messages.sort_unstable();
+        assert_eq!(messages, ["'a' is declared here.", "'b' is declared here."]);
     });
 }
 

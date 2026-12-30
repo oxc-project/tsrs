@@ -3091,14 +3091,12 @@ impl<'db> Program<'db> {
                 crate::emitter::get_declaration_diagnostics(host, self, source_file)
             })
         };
-        let mut cache = self.declaration_diagnostic_cache.lock().unwrap();
-        if !cache.contains_key(&source_file) {
-            // Keep any externally supplied diagnostic owners reachable from the cache.
-            for &d in &diagnostics {
-                tsrs_ast::note_diagnostic_escape(d);
-            }
-        }
-        cache.entry(source_file).or_insert(diagnostics).clone()
+        self.declaration_diagnostic_cache
+            .lock()
+            .unwrap()
+            .entry(source_file)
+            .or_insert(diagnostics)
+            .clone()
     }
 
     // program.go:1488

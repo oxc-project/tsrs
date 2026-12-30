@@ -1,5 +1,70 @@
 # Safe storage migration
 
+## Giving cached diagnostics a single owner
+
+File storage already owns diagnostics, their chains and related
+information. The declaration cache and the project checker pool can
+keep these handles for the life of that graph. Neither cache needs
+to traverse a diagnostic to retain the caller's allocation region.
+This removes the public `tsrs_ast::note_diagnostic_escape` helper.
+Clients keep the graph alive through the borrow on the diagnostic.
+The configuration registry likewise allocates through the session's
+configuration graph and no longer changes the thread's active arena.
+
+The merged-diagnostic integration case releases the checker region
+before reading both related messages. It also checks that all three
+records live in the file graph. The AST, compiler and project suites
+passed 385 cases together.
+
+### Comparison
+
+I isolated both changes on `bc42a3357`. The other builds were the
+original `9cb24ea7c20d` and a version with only the diagnostic change.
+The M3 Max ran unstripped releases with full debug symbols, one warmup
+per mode, two single-checker rounds for instructions and four default
+rounds for peak RSS and time. All 320 outputs and exit codes matched.
+
+The table compares the borrowed build with both changes. The medians
+changed by −0.06% instructions, −0.06% peak RSS and −0.27% time.
+Results varied across projects. These differences are too small to
+infer a speedup. Against the original compiler the medians were
++1.99%, −2.16% and +3.81%. VS Code still used 8.69% more memory.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.31 → 71.76 (−0.76%) | 2039.6 → 2039.6 (+0.00%) | 935.6 → 935.7 (+0.02%) |
+| xstate-main | 5.46 → 5.47 (+0.05%) | 215.7 → 216.5 (+0.39%) | 120.9 → 123.0 (+1.71%) |
+| webpack | 9.38 → 9.39 (+0.10%) | 401.8 → 400.7 (−0.27%) | 150.8 → 146.3 (−2.97%) |
+| Compiler | 1.50 → 1.50 (+0.09%) | 72.7 → 72.8 (+0.10%) | 61.3 → 61.9 (+1.06%) |
+| Compiler-Unions | 2.51 → 2.51 (+0.03%) | 77.3 → 77.7 (+0.57%) | 89.3 → 90.3 (+1.09%) |
+| supabase-studio | 38.27 → 38.25 (−0.07%) | 1348.3 → 1346.7 (−0.12%) | 788.1 → 795.2 (+0.90%) |
+| mikro-orm | 38.16 → 37.99 (−0.45%) | 1383.1 → 1385.9 (+0.20%) | 608.5 → 600.6 (−1.30%) |
+| drizzle-orm | 5.44 → 5.44 (−0.06%) | 458.9 → 456.4 (−0.54%) | 165.5 → 160.4 (−3.10%) |
+| date-fns | 4.23 → 4.22 (−0.13%) | 168.2 → 167.7 (−0.31%) | 132.3 → 130.1 (−1.71%) |
+| sentry | 74.90 → 74.83 (−0.09%) | 1932.9 → 1927.3 (−0.29%) | 1287.2 → 1280.2 (−0.55%) |
+
+The same comparison on longer sessions shows mixed timing changes.
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.608 → 1.607 (−0.06%) | 17.72 → 17.63 (−0.53%) | 151.9 → 148.8 (−2.02%) |
+| 80 × 600 | 1.595 → 1.595 (−0.01%) | 19.84 → 19.77 (−0.39%) | 114.8 → 115.4 (+0.48%) |
+| 60 × 1,200 | 2.279 → 2.279 (−0.02%) | 23.36 → 23.28 (−0.33%) | 151.7 → 153.2 (+1.05%) |
+| 120 × 250 with library | 2.755 → 2.740 (−0.54%) | 77.19 → 77.22 (+0.04%) | 203.4 → 200.7 (−1.32%) |
+| 2,500 × 100 | 11.087 → 11.116 (+0.26%) | 17.63 → 17.55 (−0.44%) | 1097.1 → 1108.3 (+1.02%) |
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 1.811 → 1.810 (−0.07%) | 43.20 → 43.19 (−0.04%) | 204.5 → 206.5 (+0.96%) |
+| 400, large | 3.327 → 3.328 (+0.03%) | 47.89 → 48.33 (+0.91%) | 274.4 → 258.6 (−5.73%) |
+| 2,000, large | 15.880 → 15.863 (−0.11%) | 50.59 → 50.59 (+0.00%) | 1208.1 → 1205.9 (−0.18%) |
+
+The three compiler modes ran 15,854 variants each. The standard and
+forced lazy declaration runs kept three known differences each. Fast
+mode kept five. FourSlash passed 4,243 with 408 skipped. The ten Rust
+suites passed 1,088 with four ignored. The poisoned regression run
+passed 262.
+
 ## Keeping a single watch builder on its calling thread
 
 A one-project build watch used to start fresh builder threads on every

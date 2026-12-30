@@ -89,6 +89,12 @@ impl<T> GraphArena<T> {
         }
     }
 
+    /// Match the lifetime policy of a related graph. Each retains its
+    /// own worker table, capacity counter and allocation records.
+    pub fn peer<U>(&self, first_chunk: usize, label: &'static str) -> GraphArena<U> {
+        GraphArena { mode: self.mode, ..GraphArena::named(first_chunk, label) }
+    }
+
     /// A worker can cache this borrow across allocations. The allocator
     /// itself cannot be sent to another thread.
     #[inline]

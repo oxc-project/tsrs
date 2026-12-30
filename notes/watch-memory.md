@@ -1,4 +1,32 @@
-# watch-memory: freeing parsed files in watch mode, and what still grows
+# Watch memory
+
+## Current lifetime of a watch program
+
+The command keeps its filesystem subscriptions while compilations reuse the
+same file, configuration and checker storage. A replaced program can drop
+immediately. Its parsed records live until the owner of the graph drops.
+
+The first completed build in a graph establishes how many bytes the worker
+arenas have reserved. The next relevant save after growth of half that
+amount, clamped to 8–512 MiB of growth, starts a new graph. The counter
+runs on chunk acquisition. It measures neither live bytes nor peak RSS.
+A build can exceed the target, and idle sessions retain their current graph.
+The allocator can also keep released slabs for reuse.
+
+Before the graph drops, the command stops its signature job and saves the
+incremental state using file paths and owned diagnostics. It joins the
+workers before opening the next graph. Incoming file events stay queued.
+Build watch carries forward task status and the rendered errors of unchanged
+projects. Changes that need a new project for content mapping, and errors
+that must go to a custom diagnostic sink, can require a rebuild.
+
+Set `TS_WATCH_DEBUG=1` to see the reservation and threshold at each
+replacement. The [migration measurements](safe-storage-migration.md)
+cover both commands.
+
+## Earlier per-file implementation
+
+The measurements and cleanup APIs below refer to the previous memory model.
 
 Measured on vscode (bench commit 9cf0128b, `npm ci`, `-p src`, default checkers, release build, 8-core Linux box)
 with a script that drives `tsrs --watch` and compares each cycle's diagnostics with a fresh `tsrs -p src --noEmit`.

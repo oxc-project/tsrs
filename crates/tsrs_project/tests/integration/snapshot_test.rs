@@ -518,3 +518,96 @@ fn bundled_file_leases_share_only_the_original_library_text() {
         session.close();
     });
 }
+
+#[test]
+fn bundled_members_reopen_with_the_same_nodes_and_bind_diagnostics() {
+    // Installing the parser and binder hooks affects the process.
+    const NAME: &str =
+        "snapshot_test::bundled_members_reopen_with_the_same_nodes_and_bind_diagnostics";
+    const CHILD: &str = "TSRS_ISOLATED_TEST";
+    if std::env::var_os(CHILD).is_none_or(|v| v != NAME) {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", NAME, "--nocapture", "--test-threads=1"])
+            .env(CHILD, NAME)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("1 passed;"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        return;
+    }
+    if !bundled::EMBEDDED {
+        return;
+    }
+    let fs = bundled::wrap_fs(vfstest::from_map(
+        std::iter::empty::<(String, vfstest::MapFile)>(),
+        false,
+    ));
+    let base = bundled::lib_path();
+    let files = fs.get_accessible_entries(&base).files;
+    tsrs_binder::enable_lazy_dts();
+    let mut deferred = 0;
+    for name in files {
+        let path = format!("{base}/{name}");
+        let source = bundled::embedded_file(&path).unwrap();
+        let db = &tsrs_ast::FileStorage::new(16384);
+        let opts = tsrs_ast::SourceFileParseOptions {
+            path: Path::from(path.as_str()),
+            file_name: path,
+            ..Default::default()
+        };
+        let eager = tsrs_parser::parse_source_file_embedded(
+            db,
+            opts.clone(),
+            source,
+            tsrs_core::ScriptKind::TS,
+        );
+        let plan = tsrs_parser::BundledDeclarations::new(opts, source, tsrs_core::ScriptKind::TS);
+        assert!(eager.lazy_lists().is_empty(), "{name}");
+        tsrs_binder::bind_source_file(eager);
+        // The second parse reuses the decisions after the first graph is gone.
+        let mut count = None;
+        for _ in 0..2 {
+            let other = &tsrs_ast::FileStorage::new(16384);
+            let lazy = plan.parse(other);
+            assert_eq!(
+                *count.get_or_insert(lazy.lazy_lists().len()),
+                lazy.lazy_lists().len(),
+                "{name}"
+            );
+            assert!(plan.deferred_nodes() < lazy.node_count.get(), "{name}");
+            if !lazy.lazy_lists().is_empty() {
+                assert!(plan.deferred_nodes() > 0, "{name}");
+            }
+            deferred += lazy.lazy_lists().len();
+            tsrs_binder::bind_source_file(lazy);
+            // All deferred library lists must be free of binding errors.
+            assert!(eager.bind_diagnostics().is_empty(), "{name}");
+            assert!(lazy.bind_diagnostics().is_empty(), "{name}");
+            assert_eq!(eager.diagnostics().len(), lazy.diagnostics().len(), "{name}");
+            assert_eq!(eager.node_count.get(), lazy.node_count.get(), "{name}");
+            assert_eq!(eager.identifier_count.get(), lazy.identifier_count.get(), "{name}");
+            assert_eq!(eager.text_count.get(), lazy.text_count.get(), "{name}");
+
+            let mut stack = vec![(eager.as_node(), lazy.as_node())];
+            while let Some((left, right)) = stack.pop() {
+                assert_eq!(left.kind(), right.kind(), "{name}");
+                assert_eq!(left.flags(), right.flags(), "{name}");
+                assert_eq!(left.loc(), right.loc(), "{name}");
+                assert_eq!(
+                    left.parent().map(|n| n.loc()),
+                    right.parent().map(|n| n.loc()),
+                    "{name}"
+                );
+                let a = left.iter_children();
+                let b = right.iter_children();
+                assert_eq!(a.len(), b.len(), "{name}");
+                stack.extend(a.into_iter().zip(b));
+            }
+        }
+    }
+    assert!(deferred > 0);
+}

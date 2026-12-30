@@ -102,7 +102,7 @@ impl<'db> HostImpl<'db> {
                 }
             }
         }
-        let file = self.host.get_source_file(opts.clone())?;
+        let file = self.db.watch_libraries.get_source_file(self.db, &*self.host, opts.clone())?;
         cache.lock().unwrap().insert(opts, (file, mod_time, writes));
         Some(file)
     }

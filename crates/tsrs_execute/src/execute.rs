@@ -163,7 +163,16 @@ fn command_line_impl<'db>(
     if tsrs_core::NO_THREADS {
         force_single_threaded(db, &mut command);
     }
-    tsc_compilation(db, ctx, &sys, &host, db.store_config(command), testing)
+    if testing.is_none()
+        && command.errors.is_empty()
+        && command.compiler_options().is_some_and(|o| o.watch.is_true())
+    {
+        let status = crate::watcher::run_session(ctx, &sys, &command, |db, input, session| {
+            tsc_compilation(db, ctx, &sys, &host, input, None, Some(session)).status
+        });
+        return CommandLineResult { status, watcher: None };
+    }
+    tsc_compilation(db, ctx, &sys, &host, db.store_config(command), testing, None)
 }
 
 fn configure_performance(raw: &CompilerOptionsValue) {
@@ -194,6 +203,7 @@ fn tsc_compilation<'db>(
     host: &SysParseConfigHost<'_>,
     command_line: P<'db, ParsedCommandLine<'db>>,
     testing: Option<Arc<dyn tsc::CommandLineTesting>>,
+    session: Option<&mut crate::watcher::Session>,
 ) -> CommandLineResult<'db> {
     let sys = &**system;
     let mut config_file_name = String::new();
@@ -404,6 +414,7 @@ fn tsc_compilation<'db>(
             report_error_summary,
             testing,
             backend,
+            session,
         );
         let watcher = watcher.map(|w| w as Box<dyn tsc::Watcher<'db> + 'db>);
         if ctx.is_canceled() {

@@ -31,8 +31,17 @@ impl Drop for Watch {
 impl Watch {
     // Starts `tsc -b --watch` and returns after the first build and 1.5 s without output.
     fn start(dir: &Path) -> Watch {
+        let watch = Watch::spawn(dir, &["-b"], false);
+        let first = watch.next_cycle();
+        assert!(first.iter().any(|l| l.contains("Found 0 errors.")), "first build: {first:?}");
+        watch
+    }
+
+    fn spawn(dir: &Path, args: &[&str], debug: bool) -> Watch {
         let mut child = Command::new(env!("CARGO_BIN_EXE_tsrs"))
-            .args(["-b", "--watch", "--pretty", "false", "--singleThreaded"])
+            .args(args)
+            .args(["--watch", "--pretty", "false", "--singleThreaded"])
+            .env("TS_WATCH_DEBUG", if debug { "1" } else { "" })
             .current_dir(dir)
             .env_remove("TSRS_FAST")
             .stdout(Stdio::piped())
@@ -48,15 +57,22 @@ impl Watch {
                 }
             }
         });
-        let watch = Watch { child, lines };
-        let first = watch.next_cycle();
-        assert!(first.iter().any(|l| l.contains("Found 0 errors.")), "first build: {first:?}");
-        watch
+        Watch { child, lines }
     }
 
     // Waits up to 60 s for the next `Watching for file changes` line, then for 1.5 s without output (tsgo can run
     // one more cycle after an edit). Returns the lines up to that point, without the empty lines.
     fn next_cycle(&self) -> Vec<String> {
+        let mut out = self.next_report();
+        while let Ok(line) = self.lines.recv_timeout(Duration::from_millis(1500)) {
+            if !line.trim().is_empty() {
+                out.push(line);
+            }
+        }
+        out
+    }
+
+    fn next_report(&self) -> Vec<String> {
         let mut out = Vec::new();
         let end = Instant::now() + Duration::from_secs(60);
         loop {
@@ -73,11 +89,6 @@ impl Watch {
                 Err(error) => {
                     panic!("no `Watching for file changes` line in 60 s ({error}): {out:?}")
                 }
-            }
-        }
-        while let Ok(line) = self.lines.recv_timeout(Duration::from_millis(1500)) {
-            if !line.trim().is_empty() {
-                out.push(line);
             }
         }
         out
@@ -144,4 +155,88 @@ fn edit_of_b_after_composite_was_turned_off_in_a_reports_ts6306() {
         r#"{"compilerOptions":{"composite":false,"outDir":"out","declaration":true,"strict":true},"include":["*.ts"]}"#,
     );
     assert_composite_error(&lines);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn check_storage_replacement(build: bool) {
+    use std::fmt::Write;
+    let dir = scratch(if build { "build-storage" } else { "watch-storage" });
+    std::fs::write(dir.join("package.json"), "{}").unwrap();
+    let options = r#"{"compilerOptions":{"composite":true,"outDir":"out","strict":true,"skipLibCheck":true,"types":[]},"include":["*.ts"]}"#;
+    for config in ["a/tsconfig.json", "b/tsconfig.json"] {
+        std::fs::write(dir.join(config), options).unwrap();
+    }
+    let mut input = String::from("type Item<T> = { x: T };\n");
+    for i in 0..1024 {
+        writeln!(
+            input,
+            "export function f{i}(v:Item<number>):Item<number> {{return {{x:v.x + {i}}};}}"
+        )
+        .unwrap();
+    }
+    // Every edit changes the input and alternates the error in project a.
+    // Project b must keep reporting the same error without a new build.
+    let change = |i: usize| {
+        let value = if i.is_multiple_of(2) { i.to_string() } else { format!("'x{i}'") };
+        std::fs::write(dir.join("a/tmp"), format!("{input}export const n:number = {value};\n"))
+            .unwrap();
+        std::fs::rename(dir.join("a/tmp"), dir.join("a/a.ts")).unwrap();
+    };
+    change(0);
+    std::fs::write(dir.join("b/b.ts"), "export const b:string = 42;\n").unwrap();
+    let args = if build { ["-b", "--verbose"] } else { ["-p", "a"] };
+    let watch = Watch::spawn(&dir, &args, true);
+    let mut replacements = 0;
+    for i in 0..=48 {
+        if i != 0 {
+            change(i);
+        }
+        let lines = watch.next_report();
+        let errors = usize::from(build) + i % 2;
+        let observed = lines.iter().filter(|s| s.contains("error TS2322:")).count();
+        assert_eq!(observed, errors, "save {i}: {lines:?}");
+        let suffix = if errors == 1 { "" } else { "s" };
+        assert!(
+            lines.last().unwrap().contains(&format!("Found {errors} error{suffix}.")),
+            "save {i}: {lines:?}"
+        );
+        if build {
+            assert_eq!(
+                lines.iter().filter(|s| s.contains("Building project 'b/tsconfig.json'")).count(),
+                usize::from(i == 0),
+                "save {i}: {lines:?}"
+            );
+        }
+        if lines.iter().any(|s| s.contains("[watch] replacing program storage")) {
+            replacements += 1;
+            if replacements == 2 {
+                break;
+            }
+        }
+    }
+    assert_eq!(replacements, 2);
+    if build {
+        // The skipped project's watches must also survive.
+        std::fs::write(dir.join("b/b.ts"), "export const b:string = 'fixed';\n").unwrap();
+        let lines = watch.next_report();
+        assert!(
+            lines.iter().any(|s| s.contains("Building project 'b/tsconfig.json'")),
+            "{lines:?}"
+        );
+        assert!(!lines.iter().any(|s| s.contains("b/b.ts(")), "{lines:?}");
+    }
+    drop(watch);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn watch_sees_saves_across_storage_replacements() {
+    check_storage_replacement(false);
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn build_watch_keeps_unchanged_projects_across_storage_replacements() {
+    check_storage_replacement(true);
 }

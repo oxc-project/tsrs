@@ -9,7 +9,7 @@
 
 use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -22,7 +22,7 @@ use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_diagnostics as diagnostics;
 use tsrs_tsoptions::ParsedBuildCommandLine;
 
-use super::buildtask::{BuildTask, TaskResult};
+use super::buildtask::{BuildTask, TaskResult, WatchTask};
 use super::host::HostImpl;
 use super::parsecache::ParseCache;
 use crate::tsc::{
@@ -77,8 +77,14 @@ impl<'db> OrchestratorResult<'db> {
     ) {
         match &o.watch_status_reporter {
             Some(watch_status_reporter) => {
-                let errors = self.errors.as_ref().map_or(0, Vec::len);
-                watch_status_reporter.report_error_count(errors);
+                // The CLI also replays diagnostics from unchanged tasks
+                // whose original source files have been released.
+                let saved = o.watch_graph.as_ref().map_or(0, |g| {
+                    // Relaxed: counted and reported on the same thread.
+                    g.saved_errors.swap(0, Ordering::Relaxed)
+                });
+                watch_status_reporter
+                    .report_error_count(saved + self.errors.as_ref().map_or(0, Vec::len));
             }
             None => {
                 if let Some(options) = &o.summary_options {
@@ -142,6 +148,7 @@ pub struct Orchestrator<'db> {
     // Watch mode: the status lines ("Found N errors. Watching for file changes.") and the directory watches.
     watch_status_reporter: Option<tsc::WatchStatusReporter<'db>>,
     wm: Arc<WatchManager>,
+    watch_graph: Option<WatchGraph>,
     // The worker drops replaced watch programs and finished CLI programs after reporting.
     pub(crate) freer: crate::watchmem::Freer<'db>,
     // tsrs-only, watch mode: the background computation of the tasks' placeholder signatures (`start_signature_job`).
@@ -262,6 +269,15 @@ impl<'db> Orchestrator<'db> {
     // Only Go tests call it (graph_test.go), and those are not ported.
 
     // orchestrator.go:171
+    fn resumed(&self) -> bool {
+        self.watch_graph.as_ref().is_some_and(|graph| graph.resumed)
+    }
+
+    pub(super) fn count_saved_errors(&self, count: usize) {
+        // Relaxed: accumulated by the report thread in build order.
+        self.watch_graph.as_ref().unwrap().saved_errors.fetch_add(count, Ordering::Relaxed);
+    }
+
     pub(crate) fn get_task(&self, path: &Path) -> Arc<BuildTask<'db>> {
         match self.tasks.lock().unwrap().get(path) {
             Some(task) => Arc::clone(task),
@@ -342,10 +358,16 @@ impl<'db> Orchestrator<'db> {
                 }
             }
             let task = task.unwrap_or_else(|| {
-                let task = Arc::new(BuildTask::new(config.clone(), old_tasks.is_none()));
-                task.pending.store(true, Ordering::SeqCst);
-                task.set_build_info_entry(build_info);
-                task
+                let mut task = BuildTask::new(config.clone(), old_tasks.is_none());
+                *task.pending.get_mut() = true;
+                if let Some(g) = &self.watch_graph
+                    && let Some(saved) = g.previous.lock().unwrap().remove(&path)
+                {
+                    task.resume_watch(self.host.db, saved);
+                } else {
+                    task.set_build_info_entry(build_info);
+                }
+                Arc::new(task)
             });
             if self.tasks.lock().unwrap().contains_key(&path) {
                 continue;
@@ -772,10 +794,16 @@ impl<'db> Orchestrator<'db> {
             if watch && self.opts.testing.is_some() { None } else { content_mapper_host };
         let _close_content_mapper_host =
             tsc::ContentMapperCloser { host: close_host, project: None };
-        if let Some(watch_status_reporter) = &self.watch_status_reporter {
+        if !self.resumed()
+            && let Some(watch_status_reporter) = &self.watch_status_reporter
+        {
             watch_status_reporter.report(&diagnostics::STARTING_COMPILATION_IN_WATCH_MODE, &[]);
         }
-        if self.graph_generated.load(Ordering::SeqCst) {
+        if self.resumed() {
+            self.generate_graph_with(db, ctx, Some(&FxHashMap::default()));
+            // A config edit can also remove projects.
+            self.watch_graph.as_ref().unwrap().previous.lock().unwrap().clear();
+        } else if self.graph_generated.load(Ordering::SeqCst) {
             self.generate_graph_reusing_old_tasks(db, ctx);
         } else {
             self.generate_graph(db, ctx);
@@ -1164,7 +1192,7 @@ impl<'db> Orchestrator<'db> {
     ) {
         {
             let mut state = self.wm.lock();
-            if self.opts.testing.is_none() {
+            if self.opts.testing.is_none() && !self.resumed() {
                 if self
                     .opts
                     .sys
@@ -1180,7 +1208,7 @@ impl<'db> Orchestrator<'db> {
             self.reconcile(&mut state);
             self.reset_caches();
         }
-        if self.opts.testing.is_none() {
+        if self.opts.testing.is_none() && !self.resumed() {
             self.queue_files_changed_since(build_started);
         }
         // tsrs-only: Go reports the first build before `Watch` starts the watches (`buildOrCleanOrder`), so a file
@@ -1194,11 +1222,21 @@ impl<'db> Orchestrator<'db> {
         }
         self.start_signature_job();
         if self.opts.testing.is_none() {
-            self.wm.run_loop(ctx, |ctx| {
-                self.do_cycle(db, ctx);
+            let mut budget = self.watch_graph.as_ref().map(|g| g.budget.clone());
+            if let Some(b) = &mut budget {
+                b.start();
+            }
+            self.wm.run_until(ctx, |ctx| {
+                let full = budget.as_ref().is_some_and(crate::watchmem::Budget::full);
+                if self.cycle(db, ctx, full) {
+                    budget.as_ref().unwrap().report_replacement(&self.wm);
+                    // Relaxed: read by this same driver after the watch loop returns.
+                    self.watch_graph.as_ref().unwrap().replace.store(true, Ordering::Relaxed);
+                    return true;
+                }
                 self.freer.after_cycle();
+                false
             });
-            // The session ended (ctx was cancelled).
             self.stop_signature_job();
         }
     }
@@ -1272,9 +1310,13 @@ impl<'db> Orchestrator<'db> {
 
     // orchestrator.go:894 DoCycle
     fn do_cycle(&self, db: tsrs_compiler::ProgramDb<'db>, ctx: &Context) {
+        self.cycle(db, ctx, false);
+    }
+
+    fn cycle(&self, db: tsrs_compiler::ProgramDb<'db>, ctx: &Context, replace: bool) -> bool {
         let mut state = self.wm.lock();
         if ctx.is_canceled() {
-            return;
+            return false;
         }
         let (changed_paths, overflow) = self.wm.drain_events();
         // tsrs-only: whatever the cached file system holds predates the events (`get_watch_source_file` reuses a file
@@ -1282,16 +1324,19 @@ impl<'db> Orchestrator<'db> {
         self.host().cached_fs.clear_cache();
         if changed_paths.is_empty() && !overflow {
             self.wm.debug(|| "[watch] DoCycle: no events, skipping\n".to_string());
-            return;
+            return false;
         }
         let changed_files: FxHashSet<Path> =
             changed_paths.keys().map(|p| self.to_path(p)).collect();
         self.host().reread_watch_source_files(&changed_files, overflow);
         self.stop_signature_job();
-        self.build_changes(db, ctx, &mut state, &changed_paths, overflow);
+        if self.build_changes(db, ctx, &mut state, &changed_paths, overflow, replace) {
+            return true;
+        }
         if !ctx.is_canceled() {
             self.start_signature_job();
         }
+        false
     }
 
     fn build_changes(
@@ -1301,7 +1346,8 @@ impl<'db> Orchestrator<'db> {
         state: &mut watchmanager::WatchState,
         changed_paths: &FxHashMap<String, tsrs_fswatch::EventKind>,
         overflow: bool,
-    ) {
+        replace: bool,
+    ) -> bool {
         self.invalidate_realpaths(changed_paths, overflow);
         let mut needs_config_update = false;
         let mut needs_update = false;
@@ -1330,26 +1376,30 @@ impl<'db> Orchestrator<'db> {
         }
         if !needs_update {
             self.reset_caches();
-            return;
+            return false;
         }
         if let Some(watch_status_reporter) = &self.watch_status_reporter {
             watch_status_reporter
                 .report(&diagnostics::FILE_CHANGE_DETECTED_STARTING_INCREMENTAL_COMPILATION, &[]);
         }
+        if replace {
+            return true;
+        }
         if needs_config_update {
             self.generate_graph_reusing_old_tasks(db, ctx);
         }
         if ctx.is_canceled() {
-            return;
+            return false;
         }
         let order = self.order.lock().unwrap().clone();
         self.build_or_clean_order(db, ctx, &order, true);
         if ctx.is_canceled() {
-            return;
+            return false;
         }
         self.update_watch();
         self.reconcile(state);
         self.reset_caches();
+        false
     }
 
     // tsrs-only: `--watch`'s signature job (watcher.rs `start_signature_job`) over each task's incremental program,
@@ -1361,6 +1411,7 @@ impl<'db> Orchestrator<'db> {
         let programs: Vec<Arc<tsrs_incremental::Program<'db>>> = order
             .iter()
             .filter_map(|config| self.get_task(&self.to_path(config)).watch_incremental_program())
+            .filter(|program| program.program.is_some())
             .collect();
         if let Some(testing) = &self.opts.testing {
             if testing.run_signature_job() {
@@ -1949,7 +2000,15 @@ impl<'db> ApiOrchestrator<'db> {
         command: Arc<ParsedBuildCommandLine<'db>>,
     ) -> Self {
         let opts = Options { sys: SystemRef::Shared(sys), command, testing: None };
-        Self(create_orchestrator(db, opts, false, true, crate::watchmem::Freer::inline()))
+        Self(create_orchestrator(
+            db,
+            opts,
+            false,
+            true,
+            crate::watchmem::Freer::inline(),
+            None,
+            None,
+        ))
     }
 
     #[expect(
@@ -2007,7 +2066,61 @@ pub fn new_orchestrator<'db>(
     db: tsrs_compiler::ProgramDb<'db>,
     opts: Options<'db>,
 ) -> Arc<Orchestrator<'db>> {
-    create_orchestrator(db, opts, false, false, crate::watchmem::Freer::inline())
+    create_orchestrator(db, opts, false, false, crate::watchmem::Freer::inline(), None, None)
+}
+
+// A command-line build watch can finish every worker in the outgoing
+// graph before opening the next one. A test watcher can publish borrowed
+// programs between cycles and therefore stays in its caller's graph.
+struct WatchGraph {
+    budget: crate::watchmem::Budget,
+    resumed: bool,
+    replace: AtomicBool,
+    previous: Mutex<FxHashMap<Path, WatchTask>>,
+    saved_errors: AtomicUsize,
+}
+
+fn run_watch(ctx: &Context, options: &Options<'_>) -> ExitStatus {
+    let mut wm = None;
+    let libraries = tsrs_compiler::WatchLibraries::enabled();
+    let mut previous = FxHashMap::default();
+    loop {
+        let status = crate::watchmem::with_graph(&libraries, |db, budget| {
+            crate::watchmem::Freer::with_workers(false, true, |freer| {
+                let session = WatchGraph {
+                    budget,
+                    resumed: wm.is_some(),
+                    replace: AtomicBool::new(false),
+                    previous: Mutex::new(std::mem::take(&mut previous)),
+                    saved_errors: AtomicUsize::new(0),
+                };
+                let opts = Options {
+                    sys: options.sys.clone(),
+                    command: Arc::new(options.command.for_execution()),
+                    testing: None,
+                };
+                let o =
+                    create_orchestrator(db, opts, false, false, freer, Some(session), wm.take());
+                let status = Arc::clone(&o).start(ctx).status;
+                let session = o.watch_graph.as_ref().unwrap();
+                // Relaxed: this flag is set and read by the watch driver.
+                if session.replace.load(Ordering::Relaxed) && !ctx.is_canceled() {
+                    wm = Some(Arc::clone(&o.wm));
+                    for config in o.order() {
+                        let path = o.to_path(&config);
+                        let task = o.get_task(&path);
+                        previous.insert(path, task.finish_watch_cycle(&o));
+                    }
+                } else {
+                    o.wm.close_all_watches();
+                }
+                status
+            })
+        });
+        if wm.is_none() {
+            return status;
+        }
+    }
 }
 
 pub(crate) fn run_cli<'db>(
@@ -2015,9 +2128,12 @@ pub(crate) fn run_cli<'db>(
     ctx: &Context,
     opts: Options<'db>,
 ) -> CommandLineResult<'db> {
+    if opts.command.compiler_options.watch.is_true() && opts.testing.is_none() {
+        return CommandLineResult { status: run_watch(ctx, &opts), watcher: None };
+    }
     let one_shot = !opts.command.compiler_options.watch.is_true() && opts.testing.is_none();
     crate::watchmem::Freer::with_workers(opts.testing.is_some(), !one_shot, |freer| {
-        create_orchestrator(db, opts, one_shot, false, freer).start(ctx)
+        create_orchestrator(db, opts, one_shot, false, freer, None, None).start(ctx)
     })
 }
 
@@ -2027,6 +2143,8 @@ fn create_orchestrator<'db>(
     one_shot_cli: bool,
     api_mode: bool,
     freer: crate::watchmem::Freer<'db>,
+    watch_graph: Option<WatchGraph>,
+    previous_watches: Option<Arc<WatchManager>>,
 ) -> Arc<Orchestrator<'db>> {
     // Several projects build at once: no pool sizes itself for the whole machine (the build task sizes each project's).
     tsrs_compiler::use_go_default_checker_count();
@@ -2047,10 +2165,12 @@ fn create_orchestrator<'db>(
 
     let fs = sys.fs();
     let writer = opts.sys.clone();
-    let wm = WatchManager::new(
-        Arc::new(move |t: &str| writer.write(t)),
-        Box::new(move |d: &str| fs.directory_exists(d)),
-    );
+    let wm = previous_watches.unwrap_or_else(|| {
+        WatchManager::new(
+            Arc::new(move |t: &str| writer.write(t)),
+            Box::new(move |d: &str| fs.directory_exists(d)),
+        )
+    });
     if watch
         && let Some(backend) =
             opts.testing.as_deref().and_then(tsc::CommandLineTesting::watch_backend)
@@ -2092,6 +2212,7 @@ fn create_orchestrator<'db>(
         summary_options,
         watch_status_reporter,
         wm,
+        watch_graph,
         freer,
         signature_job: Mutex::new(None),
         schedule_order: Mutex::new(Vec::new()),

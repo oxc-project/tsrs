@@ -97,7 +97,7 @@ The tsrs-only flags are described in [Performance options](USAGE.md#performance-
 | When to watch a parent recursively | At least 10 watches under the parent | At least 10 distinct children of the parent with watches |
 | kqueue descriptor limit | Raised by the Go runtime | Raised by tsrs, which reports when it isn't enough |
 | Events that start a rebuild | Every relevant event; `--watch` skips the files its builds wrote | `-b --watch` also skips new directories that no project's wildcards match, that lead to no directory it watches, outside `node_modules` (`--watch` runs a cycle for them, as tsgo does); rescans files changed during the first build; watches directories reached through symlinks; rebuilds on case-only renames |
-| Parsed files in `-b --watch` | Reparsed every cycle | Reused without reading while the modification time is unchanged and no event names the file; otherwise read again and reparsed only if the text changed |
+| Parsed files in `-b --watch` | Reparsed every cycle | Within each [watch graph](../notes/watch-memory.md) unchanged files can be reused without reading when no event names the file. A replacement reparses the files it needs. |
 | Backend override | none | `TSRS_WATCH_BACKEND=kqueue` uses the macOS fallback |
 
 Write settling is enabled for `--watch` and `-b --watch`, not the language server. The backends and consolidation
@@ -184,7 +184,7 @@ tsrs-only variables that change behavior:
 | `TSRS_CHECKER_ASSIGNMENT` | `go`; `locality` in fast mode | Explicit assignments override the preset and disable stealing; `go` uses tsgo's file split and checker history |
 | `TSRS_MAX_MEMORY` | off | Same as `--maxMemory` |
 | `TSRS_LAZY_MEMBERS` | off; on in fast mode | Same as `--lazyMembers` / `--noLazyMembers`; explicit CLI flags win |
-| `TSRS_LAZY_DTS` | off; on in eligible fast-mode compilations | `1` enables lazy declaration member parsing; `0` / `off` disables it even in fast mode. Requires skipped declaration checking; unavailable in watch, LSP and API modes |
+| `TSRS_LAZY_DTS` | on for embedded libraries in watch and standalone LSP, and for eligible fast-mode compilations | `1` enables lazy declaration member parsing in batch and incremental builds with skipped declaration checking. `0` / `off` disables it everywhere. The API keeps eager parsing. |
 | `TSRS_LIB_PATH` | unset | Directory to load the default libs from |
 | `TSRS_HUGE_HEAP_PAGES` | on past 256 MiB | Linux only. `tsrs` starts mimalloc on a 256 MiB 4 KiB starter arena and enables 2 MiB transparent huge pages for later mimalloc arenas in large one-shot compiles (up to about 6% extra memory on large builds, and up to 10% for several builds at once). `0` keeps a 4 KiB heap everywhere without disabling arena THP and skips the lint restart; `1` enables huge heap pages from the start. Large builds can need up to about 6% more memory, and several at once up to 10%; if a build is killed for memory after upgrading, set `TSRS_HUGE_HEAP_PAGES=0` |
 | `TSRS_LINT_HUGE_PAGES` | on | `0` keeps `tsrs --lint` / `tsrs-lint` region slabs and mimalloc heap on 4 KiB pages, as in the compiler, and skips the restart that sets `MIMALLOC_ALLOW_THP=1` (Linux) |

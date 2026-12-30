@@ -213,7 +213,13 @@ pub fn new_parse_cache(db: tsrs_ast::Db<'_>, options: RefCountCacheOptions) -> P
     new_versioned_parse_cache(db, options, None)
 }
 
-type LiveVersions = FxHashMap<ParseCacheKey, (Arc<tsrs_ast::ApiFileVersion>, usize)>;
+#[derive(Default)]
+struct LiveVersion {
+    version: Arc<tsrs_ast::ApiFileVersion>,
+    count: usize,
+    library: Option<Arc<tsrs_parser::BundledDeclarations>>,
+}
+type LiveVersions = FxHashMap<ParseCacheKey, LiveVersion>;
 
 /// Identity is shared only while at least one cache entry for this key is
 /// live. A new parse after eviction gets a different client-visible ID even
@@ -238,9 +244,9 @@ impl Drop for ParseRegistration {
         self.versions.active_nodes.fetch_sub(self.nodes, Ordering::Relaxed);
         self.versions.released_nodes.fetch_add(self.nodes, Ordering::Relaxed);
         let mut live = self.versions.live.lock().unwrap();
-        let (_, count) = live.get_mut(&self.key).unwrap();
-        *count -= 1;
-        if *count == 0 {
+        let version = live.get_mut(&self.key).unwrap();
+        version.count -= 1;
+        if version.count == 0 {
             let expired = live.remove(&self.key);
             drop(live);
             drop(expired);
@@ -298,18 +304,25 @@ impl ParseVersions {
         self: &Arc<Self>,
         key: &ParseCacheKey,
         file: &SourceFile<'_>,
+        library: Option<Arc<tsrs_parser::BundledDeclarations>>,
     ) -> Arc<ParseRegistration> {
+        // Deferred members contribute to the public node count, but
+        // replay copies only their positions and counts into the new graph.
+        let deferred = library.as_ref().map_or(0, |library| library.deferred_nodes());
         let version = {
             let mut live = self.live.lock().unwrap();
-            let (version, count) = live.entry(key.clone()).or_default();
-            *count += 1;
-            Arc::clone(version)
+            let entry = live.entry(key.clone()).or_default();
+            entry.count += 1;
+            if entry.library.is_none() {
+                entry.library = library;
+            }
+            Arc::clone(&entry.version)
         };
         file.set_api_version(version);
         // Count declaration files twice. Reopening also loses reuse of
         // the bound library graph and its cached diagnostic checks.
         let weight = if file.is_declaration_file() { 2 } else { 1 };
-        let nodes = file.node_count.get().max(1).saturating_mul(weight);
+        let nodes = file.node_count.get().saturating_sub(deferred).max(1).saturating_mul(weight);
         // A concurrent update may see this pressure estimate a bit late.
         self.active_nodes.fetch_add(nodes, Ordering::Relaxed);
         Arc::new(ParseRegistration { versions: Arc::clone(self), key: key.clone(), nodes })
@@ -321,20 +334,67 @@ pub fn new_versioned_parse_cache(
     options: RefCountCacheOptions,
     versions: Option<Arc<ParseVersions>>,
 ) -> ParseCache<'_> {
+    versioned_cache(db, options, versions, false)
+}
+
+/// Editor graphs can defer the bundled libraries' declaration lists.
+/// An edited buffer or a host-provided library keeps the ordinary parser.
+pub fn new_editor_parse_cache(
+    db: tsrs_ast::Db<'_>,
+    versions: Arc<ParseVersions>,
+) -> ParseCache<'_> {
+    let defer = !tsrs_core::ptr::shared_check::enabled()
+        && std::env::var_os("TSRS_LAZY_DTS").is_none_or(|v| v != "0" && v != "off");
+    if defer {
+        tsrs_binder::enable_lazy_dts();
+    }
+    versioned_cache(db, RefCountCacheOptions::default(), Some(versions), defer)
+}
+
+fn versioned_cache(
+    db: tsrs_ast::Db<'_>,
+    options: RefCountCacheOptions,
+    versions: Option<Arc<ParseVersions>>,
+    defer: bool,
+) -> ParseCache<'_> {
     new_ref_count_cache(options, move |key: &ParseCacheKey, fh: Arc<dyn FileHandle>| {
         let text = fh.content();
         let hash = fh.hash();
         let options = key.source_file_parse_options.clone();
         // File handles include overlays and user-provided implementations.
         // Only the exact embedded buffer lives for the entire graph.
+        let mut library = None;
         let file = match tsrs_vfs::bundled::embedded_file(&options.file_name) {
             Some(source) if std::ptr::eq(text, source) => {
-                tsrs_parser::parse_source_file_embedded(db, options, source, key.script_kind)
+                if defer {
+                    // Only this exact bundled path and parse options can reuse a plan.
+                    // Drop the live-version lock before parsing in the new graph.
+                    let cached = versions.as_ref().and_then(|history| {
+                        history
+                            .live
+                            .lock()
+                            .unwrap()
+                            .get(key)
+                            .and_then(|entry| entry.library.clone())
+                    });
+                    let plan = cached.unwrap_or_else(|| {
+                        Arc::new(tsrs_parser::BundledDeclarations::new(
+                            options,
+                            source,
+                            key.script_kind,
+                        ))
+                    });
+                    let file = plan.parse(db);
+                    library = Some(plan);
+                    file
+                } else {
+                    tsrs_parser::parse_source_file_embedded(db, options, source, key.script_kind)
+                }
             }
             _ => tsrs_parser::parse_source_file(db, options, text, key.script_kind),
         };
         file.hash.set(hash);
-        let registration = versions.as_ref().map(|versions| versions.register(key, &file));
+        let registration = versions.as_ref().map(|versions| versions.register(key, &file, library));
         tsrs_binder::bind_source_file(file);
         (file, registration)
     })

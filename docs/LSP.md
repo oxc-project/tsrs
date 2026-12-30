@@ -201,8 +201,8 @@ for directories that do not exist yet, synthetic creates on promotion, 75 ms bat
 
 ## Memory management
 
-The CLI runs the language server inside `tsrs_compiler::with_session`.
-The session owns the file, configuration and checker graphs. Each worker
+The standalone language server owns its file, configuration and checker
+graphs. Embedded servers borrow storage from their callers. Each worker
 allocates in its own chunks within a graph. Rust lifetimes tie a handle
 and the strings and slices it exposes to the graph that owns those records.
 See [borrowed compiler graphs](../notes/safe-storage-migration.md#borrowed-compiler-graphs).
@@ -251,13 +251,23 @@ and types. Direct handles and shared graph forks use their usual bindings.
 A scratch region can release its own buffers independently. The file
 and program graphs retain records even after the parse cache evicts an entry.
 The standalone server can reopen configured and inferred projects between
-requests when discarded syntax reaches its budget. It waits for idle
+requests once discarded syntax reaches two thirds of the live node count,
+with a minimum of 12,288 nodes. The estimate counts declaration files twice
+and excludes deferred library members. This estimate controls when to try
+reopening. It does not limit resident memory. It waits for idle
 workers, retains unsaved buffers and watches, and checks that the new
 snapshot resolves the same files. If a replacement cannot preserve the
 snapshot, the old graph stays live. Active API clients, project references
 and content mappers can prevent replacement. Embedded servers keep their
 caller's graph. Use `TSRS_MEM_SPLIT=1` to distinguish graph allocations
 from the heap.
+
+For the exact bundled library text and parse options the standalone server
+can defer member lists. The first parse records the results of isolated
+member probes. Replacement graphs can reuse those positions, flags and
+counts while a version remains live. Each graph builds its own nodes and
+binds its own symbols. Edited library buffers and host overrides keep the
+ordinary parser. `TSRS_LAZY_DTS=0` or `off` disables this cache.
 
 Run the [arena recycling checks](DEBUGGING.md#arena-recycling-checks) after changes to region ownership.
 

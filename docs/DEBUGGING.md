@@ -537,13 +537,14 @@ reader of the list's nodes or of the owner symbol's members parses and binds it 
 reference directives and what they reference) and of interfaces merged into the global scope are forced in parallel,
 so that the checkers do not wait for one another on them (`force_shared_lists`; `TSRS_LAZY_DTS_SHARED=0` skips the
 global libraries). Output is the same; `--extendedDiagnostics` `Symbols` counts only the lists that were bound.
-Off in watch, the language server, the API and the test harnesses by default. The CLI disables lazy lists
-under `TSRS_CHECK_SHARED=1`. When `tsrs-test` combines that audit with `TSRS_LAZY_DTS=force`, the binder
+Watch and the standalone language server defer members of bundled libraries by default, even when declaration
+files are checked. Rebuilding a graph can reuse the results of [isolated probes](LSP.md#memory-management).
+The API and test harnesses use eager parsing by default. The CLI disables lazy lists under `TSRS_CHECK_SHARED=1`. When `tsrs-test` combines that audit with `TSRS_LAZY_DTS=force`, the binder
 finishes deferred member and export tables before the audit marks the file read-only.
 
 | variable | values | effect |
 | --- | --- | --- |
-| `TSRS_LAZY_DTS` | unset (follows fast preset), `1` (on when eligible), `0`/`off` (off), `force` (`tsrs-test` only) | `force` in `tsrs-test`: every declaration file's lists are lazy, checked files included, so the checker and the `.types` / `.symbols` walks force them all: the result trees must equal a run without it |
+| `TSRS_LAZY_DTS` | unset (bundled libraries in watch and standalone LSP, fast preset elsewhere), `1` (on when eligible), `0`/`off` (off), `force` (`tsrs-test` only) | `force` in `tsrs-test`: every declaration file's lists are lazy, checked files included, so the checker and the `.types` / `.symbols` walks force them all: the result trees must equal a run without it |
 
 After a change to what the binder does for members of interfaces, classes or type literals, or to what a member list
 can contain, run the suite with `TSRS_LAZY_DTS=force` (also with `TS_TEST_PROGRAM_SINGLE_THREADED=false`) and a corpus

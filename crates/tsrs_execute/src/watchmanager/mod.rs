@@ -250,7 +250,7 @@ impl WatchManager {
     }
 
     /// Go `CloseAllWatches`.
-    fn close_all_watches(&self) {
+    pub(crate) fn close_all_watches(&self) {
         let closers: Vec<_> =
             self.lock().watched_dirs.drain().filter_map(|(_, wd)| wd.closer).collect();
         for c in closers {
@@ -432,8 +432,13 @@ impl WatchManager {
         state.watched_dirs.keys().any(|dir| tspath::contains_path(dir, path, opts))
     }
 
-    /// Go `RunLoop`: runs `do_cycle` whenever events were signaled, until the context is cancelled.
-    pub(crate) fn run_loop(self: &Arc<Self>, ctx: &Context, mut do_cycle: impl FnMut(&Context)) {
+    /// Return to the owner between builds without closing native
+    /// watches or clearing events queued for the next cycle.
+    pub(crate) fn run_until(
+        self: &Arc<Self>,
+        ctx: &Context,
+        mut do_cycle: impl FnMut(&Context) -> bool,
+    ) {
         // Go selects on ctx.Done(): the cancellation wakes the wait below (it holds the lock while it checks ctx), and
         // a deadline ends the wait (expiry alone runs no `after_func`).
         let wm = Arc::clone(self);
@@ -471,10 +476,14 @@ impl WatchManager {
                 }
                 *pending = false;
             }
-            do_cycle(ctx);
+            let pause = do_cycle(ctx);
             if ctx.is_canceled() {
                 wake.stop();
                 self.close_all_watches();
+                return;
+            }
+            if pause {
+                wake.stop();
                 return;
             }
         }

@@ -39,6 +39,50 @@ pub trait CompilerHost<'db>: Send + Sync {
     ) -> Option<P<'db, ParsedCommandLine<'db>>>;
 }
 
+/// Reuse only the immutable results of parsing bundled declaration
+/// lists.
+///
+/// A watch session owns this cache across its graph lifetimes.
+/// Project files and library overrides always go through the normal host.
+#[derive(Clone, Default)]
+pub struct WatchLibraries(Option<Arc<LibraryMap>>);
+
+type LibraryMap =
+    tsrs_core::collections::SyncMap<SourceFileParseOptions, Arc<tsrs_parser::BundledDeclarations>>;
+
+impl WatchLibraries {
+    pub fn enabled() -> Self {
+        if tsrs_core::ptr::shared_check::enabled()
+            || std::env::var_os("TSRS_LAZY_DTS").is_some_and(|v| v == "0" || v == "off")
+        {
+            return Self::default();
+        }
+        tsrs_binder::enable_lazy_dts();
+        Self(Some(Arc::default()))
+    }
+
+    pub fn get_source_file<'db>(
+        &self,
+        db: crate::ProgramDb<'db>,
+        host: &dyn CompilerHost<'db>,
+        opts: SourceFileParseOptions,
+    ) -> Option<P<'db, SourceFile<'db>>> {
+        if let Some(libraries) = &self.0
+            && let Some(text) = tsrs_vfs::bundled::embedded_file(&opts.file_name)
+        {
+            let library = libraries.load(&opts).unwrap_or_else(|| {
+                let kind = ensure_script_kind_from_file_name(&opts.file_name);
+                let new = tsrs_parser::BundledDeclarations::new(opts.clone(), text, kind);
+                libraries.load_or_store(opts, Arc::new(new)).0
+            });
+            return Some(tsrs_core::festats::timed(tsrs_core::festats::Cat::Parse, || {
+                library.parse(db)
+            }));
+        }
+        host.get_source_file(opts)
+    }
+}
+
 // host.go:35
 pub struct CompilerHostImpl<'db> {
     db: tsrs_tsoptions::ConfigDb<'db>,

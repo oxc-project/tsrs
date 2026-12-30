@@ -1,5 +1,177 @@
 # Safe storage migration
 
+## Retiring watch storage between builds
+
+With borrowed file records, dropping a program no longer releases all of
+its syntax. Repeated edits kept growing the file graph. Both watch commands
+now give the next build a new owner after graph capacity has grown by half
+its initial size, with an allowance between 8 and 512 MiB. A single build
+can exceed that budget. Workers count chunk acquisitions. Ordinary record
+allocations do not update a shared counter.
+
+A scoped callback prevents old graph handles from reaching the next build.
+The command stops its signature job, saves file identities, pending work,
+signatures and diagnostics by path, then joins the workers. The existing
+watch backend queues edits during this transition. Build watch preserves
+unchanged task status and rendered CLI errors. The versioned integration
+tests require at least two replacements. One checks that an unrelated
+project's error still appears without another build and disappears once
+the error is fixed.
+
+The pinned Go compiler and the versioned Rust build processed 36 edits
+across three referenced projects. I waited for each edit's emitted content
+before comparing diagnostics and files. An earlier driver could mistake
+a delayed event from the previous save for the current result. With
+1,080 ms after each result the 49 reports and order of all 57 builds
+agreed. With 310 ms one run had 45 reports from Go and 49 from Rust.
+Both runs matched on final error locations and codes, JavaScript and
+declarations after every edit. The compilers also agreed on 24 edits
+each with direct options and with a response file, including invalid
+configurations followed by recovery.
+
+The measurements used release builds on an M3 Max, with debug symbols
+and stripping disabled. In a two-file project each save changed one
+initializer in a file with 710 functions. It alternated between
+a clean check and TS2322. Each command ran a six-save warmup, followed by three rotated
+64-save sessions per build. Elapsed time includes file notifications and
+the watch delay. Instructions and peak RSS cover the whole process.
+
+
+Against `8acfd6bdb`, before the watch changes, peak RSS fell 49–68%.
+Instructions rose 8–14%. The intermediate implementation that only
+replaced the graph took another 3–6% more instructions than the final
+one. Separating the worker chunks, the last change in this comparison,
+saved 17–23% peak RSS compared with reusing library probes alone.
+
+| Command | Instructions, billions | Peak RSS, MiB | Elapsed, ms | CPU time, ms | Median save, ms | p95 save, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| watch, no emit | 6.619 → 7.525 (+13.68%) | 162.13 → 52.92 (−67.36%) | 7419 → 7516 (+1.31%) | 1500 → 1770 (+18.00%) | 110.3 → 111.2 (+0.89%) | 115.9 → 118.6 (+2.33%) |
+| build watch, no emit | 4.809 → 5.290 (+10.00%) | 127.48 → 65.36 (−48.73%) | 7313 → 8315 (+13.71%) | 1670 → 1800 (+7.78%) | 108.6 → 108.5 (−0.07%) | 115.0 → 117.2 (+1.96%) |
+| watch, emit | 11.010 → 11.931 (+8.37%) | 178.16 → 56.50 (−68.29%) | 7747 → 7801 (+0.69%) | 1800 → 2110 (+17.22%) | 115.1 → 115.7 (+0.51%) | 122.8 → 125.7 (+2.34%) |
+| build watch, emit | 9.693 → 10.443 (+7.73%) | 167.22 → 73.75 (−55.90%) | 7688 → 7747 (+0.76%) | 1900 → 2120 (+11.58%) | 114.4 → 115.1 (+0.64%) | 121.7 → 123.2 (+1.26%) |
+
+Against the original compiler, both ordinary watch runs used less
+memory. Build watch still took 10–11% more peak RSS. Every mode used
+more instructions. Median save time increased by 0.7–2.0 ms.
+
+| Command | Instructions, billions | Peak RSS, MiB | Elapsed, ms | CPU time, ms | Median save, ms | p95 save, ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| watch, no emit | 6.268 → 7.525 (+20.06%) | 81.14 → 52.92 (−34.78%) | 7433 → 7516 (+1.11%) | 1370 → 1770 (+29.20%) | 110.3 → 111.2 (+0.82%) | 116.3 → 118.6 (+1.97%) |
+| build watch, no emit | 4.462 → 5.290 (+18.56%) | 58.77 → 65.36 (+11.22%) | 7261 → 8315 (+14.52%) | 1400 → 1800 (+28.57%) | 107.7 → 108.5 (+0.81%) | 113.8 → 117.2 (+2.95%) |
+| watch, emit | 10.932 → 11.931 (+9.15%) | 87.66 → 56.50 (−35.54%) | 7754 → 7801 (+0.60%) | 1730 → 2110 (+21.97%) | 115.0 → 115.7 (+0.57%) | 122.3 → 125.7 (+2.78%) |
+| build watch, emit | 9.442 → 10.443 (+10.60%) | 66.84 → 73.75 (+10.33%) | 7705 → 7747 (+0.54%) | 1820 → 2120 (+16.48%) | 113.1 → 115.1 (+1.77%) | 120.4 → 123.2 (+2.31%) |
+
+A few launches took an extra second before the first report, including
+two of the three build-watch runs without emit on the new build.
+The same delay occurred on the original with emit. I kept these runs
+in the figures above. Here are the separate medians for time to first
+result and the remainder of the process, in milliseconds.
+
+| Mode | Original | Before watch changes | First replacement implementation | With library replay | Separate chunks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| watch, no emit | 59 / 7384 | 60 / 7362 | 60 / 7440 | 57 / 7467 | 57 / 7451 |
+| build watch, no emit | 60 / 7210 | 54 / 7259 | 1067 / 7349 | 57 / 7364 | 1059 / 7286 |
+| watch, emit | 67 / 7662 | 63 / 7683 | 52 / 7778 | 66 / 7734 | 63 / 7737 |
+| build watch, emit | 64 / 7554 | 52 / 7637 | 64 / 7732 | 63 / 7701 | 63 / 7691 |
+
+With `TS_WATCH_DEBUG=1` in another 64-edit session, watch replaced
+storage ten times with and without emit. Build watch replaced it seven
+times without emit and ten with emit. Median reserved capacity at
+replacement ranged from 14.33 to 16.98 MiB. Ordinary saves took
+108–116 ms at the median. A replacement added about 5–8 ms.
+
+I also ran 256 saves per mode with debug logging during unrelated
+compilation, so I used this run only to check retention and outputs.
+All saves produced the expected diagnostic or clean result. One extra
+notification produced a second report in ordinary watch without emit.
+Arenas were replaced 28–42 times. RSS could still increase after 64
+saves. Peak RSS reached 60.39 and 60.52 MiB in ordinary watch without
+and with emit and 84.09 and 75.67 MiB in build watch. Releasing a graph
+does not force the allocator to return all its pages.
+
+### Library parsing and editor results
+
+The watcher and standalone language server can defer members of the
+exact bundled declarations. For a library with the same source, script
+kind and parse options, the first parse saves the input context, end
+position, flags and counts of each isolated member probe. Reopening
+checks the context again before applying the result. It builds fresh
+syntax and binds the symbols in the new graph. A different editor buffer
+uses an ordinary parse. The API keeps its existing eager parse. Set
+`TSRS_LAZY_DTS=0` or `off` to disable this optimization.
+
+The public node count includes members that have not been materialized.
+The editor excludes them when estimating the live and discarded syntax
+for its next graph replacement. Its minimum remains 12,288 nodes. File
+and checker graphs now use separate chunks for sessions that replace
+syntax. A surviving checker allocation can no longer pin a shared slab
+full of obsolete files.
+
+The reference for the following tables is the original compiler at
+`9cb24ea7c20d`. Each server ran a warmup before the timed sessions.
+The editor alternated diagnostic requests on a two-file project.
+The runs used five repetitions through 800 edits and four for 2,000.
+On the long workload the earlier borrowed graph build used 71.54 MiB,
+took 1,006 ms and ran 13.00 billion instructions. Rebuilding earlier
+recovers most of the memory difference at a cost in time and instructions.
+The small workload improved in all three measures.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 4.196 → 1.803 (−57.03%) | 46.09 → 43.03 (−6.64%) | 339.8 → 199.9 (−41.16%) |
+| 400, large | 3.573 → 3.323 (−6.99%) | 48.53 → 48.92 (+0.80%) | 250.8 → 265.6 (+5.92%) |
+| 2,000, large | 16.953 → 15.896 (−6.23%) | 49.33 → 50.28 (+1.93%) | 1177.9 → 1188.1 (+0.86%) |
+
+The snapshot API comparison used seven repetitions for the 300 and
+60 edit runs, six for 80, five with libraries and four for the longest
+run. Requests alternated a valid initializer and a type error. Output
+digests and exit codes agreed. Peak RSS and instructions fell in all
+five workloads. Three short runs took slightly longer.
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.865 → 1.621 (−13.08%) | 20.66 → 17.72 (−14.22%) | 157.4 → 159.4 (+1.25%) |
+| 80 × 600 | 1.654 → 1.595 (−3.55%) | 22.05 → 19.84 (−10.02%) | 116.1 → 116.6 (+0.40%) |
+| 60 × 1,200 | 2.313 → 2.279 (−1.49%) | 24.41 → 23.38 (−4.23%) | 147.9 → 150.6 (+1.84%) |
+| 120 × 250 with library | 47.883 → 2.744 (−94.27%) | 136.94 → 77.20 (−43.62%) | 3408.2 → 204.1 (−94.01%) |
+| 2,500 × 100 | 13.345 → 11.115 (−16.71%) | 22.74 → 17.63 (−22.50%) | 1184.5 → 1115.8 (−5.80%) |
+
+### Single compilations
+
+The ten public projects ran the original compiler, a previous borrowed
+graph build and both versions of the watch changes in rotation with one
+warmup per mode, two single-checker runs for instructions and four
+default runs for RSS and time. Output and status matched across all 320
+invocations. The median changes against the original were +1.52%
+instructions, −2.18% RSS and +4.17% time. VS Code and Sentry still
+used more memory. Separating the chunks alone changed the medians by
+−0.03%, +0.30% and +0.09%.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.77 → 71.77 (+1.41%) | 1867.9 → 2042.8 (+9.36%) | 889.2 → 925.8 (+4.11%) |
+| xstate-main | 5.38 → 5.47 (+1.63%) | 223.7 → 216.9 (−3.01%) | 115.2 → 120.1 (+4.23%) |
+| webpack | 9.16 → 9.49 (+3.63%) | 442.0 → 404.8 (−8.40%) | 141.8 → 147.5 (+4.02%) |
+| Compiler | 1.49 → 1.50 (+0.11%) | 73.8 → 72.9 (−1.23%) | 60.7 → 63.1 (+3.82%) |
+| Compiler-Unions | 2.53 → 2.51 (−0.65%) | 78.9 → 77.6 (−1.66%) | 87.3 → 93.8 (+7.46%) |
+| supabase-studio | 39.85 → 38.80 (−2.65%) | 1418.2 → 1359.8 (−4.11%) | 756.3 → 779.4 (+3.06%) |
+| mikro-orm | 36.98 → 37.98 (+2.69%) | 1444.8 → 1386.3 (−4.05%) | 559.4 → 609.5 (+8.95%) |
+| drizzle-orm | 5.24 → 5.45 (+3.93%) | 474.0 → 461.3 (−2.69%) | 146.3 → 167.8 (+14.65%) |
+| date-fns | 4.21 → 4.22 (+0.27%) | 169.5 → 167.4 (−1.24%) | 126.9 → 133.1 (+4.95%) |
+| sentry | 72.69 → 75.40 (+3.73%) | 1920.1 → 1925.2 (+0.26%) | 1140.0 → 1163.1 (+2.03%) |
+
+### Verification
+
+Both candidates passed 1,088 integration checks with four ignored.
+The three runs of 15,854 compiler variants kept the three known
+differences with shared checks, three with forced lazy lists and five
+in fast mode. All 262 regressions passed with poisoning. FourSlash
+passed 4,243 with 408 skipped. The versioned build passed 22 native
+watch tests and 98 execution and incremental cases. Cross-target checks
+covered the two WASI targets, Linux and Windows with default and plain
+pointers. The project integration case compares the trees, node and identifier counts and diagnostics of the
+bundled libraries before and after replay against eager parsing.
+
 ## Releasing canceled checkers with outstanding clients
 
 Published types already borrow program storage. A direct checkout also

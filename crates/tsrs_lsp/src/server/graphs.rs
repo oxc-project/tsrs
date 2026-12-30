@@ -37,11 +37,7 @@ fn graph(connection: Arc<Connection>, history: Arc<project::ParseVersions>) -> G
         },
         program_builder: |config| ProgramStorage::new(config),
         server_builder: |db| {
-            let cache = project::new_versioned_parse_cache(
-                db,
-                project::RefCountCacheOptions::default(),
-                Some(Arc::clone(&history)),
-            );
+            let cache = project::new_editor_parse_cache(db, Arc::clone(&history));
             Server::attach(db, connection, Some(Arc::new(cache)), Some(history))
         },
     }

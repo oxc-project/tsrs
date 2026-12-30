@@ -138,6 +138,99 @@ impl CloseSignal {
     }
 }
 
+// Only the command-line watch renders cached diagnostics across graph
+// replacements. API users and test hooks still get the original values.
+#[derive(Default)]
+struct TaskErrors<'db> {
+    current: Vec<P<'db, Diagnostic<'db>>>,
+    saved: Option<Box<RenderedErrors>>,
+}
+
+#[derive(Default)]
+struct RenderedErrors {
+    count: usize,
+    text: String,
+}
+
+impl TaskErrors<'_> {
+    fn is_empty(&self) -> bool {
+        self.current.is_empty() && self.saved.is_none()
+    }
+
+    fn clear(&mut self) {
+        self.current.clear();
+        self.saved = None;
+    }
+}
+
+// The build information also supplies the input paths and package
+// lookups to keep watching for a project that did not need a rebuild.
+pub(super) struct WatchTask {
+    info: Option<BuildInfoEntry>,
+    unchanged: Option<UnchangedConfig>,
+}
+
+struct UnchangedConfig {
+    status: Option<UpToDateStatus>,
+    pending: bool,
+    package_jsons: Vec<String>,
+    history: Option<tsrs_incremental::WatchSnapshot>,
+    errors: Option<Box<RenderedErrors>>,
+}
+
+impl<'db> BuildTask<'db> {
+    pub(super) fn finish_watch_cycle(&self, o: &Orchestrator<'db>) -> WatchTask {
+        let mut saved = WatchTask { info: self.take_build_info_entry(), unchanged: None };
+        // A dirty task only carries its build info to its replacement.
+        // A new mapper project must refresh its own inputs and identity.
+        if self.dirty.load(Ordering::SeqCst)
+            || self.resolved_opt().is_some_and(|c| !c.content_mappers().is_empty())
+        {
+            return saved;
+        }
+        let mut errors = self.errors.lock().unwrap();
+        if !errors.is_empty() && o.opts.sys.diagnostic_sink().is_some() {
+            // A custom sink needs a diagnostic, not terminal text.
+            return saved;
+        }
+        let mut rendered = errors.saved.take();
+        if !errors.current.is_empty() {
+            let r = rendered.get_or_insert_with(Box::default);
+            r.count += errors.current.len();
+            if let Some(format) = tsc::create_diagnostic_formatter(
+                &*o.opts.sys,
+                Some(&o.opts.command.compiler_options),
+            ) {
+                let mut buffer = Vec::new();
+                for &error in &errors.current {
+                    buffer.clear();
+                    format(&mut buffer, error);
+                    r.text.push_str(&tsrs_core::utf8::from_utf8_lossy(&buffer));
+                }
+            }
+        }
+        saved.unchanged = Some(UnchangedConfig {
+            status: self.status.lock().unwrap().take(),
+            pending: self.pending.load(Ordering::SeqCst),
+            package_jsons: std::mem::take(&mut *self.package_jsons.lock().unwrap()),
+            history: self.watch_incremental_program().map(|p| p.watch_snapshot()),
+            errors: rendered,
+        });
+        saved
+    }
+
+    pub(super) fn resume_watch(&mut self, db: tsrs_compiler::ProgramDb<'db>, saved: WatchTask) {
+        *self.build_info_entry.get_mut().unwrap() = saved.info;
+        if let Some(previous) = saved.unchanged {
+            *self.status.get_mut().unwrap() = previous.status;
+            *self.pending.get_mut() = previous.pending;
+            *self.package_jsons.get_mut().unwrap() = previous.package_jsons;
+            *self.watch_incremental.get_mut().unwrap() = previous.history.map(|h| h.restore(db));
+            self.errors.get_mut().unwrap().saved = previous.errors;
+        }
+    }
+}
+
 pub struct BuildTask<'db> {
     pub config: String,
     pub(crate) resolved: Mutex<Option<P<'db, ParsedCommandLine<'db>>>>,
@@ -154,7 +247,7 @@ pub struct BuildTask<'db> {
     build_info_entry: Mutex<Option<BuildInfoEntry>>,
     package_jsons: Mutex<Vec<String>>,
 
-    errors: Mutex<Vec<P<'db, Diagnostic<'db>>>>,
+    errors: Mutex<TaskErrors<'db>>,
     // An API clean can revisit the same missing configuration until the next build.
     missing_config_diagnostic: OnceLock<P<'db, Diagnostic<'db>>>,
     pub(crate) pending: AtomicBool,
@@ -168,7 +261,7 @@ pub struct BuildTask<'db> {
     content_mapper_project_err: Mutex<Option<tsrs_contentmapper::Error>>,
 
     // tsrs-only, watch mode: the incremental program of the task's last build, the old state of its next build
-    // (`old_watch_state`).
+    // even after storage replacement.
     watch_incremental: Mutex<Option<Arc<tsrs_incremental::Program<'db>>>>,
     // tsrs-only, watch mode: the changed paths that made the task's inputs out of date this cycle, or None when
     // something else did (`single_changed_file`).
@@ -202,7 +295,7 @@ impl<'db> BuildTask<'db> {
             built: CloseSignal::default(),
             build_info_entry: Mutex::new(None),
             package_jsons: Mutex::new(Vec::new()),
-            errors: Mutex::new(Vec::new()),
+            errors: Mutex::default(),
             missing_config_diagnostic: OnceLock::new(),
             pending: AtomicBool::new(false),
             is_initial_cycle: AtomicBool::new(is_initial_cycle),
@@ -360,7 +453,7 @@ impl<'db> BuildTask<'db> {
 
     // buildtask.go:121
     fn report_diagnostic(&self, err: P<'db, Diagnostic<'db>>) {
-        self.errors.lock().unwrap().push(err);
+        self.errors.lock().unwrap().current.push(err);
         let result = self.result.lock().unwrap();
         (result.as_ref().unwrap().diagnostic_reporter.as_ref().unwrap())(err);
     }
@@ -374,8 +467,11 @@ impl<'db> BuildTask<'db> {
         summary: &mut ErrorSummary,
     ) {
         let errors = self.errors.lock().unwrap();
-        if !errors.is_empty() {
-            build_result.errors.get_or_insert_with(Vec::new).extend(errors.iter().copied());
+        if let Some(saved) = &errors.saved {
+            orchestrator.count_saved_errors(saved.count);
+        }
+        if !errors.current.is_empty() {
+            build_result.errors.get_or_insert_with(Vec::new).extend(errors.current.iter().copied());
         }
         let result = self.result.lock().unwrap().take().unwrap();
         summary.append(result.summary);
@@ -467,11 +563,14 @@ impl<'db> BuildTask<'db> {
             }
         } else if !self.errors.lock().unwrap().is_empty() {
             self.report_up_to_date_status(db, orchestrator);
-            let errors = self.errors.lock().unwrap().clone();
+            let errors = self.errors.lock().unwrap();
             let result = self.result.lock().unwrap();
-            for err in errors {
-                // Should not add the diagnostics so just reporting
-                (result.as_ref().unwrap().diagnostic_reporter.as_ref().unwrap())(err);
+            let result = result.as_ref().unwrap();
+            if let Some(previous) = &errors.saved {
+                result.builder.lock().unwrap().push_str(&previous.text);
+            }
+            for &err in &errors.current {
+                (result.diagnostic_reporter.as_ref().unwrap())(err);
             }
         }
     }
@@ -571,29 +670,11 @@ impl<'db> BuildTask<'db> {
     // A one-shot CLI task already formatted each error into its output buffer. Only the pretty summary can still
     // need the files. Resolve it before releasing the program and keep no pointers into its regions.
     pub(crate) fn finish_diagnostics(&self, pretty: bool) {
-        let errors = std::mem::take(&mut *self.errors.lock().unwrap());
+        let errors = std::mem::take(&mut self.errors.lock().unwrap().current);
         if pretty && !errors.is_empty() {
             self.result.lock().unwrap().as_mut().unwrap().summary =
                 ErrorSummary::from_diagnostics(&errors);
         }
-    }
-
-    // tsrs-only (watch mode): the program `kept` was made from, when `kept`, the incremental program of the task's last
-    // build, is the old state of this build in place of the one read back from the build info that build wrote. Go
-    // reads the build info again each cycle; the snapshot it gives is the one the last build left, as rebuilding it
-    // took 70 ms of a 380 ms one-file cycle on a 9.4k-file project. A task with content mappers still reads it: the
-    // build info read checks that their identities did not change.
-    fn old_watch_state(
-        &self,
-        orchestrator: &Orchestrator<'db>,
-        kept: &tsrs_incremental::Program<'db>,
-    ) -> Option<Arc<tsrs_compiler::Program<'db>>> {
-        if orchestrator.opts.command.build_options.force.is_true()
-            || !self.resolved().content_mappers().is_empty()
-        {
-            return None;
-        }
-        kept.program.clone()
     }
 
     // tsrs-only (watch mode): `previous` with the one file that changed reparsed (`reuse_program`), when the change
@@ -801,20 +882,30 @@ impl<'db> BuildTask<'db> {
                 content_mapper_project,
             });
         let watch = orchestrator.opts.command.compiler_options.watch.is_true();
-        let kept = watch.then(|| self.watch_incremental_program()).flatten();
-        let previous = kept.as_deref().and_then(|kept| self.old_watch_state(orchestrator, kept));
-        let mut old_program = None;
-        if !build_options.force.is_true() {
-            old_program = match previous {
-                Some(_) => kept,
-                None => tsrs_incremental::read_build_info_program(
+        // Across a graph replacement only the incremental history is
+        // available. Within a graph we can also reuse the source files.
+        // Content mappers need the on-disk identity check each time.
+        let kept = if watch
+            && !build_options.force.is_true()
+            && self.resolved().content_mappers().is_empty()
+        {
+            self.watch_incremental_program()
+        } else {
+            None
+        };
+        let previous = kept.as_ref().and_then(|p| p.program.clone());
+        let old_program = if build_options.force.is_true() {
+            None
+        } else {
+            kept.or_else(|| {
+                tsrs_incremental::read_build_info_program(
                     db,
                     self.resolved(),
                     host,
                     &*compiler_host,
-                ),
-            };
-        }
+                )
+            })
+        };
         compile_times.build_info_read_time = build_info_read_start.elapsed();
         let parse_start = tsc::DiagnosticTimer::new(
             sys,

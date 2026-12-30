@@ -41,7 +41,9 @@ impl<'db: 'cx, 'cx> CheckerStorage<'db, 'cx> {
         Self {
             config,
             primitive_aliases: std::sync::OnceLock::new(),
-            data: tsrs_core::arena::GraphArena::named(65536, "checker"),
+            // The long-lived file and checker graphs can otherwise
+            // pin each other's slabs across editor and watch cycles.
+            data: config.files.peer(65536, "checker"),
         }
     }
     #[inline]

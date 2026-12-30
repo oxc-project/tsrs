@@ -4,6 +4,54 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 
+/// One set of watch programs. Keep unchanged trees for normal edits,
+/// then carry only incremental history across a storage replacement.
+#[derive(Clone)]
+pub struct Budget {
+    capacity: tsrs_core::arena::GraphCapacity,
+    limit: usize,
+}
+
+impl Budget {
+    pub(super) fn start(&mut self) {
+        // Keep the normal incremental path for small edits. On large
+        // projects cap the extra space reserved for old versions. A
+        // single build can cross this limit by any amount.
+        let initial = self.capacity.bytes();
+        self.limit = initial.saturating_add((initial / 2).clamp(8 << 20, 512 << 20));
+    }
+
+    pub(super) fn report_replacement(&self, wm: &crate::watchmanager::WatchManager) {
+        wm.debug(|| {
+            format!(
+                "[watch] replacing program storage ({} bytes reserved, limit {})\n",
+                self.capacity.bytes(),
+                self.limit
+            )
+        });
+    }
+
+    pub(super) fn full(&self) -> bool {
+        self.capacity.bytes() >= self.limit
+    }
+}
+
+/// A replacement starts only after the previous generation's workers
+/// have joined and its graph borrows have all ended.
+pub fn with_graph<R>(
+    libraries: &tsrs_compiler::WatchLibraries,
+    run: impl for<'db> FnOnce(tsrs_compiler::ProgramDb<'db>, Budget) -> R,
+) -> R {
+    let capacity = tsrs_core::arena::GraphCapacity::default();
+    let mut config = tsrs_compiler::ConfigStorage::new();
+    config.files = tsrs_ast::FileStorage::independent(65_536, "file");
+    config.count_chunks(&capacity);
+    let mut program = tsrs_compiler::ProgramStorage::new(&config);
+    program.count_chunks(&capacity);
+    program.watch_libraries.clone_from(libraries);
+    run(&program, Budget { capacity, limit: usize::MAX })
+}
+
 type FreeJob<'db> = Box<dyn FnOnce() + Send + 'db>;
 type Worker<'db> = mpsc::Sender<Option<FreeJob<'db>>>;
 

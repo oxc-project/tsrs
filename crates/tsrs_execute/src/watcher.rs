@@ -38,6 +38,7 @@ type SourceFileCache<'db> = Arc<SyncMap<Path, CachedSourceFile<'db>>>;
 
 /// Go `watchCompilerHost`: the compiler host, with parsed files reused while their modification time is unchanged.
 struct WatchCompilerHost<'db> {
+    db: tsrs_compiler::ProgramDb<'db>,
     inner: Arc<dyn CompilerHost<'db> + 'db>,
     cache: SourceFileCache<'db>,
 }
@@ -64,7 +65,7 @@ impl<'db> CompilerHost<'db> for WatchCompilerHost<'db> {
             return Some(cached.file);
         }
         let path = opts.path.clone();
-        let file = self.inner.get_source_file(opts);
+        let file = self.db.watch_libraries.get_source_file(self.db, &*self.inner, opts);
         match file {
             Some(file) => {
                 if let Some(info) = info {
@@ -152,6 +153,86 @@ impl<'db> tsc::Watcher<'db> for Watcher<'db> {
     }
 }
 
+/// Only owned state crosses into the next graph. The native backend
+/// keeps recording edits while the old graph and its workers go away.
+struct History {
+    invalid_config: bool,
+    wm: Arc<WatchManager>,
+    file_name: String,
+    emitted_files: SyncMap<Path, Path>,
+    snapshot: tsrs_incremental::WatchSnapshot,
+    command_line_raw: Option<CompilerOptionsValue>,
+    report_options: CompilerOptions,
+    content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
+}
+
+pub(crate) struct Session {
+    budget: crate::watchmem::Budget,
+    history: Option<History>,
+}
+
+/// The command line has already been parsed, including any response files.
+/// Only its compiler options need a new handle at the start of a graph.
+pub(crate) fn run_session(
+    ctx: &Context,
+    sys: &SystemRef<'static>,
+    command: &ParsedCommandLine<'_>,
+    start: impl for<'db> FnOnce(
+        tsrs_compiler::ProgramDb<'db>,
+        P<'db, ParsedCommandLine<'db>>,
+        &mut Session,
+    ) -> tsc::ExitStatus,
+) -> tsc::ExitStatus {
+    let libraries = tsrs_compiler::WatchLibraries::enabled();
+    let mut start = Some(start);
+    let mut history = None;
+    loop {
+        let status = crate::watchmem::with_graph(&libraries, |db, budget| {
+            let options = P::new_owned(db, (*command.compiler_options().unwrap()).clone());
+            let mut input = tsoptions::new_parsed_command_line(
+                options,
+                command.file_names().to_vec(),
+                command.parsed_config.project_references.clone(),
+                command.compare_paths_options.clone(),
+            );
+            input.raw = command.raw.clone();
+            input
+                .root_file_names_for_diagnostics
+                .clone_from(&command.root_file_names_for_diagnostics);
+            let command = db.store_config(input);
+            let mut session = Session { budget, history: history.take() };
+            let status = if let Some(start) = start.take() {
+                start(db, command, &mut session)
+            } else {
+                let saved = session.history.as_ref().unwrap();
+                run_watcher(
+                    db,
+                    ctx,
+                    sys.clone(),
+                    command,
+                    options,
+                    saved.command_line_raw.clone(),
+                    tsc::create_diagnostic_reporter(sys, Some(&options)),
+                    tsc::create_report_error_summary(sys.clone(), &saved.report_options),
+                    None,
+                    None,
+                    Some(&mut session),
+                );
+                if ctx.is_canceled() {
+                    tsc::ExitStatus::Cancelled
+                } else {
+                    tsc::ExitStatus::Success
+                }
+            };
+            history = session.history;
+            status
+        });
+        if history.is_none() {
+            return status;
+        }
+    }
+}
+
 /// Go `createWatcher` + `start`. Without the test harness this blocks, running cycles until ctx is cancelled.
 pub(crate) fn run_watcher<'db>(
     db: tsrs_compiler::ProgramDb<'db>,
@@ -164,24 +245,30 @@ pub(crate) fn run_watcher<'db>(
     report_error_summary: DiagnosticsReporter<'db, 'db>,
     testing: Option<Arc<dyn CommandLineTesting>>,
     backend: Option<Arc<dyn watchmanager::WatchBackend>>,
+    session: Option<&mut Session>,
 ) -> Option<Box<Watcher<'db>>> {
-    let writer = sys.writer();
-    let fs = sys.fs();
-    let wm =
-        WatchManager::new(Arc::clone(&writer), Box::new(move |d: &str| fs.directory_exists(d)));
-    if testing.is_none()
-        && sys.get_environment_variable("TS_WATCH_DEBUG").is_some_and(|v| !v.is_empty())
-    {
-        // Each line at once: stdout is block-buffered, and the next status line can be an edit away.
-        wm.set_debug_log(Arc::new(move |t: &str| {
-            sys.write(t);
-            sys.flush();
-        }));
-    }
-    if let Some(backend) = backend {
-        WatchManager::set_backend(&mut wm.lock(), backend);
-    }
+    let mut session = session;
+    let saved = session.as_mut().and_then(|s| s.history.take());
+    let wm = if let Some(h) = &saved {
+        Arc::clone(&h.wm)
+    } else {
+        let writer = sys.writer();
+        let fs = sys.fs();
+        let wm =
+            WatchManager::new(Arc::clone(&writer), Box::new(move |d: &str| fs.directory_exists(d)));
+        if testing.is_none()
+            && sys.get_environment_variable("TS_WATCH_DEBUG").is_some_and(|v| !v.is_empty())
+        {
+            wm.set_debug_log(Arc::clone(&writer));
+        }
+        if let Some(backend) = backend {
+            WatchManager::set_backend(&mut wm.lock(), backend);
+        }
+        wm
+    };
     let options = config.compiler_options().unwrap();
+    let report_options =
+        saved.as_ref().map_or_else(|| (*options).clone(), |h| h.report_options.clone());
     Freer::with_workers(testing.is_some(), true, |freer| {
         let mut w = Box::new(Watcher {
             db,
@@ -196,7 +283,11 @@ pub(crate) fn run_watcher<'db>(
             command_line_raw,
             report_diagnostic,
             report_error_summary,
-            report_watch_status: tsc::create_watch_status_reporter(sys, &options, testing.clone()),
+            report_watch_status: tsc::create_watch_status_reporter(
+                sys,
+                &report_options,
+                testing.clone(),
+            ),
             testing,
             content_mapper_host: None,
             content_mapper_project: None,
@@ -218,17 +309,70 @@ pub(crate) fn run_watcher<'db>(
             fast_path_builds: 0,
             full_builds: 0,
         });
-        w.start(db, ctx);
+        if let Some(mut previous) = saved {
+            // An unrecoverable config error has already been reported.
+            // Wait for a change before retrying. Keep a failed attempt
+            // in its own graph too, even for a long run of broken saves.
+            if previous.invalid_config {
+                w.wm.run_until(ctx, |_| {
+                    let _ = w.wm.drain_events();
+                    true
+                });
+            }
+            w.config_file_name.clone_from(&previous.file_name);
+            if !ctx.is_canceled() && !w.config_file_name.is_empty() {
+                let Some(config) = w.parse_config_file(db) else {
+                    previous.invalid_config = true;
+                    session.unwrap().history = Some(previous);
+                    return None;
+                };
+                w.config = config;
+            }
+            if ctx.is_canceled() {
+                w.content_mapper_host = previous.content_mapper_host;
+            } else {
+                w.resume(ctx, previous);
+            }
+        } else {
+            w.start(db, ctx);
+        }
         if w.testing.is_some() {
             return Some(w);
         }
         let wm = Arc::clone(&w.wm);
         w.freer.after_cycle();
-        wm.run_loop(ctx, |ctx| {
-            w.do_cycle(db, ctx);
-            w.freer.after_cycle();
+        if let Some(session) = session.as_mut() {
+            session.budget.start();
+        }
+        let mut replace = false;
+        wm.run_until(ctx, |ctx| {
+            let full = session.as_ref().is_some_and(|s| s.budget.full());
+            replace = w.cycle(db, ctx, full);
+            if !replace {
+                w.freer.after_cycle();
+            }
+            replace
         });
-        // The session ended (ctx was cancelled). Go's content mapper host closes itself with the context.
+        if replace && !ctx.is_canceled() {
+            session.as_ref().unwrap().budget.report_replacement(&wm);
+            let saved = History {
+                invalid_config: w.config_has_errors,
+                wm,
+                file_name: w.config_file_name,
+                emitted_files: w.emitted_files,
+                snapshot: w.program.as_ref().unwrap().watch_snapshot(),
+                command_line_raw: w.command_line_raw,
+                report_options,
+                content_mapper_host: w.content_mapper_host,
+            };
+            if let Some(project) = w.content_mapper_project.take() {
+                let _ = project.close();
+            }
+            session.unwrap().history = Some(saved);
+            return None;
+        }
+        // Cancellation can race the return from run_until during a switch.
+        wm.close_all_watches();
         w.stop_signature_job();
         drop(tsc::ContentMapperCloser {
             host: w.content_mapper_host.take(),
@@ -239,6 +383,27 @@ pub(crate) fn run_watcher<'db>(
 }
 
 impl<'db> Watcher<'db> {
+    /// The previous graph already consumed a relevant event. Install a
+    /// fresh program for that cycle with the same watches and output map.
+    fn resume(&mut self, ctx: &Context, saved: History) {
+        self.emitted_files = saved.emitted_files;
+        self.content_mapper_host = saved.content_mapper_host;
+        let wm = Arc::clone(&self.wm);
+        let db = self.db;
+        self.record_config_paths();
+        if saved.invalid_config {
+            self.report_watch_status
+                .report(&diagnostics::FILE_CHANGE_DETECTED_STARTING_INCREMENTAL_COMPILATION, &[]);
+        }
+        self.replace_content_mapper_project(self.config);
+        self.program = Some(saved.snapshot.restore(db));
+        self.force_full_rebuild = true;
+        self.watch_set_dirty = true;
+        if self.do_build(db, ctx, &mut wm.lock(), false).is_err() {
+            wm.force_overflow();
+        }
+    }
+
     fn start(&mut self, db: tsrs_compiler::ProgramDb<'db>, ctx: &Context) {
         self.content_mapper_host = tsc::new_content_mapper_host(
             ctx,
@@ -256,11 +421,7 @@ impl<'db> Watcher<'db> {
             &*host,
         );
 
-        if !self.config_file_name.is_empty() {
-            self.config_file_paths = std::iter::once(self.config_file_name.clone())
-                .chain(self.config.extended_source_files())
-                .collect();
-        }
+        self.record_config_paths();
         if self.testing.is_none() {
             wm.ensure_default_backend(&mut state);
         }
@@ -468,10 +629,14 @@ impl<'db> Watcher<'db> {
 
     /// Go `DoCycle`.
     fn do_cycle(&mut self, db: tsrs_compiler::ProgramDb<'db>, ctx: &Context) {
+        self.cycle(db, ctx, false);
+    }
+
+    fn cycle(&mut self, db: tsrs_compiler::ProgramDb<'db>, ctx: &Context, replace: bool) -> bool {
         let wm = Arc::clone(&self.wm);
         let mut state = wm.lock();
         if ctx.is_canceled() {
-            return;
+            return false;
         }
 
         let (mut changed_paths, overflow) = wm.drain_events();
@@ -479,7 +644,11 @@ impl<'db> Watcher<'db> {
 
         let manifest_changed = self.content_mapper_manifest_changed(&changed_paths);
         if self.recheck_ts_config(db, manifest_changed) {
-            return;
+            if replace && self.program_ready {
+                self.stop_signature_job();
+                return true;
+            }
+            return false;
         }
 
         if has_events && !overflow && !self.config_modified {
@@ -495,7 +664,7 @@ impl<'db> Watcher<'db> {
                 if let Some(testing) = &self.testing {
                     testing.on_program(self.program.as_deref().unwrap());
                 }
-                return;
+                return false;
             }
             self.evict_changed_source_files(&changed_paths);
             let fs = self.sys.fs();
@@ -563,7 +732,7 @@ impl<'db> Watcher<'db> {
                     &diagnostics::THE_CONTENT_MAPPER_PROCESS_COULD_NOT_BE_STARTED_OR_INITIALIZED,
                     &[],
                 ));
-                return;
+                return false;
             }
         } else if overflow {
             // Overflow: evict the entire source file cache and force a full rebuild. The fast path must not run here:
@@ -579,7 +748,7 @@ impl<'db> Watcher<'db> {
             if let Some(testing) = &self.testing {
                 testing.on_program(self.program.as_deref().unwrap());
             }
-            return;
+            return false;
         }
 
         // tsrs-only: only a cycle that builds stops the signature job (as orchestrator.rs `do_cycle`); one that returns
@@ -588,10 +757,14 @@ impl<'db> Watcher<'db> {
         self.stop_signature_job();
         self.report_watch_status
             .report(&diagnostics::FILE_CHANGE_DETECTED_STARTING_INCREMENTAL_COMPILATION, &[]);
+        if replace && self.program_ready {
+            return true;
+        }
         if self.do_build(db, ctx, &mut state, false).is_err() {
             // Mid-cycle watch failure; force a full rebuild on the next event
             wm.force_overflow();
         }
+        false
     }
 
     // watcher.go:401
@@ -699,6 +872,7 @@ impl<'db> Watcher<'db> {
             let cached = Arc::new(cachedvfs::from(self.sys.fs()));
             let inner_host = self.new_compiler_host(db, Arc::clone(&cached) as Arc<dyn FS>);
             let host: Arc<dyn CompilerHost<'db> + 'db> = Arc::new(WatchCompilerHost {
+                db,
                 inner: inner_host,
                 cache: Arc::clone(&self.source_file_cache),
             });
@@ -724,6 +898,7 @@ impl<'db> Watcher<'db> {
         let tfs = Arc::new(trackingvfs::FS::new(Arc::clone(&cached)));
         let inner_host = self.new_compiler_host(db, Arc::clone(&tfs) as Arc<dyn FS>);
         let host: Arc<dyn CompilerHost<'db> + 'db> = Arc::new(WatchCompilerHost {
+            db,
             inner: inner_host,
             cache: Arc::clone(&self.source_file_cache),
         });
@@ -758,7 +933,7 @@ impl<'db> Watcher<'db> {
             Err(err) => return Err(tsrs_fswatch::Error::new(err.to_string())),
         };
         self.install_program(program, host);
-        if !self.program_ready {
+        if first {
             let fs = self.sys.fs();
             self.program.as_deref().unwrap().for_each_emitted_declaration_file(
                 &mut |output, source_file| {
@@ -824,17 +999,12 @@ impl<'db> Watcher<'db> {
         Ok(())
     }
 
-    // Matches the config's file specs again. Returns whether that changed the root files.
-    // tsrs-only (Go's GC): the reloaded config gets a region of its own. Each has the whole list of root files, so a
-    // session would otherwise keep one list for every file added or removed.
-    fn reload_config_file_names(&mut self) -> bool {
-        let new_config = self.config.reload_file_names_of_parsed_command_line(&*self.sys.fs());
-        let changed = self.config.file_names() != new_config.file_names();
-        let (config, region) = crate::watchmem::config_in_region(new_config);
-        self.config = config;
-        // The programs of the last full build may still use the replaced config: they hold its region too.
-        self.config_region = Some(region);
-        changed
+    fn record_config_paths(&mut self) {
+        if !self.config_file_name.is_empty() {
+            self.config_file_paths = std::iter::once(self.config_file_name.clone())
+                .chain(self.config.extended_source_files())
+                .collect();
+        }
     }
 
     fn record_config_mtimes(&mut self) {

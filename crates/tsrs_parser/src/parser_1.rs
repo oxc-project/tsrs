@@ -1,5 +1,5 @@
 use std::fmt::Display;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use bitflags::bitflags;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -151,6 +151,7 @@ pub struct Parser<'db> {
     // and the records of the lazy lists so far.
     lazy_budget: usize,
     probes: Option<(tsrs_core::arena::GraphBuffer, usize)>,
+    member_plan: Option<Box<MemberPlan>>,
     lazy_lists: Vec<P<'db, tsrs_ast::lazylist::LazyNodeList<'db>>>,
 
     // Go builds node lists in `make([]*ast.Node, 0, 16)` slices that escape analysis keeps on the goroutine stack,
@@ -203,6 +204,7 @@ fn new_parser_with(factory: NodeFactory<'_>) -> Parser<'_> {
         jsdoc_has_common_js_construct: false,
         lazy_budget: 0,
         probes: None,
+        member_plan: None,
         lazy_lists: Vec::new(),
         node_stack: Vec::new(),
     }
@@ -284,6 +286,95 @@ fn parse_source_file_static<'db>(
     source_text: &'db str,
     script_kind: ScriptKind,
 ) -> P<'db, SourceFile<'db>> {
+    parse_with_members(db, opts, source_text, script_kind, None)
+}
+
+/// A bundled library keeps the outcomes of its isolated member probes
+/// across graph rebuilds.
+///
+/// Every parse uses the exact same immutable input
+/// and options. No nodes, references into a graph or binder state survive.
+pub struct BundledDeclarations {
+    options: SourceFileParseOptions,
+    source: &'static str,
+    kind: ScriptKind,
+    probes: OnceLock<ProbeHistory>,
+}
+
+struct ProbeHistory {
+    records: Arc<[Probe]>,
+    deferred_nodes: usize,
+}
+
+impl BundledDeclarations {
+    /// The initial parse counts every probed node for consistency with
+    /// eager parsing. Reopening a graph allocates only the eager portion.
+    pub fn deferred_nodes(&self) -> usize {
+        self.probes.get().map_or(0, |h| h.deferred_nodes)
+    }
+
+    pub fn new(options: SourceFileParseOptions, source: &'static str, kind: ScriptKind) -> Self {
+        Self { options, source, kind, probes: OnceLock::new() }
+    }
+
+    pub fn parse<'db>(&self, db: tsrs_ast::Db<'db>) -> P<'db, SourceFile<'db>> {
+        tsrs_ast::lazylist::set_parse_hook(reparse_lazy_list);
+        parse_with_members(db, self.options.clone(), self.source, self.kind, Some(self))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ProbeInput {
+    pos: u32,
+    contexts: ParsingContexts,
+    source: NodeFlags,
+    context: NodeFlags,
+    kind: ParsingContext,
+    has_await: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ProbeResult {
+    end: u32,
+    nodes: usize,
+    texts: usize,
+    identifiers: usize,
+    clean: bool,
+    has_await: bool,
+}
+
+struct Probe {
+    input: ProbeInput,
+    result: ProbeResult,
+}
+
+enum MemberPlan {
+    Record(Vec<Probe>),
+    Replay(std::ops::Range<usize>, Arc<[Probe]>),
+}
+
+impl MemberPlan {
+    fn new(library: &BundledDeclarations) -> Self {
+        match library.probes.get() {
+            None => Self::Record(Vec::new()),
+            Some(h) => Self::Replay(0..h.records.len(), Arc::clone(&h.records)),
+        }
+    }
+
+    fn lookup(&mut self, input: ProbeInput) -> Option<ProbeResult> {
+        let Self::Replay(index, records) = self else { return None };
+        let p = &records[index.next()?];
+        (p.input == input).then_some(p.result)
+    }
+}
+
+fn parse_with_members<'db>(
+    db: tsrs_ast::Db<'db>,
+    opts: SourceFileParseOptions,
+    source_text: &'db str,
+    script_kind: ScriptKind,
+    library: Option<&BundledDeclarations>,
+) -> P<'db, SourceFile<'db>> {
     tsrs_core::arena::FileRecords::parse(
         || {
             crate::jsdoc::init();
@@ -294,7 +385,19 @@ fn parse_source_file_static<'db>(
             if p.script_kind == ScriptKind::JSON {
                 return p.parse_json_text();
             }
-            p.parse_source_file_worker()
+            p.member_plan = library.map(|library| Box::new(MemberPlan::new(library)));
+            let result = p.parse_source_file_worker(library.is_some());
+            if let Some(library) = library
+                && let Some(plan) = p.member_plan
+                && let MemberPlan::Record(records) = *plan
+            {
+                // Concurrent parsers can complete in either order.
+                let _ = library.probes.set(ProbeHistory {
+                    records: records.into(),
+                    deferred_nodes: p.discarded_nodes,
+                });
+            }
+            result
         },
         |file| &file.publication,
     )
@@ -733,12 +836,12 @@ impl<'db> Parser<'db> {
         info
     }
 
-    fn parse_source_file_worker(&mut self) -> P<'db, SourceFile<'db>> {
+    fn parse_source_file_worker(&mut self, defer: bool) -> P<'db, SourceFile<'db>> {
         let is_declaration_file = tspath::is_declaration_file_name(&self.opts.file_name);
         if is_declaration_file {
             self.context_flags |= NodeFlags::Ambient;
             // Relaxed: set once by the CLI before any program is created.
-            if LAZY_DTS.load(std::sync::atomic::Ordering::Relaxed) {
+            if defer || LAZY_DTS.load(std::sync::atomic::Ordering::Relaxed) {
                 // Stop retrying nested lists after rejected probes cover a file’s worth of text.
                 self.lazy_budget = self.source_text.len();
             }
@@ -1120,6 +1223,38 @@ impl<'db> Parser<'db> {
     #[inline(never)]
     fn probe_member_list(&mut self, kind: ParsingContext) -> Option<u32> {
         let pos = self.node_pos();
+        let input = ProbeInput {
+            pos,
+            kind,
+            contexts: self.parsing_contexts,
+            source: self.source_flags,
+            context: self.context_flags,
+            has_await: self.statement_has_await_identifier,
+        };
+        let result = if let Some(result) =
+            self.member_plan.as_deref_mut().and_then(|plan| plan.lookup(input))
+        {
+            result
+        } else {
+            let result = self.run_probe(kind, pos);
+            if let Some(MemberPlan::Record(records)) = self.member_plan.as_deref_mut() {
+                records.push(Probe { input, result });
+            }
+            result
+        };
+        if !result.clean {
+            self.lazy_budget =
+                self.lazy_budget.saturating_sub(result.end.saturating_sub(pos).max(1) as usize);
+            return None;
+        }
+        self.discarded_nodes += result.nodes;
+        self.discarded_texts += result.texts;
+        self.identifier_count += result.identifiers;
+        self.statement_has_await_identifier = result.has_await;
+        Some(result.end)
+    }
+
+    fn run_probe(&mut self, kind: ParsingContext, pos: u32) -> ProbeResult {
         let (buffer, count) = self.probes.get_or_insert_with(|| {
             (
                 tsrs_core::arena::GraphBuffer::new(
@@ -1179,15 +1314,14 @@ impl<'db> Parser<'db> {
         if *count >= 1536 {
             self.probes = None;
         }
-        if !clean {
-            self.lazy_budget = self.lazy_budget.saturating_sub((end - pos).max(1) as usize);
-            return None;
+        ProbeResult {
+            end,
+            clean,
+            nodes: p.factory.node_count() + p.discarded_nodes,
+            texts: p.factory.text_count() + p.discarded_texts,
+            identifiers: p.identifier_count,
+            has_await: p.statement_has_await_identifier,
         }
-        self.discarded_nodes += p.factory.node_count() + p.discarded_nodes;
-        self.discarded_texts += p.factory.text_count() + p.discarded_texts;
-        self.identifier_count += p.identifier_count;
-        self.statement_has_await_identifier = p.statement_has_await_identifier;
-        Some(end)
     }
 
     /// The owner node of a member list that may be lazy, right after it is created.

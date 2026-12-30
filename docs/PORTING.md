@@ -81,7 +81,9 @@ Choose the lifetime by what needs to read the result.
 - `FileStorage<'db>` owns syntax, symbols, text and diagnostics. A
   `ConfigStorage<'db>` includes the file graph, and a `ProgramStorage<'db>`
   borrows the configuration. A diagnostic can keep a file handle after a
-  temporary checker returns.
+  temporary checker returns. To replace a watch graph, join every worker
+  and transfer [watch history](../notes/watch-memory.md) using paths,
+  signatures and owned messages. Keep handles inside `watchmem::with_graph`.
 - `CheckerStorage<'db, 'cx>` borrows the configuration. The checker, its
   types, signatures, inference contexts, mappers and their lists borrow this
   storage for `'cx`, with `'db: 'cx`. For example, a type handle is
@@ -364,6 +366,10 @@ in diagnostics or reparse lists remain valid after an alternative fails.
 For a lazy declaration member list, use a separate probe parser in a temporary
 region. Only source positions, flags and counts may leave that parser. Scan the
 closing token in the original scanner and parse rejected lists normally.
+`BundledDeclarations` can reuse probe results for an immutable embedded
+library with the same parse options. The parser compares the position and
+context again before using each result. Keep all graph handles, scanner
+state and bound members local to each parse.
 
 Keep ordinary source trees, text and diagnostics on the same allocation target.
 The loader marks candidate leaves before publishing them. Keep the same lookup

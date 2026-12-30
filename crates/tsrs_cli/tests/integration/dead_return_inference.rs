@@ -79,12 +79,21 @@ fn fast_mode_stops_the_walk_and_reports_ts2589() {
     }
 }
 
+// The whole walk makes tsgo's instantiations one for one. --fast also skips counted instantiations that are not part of
+// that decision (`lazy_members`: here the extends types of deferred conditional types with `infer`), so the count is
+// compared with tsgo's with those shortcuts off. With them on, a walk under the budget must equal a walk without one.
 #[test]
 fn fast_mode_walks_to_the_end_under_the_budget_or_when_off() {
     let tsgo = (expected("expected.txt"), TSGO_INSTANTIATIONS_1);
     let args = ["--fast", "--singleThreaded"];
-    assert_eq!(run(&case(), &args, &[("TSRS_DEAD_RETURN_BUDGET", "400000")]), tsgo);
-    assert_eq!(run(&case(), &args, &[("TSRS_DEAD_RETURN_INFERENCE", "0")]), tsgo);
+    let under_budget = ("TSRS_DEAD_RETURN_BUDGET", "400000");
+    let off = ("TSRS_DEAD_RETURN_INFERENCE", "0");
+    for walk in [under_budget, off] {
+        assert_eq!(run(&case(), &args, &[walk, ("TSRS_LAZY_MEMBERS", "0")]), tsgo, "{walk:?}");
+    }
+    let walked_to_the_end = run(&case(), &args, &[off]);
+    assert_eq!(walked_to_the_end.0, tsgo.0);
+    assert_eq!(run(&case(), &args, &[under_budget]), walked_to_the_end);
 }
 
 // A return type that names a type parameter is inferred from the contextual type even with a budget of one step: only

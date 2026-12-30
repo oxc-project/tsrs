@@ -1547,7 +1547,7 @@ pub struct Checker<'db, 'cx> {
     pub(crate) switch_statement_links: LinkStore<'db, Node<'db>, SwitchStatementLinks<'db, 'cx>>,
     pub(crate) jsx_element_links: LinkStore<'db, Node<'db>, JsxElementLinks<'db, 'cx>>,
     pub(crate) computed_name_links: LinkStore<'db, Node<'db>, ComputedNameNodeLinks<'db>>,
-    pub(crate) symbol_reference_links: SymbolReferenceLinkStore,
+    pub(crate) symbol_reference_links: SymbolReferenceLinkStore<'db>,
     pub(crate) value_symbol_links: SymbolArenaLinkStore<'db, ValueSymbolLinks<'db, 'cx>>,
     pub(crate) mapped_symbol_links: LinkStore<'db, Symbol<'db>, MappedSymbolLinks<'db, 'cx>>,
     pub(crate) deferred_symbol_links: LinkStore<'db, Symbol<'db>, DeferredSymbolLinks<'db, 'cx>>,

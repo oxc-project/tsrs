@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 
 use crate::*;
-use tsrs_core::PKey;
 
 /// Append-only pages bound the unused capacity of large stores. The first page grows
 /// on demand because most link kinds have few entries. Later pages never need to move
@@ -91,53 +90,49 @@ impl<V> std::ops::IndexMut<usize> for Records<V> {
 /// so recursive checks save the key and borrow again to publish their result. No record can
 /// outlive its store. A fork takes an independent clone, including any mutable side objects.
 pub struct LinkStore<'db, K: 'db, V> {
-    slots: hashbrown::HashTable<LinkSlot>,
+    slots: hashbrown::HashTable<LinkSlot<P<'db, K>>>,
     records: Records<V>,
-    key: std::marker::PhantomData<fn(P<'db, K>)>,
 }
 
 #[repr(C, packed(4))]
 #[derive(Clone, Copy)]
-struct LinkSlot {
-    key: PKey,
+struct LinkSlot<T> {
+    key: Option<T>,
     index: u32,
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<LinkSlot>() == if tsrs_core::COMPRESSED_PTRS { 8 } else { 12 });
+const _: () =
+    assert!(size_of::<LinkSlot<P<()>>>() == if tsrs_core::COMPRESSED_PTRS { 8 } else { 12 });
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(size_of::<LinkSlot>() == 8);
+const _: () = assert!(size_of::<LinkSlot<P<()>>>() == 8);
 
 impl<K, V> Default for LinkStore<'_, K, V> {
     fn default() -> Self {
-        Self {
-            slots: hashbrown::HashTable::new(),
-            records: Records::default(),
-            key: std::marker::PhantomData,
-        }
+        Self { slots: hashbrown::HashTable::new(), records: Records::default() }
     }
 }
 
 impl<'db, K, V> LinkStore<'db, K, V> {
     #[inline]
-    fn hash(key: PKey) -> u64 {
+    fn hash(key: Option<P<'db, K>>) -> u64 {
         use std::hash::BuildHasher;
-        rustc_hash::FxBuildHasher.hash_one(key)
+        rustc_hash::FxBuildHasher.hash_one(P::key_opt(key))
     }
 
     #[inline]
-    fn index(&self, key: PKey) -> Option<u32> {
+    fn index(&self, key: Option<P<'db, K>>) -> Option<u32> {
         self.slots.find(Self::hash(key), |slot| ({ slot.key }) == key).map(|slot| slot.index)
     }
 
     #[inline]
     pub(crate) fn try_get(&self, key: P<'db, K>) -> Option<&V> {
-        Some(&self.records[self.index(key.key())? as usize])
+        Some(&self.records[self.index(Some(key))? as usize])
     }
 
     #[inline]
     pub(crate) fn has(&self, key: P<'db, K>) -> bool {
-        self.index(key.key()).is_some()
+        self.index(Some(key)).is_some()
     }
 
     #[must_use]
@@ -145,11 +140,7 @@ impl<'db, K, V> LinkStore<'db, K, V> {
     where
         V: Clone,
     {
-        Self {
-            slots: self.slots.clone(),
-            records: self.records.clone(),
-            key: std::marker::PhantomData,
-        }
+        Self { slots: self.slots.clone(), records: self.records.clone() }
     }
 }
 
@@ -165,8 +156,8 @@ impl<'db, K, V: Default> LinkStore<'db, K, V> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn ensure(&mut self, key: impl Into<Option<P<'db, K>>>) -> LinkId<V> {
-        // Go pointer keys may be nil. Zero is never an arena handle or address.
-        let key = key.into().map_or(0, P::key);
+        // Go permits a nil key. A populated slot borrows the graph of its key.
+        let key = key.into();
         let index = self.index(key).unwrap_or_else(|| self.create(key, V::default()));
         LinkId::new(index, false)
     }
@@ -175,13 +166,13 @@ impl<'db, K, V: Default> LinkStore<'db, K, V> {
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn insert_new(&mut self, key: P<'db, K>, value: V) {
-        debug_assert!(self.index(key.key()).is_none());
-        self.create(key.key(), value);
+        debug_assert!(self.index(Some(key)).is_none());
+        self.create(Some(key), value);
     }
 
     #[cfg_attr(feature = "site-counts", track_caller)]
     #[inline(never)]
-    fn create(&mut self, key: PKey, value: V) -> u32 {
+    fn create(&mut self, key: Option<P<'db, K>>, value: V) -> u32 {
         crate::sitecount::hit("links", std::any::type_name::<V>());
         let index = self.records.push(value);
         self.slots
@@ -200,27 +191,27 @@ impl<'db, K, V: Default> LinkStore<'db, K, V> {
 /// never keep the record: `symbolReferenced` ORs meanings into it and the unused-locals checks read it, each
 /// on the spot.
 #[derive(Default)]
-pub struct SymbolReferenceLinkStore {
-    pub slots: hashbrown::HashTable<ReferenceKindsSlot>,
-    last_key: PKey,
+pub struct SymbolReferenceLinkStore<'db> {
+    pub slots: hashbrown::HashTable<ReferenceKindsSlot<'db>>,
+    last_key: Option<P<'db, Symbol<'db>>>,
     last_kinds: SymbolFlags,
 }
 
-impl SymbolReferenceLinkStore {
+impl SymbolReferenceLinkStore<'_> {
     /// Shared graph: a copy (the slots are heap data of the frozen seed checker).
     #[must_use]
     pub(crate) fn fork(&self) -> Self {
         SymbolReferenceLinkStore {
             slots: self.slots.clone(),
-            last_key: 0,
+            last_key: None,
             last_kinds: SymbolFlags::None,
         }
     }
 }
 
 #[derive(Clone, Copy)]
-pub struct ReferenceKindsSlot {
-    key: PKey,
+pub struct ReferenceKindsSlot<'db> {
+    key: P<'db, Symbol<'db>>,
     kinds: SymbolFlags,
 }
 
@@ -231,9 +222,9 @@ const _: () = assert!(
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<ReferenceKindsSlot>() == 8);
 
-impl SymbolReferenceLinkStore {
+impl<'db> SymbolReferenceLinkStore<'db> {
     #[inline]
-    fn hash(key: PKey) -> u64 {
+    fn hash(key: P<'db, Symbol<'db>>) -> u64 {
         use std::hash::BuildHasher;
         rustc_hash::FxBuildHasher.hash_one(key)
     }
@@ -241,9 +232,8 @@ impl SymbolReferenceLinkStore {
     /// Go `c.symbolReferenceLinks.Get(symbol).referenceKinds |= meaning`: creates the record on first use.
     #[inline]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub fn add_reference_kinds<'db>(&mut self, symbol: P<'db, Symbol<'db>>, meaning: SymbolFlags) {
-        let key = symbol.key();
-        if key == self.last_key && self.last_kinds.contains(meaning) {
+    pub fn add_reference_kinds(&mut self, key: P<'db, Symbol<'db>>, meaning: SymbolFlags) {
+        if Some(key) == self.last_key && self.last_kinds.contains(meaning) {
             return;
         }
         let hash = Self::hash(key);
@@ -252,7 +242,7 @@ impl SymbolReferenceLinkStore {
             if kinds != slot.kinds {
                 slot.kinds = kinds;
             }
-            self.last_key = key;
+            self.last_key = Some(key);
             self.last_kinds = kinds;
             return;
         }
@@ -262,19 +252,23 @@ impl SymbolReferenceLinkStore {
     #[cold]
     #[inline(never)]
     #[cfg_attr(feature = "site-counts", track_caller)]
-    fn insert_reference_kinds(&mut self, key: PKey, hash: u64, meaning: SymbolFlags) {
+    fn insert_reference_kinds(
+        &mut self,
+        key: P<'db, Symbol<'db>>,
+        hash: u64,
+        meaning: SymbolFlags,
+    ) {
         crate::sitecount::hit("links", "SymbolReferenceLinks");
         self.slots
             .insert_unique(hash, ReferenceKindsSlot { key, kinds: meaning }, |s| Self::hash(s.key));
-        self.last_key = key;
+        self.last_key = Some(key);
         self.last_kinds = meaning;
     }
 
     /// Go `c.symbolReferenceLinks.Get(symbol).referenceKinds`, without creating a record for a symbol never
     /// referenced (`SymbolFlags::None` either way).
     #[inline]
-    pub fn reference_kinds<'db>(&self, symbol: P<'db, Symbol<'db>>) -> SymbolFlags {
-        let key = symbol.key();
+    pub fn reference_kinds(&self, key: P<'db, Symbol<'db>>) -> SymbolFlags {
         self.slots.find(Self::hash(key), |s| s.key == key).map_or(SymbolFlags::None, |s| s.kinds)
     }
 }
@@ -901,7 +895,7 @@ trait StorageBytes {
 
 impl<K, V> StorageBytes for LinkStore<'_, K, V> {
     fn storage_bytes(&self) -> usize {
-        self.slots.capacity() * size_of::<LinkSlot>() + self.records.storage_bytes()
+        self.slots.capacity() * size_of::<LinkSlot<P<K>>>() + self.records.storage_bytes()
     }
 }
 

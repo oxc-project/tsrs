@@ -1236,7 +1236,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 return alloc_vec(&self.db.data, vec![self.error_type; n.type_parameters().len()]);
             }
             let mut type_arguments: Vec<P<'cx, Type<'db, 'cx>>> = Vec::new();
-            let node = t.as_type_reference().node;
+            let node = t.as_type_reference().node();
             if let Some(node) = node {
                 match node.kind() {
                     Kind::TypeReference => {
@@ -1900,7 +1900,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             || t.flags().intersects(TypeFlags::Object)
                 && !Self::is_non_generic_top_level_type(t)
                 && (object_flags.intersects(ObjectFlags::Reference)
-                    && (t.as_type_reference().node.is_some() || {
+                    && (t.as_type_reference().node().is_some() || {
                         let type_arguments = self.get_type_arguments(t);
                         type_arguments.iter().any(|&a| self.could_contain_type_variables(a))
                     })
@@ -2349,7 +2349,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 let reference =
                     object_flags.intersects(ObjectFlags::Reference).then(|| t.as_type_reference());
                 if let Some(reference) = reference
-                    && reference.node.is_none()
+                    && reference.node().is_none()
                 {
                     let resolved_type_arguments =
                         reference.resolved_type_arguments.get().unwrap_or(&[]);
@@ -2519,7 +2519,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let object_flags = t.object_flags();
         let declaration: P<'db, Node<'db>> = if object_flags.intersects(ObjectFlags::Reference) {
             // Deferred type reference
-            t.as_type_reference().node.unwrap()
+            t.as_type_reference().node().unwrap()
         } else if object_flags.intersects(ObjectFlags::InstantiationExpressionType) {
             t.as_instantiation_expression_type().node.get().unwrap()
         } else {
@@ -2640,7 +2640,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let r = if target.object_flags().intersects(ObjectFlags::Reference) {
                 self.create_deferred_type_reference(
                     t.target().unwrap(),
-                    t.as_type_reference().node.unwrap(),
+                    t.as_type_reference().node().unwrap(),
                     Some(new_mapper),
                     new_alias,
                 )
@@ -3281,7 +3281,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     && !self.is_marker_type(c)
                     && !self.is_empty_array_literal_type(c)
                     && (has_direct_prop
-                        || (c.as_type_reference().node.is_none()
+                        || (c.as_type_reference().node().is_none()
                             && !self.could_contain_type_variables(c)));
                 if can_index {
                     let c_args = self.get_type_arguments(c);

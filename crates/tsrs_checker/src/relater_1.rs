@@ -1992,7 +1992,7 @@ fn get_recursion_identity_from_target<'db: 'cx, 'cx>(
             return as_recursion_id(t);
         }
         if flags.intersects(ObjectFlags::Reference)
-            && let Some(node) = t.as_type_reference().node
+            && let Some(node) = t.as_type_reference().node()
         {
             // Deferred type references are tracked through their associated AST node. This gives us finer
             // granularity than using their associated target because each manifest type reference has a

@@ -9,6 +9,17 @@ pub enum PointerPair<'owner, A, B> {
     Indirect(ArenaPtr<'owner, B>),
 }
 
+impl<A, B> PartialEq for PointerPair<'_, A, B> {
+    fn eq(&self, other: &Self) -> bool {
+        match (*self, *other) {
+            (Self::Direct(a), Self::Direct(b)) => a == b,
+            (Self::Indirect(a), Self::Indirect(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+impl<A, B> Eq for PointerPair<'_, A, B> {}
+
 impl<A, B> Copy for PointerPair<'_, A, B> {}
 
 impl<A, B> Clone for PointerPair<'_, A, B> {

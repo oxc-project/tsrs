@@ -83,7 +83,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             // A deferred reference must still resolve its type arguments.
             if object_flags.intersects(ObjectFlags::IdenticalBaseTypeCalculated)
                 && !object_flags.intersects(ObjectFlags::IdenticalBaseTypeExists)
-                && t.as_type_reference().node.is_none()
+                && t.as_type_reference().node().is_none()
             {
                 return t;
             }
@@ -105,7 +105,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             } else if Self::is_generic_tuple_type(t) {
                 n = self.get_normalized_tuple_type(t, writing);
             } else if t.object_flags().intersects(ObjectFlags::Reference) {
-                if t.as_type_reference().node.is_some() {
+                if t.as_type_reference().node().is_some() {
                     let type_arguments = self.get_type_arguments(t);
                     n = self.create_type_reference(t.target().unwrap(), type_arguments);
                 } else {

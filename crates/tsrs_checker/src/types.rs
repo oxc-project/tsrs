@@ -2377,7 +2377,7 @@ pub struct ConstrainedType<'db, 'cx> {
 #[derive(Default)]
 #[repr(C)]
 pub struct StructuredType<'db, 'cx> {
-    resolved: OvCell<Option<P<'cx, StructuredMembers<'db, 'cx>>>>,
+    resolved: OvExact<MemberLayoutLink<'db, 'cx>>,
     // Go's objectTypeWithoutAbstractConstructSignatures is `Checker::object_types_without_abstract_construct_signatures`.
 }
 
@@ -2390,7 +2390,7 @@ pub(crate) struct StructuredMembers<'db, 'cx> {
     // Some(&[]) means resolution finished without a single value member.
     properties: crate::storage::OvOptionListCell<'cx, P<'db, Symbol<'db>>>,
     // An optional immutable snapshot holds calls, constructors and index infos.
-    extra: OvExact<Option<P<'cx, StructuredMembersExtra<'db, 'cx>>>>,
+    extra: OvExact<MemberExtras<'db, 'cx>>,
 }
 
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
@@ -2405,16 +2405,17 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     assert!(std::mem::size_of::<StructuredMembers>() == 12);
 };
 
-// Publish the signatures, their split point and index infos together. The common
-// single-call case returns a slice borrowing the field of the immutable record.
-enum StructuredMembersExtra<'db, 'cx> {
-    Call(P<'cx, Signature<'db, 'cx>>),
-    Other(P<'cx, SignatureLists<'db, 'cx>>),
-}
+// A single call signature needs an addressable slot for the returned
+// slice. Borrow that same slot after adding members to a callable type.
+type CallSlot<'db, 'cx> = P<'cx, Signature<'db, 'cx>>;
+type MemberLayoutLink<'db, 'cx> =
+    tsrs_core::ptr::PointerPair<'cx, StructuredMembers<'db, 'cx>, CallSlot<'db, 'cx>>;
+type MemberExtras<'db, 'cx> =
+    tsrs_core::ptr::PointerPair<'cx, CallSlot<'db, 'cx>, SignatureLists<'db, 'cx>>;
 
 struct SignatureLists<'db, 'cx> {
-    signatures: ThinSlice<'cx, P<'cx, Signature<'db, 'cx>>>,
-    index_infos: ThinSlice<'cx, P<'cx, IndexInfo<'db, 'cx>>>,
+    signatures: &'cx [P<'cx, Signature<'db, 'cx>>],
+    index_infos: &'cx [P<'cx, IndexInfo<'db, 'cx>>],
     call_count: usize,
 }
 
@@ -2428,19 +2429,12 @@ impl<'db: 'cx, 'cx> StructuredMembers<'db, 'cx> {
     ) {
         debug_assert!(call_count <= signatures.len());
         self.extra.set(match (signatures, index_infos, call_count) {
-            ([], [], _) => None,
-            ([call], [], 1) => Some(P::new(&db.data, StructuredMembersExtra::Call(*call))),
-            _ => {
-                let all = P::new(
-                    &db.data,
-                    SignatureLists {
-                        signatures: ThinSlice::new(&db.data, signatures),
-                        index_infos: ThinSlice::new(&db.data, index_infos),
-                        call_count,
-                    },
-                );
-                Some(P::new(&db.data, StructuredMembersExtra::Other(all)))
-            }
+            ([], [], _) => MemberExtras::Direct(None),
+            ([call], [], 1) => MemberExtras::Direct(Some(P::new(&db.data, *call))),
+            _ => MemberExtras::Indirect(P::new(
+                &db.data,
+                SignatureLists { signatures, index_infos, call_count },
+            )),
         });
     }
 
@@ -2448,12 +2442,10 @@ impl<'db: 'cx, 'cx> StructuredMembers<'db, 'cx> {
     fn read_extra(
         &self,
     ) -> (&'cx [P<'cx, Signature<'db, 'cx>>], usize, &'cx [P<'cx, IndexInfo<'db, 'cx>>]) {
-        match self.extra.get().map(P::into_ref) {
-            None => (&[], 0, &[]),
-            Some(StructuredMembersExtra::Call(call)) => (std::slice::from_ref(call), 1, &[]),
-            Some(StructuredMembersExtra::Other(all)) => {
-                (all.signatures.get(), all.call_count, all.index_infos.get())
-            }
+        match self.extra.get() {
+            MemberExtras::Direct(None) => (&[], 0, &[]),
+            MemberExtras::Direct(Some(call)) => (std::slice::from_ref(call.into_ref()), 1, &[]),
+            MemberExtras::Indirect(all) => (all.signatures, all.call_count, all.index_infos),
         }
     }
 }
@@ -2470,20 +2462,29 @@ impl<'db: 'cx, 'cx> StructuredType<'db, 'cx> {
         constructs: &[P<'cx, Signature<'db, 'cx>>],
         indices: &[P<'cx, IndexInfo<'db, 'cx>>],
     ) {
+        // Function types with just a call signature need no member table.
+        // Only use the short form before publishing a full record. A
+        // recursive call from named() may still be updating that record.
         if members.is_none()
-            && calls.is_empty()
             && constructs.is_empty()
             && indices.is_empty()
-            && self.resolved.get().is_none()
+            && matches!(self.resolved.get(), MemberLayoutLink::Direct(None))
         {
-            return;
+            match calls {
+                [] => return,
+                [call] => {
+                    self.resolved.set(MemberLayoutLink::Indirect(P::new(&db.data, *call)));
+                    return;
+                }
+                _ => {}
+            }
         }
         let resolved = self.resolved_for_write(db);
         resolved.members.set(members);
         // Clear previously computed properties on a base-type cycle reset.
         resolved.properties.set(&db.data, members.map(|m| alloc_vec(&db.data, named(m))));
         if let ([call], [], []) = (calls, constructs, indices) {
-            resolved.extra.set(Some(P::new(&db.data, StructuredMembersExtra::Call(*call))));
+            resolved.extra.set(MemberExtras::Direct(Some(P::new(&db.data, *call))));
             return;
         }
         let signatures = if calls.is_empty() {
@@ -2502,18 +2503,28 @@ impl<'db: 'cx, 'cx> StructuredType<'db, 'cx> {
         &self,
         db: crate::CheckerDb<'db, 'cx>,
     ) -> P<'cx, StructuredMembers<'db, 'cx>> {
-        if let Some(resolved) = self.resolved.get() {
-            resolved
-        } else {
-            let resolved = db.record(StructuredMembers::default());
-            self.resolved.set(Some(resolved));
-            resolved
+        let old = self.resolved.get();
+        if let MemberLayoutLink::Direct(Some(resolved)) = old {
+            return resolved;
+        }
+        let resolved = db.record(StructuredMembers::default());
+        if let MemberLayoutLink::Indirect(call) = old {
+            resolved.extra.set(MemberExtras::Direct(Some(call)));
+        }
+        self.resolved.set(MemberLayoutLink::Direct(Some(resolved)));
+        resolved
+    }
+    #[inline]
+    fn member_record(&self) -> Option<P<'cx, StructuredMembers<'db, 'cx>>> {
+        match self.resolved.get() {
+            MemberLayoutLink::Direct(members) => members,
+            MemberLayoutLink::Indirect(_) => None,
         }
     }
 
     #[inline]
     pub(crate) fn members(&self) -> Option<P<'db, SymbolTable<'db>>> {
-        self.resolved.get()?.members.get()
+        self.member_record()?.members.get()
     }
     #[inline]
     pub(crate) fn set_members(
@@ -2531,7 +2542,7 @@ impl<'db: 'cx, 'cx> StructuredType<'db, 'cx> {
     }
     #[inline]
     fn resolved_properties(&self) -> Option<&'cx [P<'db, Symbol<'db>>]> {
-        self.resolved.get()?.properties.get()
+        self.member_record()?.properties.get()
     }
     #[inline]
     pub(crate) fn set_properties(
@@ -2545,7 +2556,11 @@ impl<'db: 'cx, 'cx> StructuredType<'db, 'cx> {
     fn extra(
         &self,
     ) -> (&'cx [P<'cx, Signature<'db, 'cx>>], usize, &'cx [P<'cx, IndexInfo<'db, 'cx>>]) {
-        self.resolved.get().map_or((&[], 0, &[]), |r| r.read_extra())
+        match self.resolved.get() {
+            MemberLayoutLink::Direct(None) => (&[], 0, &[]),
+            MemberLayoutLink::Direct(Some(r)) => r.read_extra(),
+            MemberLayoutLink::Indirect(call) => (std::slice::from_ref(call.into_ref()), 1, &[]),
+        }
     }
     #[inline]
     pub(crate) fn signatures(&self) -> &'cx [P<'cx, Signature<'db, 'cx>>] {
@@ -2712,7 +2727,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 return properties;
             }
             let Some(reference) = t.try_as_type_reference() else { return &[] };
-            let Some(lazy) = reference.lazy.get() else { return &[] };
+            let Some(lazy) = reference.lazy() else { return &[] };
             // Empty layouts need neither slots nor a structured member record.
             if lazy.layout.members.is_empty() {
                 return &[];
@@ -2725,7 +2740,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 self.fill_lazy_slot(lazy, index, lazy.layout.members.symbol_at(index), slot);
                 // Resolving a base can replace this layout. Its successor
                 // can have different indices and must supply the entire list.
-                if reference.lazy.get() != Some(lazy) {
+                if reference.lazy() != Some(lazy) {
                     continue 'resolve;
                 }
             }
@@ -2778,7 +2793,7 @@ pub(crate) fn get_lazy_state<'db: 'cx, 'cx>(
 ) -> Option<P<'cx, LazyState<'db, 'cx>>> {
     // Only TypeReference, Interface and Tuple carry this field. The immutable
     // payload tag selects those directly, including a non-generic interface.
-    t.try_as_type_reference()?.lazy.get()
+    t.try_as_type_reference()?.lazy()
 }
 
 // Except for tuple type references and reverse mapped types, all object types have an associated symbol.
@@ -2835,14 +2850,48 @@ embeds!(ObjectType, structured_type, StructuredType);
 #[repr(C)]
 pub struct TypeReference<'db, 'cx> {
     object_type: ObjectType<'db, 'cx>,
-    pub(crate) node: Option<P<'db, Node<'db>>>, // TypeReferenceNode | ArrayTypeNode | TupleTypeNode when deferred, else nil
-    pub(crate) lazy: OvCell<Option<P<'cx, LazyState<'db, 'cx>>>>, // Resolved member layout and instantiation state
+    layout: OvCell<ReferenceLayout<'db, 'cx>>,
     pub(crate) resolved_type_arguments:
         crate::storage::OvOptionListCell<'cx, P<'cx, Type<'db, 'cx>>>, // nil = not computed (Go tests against nil)
 }
 embeds!(TypeReference, object_type, ObjectType);
 
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(size_of::<TypeReference>() == size_of::<ObjectType>() + 2 * size_of::<usize>());
+};
+
+// Ordinary instantiations need only the lazy member state. Deferred
+// references retain their syntax as well. In a frozen graph the immutable
+// node is shared and each checker can still set its own lazy state.
+type ReferenceLayout<'db, 'cx> =
+    tsrs_core::ptr::PointerPair<'cx, LazyState<'db, 'cx>, DeferredReference<'db, 'cx>>;
+pub(crate) struct DeferredReference<'db, 'cx> {
+    node: P<'db, Node<'db>>,
+    lazy: OvCell<Option<P<'cx, LazyState<'db, 'cx>>>>,
+}
+
 impl<'db: 'cx, 'cx> TypeReference<'db, 'cx> {
+    #[inline]
+    pub(crate) fn node(&self) -> Option<P<'db, Node<'db>>> {
+        match self.layout.get() {
+            ReferenceLayout::Direct(_) => None,
+            ReferenceLayout::Indirect(d) => Some(d.node),
+        }
+    }
+    #[inline]
+    pub(crate) fn lazy(&self) -> Option<P<'cx, LazyState<'db, 'cx>>> {
+        match self.layout.get() {
+            ReferenceLayout::Direct(lazy) => lazy,
+            ReferenceLayout::Indirect(d) => d.lazy.get(),
+        }
+    }
+    #[inline]
+    pub(crate) fn set_lazy(&self, state: P<'cx, LazyState<'db, 'cx>>) {
+        match self.layout.get() {
+            ReferenceLayout::Direct(_) => self.layout.set(ReferenceLayout::Direct(Some(state))),
+            ReferenceLayout::Indirect(d) => d.lazy.set(Some(state)),
+        }
+    }
     /// Non-deferred references are published with the complete cache key.
     #[inline]
     pub(crate) fn instantiated(
@@ -2863,8 +2912,9 @@ impl<'db: 'cx, 'cx> TypeReference<'db, 'cx> {
         }
     }
 
-    pub(crate) fn deferred(node: P<'db, Node<'db>>) -> Self {
-        Self { node: Some(node), ..Self::default() }
+    pub(crate) fn deferred(db: crate::CheckerDb<'db, 'cx>, node: P<'db, Node<'db>>) -> Self {
+        let deferred = db.record(DeferredReference { node, lazy: OvCell::default() });
+        Self { layout: OvCell::new(ReferenceLayout::Indirect(deferred)), ..Self::default() }
     }
 }
 

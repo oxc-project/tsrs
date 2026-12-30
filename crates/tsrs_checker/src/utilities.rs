@@ -774,7 +774,7 @@ fn compare_types_same_flags<'db: 'cx, 'cx>(
                 }
             }
             // Here we know we have references to instantiations of the same type because we have matching targets.
-            if r1.node.is_none() && r2.node.is_none() {
+            if r1.node().is_none() && r2.node().is_none() {
                 // Non-deferred type references with the same target are sorted by their type argument lists.
                 let r = compare_type_lists(
                     c,
@@ -786,7 +786,7 @@ fn compare_types_same_flags<'db: 'cx, 'cx>(
                 }
             } else {
                 // Deferred type references with the same target are ordered by the source location of the reference.
-                let r = c.compare_nodes(r1.node, r2.node);
+                let r = c.compare_nodes(r1.node(), r2.node());
                 if r != Ordering::Equal {
                     return r;
                 }

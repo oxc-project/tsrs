@@ -103,6 +103,7 @@ checker_records! {
         types::StructuredMembers<'db,'cx>,
         WideningContext<'db,'cx>,
         types::LazyState<'db,'cx>,
+        types::DeferredReference<'db,'cx>,
         types::ConditionalRoot<'db,'cx>,
         types::MemberSlot<'db>,
     ],

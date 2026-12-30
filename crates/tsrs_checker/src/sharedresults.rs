@@ -964,7 +964,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 && t.target()
                     .is_some_and(|target| target.object_flags().intersects(ObjectFlags::Tuple))
             {
-                if t.as_type_reference().node.is_some() {
+                if t.as_type_reference().node().is_some() {
                     return Err("deferred reference");
                 }
                 let target = t.target().unwrap();
@@ -984,7 +984,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 return Ok(Desc::Tuple { infos, readonly, args: args.into() });
             }
             if of.intersects(ObjectFlags::Reference) {
-                if t.as_type_reference().node.is_some() {
+                if t.as_type_reference().node().is_some() {
                     return Err("deferred reference");
                 }
                 let declaration = t

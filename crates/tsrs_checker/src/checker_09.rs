@@ -1028,7 +1028,7 @@ fn is_type_reference_with_generic_arguments<'db: 'cx, 'cx>(
 
 // checker.go:17986
 pub fn is_non_deferred_type_reference<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
-    t.object_flags().intersects(ObjectFlags::Reference) && t.as_type_reference().node.is_none()
+    t.object_flags().intersects(ObjectFlags::Reference) && t.as_type_reference().node().is_none()
 }
 
 impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
@@ -3872,7 +3872,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         );
         let lazy_state =
             self.db.record(LazyState::new(self.db, layout, mapper, instantiated_base_types));
-        t.as_type_reference().lazy.set(Some(lazy_state));
+        t.as_type_reference().set_lazy(lazy_state);
         self.propagate_resolved_declared_members();
         self.resolving_object_type_stack.pop();
     }
@@ -4342,7 +4342,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             if base_type.object_flags().intersects(ObjectFlags::Reference) {
                 self.resolve_structured_type_members(&base_type);
                 b.write_byte(b'+');
-                b.write_uint32(base_type.as_type_reference().lazy.get().unwrap().layout.id);
+                b.write_uint32(base_type.as_type_reference().lazy().unwrap().layout.id);
             } else {
                 b.write_byte(b'-');
                 b.write_type(base_type);
@@ -4375,8 +4375,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 .intersects(ObjectFlags::Reference | ObjectFlags::ClassOrInterface)
             {
                 self.resolve_structured_type_members(&base_type);
-                let base_members =
-                    &base_type.as_type_reference().lazy.get().unwrap().layout.members;
+                let base_members = &base_type.as_type_reference().lazy().unwrap().layout.members;
                 for i in 0..base_members.len() {
                     let symbol = base_members.symbol_at(i);
                     if !is_static_private_identifier_property(symbol)

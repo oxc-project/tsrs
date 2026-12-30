@@ -2936,8 +2936,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 a.type_arguments.set(&self.db.data, alloc_vec(&self.db.data, type_arguments));
             }
         }
-        let t =
-            self.new_type(TypeFlags::Object, ObjectFlags::Reference, TypeReference::deferred(node));
+        let t = self.new_type(
+            TypeFlags::Object,
+            ObjectFlags::Reference,
+            TypeReference::deferred(self.db, node),
+        );
         t.set_symbol(target.symbol());
         t.set_alias(alias);
         let d = t.as_type_reference();

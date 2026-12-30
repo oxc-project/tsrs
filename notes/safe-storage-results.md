@@ -218,3 +218,28 @@ than 0.2% in two. A separate fast-mode comparison against the earlier
 direct-borrow build included the type-node and recursion changes.
 The combined median RSS reduction was 0.55%, with lower RSS on all five
 projects, and the median instruction difference was +0.02%.
+
+### Callable members and deferred references
+
+A callable with one signature and no other members borrows a single slot.
+If the checker later adds a property, the new member record keeps that
+slot. A type reference without a syntax node now stores its lazy state
+directly. Deferred references keep their syntax node and state together.
+
+This fast-mode comparison isolates those two changes against the
+direct-borrow build. All 160 invocations in the four-build run matched on
+output and exit status within each project and checker count. The builds
+running concurrently affected timing, particularly during the VS Code
+single-checker runs.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.15 → 72.48 (+0.46%) | 2991.0 → 2974.1 (-0.56%) | 1726.8 → 1671.9 (-3.18%) |
+| xstate-main | 5.50 → 5.32 (-3.19%) | 315.4 → 313.5 (-0.60%) | 200.9 → 193.2 (-3.84%) |
+| webpack | 9.32 → 9.32 (+0.01%) | 605.8 → 593.7 (-2.00%) | 258.3 → 253.5 (-1.89%) |
+| mikro-orm | 36.30 → 36.37 (+0.20%) | 2132.5 → 2129.5 (-0.14%) | 1143.4 → 1170.9 (+2.40%) |
+| drizzle-orm | 5.31 → 5.31 (-0.01%) | 707.1 → 708.3 (+0.18%) | 275.4 → 272.9 (-0.93%) |
+
+Median RSS fell by 0.56% and elapsed time by 1.89%. RSS increased on
+Drizzle and elapsed time increased on MikroORM. The median change in
+instructions was +0.01%.

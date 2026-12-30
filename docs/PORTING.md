@@ -372,7 +372,7 @@ context again before using each result. Keep all graph handles, scanner
 state and bound members local to each parse.
 
 Keep ordinary source trees, text and diagnostics on the same allocation target.
-The loader marks candidate leaves before publishing them. Keep the same lookup
+When tracking leaves, the loader marks candidates before publishing them. Keep the same lookup
 restrictions across program reuse. Retiring a registration leaves the syntax and
 binder records in the file graph.
 

@@ -25,7 +25,7 @@ pub enum LeafMode {
     /// Nothing (the default; `TSRS_FREE_LEAVES=0`, and everywhere but the CLI's `--noEmit` check).
     #[default]
     Off,
-    /// Retire leaves once checked (the CLI's default where allowed).
+    /// Retire leaves once checked (the default for eligible memory-limited checks).
     Free,
     /// Count leaves and retain their registrations (`TSRS_FREE_LEAVES=keep`).
     Keep,
@@ -235,7 +235,8 @@ fn global_library_files<'db>(
 
 /// Reads the leaf-reclamation policy selected for CLI programs.
 ///
-/// The default applies to compressed Unix builds with up to `MAX_DEFAULT_CHECKERS`.
+/// With a memory target, track leaves by default on compressed Unix builds
+/// with up to `MAX_DEFAULT_CHECKERS` workers.
 /// The comma-separated `TSRS_FREE_LEAVES` options select tracking at any
 /// checker count (1), disable tracking (0), count without retiring (keep),
 /// report the counts (stats) or consider all TypeScript roots (all).
@@ -265,7 +266,13 @@ pub fn leaf_settings_from_env(checkers: usize) -> LeafSettings {
             _ => {}
         }
     }
-    if !forced && checkers > MAX_DEFAULT_CHECKERS {
+    // A checker with a memory target schedules its leaves first. Other
+    // commands can skip prediction, the reverse import graph and retirement.
+    // Each syntax tree now lives until its file graph drops.
+    if !forced
+        && (checkers > MAX_DEFAULT_CHECKERS
+            || !settings.stats && crate::checkerpool::max_memory() == 0)
+    {
         return LeafSettings::default();
     }
     settings

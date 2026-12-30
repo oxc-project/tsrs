@@ -501,9 +501,12 @@ They remain valid until the graph drops, including when a second program shares 
 The [original measurements](../notes/mem-free-leaf-files.md) used separate regions.
 For current memory use, inspect the file graph with `TSRS_MEM_SPLIT=1`.
 
-The CLI enables tracking for one-shot `--noEmit` checks on Unix builds with compressed
-pointers, without declaration output or `--explainFiles`. The default upper bound is
-16 checkers. Build mode, watch, the server, the API and diagnostic tools that inspect files
+The CLI skips tracking unless you set a memory target (`--maxMemory` or
+`TSRS_MAX_MEMORY`) or request tracking with `TSRS_FREE_LEAVES`. A checker that
+recycles its state still prioritizes eligible leaves after heavy files.
+Tracking requires a Unix build with compressed pointers and a one-shot
+`--noEmit` check without declaration output or `--explainFiles`. The default
+upper bound is 16 checkers. Build mode, watch, the server, the API and diagnostic tools that inspect files
 after checking keep tracking off. The incremental path additionally requires default
 mode with Go-compatible history, checking enabled, and no content mapper, tracing or
 statistics. A warm incremental run retires only eligible files that need new diagnostics.
@@ -515,10 +518,10 @@ Combine options with commas, for example `TSRS_FREE_LEAVES=all,stats`.
 | Value | Effect |
 | --- | --- |
 | `0` | Disable registration and classification. |
-| `1` | Ignore the checker-count cutoff while preserving the other eligibility rules. |
+| `1` | Enable tracking at any checker count, including without a memory target. Other eligibility rules still apply. |
 | `keep` | Classify leaves at any checker count and retain their registrations. |
 | `all` | Consider all TypeScript roots at any checker count. |
-| `stats` | Report checked files, leaves, missed candidates and their share of leaf nodes. The freed count covers registrations only. The address-space figure is the reservation high-water mark. |
+| `stats` | Enable tracking up to the default checker cutoff. Report checked files, leaves, missed candidates and their share of leaf nodes. The freed count covers registrations only. The address-space figure is the reservation high-water mark. |
 
 Compare output with tracking off, enabled and forced for all roots after changing
 whole-program scans. Run `cargo test -p tsrs_cli --test integration free_leaf_files` and

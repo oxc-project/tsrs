@@ -1607,32 +1607,6 @@ pub(crate) fn give_spare_arena(arena: &'static ThreadArena) {
     SPARE_ARENAS.lock().unwrap().push(arena);
 }
 
-/// Reclaims unused resident pages at a thread arena's allocation tail.
-///
-/// Gives back the resident part of the calling thread's own arena that was never handed out: on Linux, when
-/// the current chunk is a huge-page chunk, the rest of the 2 MiB block the finger is in (the block was
-/// faulted in as one transparent huge page; one `madvise`, which splits that page's mapping).
-///
-/// For a thread that is done allocating at the moment memory peaks (a checker whose type-check queue ran dry
-/// while others still check). A later allocation past the finger faults in fresh zero pages. Elsewhere, and
-/// for a 4 KiB-page chunk, the unused part is not resident and this does nothing.
-pub fn trim_own_arena_tail() {
-    #[cfg(all(compressed_ptrs, target_os = "linux"))]
-    {
-        crate::ptr::own_arena().inspect(|a| {
-            let (start, end, ptr) = (a.start.get().addr(), a.end.get().addr(), a.ptr.get().addr());
-            let Some(huge) = HUGE_THREAD_CHUNK.filter(|&h| end - start >= h) else {
-                return;
-            };
-            let hi = ptr.next_multiple_of(huge).min(end);
-            if ptr.next_multiple_of(PAGE) < hi {
-                // SAFETY: the unused suffix from `ptr` to `hi` is entirely within this chunk.
-                unsafe { crate::reserve::discard(a.ptr.get(), hi - ptr) };
-            }
-        });
-    }
-}
-
 /// Resolve the active scope through its owner. The cached pointer is
 /// only an identity and is never dereferenced.
 pub(crate) fn with_current<R>(f: impl FnOnce(&Arena) -> R) -> R {

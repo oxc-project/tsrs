@@ -55,7 +55,7 @@ pub(crate) fn own_arena() -> &'static ThreadArena {
 }
 
 /// Hands the calling thread's own arena to the next thread that needs one, for a thread that is done
-/// allocating (a checker thread at the end of its task, a parse worker once the program is loaded).
+/// allocating. File and checker graphs have their own worker storage.
 ///
 /// That thread continues in the arena's current chunk, whose unused end is resident when the chunk has
 /// transparent huge pages (the partly used 2 MiB block under the finger), instead of starting a chunk of its

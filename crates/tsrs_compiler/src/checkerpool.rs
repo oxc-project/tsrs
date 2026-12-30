@@ -199,7 +199,6 @@ fn run_parallel_group(count: usize, task: &(dyn Fn(usize) + Sync)) {
     impl Drop for WorkerState {
         fn drop(&mut self) {
             tsrs_ast::stop_id_blocks();
-            tsrs_core::ptr::release_own_arena();
         }
     }
 
@@ -491,7 +490,7 @@ fn relation_cache_limit() -> usize {
     })
 }
 
-// With `--maxMemory`, each checker checks its leaf files before its other files (see the group loop);
+// With `--maxMemory`, checkers prioritize eligible leaves after heavy files.
 // `TSRS_LEAVES_FIRST=0` keeps the plain order, for measurement.
 fn leaves_first() -> bool {
     static S: OnceLock<bool> = OnceLock::new();
@@ -529,7 +528,7 @@ pub fn set_max_memory_from_cli(bytes: usize) {
 }
 
 // The target in bytes (0: off).
-fn max_memory() -> usize {
+pub(super) fn max_memory() -> usize {
     static MAX: OnceLock<usize> = OnceLock::new();
     *MAX.get_or_init(|| {
         CLI_MAX_MEMORY
@@ -1112,12 +1111,10 @@ impl<'db> CheckerPoolImpl<'db> {
             if tsrs_core::memsplit::program_reports() {
                 tsrs_core::memsplit::report("parse end");
             }
-            // The parse workers are done allocating: the checker threads continue in their arenas.
-            if !self.single_threaded {
-                if self.checker_count > 1 {
-                    crate::fileregions::force_shared_lists(program);
-                }
-                crate::program::worker_pool().broadcast(|_| tsrs_core::ptr::release_own_arena());
+            // The file graph owns all parser and binder records. A checker
+            // starts its own graph and needs no handoff from the parse pool.
+            if !self.single_threaded && self.checker_count > 1 {
+                crate::fileregions::force_shared_lists(program);
             }
             // Also with one checker, which is what `--fast` starts on one core; not with `--singleThreaded`.
             let recycle =
@@ -1459,9 +1456,9 @@ impl<'db> CheckerPoolImpl<'db> {
                 }
             }
             if state.recycle && leaves_first() {
-                // With checkers retired under a memory target their memory stops growing, and what the front end holds sets
-                // the peak: the leaves' trees go once they are checked, so each checker checks its leaves first
-                // (after the deep and heavy files), keeping its files' order otherwise.
+                // Preserve the file order used for checker recycling. A leaf
+                // loses only its registration after checking. Its tree still
+                // borrows the same graph as every other source file.
                 let is_leaf =
                     |i: u32| (i as usize) < files.len() && files[i as usize].is_check_leaf();
                 for (p, &pinned) in positions.iter_mut().zip(&pinned) {
@@ -1663,11 +1660,6 @@ impl<'db> CheckerPoolImpl<'db> {
             }
             if cost_cache {
                 state.file_cpu.lock().unwrap().extend(file_cpu);
-            }
-            // Memory peaks at the end of the type-check pass, while the last checkers still run: one that is done gives
-            // back the resident, never used end of its arena chunk.
-            if allow_steal && !single {
-                tsrs_core::arena::trim_own_arena_tail();
             }
             if let Some(barrier) = &mem_split {
                 drop(guard);
@@ -2606,8 +2598,8 @@ const MIN_CHECKED_FILES_PER_DEFAULT_CHECKER: i64 = 32;
 // 16 checkers instead of 8 cut vscode's wall from 1.38 to 0.85 s, supabase-studio's from 0.95 to 0.68 and t3code-server's
 // from 1.69 to 1.42 for 8-30% more peak memory (notes/perf-default-checkers-16.md); on the 8-vCPU bench, 8 instead of
 // 4 cut 14-42% (notes/perf-default-checkers-small-machines.md). Above it, half the cores: from 16 to 32 checkers the
-// app projects gain 6-23% wall (vscode 32%) for 24-34% more memory (notes/mem-round4.md section 3), and leaf freeing
-// stops at 16 (fileregions.rs `MAX_DEFAULT_CHECKERS`).
+// app projects gain 6-23% wall (vscode 32%) for 24-34% more memory (notes/mem-round4.md section 3), and default leaf
+// tracking under a memory target stops at 16 (fileregions.rs `MAX_DEFAULT_CHECKERS`).
 const SMALL_MACHINE_CHECKERS: i64 = 16;
 
 static GO_DEFAULT_CHECKER_COUNT: std::sync::atomic::AtomicBool =

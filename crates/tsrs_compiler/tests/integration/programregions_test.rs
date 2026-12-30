@@ -5,6 +5,42 @@ use tsrs_core::{CompilerOptions, P, Tristate, tspath};
 use tsrs_tsoptions::new_parsed_command_line;
 use tsrs_vfs::vfstest;
 
+// Each command reads its memory target once. Isolate the two defaults.
+const LEAF_ENV: &[(&str, &str)] = &[
+    ("TSRS_FREE_LEAVES", ""),
+    ("TSRS_MAX_MEMORY", ""),
+    ("TSRS_FILE_TIMES", ""),
+    ("TSRS_WORK_CENSUS", ""),
+];
+
+#[test]
+fn leaf_tracking_is_off_without_a_memory_target() {
+    if super::isolated::in_child(
+        "programregions_test::leaf_tracking_is_off_without_a_memory_target",
+        LEAF_ENV,
+    ) {
+        assert_eq!(tsrs_compiler::leaf_settings_from_env(1).mode, tsrs_compiler::LeafMode::Off);
+    }
+}
+
+#[test]
+fn leaf_tracking_respects_the_checker_cutoff_under_a_memory_target() {
+    if !super::isolated::in_child(
+        "programregions_test::leaf_tracking_respects_the_checker_cutoff_under_a_memory_target",
+        LEAF_ENV,
+    ) {
+        return;
+    }
+    tsrs_compiler::set_max_memory_from_cli(1 << 30);
+    let expected = if tsrs_core::COMPRESSED_PTRS && cfg!(unix) {
+        tsrs_compiler::LeafMode::Free
+    } else {
+        tsrs_compiler::LeafMode::Off
+    };
+    assert_eq!(tsrs_compiler::leaf_settings_from_env(16).mode, expected);
+    assert_eq!(tsrs_compiler::leaf_settings_from_env(17).mode, tsrs_compiler::LeafMode::Off);
+}
+
 #[test]
 fn shared_check_publishes_deferred_members_with_their_file() {
     if !super::isolated::in_child(

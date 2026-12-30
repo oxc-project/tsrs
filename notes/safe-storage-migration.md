@@ -1,5 +1,85 @@
 # Safe storage migration
 
+## Retiring the old thread arena handoff
+
+The earlier [thread arena experiment](mem-round4.md) shared partially
+filled chunks among successive parser and checker workers. File and
+checker records now borrow separate graphs. On VS Code the memory
+report for the borrowed build showed no thread arenas after parsing
+or checking. The file graph held 830.5 and 954.2 MiB resident at
+those points. Broadcasting to all the parser workers, returning a
+thread arena when a checker finished and discarding its unused Linux
+huge page tail no longer help these allocations. Removing the unused
+`trim_own_arena_tail` function removes one unsafe block. The source
+inventory now has 20 allocator and pointer sites and 60 system or FFI
+sites. The explicit thread arena handoff is still available.
+
+Checked leaves used to release individual file regions. A borrowed
+tree can have live handles in other records until the file graph drops.
+Retiring the registration alone no longer justifies predicting leaf
+files and computing incoming references on every eligible command.
+A memory target still enables tracking up to 16 checkers to preserve
+the order used for checker recycling. Explicit `TSRS_FREE_LEAVES`
+options still work. These defaults also apply to the lint CLI.
+
+### Comparison
+
+I isolated both changes on the same borrowed build at `6b373c292`.
+This predates the later watch changes. The other three builds were
+the original `9cb24ea7c20d`, the borrowed build with just the worker
+cleanup and the borrowed build with both changes. Each release had
+debug symbols and no stripping. The M3 Max ran one warmup per mode,
+two single-checker measurements and four default-checker measurements
+in rotation. All 320 outputs and exit statuses matched.
+
+The table compares the borrowed build with both changes. The median
+changes were −0.10% instructions, −0.12% peak RSS and −0.69% time.
+The worker cleanup alone changed the medians by +0.02%, −0.11% and
++0.35%. Dropping default leaf tracking then reduced instructions on
+eight projects with a median change of −0.08%. These small changes
+and mixed timing results do not establish a speedup. Against the
+original compiler, the medians were +2.03%, −1.13% and +6.79%.
+VS Code still used 9.13% more memory.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.78 → 72.68 (−0.14%) | 2056.4 → 2053.6 (−0.14%) | 942.8 → 933.9 (−0.95%) |
+| xstate-main | 5.48 → 5.47 (−0.22%) | 218.1 → 216.9 (−0.53%) | 122.2 → 129.1 (+5.64%) |
+| webpack | 9.44 → 9.43 (−0.06%) | 403.0 → 401.1 (−0.46%) | 148.8 → 148.1 (−0.43%) |
+| Compiler | 1.51 → 1.51 (+0.20%) | 73.1 → 73.0 (−0.17%) | 62.1 → 65.7 (+5.72%) |
+| Compiler-Unions | 2.52 → 2.53 (+0.05%) | 77.8 → 78.1 (+0.36%) | 115.5 → 93.7 (−18.91%) |
+| supabase-studio | 38.41 → 38.33 (−0.21%) | 1356.5 → 1355.2 (−0.10%) | 793.8 → 813.0 (+2.43%) |
+| mikro-orm | 38.09 → 38.25 (+0.41%) | 1369.2 → 1409.4 (+2.94%) | 637.5 → 638.0 (+0.09%) |
+| drizzle-orm | 5.46 → 5.47 (+0.11%) | 452.2 → 460.1 (+1.73%) | 160.7 → 157.3 (−2.12%) |
+| date-fns | 4.24 → 4.23 (−0.30%) | 168.4 → 168.2 (−0.11%) | 132.6 → 128.4 (−3.15%) |
+| sentry | 75.14 → 74.93 (−0.28%) | 1940.3 → 1930.4 (−0.51%) | 1192.3 → 1177.4 (−1.25%) |
+
+The language server and API also matched their edit workload results.
+Neither command uses the CLI leaf policy.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 1.767 → 1.767 (+0.01%) | 47.23 → 47.20 (−0.07%) | 192.6 → 193.9 (+0.72%) |
+| 400, large | 2.748 → 2.749 (+0.03%) | 67.80 → 67.50 (−0.44%) | 218.2 → 220.1 (+0.90%) |
+| 2,000, large | 13.056 → 13.060 (+0.03%) | 71.51 → 71.12 (−0.55%) | 1020.8 → 1013.4 (−0.72%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.602 → 1.602 (−0.03%) | 17.80 → 17.83 (+0.18%) | 147.1 → 149.2 (+1.44%) |
+| 80 × 600 | 1.598 → 1.596 (−0.09%) | 20.07 → 20.09 (+0.12%) | 119.5 → 115.8 (−3.13%) |
+| 60 × 1,200 | 2.283 → 2.284 (+0.03%) | 23.78 → 23.80 (+0.07%) | 151.2 → 149.6 (−1.02%) |
+| 120 × 250 with library | 2.734 → 2.747 (+0.48%) | 80.03 → 80.55 (+0.64%) | 201.4 → 203.8 (+1.20%) |
+| 2,500 × 100 | 11.070 → 11.061 (−0.08%) | 17.69 → 17.73 (+0.22%) | 1064.7 → 1079.9 (+1.42%) |
+
+All three compiler runs covered 15,854 variants each. The counts of
+known differences were three with checks, three with forced lazy
+declarations and five in fast mode. The poisoned regression run passed
+262 cases. FourSlash passed 4,243 with 408 skipped. The Rust selection
+passed 1,083 cases with four ignored, plus five CLI cases for leaves
+and recycling. The current tree also passed six program-region
+cases including the two isolated leaf policy checks, the same five
+CLI cases and two lint cases involving shared leaf files.
+
 ## Retiring watch storage between builds
 
 With borrowed file records, dropping a program no longer releases all of

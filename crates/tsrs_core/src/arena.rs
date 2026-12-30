@@ -140,7 +140,7 @@ pub struct Arena {
     reusable: ReuseSlot,
     region: Option<Weak<RegionInner>>,
     drop_count: Cell<usize>,
-    blocks: slabs::Blocks,
+    bump: bumpalo::Bump,
     owned: records::OwnedValues,
     graph: Option<crate::memsplit::GraphWorker>,
     measured: Option<GraphCapacity>,
@@ -278,7 +278,7 @@ impl Arena {
             reusable: OnceCell::new(),
             region,
             drop_count: Cell::new(0),
-            blocks: slabs::Blocks::new(),
+            bump: bumpalo::Bump::new(),
             owned: records::OwnedValues::default(),
             graph: None,
             measured: None,
@@ -345,9 +345,88 @@ impl Arena {
         }
         let base = values.as_ptr().addr();
         let size = std::mem::size_of_val(values).max(1);
-        self.retired.borrow_mut().push((base, base + size, base + size));
+        let cursor = if self.downward() { base } else { base + size };
+        self.retired.borrow_mut().push((base, base + size, cursor));
         self.publish(base, size);
         self.observe(base, size);
+    }
+
+    // Limit the bump to its current chunk while using the fast path. Raising
+    // the limit on a miss also bounds geometric growth for large file graphs.
+    #[inline]
+    fn private_alloc<'a, T: ?Sized>(
+        &'a self,
+        layout: Layout,
+        reserve: impl Fn(&'a bumpalo::Bump) -> Result<&'a mut T, bumpalo::AllocErr>,
+    ) -> &'a mut T {
+        let value = match reserve(&self.bump) {
+            Ok(value) => value,
+            Err(_) => self.refill(layout, reserve),
+        };
+        // A nonempty slice of zero-sized values can have a dangling,
+        // aligned address. It consumes no space in the current chunk.
+        if layout.size() == 0 {
+            return value;
+        }
+        let address = std::ptr::from_mut(value).addr();
+        debug_assert_eq!(self.bump.allocated_bytes(), self.chunks.0.get());
+        debug_assert!(address >= self.start.get() && address + layout.size() <= self.end.get());
+        self.ptr.set(address);
+        self.observe(address, layout.size());
+        value
+    }
+
+    #[cold]
+    fn refill<'a, T: ?Sized>(
+        &'a self,
+        layout: Layout,
+        reserve: impl Fn(&'a bumpalo::Bump) -> Result<&'a mut T, bumpalo::AllocErr>,
+    ) -> &'a mut T {
+        let available = (self.chunks.0.get() / 3).clamp(64 * 1024, 2 * SLAB_SIZE);
+        let limit =
+            available.max(layout.size().saturating_add(layout.align()).saturating_add(PAGE));
+        self.bump.set_allocation_limit(self.chunks.0.get().checked_add(limit));
+        let value = reserve(&self.bump).unwrap_or_else(|_| {
+            // A single request can require a larger chunk, including allocator padding.
+            self.bump.set_allocation_limit(None);
+            reserve(&self.bump).expect("arena allocation failed")
+        });
+        self.private_chunk(std::ptr::from_mut(value).addr());
+        value
+    }
+
+    #[cold]
+    fn private_chunk(&self, cursor: usize) {
+        if self.start.get() != 0 {
+            self.retired.borrow_mut().push((self.start.get(), self.end.get(), self.ptr.get()));
+        }
+        // The remaining capacity is below the most recent allocation.
+        // These bounds are only for usage counters and ownership queries.
+        let start = cursor - self.bump.chunk_capacity();
+        let size = self.bump.allocated_bytes() - self.chunks.0.get();
+        self.chunks.grow(size);
+        self.bump.set_allocation_limit(Some(self.chunks.0.get()));
+        self.start.set(start);
+        self.ptr.set(cursor);
+        self.end.set(start + size);
+        self.publish(start, size);
+    }
+
+    // Private workers allocate downward. A shared region's slab grows
+    // upward. Keep the whole chunk for ownership and slack accounting.
+    fn downward(&self) -> bool {
+        self.bump.allocated_bytes() != 0
+    }
+    fn current(&self) -> (usize, usize, usize) {
+        (self.start.get(), self.end.get(), self.ptr.get())
+    }
+    fn used(&self, (start, end, cursor): (usize, usize, usize)) -> (usize, usize) {
+        if self.downward() { (cursor, end - cursor) } else { (start, cursor - start) }
+    }
+    fn unused(&self, (start, end, cursor): (usize, usize, usize)) -> Option<(usize, usize)> {
+        let (addr, len) =
+            if self.downward() { (start, cursor - start) } else { (cursor, end - cursor) };
+        (len != 0).then_some((addr, len))
     }
 
     fn new_chunk_at(&self, base: usize, size: usize) {
@@ -464,71 +543,10 @@ impl<'owner> Storage<'owner> {
     }
 
     #[inline]
-    fn start(self) {
-        self.access(|arena| {
-            if arena.first_chunk != 0 {
-                self.grow(arena, arena.first_chunk.max(PAGE));
-            }
-        });
-    }
-
-    #[cold]
-    fn grow(self, arena: &Arena, size: usize) -> &'owner BumpSlice {
-        let size = size.checked_next_multiple_of(CHUNK_ALIGN).expect("arena chunk size overflow");
-        let block = match self {
-            Self::Private(local) => local.blocks.push_get(BumpSlice::new(size)),
-            Self::Shared(shared) => {
-                let lease = slabs::Lease::new(size, arena.slab_mode);
-                shared.1.leases.push_get(Box::new(lease)).block().unwrap()
-            }
-        };
-        arena.new_chunk_at(slabs::position(block), size);
-        block
-    }
-
-    #[inline]
-    fn with_bump<R>(self, layout: Layout, fill: impl Fn(&'owner BumpSlice) -> Option<R>) -> R {
-        self.access(|arena| {
-            let current = match self {
-                // A private block is the whole chunk. The allocator already
-                // checks alignment and capacity when it reserves typed slots.
-                Self::Private(local) => local.blocks.last(),
-                Self::Shared(shared) => {
-                    // A lease can cover only part of a block. Respect its
-                    // limit and reject a cursor advanced by a sibling.
-                    let ptr = arena.ptr.get();
-                    let padding = ptr.wrapping_neg() & (layout.align() - 1);
-                    if !arena.sealed.get() && padding + layout.size() <= arena.end.get() - ptr {
-                        shared
-                            .1
-                            .leases
-                            .get(shared.1.leases.len() - 1)
-                            .and_then(slabs::Lease::block)
-                            .filter(|b| slabs::position(b) == ptr)
-                    } else {
-                        None
-                    }
-                }
-            };
-            // Reserve before initializing. A Clone can allocate again or unwind.
-            let (block, result) = if let Some(block) = current
-                && let Some(result) = fill(block)
-            {
-                (block, result)
-            } else {
-                let block = self.grow(arena, arena.growth(layout));
-                (block, fill(block).expect("new chunk fits reserved slots"))
-            };
-            let position = slabs::position(block);
-            arena.ptr.set(position);
-            debug_assert!(position <= arena.end.get());
-            arena.observe(position - layout.size(), layout.size());
-            result
-        })
-    }
-
-    #[inline]
     fn alloc_str(self, s: &str) -> &'owner str {
+        if let Self::Private(local) = self {
+            return local.private_alloc(Layout::for_value(s), |b| b.try_alloc_str(s));
+        }
         let bytes = self.alloc_slice_copy(s.as_bytes());
         crate::utf8::basic::from_utf8(bytes).expect("copied a UTF-8 string")
     }
@@ -541,26 +559,20 @@ impl Arena {
 
     /// Sum the current and retired cursors without allocating a range list.
     pub(crate) fn used_bytes(&self) -> usize {
-        let current = self.ptr.get() - self.start.get();
-        current
-            + self.retired.borrow().iter().map(|&(start, _, finger)| finger - start).sum::<usize>()
+        let current = self.used(self.current()).1;
+        current + self.retired.borrow().iter().map(|&range| self.used(range).1).sum::<usize>()
     }
 
     /// A thread arena's chunks for `TSRS_MEM_SPLIT` (`memsplit`): capacity, used bytes, the unused range of the
     /// current chunk and of each retired chunk (start, len), and whether the current chunk is a huge-page chunk.
     pub(crate) fn residency(&self) -> Residency {
         debug_assert!(!self.is_region);
-        let (end, ptr) = (self.end.get(), self.ptr.get());
         let retired = self.retired.borrow();
         Residency {
             capacity: self.capacity.get(),
             used: self.used_bytes(),
-            current_unused: (ptr < end).then_some((ptr, end - ptr)),
-            retired_unused: retired
-                .iter()
-                .filter(|&&(_, e, f)| f < e)
-                .map(|&(_, e, f)| (f, e - f))
-                .collect(),
+            current_unused: self.unused(self.current()),
+            retired_unused: retired.iter().filter_map(|&range| self.unused(range)).collect(),
             current_huge: false,
         }
     }
@@ -572,9 +584,8 @@ impl Arena {
         }
         let retired = self.retired.borrow();
         let mut out = Vec::with_capacity(retired.len() + 1);
-        out.extend(retired.iter().map(|&(start, _, finger)| (start, finger - start)));
-        let start = self.start.get();
-        out.push((start, self.ptr.get() - start));
+        out.extend(retired.iter().map(|&range| self.used(range)));
+        out.push(self.used(self.current()));
         out
     }
 }
@@ -792,6 +803,63 @@ struct SharedArena(Mutex<Arena>, slabs::Pool);
 
 impl SharedArena {
     #[inline]
+    fn start(&self) {
+        self.read(|arena| {
+            if arena.first_chunk != 0 {
+                self.grow(arena, arena.first_chunk.max(PAGE));
+            }
+        });
+    }
+
+    #[cold]
+    fn grow(&self, arena: &Arena, size: usize) -> &BumpSlice {
+        let size = size.checked_next_multiple_of(CHUNK_ALIGN).expect("arena chunk size overflow");
+        let lease = slabs::Lease::new(size, arena.slab_mode);
+        let block = self.1.leases.push_get(Box::new(lease)).block().unwrap();
+        arena.new_chunk_at(slabs::position(block), size);
+        block
+    }
+
+    #[inline]
+    fn with_bump<'owner, R>(
+        &'owner self,
+        layout: Layout,
+        fill: impl Fn(&'owner BumpSlice) -> Option<R>,
+    ) -> R {
+        self.read(|arena| {
+            let current = {
+                // A lease can cover only part of a block. Respect its
+                // limit and reject a cursor advanced by a sibling.
+                let ptr = arena.ptr.get();
+                let padding = ptr.wrapping_neg() & (layout.align() - 1);
+                if !arena.sealed.get() && padding + layout.size() <= arena.end.get() - ptr {
+                    self.1
+                        .leases
+                        .get(self.1.leases.len() - 1)
+                        .and_then(slabs::Lease::block)
+                        .filter(|b| slabs::position(b) == ptr)
+                } else {
+                    None
+                }
+            };
+            // Reserve before initializing. A Clone can allocate again or unwind.
+            let (block, result) = if let Some(block) = current
+                && let Some(result) = fill(block)
+            {
+                (block, result)
+            } else {
+                let block = self.grow(arena, arena.growth(layout));
+                (block, fill(block).expect("new chunk fits reserved slots"))
+            };
+            let position = slabs::position(block);
+            arena.ptr.set(position);
+            debug_assert!(position <= arena.end.get());
+            arena.observe(position - layout.size(), layout.size());
+            result
+        })
+    }
+
+    #[inline]
     fn read<R>(&self, f: impl FnOnce(&Arena) -> R) -> R {
         let state = self.0.lock().unwrap();
         f(&state)
@@ -821,7 +889,7 @@ impl RegionInner {
 
     fn from_arena(arena: Arena) -> Self {
         let arena = SharedArena(Mutex::new(arena), slabs::Pool::default());
-        Storage::Shared(&arena).start();
+        arena.start();
         Self {
             arena,
             lock: OwnerLock { state: Mutex::new((None, 0, 0)), released: Condvar::new() },
@@ -865,8 +933,17 @@ impl<T> RecordOwner<T> {
         Self::with_mode(first_chunk, SlabMode::Small)
     }
     fn with_mode(first_chunk: usize, mode: SlabMode) -> Self {
-        let arena = Box::new(Arena::with_first_chunk(first_chunk.max(PAGE), None, true, mode));
-        Storage::Private(&arena).start();
+        // Leave room for the allocator header and bump footer so the
+        // initial allocation fits the requested size class. Account for
+        // the actual capacity returned by the allocator below.
+        const METADATA_BUDGET: usize = 128;
+        let mut arena = Box::new(Arena::with_first_chunk(first_chunk.max(PAGE), None, true, mode));
+        arena.bump = bumpalo::Bump::with_capacity(first_chunk.max(PAGE) - METADATA_BUDGET);
+        // A zero-sized request may have no address in the new chunk.
+        // Briefly reserve its last byte to locate the top, then return it.
+        let cursor = std::ptr::from_mut(arena.bump.alloc(0_u8)).addr() + 1;
+        arena.bump.reset();
+        arena.private_chunk(cursor);
         Self { storage: PrivateStorage { arena }, records: OnceCell::new() }
     }
 

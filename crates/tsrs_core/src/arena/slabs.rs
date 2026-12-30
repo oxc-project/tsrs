@@ -12,8 +12,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) const SLAB_SIZE: usize = 1 << 20;
 const LARGE_SLAB_SIZE: usize = 16 << 20;
 
-pub(super) type Blocks = elsa::FrozenVec<Box<BumpSlice>>;
-
 #[inline]
 pub(super) fn position(block: &BumpSlice) -> usize {
     block.data_ptr().as_ptr().addr() + block.level().byte_offset()

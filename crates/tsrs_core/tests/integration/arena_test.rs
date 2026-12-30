@@ -1553,6 +1553,25 @@ fn mixed_alignment_across_chunks_keeps_live_records_and_accounts_for_padding() {
 }
 
 #[test]
+fn aligned_zero_sized_slices_leave_the_record_cursor_alone() {
+    use tsrs_core::arena::RecordArena;
+    #[derive(Clone, Copy)]
+    #[repr(align(64))]
+    struct Marker;
+    let arena = RecordArena::<()>::new(4096);
+    let before = arena.alloc_copy(9u8);
+    let used = arena.used_bytes();
+    let markers = arena.alloc_slice(&[Marker; 3]);
+    assert_eq!(markers.len(), 3);
+    assert!(markers.as_ptr().addr().is_multiple_of(64));
+    assert_eq!(arena.used_bytes(), used);
+    let after = arena.alloc_copy(10u8);
+    assert_eq!((*before, *after), (9, 10));
+    assert!(arena.contains(before.addr()) && arena.contains(after.addr()));
+    assert!(arena.used_bytes() > used);
+}
+
+#[test]
 fn zero_sized_handles_have_distinct_in_bounds_addresses() {
     use tsrs_core::arena::Region;
 

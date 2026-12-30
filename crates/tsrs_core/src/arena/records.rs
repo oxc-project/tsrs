@@ -152,16 +152,24 @@ impl<'owner> Storage<'owner> {
         if n == 0 {
             return &mut [];
         }
+        let shared = match self {
+            Self::Private(local) => {
+                return local.private_alloc(layout, |b| {
+                    b.try_alloc_slice_fill_with(n, |_| MaybeUninit::<T>::uninit())
+                });
+            }
+            Self::Shared(shared) => shared,
+        };
         if size_of::<T>() == 0 {
             // A zero-sized slice has alignment and a length, but no allocation to reclaim.
             // A Vec of zero-sized values has usize::MAX capacity and owns
             // no heap allocation. Its descriptor stays with the worker.
-            let slot = self.with_bump(std::alloc::Layout::new::<Vec<T>>(), |block| {
+            let slot = shared.with_bump(std::alloc::Layout::new::<Vec<T>>(), |block| {
                 block.bump_box::<Vec<T>>().ok().map(LeakBox::leak)
             });
             return &mut slot.write(Vec::new()).spare_capacity_mut()[..n];
         }
-        self.with_bump(layout, |block| block.bump_array::<T>(n).ok().map(LeakBox::leak))
+        shared.with_bump(layout, |block| block.bump_array::<T>(n).ok().map(LeakBox::leak))
     }
 
     #[inline]

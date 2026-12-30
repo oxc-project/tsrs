@@ -1080,7 +1080,11 @@ impl Checker {
             }
             Kind::ElementAccessExpression => {
                 let key = node.as_element_access_expression().argument_expression;
-                key.kind() != Kind::StringLiteral || names.contains(key.text())
+                // The text of an old-style octal number above 2^53 is not rounded, its property name is.
+                !ast::is_string_or_numeric_literal_like(key)
+                    || key.kind() == Kind::NumericLiteral
+                        && key.as_numeric_literal().token_flags().intersects(TokenFlags::Octal)
+                    || names.contains(key.text())
             }
             _ => true,
         }

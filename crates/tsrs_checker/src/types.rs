@@ -1416,9 +1416,11 @@ impl<'db: 'cx, 'cx> TypeAliasOptExt<'db, 'cx> for Option<P<'cx, TypeAlias<'db, '
 //
 // Attach the payload directly to the header. The type's symbol and alias
 // are shared by all variants and fit alongside the flags without a body link.
-#[derive(ref_cast::RefCast)]
-#[repr(transparent)]
-pub struct Type<'db, 'cx>(payload::Header<'db, 'cx>);
+#[repr(C, align(8))]
+pub struct Type<'db, 'cx> {
+    links: TypeLinks<'db, 'cx>,
+    fields: TypeFields<'db, 'cx>,
+}
 
 pub struct TypeFields<'db, 'cx> {
     flags: TypeFlags,
@@ -1430,85 +1432,17 @@ impl<'db: 'cx, 'cx> std::ops::Deref for Type<'db, 'cx> {
     type Target = TypeFields<'db, 'cx>;
     #[inline]
     fn deref(&self) -> &Self::Target {
-        self.0.fields()
+        &self.fields
     }
 }
 const _: () =
     assert!(std::mem::size_of::<Type>() == if cfg!(target_pointer_width = "32") { 32 } else { 40 });
-const _: () = assert!(size_of::<Option<payload::Header>>() == size_of::<payload::Header>());
+
+const _: () = assert!(size_of::<Option<Type>>() == size_of::<Type>());
 
 pub(crate) mod payload {
     use super::*;
     use tsrs_core::ptr::record;
-    pub struct Family<'db, 'cx>(std::marker::PhantomData<&'cx &'db ()>);
-    impl<'db: 'cx, 'cx> record::Family for Family<'db, 'cx> {
-        const BITS: u8 = 5;
-        type Slots = ();
-        type Tree = (
-            (
-                (
-                    (
-                        (
-                            record::Leaf<IntrinsicType<'db, 'cx>>,
-                            record::Leaf<LiteralType<'db, 'cx>>,
-                        ),
-                        (
-                            record::Leaf<UniqueESSymbolType<'db, 'cx>>,
-                            record::Leaf<ObjectType<'db, 'cx>>,
-                        ),
-                    ),
-                    (
-                        (
-                            record::Leaf<TypeReference<'db, 'cx>>,
-                            record::Leaf<InterfaceType<'db, 'cx>>,
-                        ),
-                        (
-                            record::Leaf<TupleType<'db, 'cx>>,
-                            record::Leaf<InstantiationExpressionType<'db, 'cx>>,
-                        ),
-                    ),
-                ),
-                (
-                    (
-                        (
-                            record::Leaf<MappedType<'db, 'cx>>,
-                            record::Leaf<ReverseMappedType<'db, 'cx>>,
-                        ),
-                        (
-                            record::Leaf<EvolvingArrayType<'db, 'cx>>,
-                            record::Leaf<UnionType<'db, 'cx>>,
-                        ),
-                    ),
-                    (
-                        (
-                            record::Leaf<IntersectionType<'db, 'cx>>,
-                            record::Leaf<TypeParameter<'db, 'cx>>,
-                        ),
-                        (
-                            record::Leaf<IndexType<'db, 'cx>>,
-                            record::Leaf<IndexedAccessType<'db, 'cx>>,
-                        ),
-                    ),
-                ),
-            ),
-            (
-                (
-                    (
-                        (
-                            record::Leaf<TemplateLiteralType<'db, 'cx>>,
-                            record::Leaf<StringMappingType<'db, 'cx>>,
-                        ),
-                        (
-                            record::Leaf<SubstitutionType<'db, 'cx>>,
-                            record::Leaf<ConditionalType<'db, 'cx>>,
-                        ),
-                    ),
-                    (),
-                ),
-                (),
-            ),
-        );
-    }
     // Three frequently read decisions fit beside the discriminator without
     // changing the type header. All depend only on initial flags. In particular
     // the mapped bit, unlike the reference bit, never changes after creation.
@@ -1544,10 +1478,7 @@ pub(crate) mod payload {
         }
     }
 
-    pub(super) type Label<'db, 'cx> = record::Tagged<TypeLinks<'db, 'cx>>;
-    pub type Header<'db, 'cx> =
-        record::Record<Family<'db, 'cx>, TypeFields<'db, 'cx>, Label<'db, 'cx>>;
-    pub type Block<'db, 'cx, D> = record::Joined<Header<'db, 'cx>, D>;
+    pub type Block<'db, 'cx, D> = record::Joined<Type<'db, 'cx>, D>;
 
     type Slots<'db, 'cx, D> = tsrs_core::arena::RecordBatch<'cx, Block<'db, 'cx, D>>;
 
@@ -1583,11 +1514,11 @@ pub trait TypePayload<'db, 'cx>: payload::Sealed<'db, 'cx> + Send + Sync + Sized
 }
 
 macro_rules! type_payloads {
-    ($($tag:ident => $record:ident [$($branch:tt)+] $($slot:ident)?,)+) => {
+    ($($tag:ident => $record:ident $($slot:ident)?,)+) => {
         #[repr(u8)]
         #[derive(Clone, Copy, PartialEq, Eq, Debug, zerocopy::IntoBytes, zerocopy::Immutable)]
         pub enum TypeDataTag {
-            $($tag = $record::<'static,'static>::PATH.index(),)+
+            $($tag,)+
         }
         #[derive(Clone, Copy)]
         pub enum TypeData<'db,'cx,'a> { $($tag(&'a $record<'db,'cx>),)+ }
@@ -1611,44 +1542,27 @@ macro_rules! type_payloads {
                 match self { $( Self::$tag(properties, _, _) )|+ => properties }
             }
         }
-        impl tsrs_core::ptr::record::Discriminant for TypeLinks<'_, '_> {
-            #[inline]
-            fn discriminant(&self) -> u8 { self.kind() as u8 }
-        }
         $(
-            impl<'db:'cx,'cx> tsrs_core::ptr::record::Project<payload::Family<'db,'cx>,payload::Label<'db,'cx>> for $record<'db,'cx> {
-                #[inline]
-                fn slots() {}
-                #[inline]
-                fn project<'s>(_:&(),links:&'s payload::Label<'db,'cx>)->Option<&'s Self>{
-                    if let TypeLinks::$tag(_, _, field)=&links.0 {Some(*field)} else {None}
-                }
-            }
-            impl<'db:'cx,'cx> $record<'db,'cx> {
-                const PATH: tsrs_core::ptr::record::Variant<payload::Family<'db,'cx>,Self> =
-                    tsrs_core::ptr::record::Path::<payload::Family<'db,'cx>,_>::root()$(.split().$branch)+;
-            }
             impl<'db:'cx,'cx> payload::Sealed<'db,'cx> for $record<'db,'cx> {
                 #[inline]
                 fn into_type(self,db:crate::CheckerDb<'db,'cx>,flags: TypeFlags,object_flags: ObjectFlags,id:TypeId,distributed:payload::Distribution,_batches: Option<&payload::Batches<'db,'cx>>)->P<'cx,Type<'db,'cx>> {
                     use crate::storage::CheckerRecord;
-                    use ref_cast::RefCast;
                     let fields = TypeFields {
                         flags, id,
                         alias: Default::default(),
                         symbol: Default::default(),
                     };
                     let properties=payload::Properties::new(flags,object_flags,&distributed);
-                    let make_header=|data| {
-                        let label=tsrs_core::ptr::record::Tagged(TypeLinks::$tag(properties,tsrs_core::SharedCell::new(object_flags),data));
-                        Self::PATH.header(fields,label)
+                    let make_header=|data| Type {
+                        links: TypeLinks::$tag(properties,tsrs_core::SharedCell::new(object_flags),data),
+                        fields,
                     };
                     $(if let Some(batches) = _batches {
                         let (header,_)=payload::Block::<Self>::allocate_batch(&batches.$slot,||payload::Block::<Self>::writer(db),self,make_header);
-                        return header.handle(Type::ref_cast);
+                        return header;
                     })?
                     let (header,_)=payload::Block::<Self>::allocate(&payload::Block::<Self>::writer(db),self,make_header);
-                    header.handle(Type::ref_cast)
+                    header
                 }
             }
             impl<'db:'cx,'cx> TypePayload<'db,'cx> for $record<'db,'cx> {
@@ -1658,43 +1572,43 @@ macro_rules! type_payloads {
         impl<'db:'cx,'cx> Type<'db,'cx> {
             #[inline]
             pub fn data(&self) -> TypeData<'db,'cx,'_> {
-                match self.data_tag() {
-                    $(TypeDataTag::$tag=>TypeData::$tag(self.0.payload($record::PATH)),)+
+                match self.links {
+                    $(TypeLinks::$tag(_,_,data)=>TypeData::$tag(data),)+
                 }
             }
             #[inline]
-            pub fn data_tag(&self)->TypeDataTag { self.0.label().kind() }
+            pub fn data_tag(&self)->TypeDataTag { self.links.kind() }
             #[inline]
-            pub(crate) fn is_distributed(&self)->bool {self.0.label().properties().distributed}
+            pub(crate) fn is_distributed(&self)->bool {self.links.properties().distributed}
             #[inline]
-            pub(crate) fn already_apparent(&self)->bool {self.0.label().properties().apparent}
+            pub(crate) fn already_apparent(&self)->bool {self.links.properties().apparent}
             #[inline]
-            pub(crate) fn already_reduced_apparent(&self)->bool {self.0.label().properties().reduced_apparent}
+            pub(crate) fn already_reduced_apparent(&self)->bool {self.links.properties().reduced_apparent}
         }
     };
 }
 
 type_payloads! {
-    Intrinsic => IntrinsicType [0 0 0 0 0],
-    Literal => LiteralType [0 0 0 0 1] literals,
-    UniqueESSymbol => UniqueESSymbolType [0 0 0 1 0],
-    Object => ObjectType [0 0 0 1 1] objects,
-    TypeReference => TypeReference [0 0 1 0 0] references,
-    Interface => InterfaceType [0 0 1 0 1],
-    Tuple => TupleType [0 0 1 1 0],
-    InstantiationExpression => InstantiationExpressionType [0 0 1 1 1],
-    Mapped => MappedType [0 1 0 0 0],
-    ReverseMapped => ReverseMappedType [0 1 0 0 1],
-    EvolvingArray => EvolvingArrayType [0 1 0 1 0],
-    Union => UnionType [0 1 0 1 1] unions,
-    Intersection => IntersectionType [0 1 1 0 0] intersections,
-    TypeParameter => TypeParameter [0 1 1 0 1],
-    Index => IndexType [0 1 1 1 0],
-    IndexedAccess => IndexedAccessType [0 1 1 1 1],
-    TemplateLiteral => TemplateLiteralType [1 0 0 0 0],
-    StringMapping => StringMappingType [1 0 0 0 1],
-    Substitution => SubstitutionType [1 0 0 1 0],
-    Conditional => ConditionalType [1 0 0 1 1],
+    Intrinsic => IntrinsicType,
+    Literal => LiteralType literals,
+    UniqueESSymbol => UniqueESSymbolType,
+    Object => ObjectType objects,
+    TypeReference => TypeReference references,
+    Interface => InterfaceType,
+    Tuple => TupleType,
+    InstantiationExpression => InstantiationExpressionType,
+    Mapped => MappedType,
+    ReverseMapped => ReverseMappedType,
+    EvolvingArray => EvolvingArrayType,
+    Union => UnionType unions,
+    Intersection => IntersectionType intersections,
+    TypeParameter => TypeParameter,
+    Index => IndexType,
+    IndexedAccess => IndexedAccessType,
+    TemplateLiteral => TemplateLiteralType,
+    StringMapping => StringMappingType,
+    Substitution => SubstitutionType,
+    Conditional => ConditionalType,
 }
 
 impl<'db: 'cx, 'cx> Type<'db, 'cx> {
@@ -1754,7 +1668,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
 
     #[inline]
     pub fn object_flags(&self) -> ObjectFlags {
-        self.0.label().attributes().get()
+        self.links.attributes().get()
     }
 
     /// Read this checker's lazy flags in addition to the flags present at
@@ -1763,7 +1677,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     #[inline]
     pub(crate) fn object_flags_lazy(&self) -> ObjectFlags {
         let flags = self.object_flags();
-        if !tsrs_core::sharedgraph::dirty(std::ptr::from_ref(self.0.label().attributes()).addr()) {
+        if !tsrs_core::sharedgraph::dirty(std::ptr::from_ref(self.links.attributes()).addr()) {
             return flags;
         }
         self.frozen_object_flags(flags)
@@ -1786,84 +1700,123 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
         );
         if tsrs_core::sharedgraph::frozen(self) {
             tsrs_core::sharedgraph::set_id_word_frozen(
-                std::ptr::from_ref(self.0.label().attributes()).addr(),
+                std::ptr::from_ref(self.links.attributes()).addr(),
                 self.id.0,
                 flags.bits() as u64,
             );
             return;
         }
-        self.0.label().attributes().set(flags);
+        self.links.attributes().set(flags);
     }
 
     // Casts for concrete struct types
 
     #[inline]
     pub fn as_intrinsic_type(&self) -> &IntrinsicType<'db, 'cx> {
-        self.0.payload::<IntrinsicType>(IntrinsicType::PATH)
+        let TypeLinks::Intrinsic(_, _, data) = self.links else { panic!("expected IntrinsicType") };
+        data
     }
     #[inline]
     pub fn as_literal_type(&self) -> &LiteralType<'db, 'cx> {
-        self.0.payload::<LiteralType>(LiteralType::PATH)
+        let TypeLinks::Literal(_, _, data) = self.links else { panic!("expected LiteralType") };
+        data
     }
     #[inline]
     pub fn as_unique_es_symbol_type(&self) -> &UniqueESSymbolType<'db, 'cx> {
-        self.0.payload::<UniqueESSymbolType>(UniqueESSymbolType::PATH)
+        let TypeLinks::UniqueESSymbol(_, _, data) = self.links else {
+            panic!("expected UniqueESSymbolType")
+        };
+        data
     }
     #[inline]
     pub fn as_tuple_type(&self) -> &TupleType<'db, 'cx> {
-        self.0.payload::<TupleType>(TupleType::PATH)
+        let TypeLinks::Tuple(_, _, data) = self.links else { panic!("expected TupleType") };
+        data
     }
     #[inline]
     pub fn as_instantiation_expression_type(&self) -> &InstantiationExpressionType<'db, 'cx> {
-        self.0.payload::<InstantiationExpressionType>(InstantiationExpressionType::PATH)
+        let TypeLinks::InstantiationExpression(_, _, data) = self.links else {
+            panic!("expected InstantiationExpressionType")
+        };
+        data
     }
     #[inline]
     pub fn as_mapped_type(&self) -> &MappedType<'db, 'cx> {
-        self.0.payload::<MappedType>(MappedType::PATH)
+        let TypeLinks::Mapped(_, _, data) = self.links else { panic!("expected MappedType") };
+        data
     }
     #[inline]
     pub fn as_reverse_mapped_type(&self) -> &ReverseMappedType<'db, 'cx> {
-        self.0.payload::<ReverseMappedType>(ReverseMappedType::PATH)
+        let TypeLinks::ReverseMapped(_, _, data) = self.links else {
+            panic!("expected ReverseMappedType")
+        };
+        data
     }
     #[inline]
     pub fn as_evolving_array_type(&self) -> &EvolvingArrayType<'db, 'cx> {
-        self.0.payload::<EvolvingArrayType>(EvolvingArrayType::PATH)
+        let TypeLinks::EvolvingArray(_, _, data) = self.links else {
+            panic!("expected EvolvingArrayType")
+        };
+        data
     }
     #[inline]
     pub fn as_type_parameter(&self) -> &TypeParameter<'db, 'cx> {
-        self.0.payload::<TypeParameter>(TypeParameter::PATH)
+        let TypeLinks::TypeParameter(_, _, data) = self.links else {
+            panic!("expected TypeParameter")
+        };
+        data
     }
     #[inline]
     pub fn as_union_type(&self) -> &UnionType<'db, 'cx> {
-        self.0.payload::<UnionType>(UnionType::PATH)
+        let TypeLinks::Union(_, _, data) = self.links else { panic!("expected UnionType") };
+        data
     }
     #[inline]
     pub fn as_intersection_type(&self) -> &IntersectionType<'db, 'cx> {
-        self.0.payload::<IntersectionType>(IntersectionType::PATH)
+        let TypeLinks::Intersection(_, _, data) = self.links else {
+            panic!("expected IntersectionType")
+        };
+        data
     }
     #[inline]
     pub fn as_index_type(&self) -> &IndexType<'db, 'cx> {
-        self.0.payload::<IndexType>(IndexType::PATH)
+        let TypeLinks::Index(_, _, data) = self.links else { panic!("expected IndexType") };
+        data
     }
     #[inline]
     pub fn as_indexed_access_type(&self) -> &IndexedAccessType<'db, 'cx> {
-        self.0.payload::<IndexedAccessType>(IndexedAccessType::PATH)
+        let TypeLinks::IndexedAccess(_, _, data) = self.links else {
+            panic!("expected IndexedAccessType")
+        };
+        data
     }
     #[inline]
     pub fn as_template_literal_type(&self) -> &TemplateLiteralType<'db, 'cx> {
-        self.0.payload::<TemplateLiteralType>(TemplateLiteralType::PATH)
+        let TypeLinks::TemplateLiteral(_, _, data) = self.links else {
+            panic!("expected TemplateLiteralType")
+        };
+        data
     }
     #[inline]
     pub fn as_string_mapping_type(&self) -> &StringMappingType<'db, 'cx> {
-        self.0.payload::<StringMappingType>(StringMappingType::PATH)
+        let TypeLinks::StringMapping(_, _, data) = self.links else {
+            panic!("expected StringMappingType")
+        };
+        data
     }
     #[inline]
     pub fn as_substitution_type(&self) -> &SubstitutionType<'db, 'cx> {
-        self.0.payload::<SubstitutionType>(SubstitutionType::PATH)
+        let TypeLinks::Substitution(_, _, data) = self.links else {
+            panic!("expected SubstitutionType")
+        };
+        data
     }
     #[inline]
     pub fn as_conditional_type(&self) -> &ConditionalType<'db, 'cx> {
-        self.0.payload::<ConditionalType>(ConditionalType::PATH)
+        let TypeLinks::Conditional(_, _, data) = self.links else {
+            panic!("expected ConditionalType")
+        };
+        data
     }
 
     // Casts for embedded struct types. `as_*` panics where Go would return nil; `try_as_*` mirrors Go's nil result.
@@ -1891,87 +1844,69 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     }
     #[inline]
     pub fn try_as_constrained_type(&self) -> Option<&ConstrainedType<'db, 'cx>> {
-        Some(match self.data_tag() {
-            TypeDataTag::TypeParameter => self.0.payload::<TypeParameter>(TypeParameter::PATH),
-            TypeDataTag::Index => self.0.payload::<IndexType>(IndexType::PATH),
-            TypeDataTag::IndexedAccess => {
-                self.0.payload::<IndexedAccessType>(IndexedAccessType::PATH)
-            }
-            TypeDataTag::TemplateLiteral => {
-                self.0.payload::<TemplateLiteralType>(TemplateLiteralType::PATH)
-            }
-            TypeDataTag::StringMapping => {
-                self.0.payload::<StringMappingType>(StringMappingType::PATH)
-            }
-            TypeDataTag::Substitution => self.0.payload::<SubstitutionType>(SubstitutionType::PATH),
-            TypeDataTag::Conditional => self.0.payload::<ConditionalType>(ConditionalType::PATH),
+        Some(match self.links {
+            TypeLinks::TypeParameter(_, _, data) => data,
+            TypeLinks::Index(_, _, data) => data,
+            TypeLinks::IndexedAccess(_, _, data) => data,
+            TypeLinks::TemplateLiteral(_, _, data) => data,
+            TypeLinks::StringMapping(_, _, data) => data,
+            TypeLinks::Substitution(_, _, data) => data,
+            TypeLinks::Conditional(_, _, data) => data,
             _ => return None,
         })
     }
     #[inline]
     pub fn try_as_structured_type(&self) -> Option<&StructuredType<'db, 'cx>> {
-        Some(match self.data_tag() {
-            TypeDataTag::Object => self.0.payload::<ObjectType>(ObjectType::PATH),
-            TypeDataTag::TypeReference => self.0.payload::<TypeReference>(TypeReference::PATH),
-            TypeDataTag::Interface => self.0.payload::<InterfaceType>(InterfaceType::PATH),
-            TypeDataTag::Tuple => self.0.payload::<TupleType>(TupleType::PATH),
-            TypeDataTag::InstantiationExpression => {
-                self.0.payload::<InstantiationExpressionType>(InstantiationExpressionType::PATH)
-            }
-            TypeDataTag::Mapped => self.0.payload::<MappedType>(MappedType::PATH),
-            TypeDataTag::ReverseMapped => {
-                self.0.payload::<ReverseMappedType>(ReverseMappedType::PATH)
-            }
-            TypeDataTag::EvolvingArray => {
-                self.0.payload::<EvolvingArrayType>(EvolvingArrayType::PATH)
-            }
-            TypeDataTag::Union => self.0.payload::<UnionType>(UnionType::PATH),
-            TypeDataTag::Intersection => self.0.payload::<IntersectionType>(IntersectionType::PATH),
+        Some(match self.links {
+            TypeLinks::Object(_, _, data) => data,
+            TypeLinks::TypeReference(_, _, data) => data,
+            TypeLinks::Interface(_, _, data) => data,
+            TypeLinks::Tuple(_, _, data) => data,
+            TypeLinks::InstantiationExpression(_, _, data) => data,
+            TypeLinks::Mapped(_, _, data) => data,
+            TypeLinks::ReverseMapped(_, _, data) => data,
+            TypeLinks::EvolvingArray(_, _, data) => data,
+            TypeLinks::Union(_, _, data) => data,
+            TypeLinks::Intersection(_, _, data) => data,
             _ => return None,
         })
     }
     #[inline]
     pub fn try_as_object_type(&self) -> Option<&ObjectType<'db, 'cx>> {
-        Some(match self.data_tag() {
-            TypeDataTag::Object => self.0.payload::<ObjectType>(ObjectType::PATH),
-            TypeDataTag::TypeReference => self.0.payload::<TypeReference>(TypeReference::PATH),
-            TypeDataTag::Interface => self.0.payload::<InterfaceType>(InterfaceType::PATH),
-            TypeDataTag::Tuple => self.0.payload::<TupleType>(TupleType::PATH),
-            TypeDataTag::InstantiationExpression => {
-                self.0.payload::<InstantiationExpressionType>(InstantiationExpressionType::PATH)
-            }
-            TypeDataTag::Mapped => self.0.payload::<MappedType>(MappedType::PATH),
-            TypeDataTag::ReverseMapped => {
-                self.0.payload::<ReverseMappedType>(ReverseMappedType::PATH)
-            }
-            TypeDataTag::EvolvingArray => {
-                self.0.payload::<EvolvingArrayType>(EvolvingArrayType::PATH)
-            }
+        Some(match self.links {
+            TypeLinks::Object(_, _, data) => data,
+            TypeLinks::TypeReference(_, _, data) => data,
+            TypeLinks::Interface(_, _, data) => data,
+            TypeLinks::Tuple(_, _, data) => data,
+            TypeLinks::InstantiationExpression(_, _, data) => data,
+            TypeLinks::Mapped(_, _, data) => data,
+            TypeLinks::ReverseMapped(_, _, data) => data,
+            TypeLinks::EvolvingArray(_, _, data) => data,
             _ => return None,
         })
     }
     #[inline]
     pub fn try_as_type_reference(&self) -> Option<&TypeReference<'db, 'cx>> {
-        Some(match self.data_tag() {
-            TypeDataTag::TypeReference => self.0.payload::<TypeReference>(TypeReference::PATH),
-            TypeDataTag::Interface => self.0.payload::<InterfaceType>(InterfaceType::PATH),
-            TypeDataTag::Tuple => self.0.payload::<TupleType>(TupleType::PATH),
+        Some(match self.links {
+            TypeLinks::TypeReference(_, _, data) => data,
+            TypeLinks::Interface(_, _, data) => data,
+            TypeLinks::Tuple(_, _, data) => data,
             _ => return None,
         })
     }
     #[inline]
     pub fn try_as_interface_type(&self) -> Option<&InterfaceType<'db, 'cx>> {
-        Some(match self.data_tag() {
-            TypeDataTag::Interface => self.0.payload::<InterfaceType>(InterfaceType::PATH),
-            TypeDataTag::Tuple => self.0.payload::<TupleType>(TupleType::PATH),
+        Some(match self.links {
+            TypeLinks::Interface(_, _, data) => data,
+            TypeLinks::Tuple(_, _, data) => data,
             _ => return None,
         })
     }
     #[inline]
     pub fn try_as_union_or_intersection_type(&self) -> Option<&UnionOrIntersectionType<'db, 'cx>> {
-        Some(match self.data_tag() {
-            TypeDataTag::Union => self.0.payload::<UnionType>(UnionType::PATH),
-            TypeDataTag::Intersection => self.0.payload::<IntersectionType>(IntersectionType::PATH),
+        Some(match self.links {
+            TypeLinks::Union(_, _, data) => data,
+            TypeLinks::Intersection(_, _, data) => data,
             _ => return None,
         })
     }
@@ -2019,14 +1954,10 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
 
     #[inline]
     pub fn types(&self) -> &'cx [P<'cx, Type<'db, 'cx>>] {
-        match self.data_tag() {
-            TypeDataTag::Union => self.0.payload::<UnionType>(UnionType::PATH).types,
-            TypeDataTag::Intersection => {
-                self.0.payload::<IntersectionType>(IntersectionType::PATH).types
-            }
-            TypeDataTag::TemplateLiteral => {
-                self.0.payload::<TemplateLiteralType>(TemplateLiteralType::PATH).types
-            }
+        match self.links {
+            TypeLinks::Union(_, _, data) => data.types,
+            TypeLinks::Intersection(_, _, data) => data.types,
+            TypeLinks::TemplateLiteral(_, _, data) => data.types,
             _ => panic!("Unhandled case in Type.Types"),
         }
     }
@@ -2103,7 +2034,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
 
     #[inline]
     pub fn is_class(&self) -> bool {
-        self.0.label().attributes().get().intersects(ObjectFlags::Class)
+        self.links.attributes().get().intersects(ObjectFlags::Class)
     }
 
     #[inline]
@@ -2119,7 +2050,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     /// Go `t.IsTupleType()` (= `isTupleType(t)`).
     #[inline]
     pub fn is_tuple_type(&self) -> bool {
-        self.0.label().attributes().get().intersects(ObjectFlags::Reference)
+        self.links.attributes().get().intersects(ObjectFlags::Reference)
             && self
                 .as_type_reference()
                 .target

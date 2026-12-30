@@ -1,5 +1,4 @@
-use ref_cast::RefCast;
-use tsrs_core::ptr::record::{Block, Discriminant, Family, Field, Leaf, Path, Record, Tagged};
+use tsrs_core::ptr::record::Attached;
 
 use std::hash::BuildHasher;
 use std::sync::atomic::AtomicU32;
@@ -20,15 +19,17 @@ use crate::*;
 // The first declaration can also be the value declaration. Replacing
 // that first element moves the value declaration into the tables.
 
-#[repr(transparent)]
-#[derive(RefCast)]
-pub struct Symbol<'db>(Record<SymbolFamily<'db>, SymbolFields, LinkFields<'db>>);
+#[repr(C, align(8))]
+pub struct Symbol<'db> {
+    origin: SymbolOrigin<'db>,
+    fields: SymbolFields,
+}
 
 impl std::ops::Deref for Symbol<'_> {
     type Target = SymbolFields;
     #[inline]
     fn deref(&self) -> &SymbolFields {
-        self.0.fields()
+        &self.fields
     }
 }
 
@@ -55,65 +56,25 @@ impl<'db> SymbolData<'db> {
     }
 }
 
-#[doc(hidden)]
-pub struct SymbolFamily<'db>(std::marker::PhantomData<&'db ()>);
-impl<'db> Family for SymbolFamily<'db> {
-    type Tree = (Leaf<SymbolData<'db>>, Leaf<()>);
-    type Slots = ();
-}
+pub type SymbolWithData<'db> = Attached<Symbol<'db>, SymbolData<'db>>;
 
-#[doc(hidden)]
-pub struct SymbolOrigin<'db> {
-    source: Field<'db, SymbolWithData<'db>>,
+struct SymbolOrigin<'db> {
+    source: tsrs_core::SharedCell<Option<P<'db, SymbolWithData<'db>>>>,
     checks: OwnedCell<u32>,
 }
-
 impl<'db> SymbolOrigin<'db> {
     #[inline]
-    fn source(&self) -> &'db SymbolWithData<'db> {
+    fn source(&self) -> P<'db, SymbolWithData<'db>> {
         self.source.get().expect("unpublished symbol")
     }
 }
 
-impl Discriminant for SymbolOrigin<'_> {
-    #[inline]
-    fn discriminant(&self) -> u8 {
-        ((self.checks.get() & SHARED_DATA) >> 24) as u8
-    }
-}
-
-type LinkFields<'db> = Tagged<SymbolOrigin<'db>>;
-
-impl<'db> tsrs_core::ptr::record::Project<SymbolFamily<'db>, LinkFields<'db>> for SymbolData<'db> {
-    #[inline]
-    fn slots() {}
-    #[inline]
-    fn project<'s>((): &(), label: &'s LinkFields<'db>) -> Option<&'s Self> {
-        Some(label.source().parts().1)
-    }
-}
-
-impl<'db> tsrs_core::ptr::record::Project<SymbolFamily<'db>, LinkFields<'db>> for () {
-    #[inline]
-    fn slots() {}
-    #[inline]
-    fn project<'s>((): &(), _: &'s LinkFields<'db>) -> Option<&'s Self> {
-        Some(&())
-    }
-}
-impl<'db> tsrs_core::ptr::record::Publish<'db, SymbolFamily<'db>, LinkFields<'db>> for () {
-    #[inline]
-    fn publish(&'db self, (): &(), _: &LinkFields<'db>) {}
-}
-
-pub type SymbolBlock<'db, D> = Block<SymbolFamily<'db>, SymbolFields, LinkFields<'db>, D>;
-pub type SymbolWithData<'db> = SymbolBlock<'db, SymbolData<'db>>;
 /// Disjoint write cursors for checker-created symbols, including instances
 /// that share the declarations of a previously published symbol.
 #[derive(Default)]
 pub struct SymbolBatches<'db> {
     owners: tsrs_core::arena::RecordBatch<'db, SymbolWithData<'db>>,
-    instances: tsrs_core::arena::RecordBatch<'db, SymbolBlock<'db, ()>>,
+    instances: tsrs_core::arena::RecordBatch<'db, Symbol<'db>>,
 }
 
 type Target<'db> = tsrs_core::ptr::PointerPair<'db, Symbol<'db>, SymbolTables<'db>>;
@@ -137,7 +98,7 @@ const TAG_VALUE_FIRST: u32 = 1 << 30;
 const TAG_TABLES: u32 = 1 << 29;
 const LAYOUT_MASK: u32 = SHARED_DATA | TAG_TABLES | TAG_VALUE_FIRST;
 const _: () = assert!(CheckFlags::all().bits() & LAYOUT_MASK == 0);
-const _: () = assert!(SymbolWithData::PAYLOAD_OFFSET == std::mem::size_of::<Symbol>());
+const _: () = assert!(std::mem::offset_of!(SymbolWithData, data) == std::mem::size_of::<Symbol>());
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     assert!(size_of::<Symbol>() == 24);
@@ -184,7 +145,7 @@ impl<'db> Symbol<'db> {
             let block = batches.owners.alloc(Self::owner_block(flags, data, checks), || {
                 crate::storage::symbols(db).split().0
             });
-            Self::publish(block.into_ref())
+            Self::publish(block)
         } else {
             Symbol::alloc(db.into(), flags, data, checks)
         };
@@ -242,11 +203,16 @@ impl<'db> Symbol<'db> {
 
     #[inline]
     fn owner_block(flags: SymbolFlags, data: SymbolData<'db>, checks: u32) -> SymbolWithData<'db> {
-        Path::<SymbolFamily<'db>, _>::root().split().0.pack(
-            SymbolFields { flags: OwnedCell::new(flags), id: AtomicU32::new(0) },
-            Tagged(SymbolOrigin { source: Field::default(), checks: OwnedCell::new(checks) }),
+        Attached {
+            header: Symbol {
+                fields: SymbolFields { flags: OwnedCell::new(flags), id: AtomicU32::new(0) },
+                origin: SymbolOrigin {
+                    source: tsrs_core::SharedCell::default(),
+                    checks: OwnedCell::new(checks),
+                },
+            },
             data,
-        )
+        }
     }
 
     /// An ordinary data owner without an id.
@@ -259,17 +225,17 @@ impl<'db> Symbol<'db> {
     ) -> P<'db, Symbol<'db>> {
         let block = Self::owner_block(flags, data, checks);
         let allocation = tsrs_core::shared_graph!(
-            crate::storage::symbols(writer.db).split().0.alloc_ref(block),
-            writer.local.alloc_ref_dropless(block)
+            crate::storage::symbols(writer.db).split().0.alloc(block),
+            writer.local.alloc_dropless(block)
         );
         Self::publish(allocation)
     }
 
     #[inline]
-    fn publish(allocation: &'db SymbolWithData<'db>) -> P<'db, Symbol<'db>> {
-        let header = allocation.parts().0;
-        header.label().source.publish(allocation);
-        header.handle(Self::ref_cast)
+    fn publish(allocation: P<'db, SymbolWithData<'db>>) -> P<'db, Symbol<'db>> {
+        let header = allocation.header();
+        header.origin.source.set(Some(allocation));
+        header
     }
 
     /// `new` with the links of the checker that makes the symbol in front of it (`links_offset`), `state` in them.
@@ -342,27 +308,25 @@ impl<'db> Symbol<'db> {
         initial: CheckFlags,
         inherit: CheckFlags,
     ) -> P<'db, Symbol<'db>> {
-        let data = source.0.label().source();
+        let data = source.origin.source();
         let flags = initial | (source.check_flags() & inherit);
         assert_eq!(flags.bits() & LAYOUT_MASK, 0, "check flags overlap the symbol layout tags");
-        let block = Path::<SymbolFamily<'db>, _>::root().split().1.pack(
-            SymbolFields {
+        let instance = Symbol {
+            fields: SymbolFields {
                 flags: OwnedCell::new(source.flags() | SymbolFlags::Transient),
                 id: AtomicU32::new(0),
             },
-            Tagged(SymbolOrigin {
-                source: Field::new(data),
+            origin: SymbolOrigin {
+                source: tsrs_core::SharedCell::new(Some(data)),
                 checks: OwnedCell::new(SHARED_DATA | flags.bits()),
-            }),
-            (),
-        );
-        let writer = || crate::storage::symbols(db).split().1;
-        let record = if let Some(batches) = batches {
-            block.allocate_batch(&batches.instances, writer)
-        } else {
-            block.allocate(&writer())
+            },
         };
-        let s = record.handle(Self::ref_cast);
+        let writer = || crate::storage::symbols(db).split().1;
+        let s = if let Some(batches) = batches {
+            batches.instances.alloc(instance, writer)
+        } else {
+            writer().alloc(instance)
+        };
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
         }
@@ -370,33 +334,33 @@ impl<'db> Symbol<'db> {
 
     #[inline]
     pub fn shares_data(&self) -> bool {
-        self.0.label().checks.get() & SHARED_DATA != 0
+        self.origin.checks.get() & SHARED_DATA != 0
     }
 
     #[inline]
     fn data(&self) -> &'db SymbolData<'db> {
-        self.0.label().source().parts().1
+        &self.origin.source().into_ref().data
     }
 
     /// Nested instances always point at the original owner.
     #[inline]
     pub fn shared_data_owner(&self) -> Option<P<'db, Symbol<'db>>> {
-        self.shares_data().then(|| self.0.label().source().parts().0.handle(Self::ref_cast))
+        self.shares_data().then(|| self.origin.source().header())
     }
 
     #[inline]
     fn owner(&self) -> &Self {
-        Self::ref_cast(self.0.label().source().parts().0)
+        self.origin.source().header().into_ref()
     }
 
     #[inline]
     fn value_first(&self) -> bool {
-        self.owner().0.label().checks.get() & TAG_VALUE_FIRST != 0
+        self.owner().origin.checks.get() & TAG_VALUE_FIRST != 0
     }
 
     #[inline]
     fn mark_first(&self, first: bool) {
-        let checks = &self.owner().0.label().checks;
+        let checks = &self.owner().origin.checks;
         checks.set(if first {
             checks.get() | TAG_VALUE_FIRST
         } else {
@@ -414,13 +378,13 @@ impl<'db> Symbol<'db> {
     }
     #[inline]
     pub fn check_flags(&self) -> CheckFlags {
-        CheckFlags::from_bits_retain(self.0.label().checks.get() & !LAYOUT_MASK)
+        CheckFlags::from_bits_retain(self.origin.checks.get() & !LAYOUT_MASK)
     }
     /// Updating semantic check flags preserves the ownership and declaration tags.
     #[inline]
     pub fn set_check_flags(&self, flags: CheckFlags) {
         assert_eq!(flags.bits() & LAYOUT_MASK, 0, "check flags overlap the symbol layout tags");
-        let checks = &self.0.label().checks;
+        let checks = &self.origin.checks;
         checks.set(flags.bits() | (checks.get() & LAYOUT_MASK));
     }
     #[inline]

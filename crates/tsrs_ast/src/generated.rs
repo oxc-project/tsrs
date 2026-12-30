@@ -3897,7 +3897,7 @@ impl<'db> JSDocParameterOrPropertyTag<'db> {
 
 // ── NodeData ──────────────────────────────────────────────────────────────
 
-/// The node's data struct, as returned by `Node::data()` (the data itself lives right after the header).
+/// The node's data struct, as returned by `Node::data()` (the header holds the payload or a borrow of it).
 #[derive(Clone, Copy)]
 pub enum NodeData<'db, 'a> {
     Token,
@@ -4097,7 +4097,7 @@ pub enum NodeData<'db, 'a> {
     FlowReduceLabelData(&'a FlowReduceLabelData<'db>),
 }
 
-/// Which data struct follows a node's header (one variant per `NodeData` variant).
+/// Which payload a node contains (one variant per `NodeData` variant).
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug, zerocopy::IntoBytes, zerocopy::Immutable)]
 pub enum NodeDataTag {
@@ -5295,622 +5295,6 @@ impl NodeLinks<'_> {
     }
 }
 #[doc(hidden)]
-pub struct NodeFamily<'db>(std::marker::PhantomData<&'db ()>);
-impl<'db> tsrs_core::ptr::record::Family for NodeFamily<'db> {
-    type Tree = (
-        (
-            (
-                (
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<Token>,
-                                    tsrs_core::ptr::record::Leaf<Identifier<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<PrivateIdentifier<'db>>,
-                                    tsrs_core::ptr::record::Leaf<QualifiedName<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<ComputedPropertyName<'db>>,
-                                    tsrs_core::ptr::record::Leaf<Decorator<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<EmptyStatement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<IfStatement<'db>>,
-                                ),
-                            ),
-                        ),
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<DoStatement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<WhileStatement<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<ForStatement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ForInOrOfStatement<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<BreakStatement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ContinueStatement<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<ReturnStatement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<WithStatement<'db>>,
-                                ),
-                            ),
-                        ),
-                    ),
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<SwitchStatement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<CaseBlock<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<CaseClause<'db>>,
-                                    tsrs_core::ptr::record::Leaf<DefaultClause<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<ThrowStatement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<TryStatement<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<CatchClause<'db>>,
-                                    tsrs_core::ptr::record::Leaf<DebuggerStatement<'db>>,
-                                ),
-                            ),
-                        ),
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<LabeledStatement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ExpressionStatement<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<Block<'db>>,
-                                    tsrs_core::ptr::record::Leaf<VariableStatement<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<VariableDeclaration<'db>>,
-                                    tsrs_core::ptr::record::Leaf<VariableDeclarationList<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<BindingPattern<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ParameterDeclaration<'db>>,
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-                (
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<BindingElement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<MissingDeclaration<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<FunctionDeclaration<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ClassDeclaration<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<ClassExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<HeritageClause<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<InterfaceDeclaration<'db>>,
-                                    tsrs_core::ptr::record::Leaf<TypeAliasDeclaration<'db>>,
-                                ),
-                            ),
-                        ),
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<EnumMember<'db>>,
-                                    tsrs_core::ptr::record::Leaf<EnumDeclaration<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<ModuleBlock<'db>>,
-                                    tsrs_core::ptr::record::Leaf<NotEmittedStatement<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<NotEmittedTypeElement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ImportDeclaration<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<ExternalModuleReference<'db>>,
-                                    tsrs_core::ptr::record::Leaf<NamespaceImport<'db>>,
-                                ),
-                            ),
-                        ),
-                    ),
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<NamedImports<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ExportAssignment<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<NamespaceExportDeclaration<'db>>,
-                                    tsrs_core::ptr::record::Leaf<NamespaceExport<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<NamedExports<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ExportSpecifier<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<CallSignatureDeclaration<'db>>,
-                                    tsrs_core::ptr::record::Leaf<
-                                        ConstructSignatureDeclaration<'db>,
-                                    >,
-                                ),
-                            ),
-                        ),
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<ConstructorDeclaration<'db>>,
-                                    tsrs_core::ptr::record::Leaf<GetAccessorDeclaration<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<SetAccessorDeclaration<'db>>,
-                                    tsrs_core::ptr::record::Leaf<IndexSignatureDeclaration<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<MethodSignatureDeclaration<'db>>,
-                                    tsrs_core::ptr::record::Leaf<MethodDeclaration<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<PropertySignatureDeclaration<'db>>,
-                                    tsrs_core::ptr::record::Leaf<PropertyDeclaration<'db>>,
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            (
-                (
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<SemicolonClassElement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ClassStaticBlockDeclaration<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<OmittedExpression>,
-                                    tsrs_core::ptr::record::Leaf<KeywordExpression<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<StringLiteral<'db>>,
-                                    tsrs_core::ptr::record::Leaf<NumericLiteral<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<BigIntLiteral<'db>>,
-                                    tsrs_core::ptr::record::Leaf<RegularExpressionLiteral<'db>>,
-                                ),
-                            ),
-                        ),
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<
-                                        NoSubstitutionTemplateLiteral<'db>,
-                                    >,
-                                    tsrs_core::ptr::record::Leaf<BinaryExpression<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<PrefixUnaryExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<PostfixUnaryExpression<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<YieldExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ArrowFunction<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<FunctionExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<AsExpression<'db>>,
-                                ),
-                            ),
-                        ),
-                    ),
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<SatisfiesExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ConditionalExpression<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<PropertyAccessExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ElementAccessExpression<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<CallExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<NewExpression<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<MetaProperty<'db>>,
-                                    tsrs_core::ptr::record::Leaf<NonNullExpression<'db>>,
-                                ),
-                            ),
-                        ),
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<SpreadElement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<TemplateExpression<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<TemplateSpan<'db>>,
-                                    tsrs_core::ptr::record::Leaf<TaggedTemplateExpression<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<ParenthesizedExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ArrayLiteralExpression<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<ObjectLiteralExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<SpreadAssignment<'db>>,
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-                (
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<PropertyAssignment<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ShorthandPropertyAssignment<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<DeleteExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<TypeOfExpression<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<VoidExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<AwaitExpression<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<TypeAssertion<'db>>,
-                                    tsrs_core::ptr::record::Leaf<KeywordTypeNode>,
-                                ),
-                            ),
-                        ),
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<UnionTypeNode<'db>>,
-                                    tsrs_core::ptr::record::Leaf<IntersectionTypeNode<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<ConditionalTypeNode<'db>>,
-                                    tsrs_core::ptr::record::Leaf<TypeOperatorNode<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<InferTypeNode<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ArrayTypeNode<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<IndexedAccessTypeNode<'db>>,
-                                    tsrs_core::ptr::record::Leaf<TypeReferenceNode<'db>>,
-                                ),
-                            ),
-                        ),
-                    ),
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<ExpressionWithTypeArguments<'db>>,
-                                    tsrs_core::ptr::record::Leaf<LiteralTypeNode<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<ThisTypeNode>,
-                                    tsrs_core::ptr::record::Leaf<TypePredicateNode<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<ImportAttribute<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ImportAttributes<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<TypeQueryNode<'db>>,
-                                    tsrs_core::ptr::record::Leaf<MappedTypeNode<'db>>,
-                                ),
-                            ),
-                        ),
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<TypeLiteralNode<'db>>,
-                                    tsrs_core::ptr::record::Leaf<TupleTypeNode<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<NamedTupleMember<'db>>,
-                                    tsrs_core::ptr::record::Leaf<OptionalTypeNode<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<RestTypeNode<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ParenthesizedTypeNode<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<FunctionTypeNode<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ConstructorTypeNode<'db>>,
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-        ),
-        (
-            (
-                (
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<TemplateHead<'db>>,
-                                    tsrs_core::ptr::record::Leaf<TemplateMiddle<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<TemplateTail<'db>>,
-                                    tsrs_core::ptr::record::Leaf<TemplateLiteralTypeNode<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<TemplateLiteralTypeSpan<'db>>,
-                                    tsrs_core::ptr::record::Leaf<SyntheticExpression<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<PartiallyEmittedExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JsxElement<'db>>,
-                                ),
-                            ),
-                        ),
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<JsxAttributes<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JsxNamespacedName<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<JsxOpeningElement<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JsxSelfClosingElement<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<JsxFragment<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JsxOpeningFragment>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<JsxClosingFragment>,
-                                    tsrs_core::ptr::record::Leaf<JsxAttribute<'db>>,
-                                ),
-                            ),
-                        ),
-                    ),
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<JsxSpreadAttribute<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JsxClosingElement<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<JsxExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JsxText<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<SyntaxList<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDoc<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocTypeExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocNonNullableType<'db>>,
-                                ),
-                            ),
-                        ),
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocNullableType<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocAllType>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocVariadicType<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocOptionalType<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocTypeTag<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocUnknownTag<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocTemplateTag<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocReturnTag<'db>>,
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-                (
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocPublicTag<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocPrivateTag<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocProtectedTag<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocReadonlyTag<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocOverrideTag<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocDeprecatedTag<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocSeeTag<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocImplementsTag<'db>>,
-                                ),
-                            ),
-                        ),
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocAugmentsTag<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocSatisfiesTag<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocThrowsTag<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocThisTag<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocImportTag<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocCallbackTag<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocOverloadTag<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocTypedefTag<'db>>,
-                                ),
-                            ),
-                        ),
-                    ),
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocSignature<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocNameReference<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<SourceFile<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ModuleDeclaration<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<ImportEqualsDeclaration<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ExportDeclaration<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<ImportTypeNode<'db>>,
-                                    tsrs_core::ptr::record::Leaf<ImportClause<'db>>,
-                                ),
-                            ),
-                        ),
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<ImportSpecifier<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocText<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocLink<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocLinkPlain<'db>>,
-                                ),
-                            ),
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocLinkCode<'db>>,
-                                    tsrs_core::ptr::record::Leaf<TypeParameterDeclaration<'db>>,
-                                ),
-                                (
-                                    tsrs_core::ptr::record::Leaf<SyntheticReferenceExpression<'db>>,
-                                    tsrs_core::ptr::record::Leaf<JSDocTypeLiteral<'db>>,
-                                ),
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            (
-                (
-                    (
-                        (
-                            (
-                                (
-                                    tsrs_core::ptr::record::Leaf<JSDocParameterOrPropertyTag<'db>>,
-                                    tsrs_core::ptr::record::Leaf<FlowSwitchClauseData<'db>>,
-                                ),
-                                (tsrs_core::ptr::record::Leaf<FlowReduceLabelData<'db>>, ()),
-                            ),
-                            (((), ()), ((), ())),
-                        ),
-                        ((((), ()), ((), ())), (((), ()), ((), ()))),
-                    ),
-                    (
-                        ((((), ()), ((), ())), (((), ()), ((), ()))),
-                        ((((), ()), ((), ())), (((), ()), ((), ()))),
-                    ),
-                ),
-                (
-                    (
-                        ((((), ()), ((), ())), (((), ()), ((), ()))),
-                        ((((), ()), ((), ())), (((), ()), ((), ()))),
-                    ),
-                    (
-                        ((((), ()), ((), ())), (((), ()), ((), ()))),
-                        ((((), ()), ((), ())), (((), ()), ((), ()))),
-                    ),
-                ),
-            ),
-        ),
-    );
-    type Slots = ();
-}
-#[doc(hidden)]
 pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
     storage(
         (
@@ -5921,7 +5305,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             (
                                 (
                                     tsrs_core::arena::Records<NodeAlloc<'db, Token>>,
-                                    tsrs_core::arena::Records<NodeRecord<'db>>
+                                    tsrs_core::arena::Records<Node<'db>>
                                 ),
                                 (
                                     tsrs_core::arena::Records<
@@ -5932,8 +5316,8 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             ),
                             (
                                 (
-                                    tsrs_core::arena::Records<NodeRecord<'db>>,
-                                    tsrs_core::arena::Records<NodeRecord<'db>>
+                                    tsrs_core::arena::Records<Node<'db>>,
+                                    tsrs_core::arena::Records<Node<'db>>
                                 ),
                                 tsrs_core::arena::Records<NodeAlloc<'db, EmptyStatement<'db>>>
                             )
@@ -6013,9 +5397,9 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                                     tsrs_core::arena::Records<
                                         NodeAlloc<'db, VariableDeclaration<'db>>,
                                     >,
-                                    tsrs_core::arena::Records<NodeRecord<'db>>
+                                    tsrs_core::arena::Records<Node<'db>>
                                 ),
-                                tsrs_core::arena::Records<NodeRecord<'db>>
+                                tsrs_core::arena::Records<Node<'db>>
                             )
                         ),
                         (
@@ -6076,10 +5460,10 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             ),
                             (
                                 (
-                                    tsrs_core::arena::Records<NodeRecord<'db>>,
+                                    tsrs_core::arena::Records<Node<'db>>,
                                     tsrs_core::arena::Records<NodeAlloc<'db, NamespaceImport<'db>>>
                                 ),
-                                tsrs_core::arena::Records<NodeRecord<'db>>
+                                tsrs_core::arena::Records<Node<'db>>
                             )
                         )
                     )
@@ -6100,7 +5484,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                                 ),
                                 (
                                     tsrs_core::arena::Records<NodeAlloc<'db, NamespaceExport<'db>>>,
-                                    tsrs_core::arena::Records<NodeRecord<'db>>
+                                    tsrs_core::arena::Records<Node<'db>>
                                 )
                             ),
                             (
@@ -6164,7 +5548,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                                     >,
                                     tsrs_core::arena::Records<NodeAlloc<'db, OmittedExpression>>
                                 ),
-                                tsrs_core::arena::Records<NodeRecord<'db>>
+                                tsrs_core::arena::Records<Node<'db>>
                             )
                         ),
                         (
@@ -6243,9 +5627,9 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             (
                                 (
                                     tsrs_core::arena::Records<NodeAlloc<'db, MetaProperty<'db>>>,
-                                    tsrs_core::arena::Records<NodeRecord<'db>>
+                                    tsrs_core::arena::Records<Node<'db>>
                                 ),
-                                tsrs_core::arena::Records<NodeRecord<'db>>
+                                tsrs_core::arena::Records<Node<'db>>
                             ),
                             (
                                 (
@@ -6262,7 +5646,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    tsrs_core::arena::Records<NodeRecord<'db>>,
+                                    tsrs_core::arena::Records<Node<'db>>,
                                     tsrs_core::arena::Records<
                                         NodeAlloc<'db, ArrayLiteralExpression<'db>>,
                                     >
@@ -6296,12 +5680,12 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    tsrs_core::arena::Records<NodeRecord<'db>>,
-                                    tsrs_core::arena::Records<NodeRecord<'db>>
+                                    tsrs_core::arena::Records<Node<'db>>,
+                                    tsrs_core::arena::Records<Node<'db>>
                                 ),
                                 (
-                                    tsrs_core::arena::Records<NodeRecord<'db>>,
-                                    tsrs_core::arena::Records<NodeRecord<'db>>
+                                    tsrs_core::arena::Records<Node<'db>>,
+                                    tsrs_core::arena::Records<Node<'db>>
                                 )
                             ),
                             (
@@ -6309,13 +5693,13 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                                     tsrs_core::arena::Records<NodeAlloc<'db, TypeAssertion<'db>>>,
                                     tsrs_core::arena::Records<NodeAlloc<'db, KeywordTypeNode>>
                                 ),
-                                tsrs_core::arena::Records<NodeRecord<'db>>
+                                tsrs_core::arena::Records<Node<'db>>
                             )
                         ),
                         (
                             (
                                 (
-                                    tsrs_core::arena::Records<NodeRecord<'db>>,
+                                    tsrs_core::arena::Records<Node<'db>>,
                                     tsrs_core::arena::Records<
                                         NodeAlloc<'db, ConditionalTypeNode<'db>>,
                                     >
@@ -6324,8 +5708,8 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             ),
                             (
                                 (
-                                    tsrs_core::arena::Records<NodeRecord<'db>>,
-                                    tsrs_core::arena::Records<NodeRecord<'db>>
+                                    tsrs_core::arena::Records<Node<'db>>,
+                                    tsrs_core::arena::Records<Node<'db>>
                                 ),
                                 tsrs_core::arena::Records<
                                     NodeAlloc<'db, IndexedAccessTypeNode<'db>>,
@@ -6344,7 +5728,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                                         NodeAlloc<'db, ExpressionWithTypeArguments<'db>>,
                                     >
                                 ),
-                                tsrs_core::arena::Records<NodeRecord<'db>>
+                                tsrs_core::arena::Records<Node<'db>>
                             ),
                             (
                                 (
@@ -6369,7 +5753,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             (
                                 (
                                     tsrs_core::arena::Records<NodeAlloc<'db, TypeLiteralNode<'db>>>,
-                                    tsrs_core::arena::Records<NodeRecord<'db>>
+                                    tsrs_core::arena::Records<Node<'db>>
                                 ),
                                 tsrs_core::arena::Records<NodeAlloc<'db, NamedTupleMember<'db>>>
                             )
@@ -6381,10 +5765,10 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    tsrs_core::arena::Records<NodeRecord<'db>>,
-                                    tsrs_core::arena::Records<NodeRecord<'db>>
+                                    tsrs_core::arena::Records<Node<'db>>,
+                                    tsrs_core::arena::Records<Node<'db>>
                                 ),
-                                tsrs_core::arena::Records<NodeRecord<'db>>
+                                tsrs_core::arena::Records<Node<'db>>
                             ),
                             (
                                 (
@@ -6480,10 +5864,10 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                             ),
                             (
                                 (
-                                    tsrs_core::arena::Records<NodeRecord<'db>>,
-                                    tsrs_core::arena::Records<NodeRecord<'db>>
+                                    tsrs_core::arena::Records<Node<'db>>,
+                                    tsrs_core::arena::Records<Node<'db>>
                                 ),
-                                tsrs_core::arena::Records<NodeRecord<'db>>
+                                tsrs_core::arena::Records<Node<'db>>
                             )
                         ),
                         (
@@ -6494,7 +5878,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                                         NodeAlloc<'db, JSDocVariadicType<'db>>,
                                     >
                                 ),
-                                tsrs_core::arena::Records<NodeRecord<'db>>
+                                tsrs_core::arena::Records<Node<'db>>
                             ),
                             (
                                 (
@@ -6573,7 +5957,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    tsrs_core::arena::Records<NodeRecord<'db>>,
+                                    tsrs_core::arena::Records<Node<'db>>,
                                     tsrs_core::arena::Records<NodeAlloc<'db, SourceFile<'db>>>
                                 ),
                                 tsrs_core::arena::Records<NodeAlloc<'db, ModuleDeclaration<'db>>>
@@ -6638,18 +6022,9 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
         ),
     )
 );
-mod sealed {
-    pub trait Sealed {}
-}
-pub(crate) trait NodePayload<'db>:
-    sealed::Sealed
-    + tsrs_core::ptr::record::Project<NodeFamily<'db>, NodeHeader<'db>>
-    + Sized
-    + Send
-    + Sync
-    + 'db
-{
-    const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>, Self>;
+
+pub(crate) trait NodePayload<'db>: Sized + Send + Sync + 'db {
+    fn project<'s>(slots: &'s NodeLinks<'db>) -> Option<&'s Self>;
     fn allocate(
         self,
         db: crate::Db<'db>,
@@ -6660,264 +6035,239 @@ pub(crate) trait NodePayload<'db>:
     ) -> (P<'db, Node<'db>>, &'db Self);
 }
 macro_rules! inline_payload {
-        ($name:ident<$lt:lifetime>, [$($step:tt),+], $($side:tt),+) => {
-            impl<$lt> sealed::Sealed for $name<$lt> {}
-            impl<'db> tsrs_core::ptr::record::Project<NodeFamily<'db>,NodeHeader<'db>> for $name<'db> {
-                #[inline]
-                fn slots() {}
-                #[inline]
-                fn project<'s>(():&'s (),header:&'s NodeHeader<'db>) -> Option<&'s Self> {
-                    if let NodeLinks::$name(_, _, _, data)=header.slots() {Some(data)} else {None}
-                }
-            }
+        ($name:ident<$lt:lifetime>, $($side:tt),+) => {
             impl<'db> NodePayload<'db> for $name<'db> {
-                const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self> = {
-                    let path = tsrs_core::ptr::record::Path::<NodeFamily<'db>,_>::root()$(.split().$step)+;
-                    assert!(path.index() == NodeDataTag::$name as u8);
-                    path
-                };
+                #[inline]
+                fn project<'s>(slots:&'s NodeLinks<'db>) -> Option<&'s Self> {
+                    if let NodeLinks::$name(_, _, _, data) = slots {Some(data)} else {None}
+                }
                 #[inline]
                 fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
-                    let label = new_header(NodeLinks::$name(OwnedCell::new(markers), kind, Default::default(),self));
-                    let value = Self::VARIANT.header(fields, label);
-                    let record = tsrs_core::shared_graph!(
-                        crate::storage::nodes(db)$(.split().$side)+.alloc_ref(value),
-                        local.alloc_ref_dropless(value)
+                    let node = Node::from_parts(fields, NodeLinks::$name(OwnedCell::new(markers), kind, Default::default(),self));
+                    let handle = tsrs_core::shared_graph!(
+                        crate::storage::nodes(db)$(.split().$side)+.alloc(node),
+                        local.alloc_dropless(node)
                     );
-                    (Node::handle(record),record.payload(Self::VARIANT))
+                    (handle,handle.into_ref().payload())
                 }
             }
         };
     }
 macro_rules! payload {
-        ($name:ident $(<$lt:lifetime>)?, [$($step:tt),+], $($side:tt),+) => {
-            impl $(<$lt>)? sealed::Sealed for $name $(<$lt>)? {}
-            impl<'db> tsrs_core::ptr::record::Project<NodeFamily<'db>,NodeHeader<'db>> for $name $(<$lt>)? {
-                #[inline]
-                fn slots() {}
-                #[inline]
-                fn project<'s>(():&'s (),header:&'s NodeHeader<'db>) -> Option<&'s Self> {
-                    if let NodeLinks::$name(_, _, _, data)=header.slots() {Some(*data)} else {None}
-                }
-            }
+        ($name:ident $(<$lt:lifetime>)?, $($side:tt),+) => {
             impl<'db> NodePayload<'db> for $name $(<$lt>)? {
-                const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self> = {
-                    let path = tsrs_core::ptr::record::Path::<NodeFamily<'db>,_>::root()$(.split().$step)+;
-                    assert!(path.index() == NodeDataTag::$name as u8);
-                    path
-                };
+                #[inline]
+                fn project<'s>(slots:&'s NodeLinks<'db>) -> Option<&'s Self> {
+                    if let NodeLinks::$name(_, _, _, data) = slots {Some(*data)} else {None}
+                }
                 #[inline]
                 fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
-                    let make_header=|data| {
-                        let label=new_header(NodeLinks::$name(OwnedCell::new(markers),kind,Default::default(),data));
-                        Self::VARIANT.header(fields,label)
-                    };
-                    let (record,payload)=tsrs_core::shared_graph!(
-                        NodeAlloc::<Self>::allocate(&crate::storage::nodes(db)$(.split().$side)+,self,make_header),
-                        NodeAlloc::<Self>::allocate_local(local,self,make_header)
-                    );
-                    (Node::handle(record),payload)
+                    let header=|data|Node::from_parts(fields, NodeLinks::$name(OwnedCell::new(markers),kind,Default::default(),data));
+                    tsrs_core::shared_graph!(
+                        NodeAlloc::<Self>::allocate(&crate::storage::nodes(db)$(.split().$side)+,self,header),
+                        NodeAlloc::<Self>::allocate_local(local,self,header)
+                    )
                 }
             }
         };
     }
-payload!(Token, [0, 0, 0, 0, 0, 0, 0, 0], 0, 0, 0, 0, 0, 0, 0, 0);
-inline_payload!(Identifier<'db>, [0, 0, 0, 0, 0, 0, 0, 1], 0, 0, 0, 0, 0, 0, 0, 1);
-payload!(PrivateIdentifier<'db>, [0, 0, 0, 0, 0, 0, 1, 0], 0, 0, 0, 0, 0, 0, 1, 0);
-payload!(QualifiedName<'db>, [0, 0, 0, 0, 0, 0, 1, 1], 0, 0, 0, 0, 0, 0, 1, 1);
-inline_payload!(ComputedPropertyName<'db>, [0, 0, 0, 0, 0, 1, 0, 0], 0, 0, 0, 0, 0, 1, 0, 0);
-inline_payload!(Decorator<'db>, [0, 0, 0, 0, 0, 1, 0, 1], 0, 0, 0, 0, 0, 1, 0, 1);
-payload!(EmptyStatement<'db>, [0, 0, 0, 0, 0, 1, 1, 0], 0, 0, 0, 0, 0, 1, 1);
-payload!(IfStatement<'db>, [0, 0, 0, 0, 0, 1, 1, 1], 0, 0, 0, 0, 1, 0, 0, 0);
-payload!(DoStatement<'db>, [0, 0, 0, 0, 1, 0, 0, 0], 0, 0, 0, 0, 1, 0, 0, 1);
-payload!(WhileStatement<'db>, [0, 0, 0, 0, 1, 0, 0, 1], 0, 0, 0, 0, 1, 0, 1);
-payload!(ForStatement<'db>, [0, 0, 0, 0, 1, 0, 1, 0], 0, 0, 0, 0, 1, 1, 0, 0);
-payload!(ForInOrOfStatement<'db>, [0, 0, 0, 0, 1, 0, 1, 1], 0, 0, 0, 0, 1, 1, 0, 1);
-payload!(BreakStatement<'db>, [0, 0, 0, 0, 1, 1, 0, 0], 0, 0, 0, 0, 1, 1, 1);
-payload!(ContinueStatement<'db>, [0, 0, 0, 0, 1, 1, 0, 1], 0, 0, 0, 1, 0, 0, 0, 0);
-payload!(ReturnStatement<'db>, [0, 0, 0, 0, 1, 1, 1, 0], 0, 0, 0, 1, 0, 0, 0, 1);
-payload!(WithStatement<'db>, [0, 0, 0, 0, 1, 1, 1, 1], 0, 0, 0, 1, 0, 0, 1);
-payload!(SwitchStatement<'db>, [0, 0, 0, 1, 0, 0, 0, 0], 0, 0, 0, 1, 0, 1, 0, 0);
-payload!(CaseBlock<'db>, [0, 0, 0, 1, 0, 0, 0, 1], 0, 0, 0, 1, 0, 1, 0, 1);
-payload!(CaseClause<'db>, [0, 0, 0, 1, 0, 0, 1, 0], 0, 0, 0, 1, 0, 1, 1);
-payload!(DefaultClause<'db>, [0, 0, 0, 1, 0, 0, 1, 1], 0, 0, 0, 1, 1, 0, 0, 0);
-payload!(ThrowStatement<'db>, [0, 0, 0, 1, 0, 1, 0, 0], 0, 0, 0, 1, 1, 0, 0, 1);
-payload!(TryStatement<'db>, [0, 0, 0, 1, 0, 1, 0, 1], 0, 0, 0, 1, 1, 0, 1);
-payload!(CatchClause<'db>, [0, 0, 0, 1, 0, 1, 1, 0], 0, 0, 0, 1, 1, 1, 0, 0);
-payload!(DebuggerStatement<'db>, [0, 0, 0, 1, 0, 1, 1, 1], 0, 0, 0, 1, 1, 1, 0, 1);
-payload!(LabeledStatement<'db>, [0, 0, 0, 1, 1, 0, 0, 0], 0, 0, 0, 1, 1, 1, 1);
-payload!(ExpressionStatement<'db>, [0, 0, 0, 1, 1, 0, 0, 1], 0, 0, 1, 0, 0, 0, 0, 0);
-payload!(Block<'db>, [0, 0, 0, 1, 1, 0, 1, 0], 0, 0, 1, 0, 0, 0, 0, 1);
-payload!(VariableStatement<'db>, [0, 0, 0, 1, 1, 0, 1, 1], 0, 0, 1, 0, 0, 0, 1);
-payload!(VariableDeclaration<'db>, [0, 0, 0, 1, 1, 1, 0, 0], 0, 0, 1, 0, 0, 1, 0, 0);
-inline_payload!(VariableDeclarationList<'db>, [0, 0, 0, 1, 1, 1, 0, 1], 0, 0, 1, 0, 0, 1, 0, 1);
-inline_payload!(BindingPattern<'db>, [0, 0, 0, 1, 1, 1, 1, 0], 0, 0, 1, 0, 0, 1, 1);
-payload!(ParameterDeclaration<'db>, [0, 0, 0, 1, 1, 1, 1, 1], 0, 0, 1, 0, 1, 0, 0, 0);
-payload!(BindingElement<'db>, [0, 0, 1, 0, 0, 0, 0, 0], 0, 0, 1, 0, 1, 0, 0, 1);
-payload!(MissingDeclaration<'db>, [0, 0, 1, 0, 0, 0, 0, 1], 0, 0, 1, 0, 1, 0, 1);
-payload!(FunctionDeclaration<'db>, [0, 0, 1, 0, 0, 0, 1, 0], 0, 0, 1, 0, 1, 1, 0, 0);
-payload!(ClassDeclaration<'db>, [0, 0, 1, 0, 0, 0, 1, 1], 0, 0, 1, 0, 1, 1, 0, 1);
-payload!(ClassExpression<'db>, [0, 0, 1, 0, 0, 1, 0, 0], 0, 0, 1, 0, 1, 1, 1);
-payload!(HeritageClause<'db>, [0, 0, 1, 0, 0, 1, 0, 1], 0, 0, 1, 1, 0, 0, 0, 0);
-payload!(InterfaceDeclaration<'db>, [0, 0, 1, 0, 0, 1, 1, 0], 0, 0, 1, 1, 0, 0, 0, 1);
-payload!(TypeAliasDeclaration<'db>, [0, 0, 1, 0, 0, 1, 1, 1], 0, 0, 1, 1, 0, 0, 1);
-payload!(EnumMember<'db>, [0, 0, 1, 0, 1, 0, 0, 0], 0, 0, 1, 1, 0, 1, 0, 0);
-payload!(EnumDeclaration<'db>, [0, 0, 1, 0, 1, 0, 0, 1], 0, 0, 1, 1, 0, 1, 0, 1);
-payload!(ModuleBlock<'db>, [0, 0, 1, 0, 1, 0, 1, 0], 0, 0, 1, 1, 0, 1, 1);
-payload!(NotEmittedStatement<'db>, [0, 0, 1, 0, 1, 0, 1, 1], 0, 0, 1, 1, 1, 0, 0, 0);
-payload!(NotEmittedTypeElement<'db>, [0, 0, 1, 0, 1, 1, 0, 0], 0, 0, 1, 1, 1, 0, 0, 1);
-payload!(ImportDeclaration<'db>, [0, 0, 1, 0, 1, 1, 0, 1], 0, 0, 1, 1, 1, 0, 1);
-inline_payload!(ExternalModuleReference<'db>, [0, 0, 1, 0, 1, 1, 1, 0], 0, 0, 1, 1, 1, 1, 0, 0);
-payload!(NamespaceImport<'db>, [0, 0, 1, 0, 1, 1, 1, 1], 0, 0, 1, 1, 1, 1, 0, 1);
-inline_payload!(NamedImports<'db>, [0, 0, 1, 1, 0, 0, 0, 0], 0, 0, 1, 1, 1, 1, 1);
-payload!(ExportAssignment<'db>, [0, 0, 1, 1, 0, 0, 0, 1], 0, 1, 0, 0, 0, 0, 0, 0);
-payload!(NamespaceExportDeclaration<'db>, [0, 0, 1, 1, 0, 0, 1, 0], 0, 1, 0, 0, 0, 0, 0, 1);
-payload!(NamespaceExport<'db>, [0, 0, 1, 1, 0, 0, 1, 1], 0, 1, 0, 0, 0, 0, 1, 0);
-inline_payload!(NamedExports<'db>, [0, 0, 1, 1, 0, 1, 0, 0], 0, 1, 0, 0, 0, 0, 1, 1);
-payload!(ExportSpecifier<'db>, [0, 0, 1, 1, 0, 1, 0, 1], 0, 1, 0, 0, 0, 1, 0, 0);
-payload!(CallSignatureDeclaration<'db>, [0, 0, 1, 1, 0, 1, 1, 0], 0, 1, 0, 0, 0, 1, 0, 1);
-payload!(ConstructSignatureDeclaration<'db>, [0, 0, 1, 1, 0, 1, 1, 1], 0, 1, 0, 0, 0, 1, 1);
-payload!(ConstructorDeclaration<'db>, [0, 0, 1, 1, 1, 0, 0, 0], 0, 1, 0, 0, 1, 0, 0, 0);
-payload!(GetAccessorDeclaration<'db>, [0, 0, 1, 1, 1, 0, 0, 1], 0, 1, 0, 0, 1, 0, 0, 1);
-payload!(SetAccessorDeclaration<'db>, [0, 0, 1, 1, 1, 0, 1, 0], 0, 1, 0, 0, 1, 0, 1);
-payload!(IndexSignatureDeclaration<'db>, [0, 0, 1, 1, 1, 0, 1, 1], 0, 1, 0, 0, 1, 1, 0, 0);
-payload!(MethodSignatureDeclaration<'db>, [0, 0, 1, 1, 1, 1, 0, 0], 0, 1, 0, 0, 1, 1, 0, 1);
-payload!(MethodDeclaration<'db>, [0, 0, 1, 1, 1, 1, 0, 1], 0, 1, 0, 0, 1, 1, 1);
-payload!(PropertySignatureDeclaration<'db>, [0, 0, 1, 1, 1, 1, 1, 0], 0, 1, 0, 1, 0, 0, 0, 0);
-payload!(PropertyDeclaration<'db>, [0, 0, 1, 1, 1, 1, 1, 1], 0, 1, 0, 1, 0, 0, 0, 1);
-payload!(SemicolonClassElement<'db>, [0, 1, 0, 0, 0, 0, 0, 0], 0, 1, 0, 1, 0, 0, 1);
-payload!(ClassStaticBlockDeclaration<'db>, [0, 1, 0, 0, 0, 0, 0, 1], 0, 1, 0, 1, 0, 1, 0, 0);
-payload!(OmittedExpression, [0, 1, 0, 0, 0, 0, 1, 0], 0, 1, 0, 1, 0, 1, 0, 1);
-inline_payload!(KeywordExpression<'db>, [0, 1, 0, 0, 0, 0, 1, 1], 0, 1, 0, 1, 0, 1, 1);
-payload!(StringLiteral<'db>, [0, 1, 0, 0, 0, 1, 0, 0], 0, 1, 0, 1, 1, 0, 0, 0);
-payload!(NumericLiteral<'db>, [0, 1, 0, 0, 0, 1, 0, 1], 0, 1, 0, 1, 1, 0, 0, 1);
-payload!(BigIntLiteral<'db>, [0, 1, 0, 0, 0, 1, 1, 0], 0, 1, 0, 1, 1, 0, 1);
-payload!(RegularExpressionLiteral<'db>, [0, 1, 0, 0, 0, 1, 1, 1], 0, 1, 0, 1, 1, 1, 0, 0);
-payload!(NoSubstitutionTemplateLiteral<'db>, [0, 1, 0, 0, 1, 0, 0, 0], 0, 1, 0, 1, 1, 1, 0, 1);
-payload!(BinaryExpression<'db>, [0, 1, 0, 0, 1, 0, 0, 1], 0, 1, 0, 1, 1, 1, 1);
-payload!(PrefixUnaryExpression<'db>, [0, 1, 0, 0, 1, 0, 1, 0], 0, 1, 1, 0, 0, 0, 0, 0);
-payload!(PostfixUnaryExpression<'db>, [0, 1, 0, 0, 1, 0, 1, 1], 0, 1, 1, 0, 0, 0, 0, 1);
-payload!(YieldExpression<'db>, [0, 1, 0, 0, 1, 1, 0, 0], 0, 1, 1, 0, 0, 0, 1);
-payload!(ArrowFunction<'db>, [0, 1, 0, 0, 1, 1, 0, 1], 0, 1, 1, 0, 0, 1, 0, 0);
-payload!(FunctionExpression<'db>, [0, 1, 0, 0, 1, 1, 1, 0], 0, 1, 1, 0, 0, 1, 0, 1);
-payload!(AsExpression<'db>, [0, 1, 0, 0, 1, 1, 1, 1], 0, 1, 1, 0, 0, 1, 1);
-payload!(SatisfiesExpression<'db>, [0, 1, 0, 1, 0, 0, 0, 0], 0, 1, 1, 0, 1, 0, 0, 0);
-payload!(ConditionalExpression<'db>, [0, 1, 0, 1, 0, 0, 0, 1], 0, 1, 1, 0, 1, 0, 0, 1);
-payload!(PropertyAccessExpression<'db>, [0, 1, 0, 1, 0, 0, 1, 0], 0, 1, 1, 0, 1, 0, 1);
-payload!(ElementAccessExpression<'db>, [0, 1, 0, 1, 0, 0, 1, 1], 0, 1, 1, 0, 1, 1, 0, 0);
-payload!(CallExpression<'db>, [0, 1, 0, 1, 0, 1, 0, 0], 0, 1, 1, 0, 1, 1, 0, 1);
-payload!(NewExpression<'db>, [0, 1, 0, 1, 0, 1, 0, 1], 0, 1, 1, 0, 1, 1, 1);
-payload!(MetaProperty<'db>, [0, 1, 0, 1, 0, 1, 1, 0], 0, 1, 1, 1, 0, 0, 0, 0);
-inline_payload!(NonNullExpression<'db>, [0, 1, 0, 1, 0, 1, 1, 1], 0, 1, 1, 1, 0, 0, 0, 1);
-inline_payload!(SpreadElement<'db>, [0, 1, 0, 1, 1, 0, 0, 0], 0, 1, 1, 1, 0, 0, 1);
-payload!(TemplateExpression<'db>, [0, 1, 0, 1, 1, 0, 0, 1], 0, 1, 1, 1, 0, 1, 0, 0);
-payload!(TemplateSpan<'db>, [0, 1, 0, 1, 1, 0, 1, 0], 0, 1, 1, 1, 0, 1, 0, 1);
-payload!(TaggedTemplateExpression<'db>, [0, 1, 0, 1, 1, 0, 1, 1], 0, 1, 1, 1, 0, 1, 1);
-inline_payload!(ParenthesizedExpression<'db>, [0, 1, 0, 1, 1, 1, 0, 0], 0, 1, 1, 1, 1, 0, 0, 0);
-payload!(ArrayLiteralExpression<'db>, [0, 1, 0, 1, 1, 1, 0, 1], 0, 1, 1, 1, 1, 0, 0, 1);
-payload!(ObjectLiteralExpression<'db>, [0, 1, 0, 1, 1, 1, 1, 0], 0, 1, 1, 1, 1, 0, 1);
-payload!(SpreadAssignment<'db>, [0, 1, 0, 1, 1, 1, 1, 1], 0, 1, 1, 1, 1, 1, 0, 0);
-payload!(PropertyAssignment<'db>, [0, 1, 1, 0, 0, 0, 0, 0], 0, 1, 1, 1, 1, 1, 0, 1);
-payload!(ShorthandPropertyAssignment<'db>, [0, 1, 1, 0, 0, 0, 0, 1], 0, 1, 1, 1, 1, 1, 1);
-inline_payload!(DeleteExpression<'db>, [0, 1, 1, 0, 0, 0, 1, 0], 1, 0, 0, 0, 0, 0, 0, 0);
-inline_payload!(TypeOfExpression<'db>, [0, 1, 1, 0, 0, 0, 1, 1], 1, 0, 0, 0, 0, 0, 0, 1);
-inline_payload!(VoidExpression<'db>, [0, 1, 1, 0, 0, 1, 0, 0], 1, 0, 0, 0, 0, 0, 1, 0);
-inline_payload!(AwaitExpression<'db>, [0, 1, 1, 0, 0, 1, 0, 1], 1, 0, 0, 0, 0, 0, 1, 1);
-payload!(TypeAssertion<'db>, [0, 1, 1, 0, 0, 1, 1, 0], 1, 0, 0, 0, 0, 1, 0, 0);
-payload!(KeywordTypeNode, [0, 1, 1, 0, 0, 1, 1, 1], 1, 0, 0, 0, 0, 1, 0, 1);
-inline_payload!(UnionTypeNode<'db>, [0, 1, 1, 0, 1, 0, 0, 0], 1, 0, 0, 0, 0, 1, 1);
-inline_payload!(IntersectionTypeNode<'db>, [0, 1, 1, 0, 1, 0, 0, 1], 1, 0, 0, 0, 1, 0, 0, 0);
-payload!(ConditionalTypeNode<'db>, [0, 1, 1, 0, 1, 0, 1, 0], 1, 0, 0, 0, 1, 0, 0, 1);
-payload!(TypeOperatorNode<'db>, [0, 1, 1, 0, 1, 0, 1, 1], 1, 0, 0, 0, 1, 0, 1);
-inline_payload!(InferTypeNode<'db>, [0, 1, 1, 0, 1, 1, 0, 0], 1, 0, 0, 0, 1, 1, 0, 0);
-inline_payload!(ArrayTypeNode<'db>, [0, 1, 1, 0, 1, 1, 0, 1], 1, 0, 0, 0, 1, 1, 0, 1);
-payload!(IndexedAccessTypeNode<'db>, [0, 1, 1, 0, 1, 1, 1, 0], 1, 0, 0, 0, 1, 1, 1);
-payload!(TypeReferenceNode<'db>, [0, 1, 1, 0, 1, 1, 1, 1], 1, 0, 0, 1, 0, 0, 0, 0);
-payload!(ExpressionWithTypeArguments<'db>, [0, 1, 1, 1, 0, 0, 0, 0], 1, 0, 0, 1, 0, 0, 0, 1);
-inline_payload!(LiteralTypeNode<'db>, [0, 1, 1, 1, 0, 0, 0, 1], 1, 0, 0, 1, 0, 0, 1);
-payload!(ThisTypeNode, [0, 1, 1, 1, 0, 0, 1, 0], 1, 0, 0, 1, 0, 1, 0, 0);
-payload!(TypePredicateNode<'db>, [0, 1, 1, 1, 0, 0, 1, 1], 1, 0, 0, 1, 0, 1, 0, 1);
-payload!(ImportAttribute<'db>, [0, 1, 1, 1, 0, 1, 0, 0], 1, 0, 0, 1, 0, 1, 1);
-payload!(ImportAttributes<'db>, [0, 1, 1, 1, 0, 1, 0, 1], 1, 0, 0, 1, 1, 0, 0, 0);
-payload!(TypeQueryNode<'db>, [0, 1, 1, 1, 0, 1, 1, 0], 1, 0, 0, 1, 1, 0, 0, 1);
-payload!(MappedTypeNode<'db>, [0, 1, 1, 1, 0, 1, 1, 1], 1, 0, 0, 1, 1, 0, 1);
-payload!(TypeLiteralNode<'db>, [0, 1, 1, 1, 1, 0, 0, 0], 1, 0, 0, 1, 1, 1, 0, 0);
-inline_payload!(TupleTypeNode<'db>, [0, 1, 1, 1, 1, 0, 0, 1], 1, 0, 0, 1, 1, 1, 0, 1);
-payload!(NamedTupleMember<'db>, [0, 1, 1, 1, 1, 0, 1, 0], 1, 0, 0, 1, 1, 1, 1);
-inline_payload!(OptionalTypeNode<'db>, [0, 1, 1, 1, 1, 0, 1, 1], 1, 0, 1, 0, 0, 0, 0, 0);
-inline_payload!(RestTypeNode<'db>, [0, 1, 1, 1, 1, 1, 0, 0], 1, 0, 1, 0, 0, 0, 0, 1);
-inline_payload!(ParenthesizedTypeNode<'db>, [0, 1, 1, 1, 1, 1, 0, 1], 1, 0, 1, 0, 0, 0, 1);
-payload!(FunctionTypeNode<'db>, [0, 1, 1, 1, 1, 1, 1, 0], 1, 0, 1, 0, 0, 1, 0, 0);
-payload!(ConstructorTypeNode<'db>, [0, 1, 1, 1, 1, 1, 1, 1], 1, 0, 1, 0, 0, 1, 0, 1);
-payload!(TemplateHead<'db>, [1, 0, 0, 0, 0, 0, 0, 0], 1, 0, 1, 0, 0, 1, 1);
-payload!(TemplateMiddle<'db>, [1, 0, 0, 0, 0, 0, 0, 1], 1, 0, 1, 0, 1, 0, 0, 0);
-payload!(TemplateTail<'db>, [1, 0, 0, 0, 0, 0, 1, 0], 1, 0, 1, 0, 1, 0, 0, 1);
-payload!(TemplateLiteralTypeNode<'db>, [1, 0, 0, 0, 0, 0, 1, 1], 1, 0, 1, 0, 1, 0, 1);
-payload!(TemplateLiteralTypeSpan<'db>, [1, 0, 0, 0, 0, 1, 0, 0], 1, 0, 1, 0, 1, 1, 0, 0);
-payload!(SyntheticExpression<'db>, [1, 0, 0, 0, 0, 1, 0, 1], 1, 0, 1, 0, 1, 1, 0, 1);
-payload!(PartiallyEmittedExpression<'db>, [1, 0, 0, 0, 0, 1, 1, 0], 1, 0, 1, 0, 1, 1, 1);
-payload!(JsxElement<'db>, [1, 0, 0, 0, 0, 1, 1, 1], 1, 0, 1, 1, 0, 0, 0, 0);
-payload!(JsxAttributes<'db>, [1, 0, 0, 0, 1, 0, 0, 0], 1, 0, 1, 1, 0, 0, 0, 1);
-payload!(JsxNamespacedName<'db>, [1, 0, 0, 0, 1, 0, 0, 1], 1, 0, 1, 1, 0, 0, 1);
-payload!(JsxOpeningElement<'db>, [1, 0, 0, 0, 1, 0, 1, 0], 1, 0, 1, 1, 0, 1, 0, 0);
-payload!(JsxSelfClosingElement<'db>, [1, 0, 0, 0, 1, 0, 1, 1], 1, 0, 1, 1, 0, 1, 0, 1);
-payload!(JsxFragment<'db>, [1, 0, 0, 0, 1, 1, 0, 0], 1, 0, 1, 1, 0, 1, 1);
-payload!(JsxOpeningFragment, [1, 0, 0, 0, 1, 1, 0, 1], 1, 0, 1, 1, 1, 0, 0, 0);
-payload!(JsxClosingFragment, [1, 0, 0, 0, 1, 1, 1, 0], 1, 0, 1, 1, 1, 0, 0, 1);
-payload!(JsxAttribute<'db>, [1, 0, 0, 0, 1, 1, 1, 1], 1, 0, 1, 1, 1, 0, 1);
-payload!(JsxSpreadAttribute<'db>, [1, 0, 0, 1, 0, 0, 0, 0], 1, 0, 1, 1, 1, 1, 0, 0);
-payload!(JsxClosingElement<'db>, [1, 0, 0, 1, 0, 0, 0, 1], 1, 0, 1, 1, 1, 1, 0, 1);
-payload!(JsxExpression<'db>, [1, 0, 0, 1, 0, 0, 1, 0], 1, 0, 1, 1, 1, 1, 1);
-payload!(JsxText<'db>, [1, 0, 0, 1, 0, 0, 1, 1], 1, 1, 0, 0, 0, 0, 0, 0);
-payload!(SyntaxList<'db>, [1, 0, 0, 1, 0, 1, 0, 0], 1, 1, 0, 0, 0, 0, 0, 1);
-payload!(JSDoc<'db>, [1, 0, 0, 1, 0, 1, 0, 1], 1, 1, 0, 0, 0, 0, 1);
-inline_payload!(JSDocTypeExpression<'db>, [1, 0, 0, 1, 0, 1, 1, 0], 1, 1, 0, 0, 0, 1, 0, 0);
-inline_payload!(JSDocNonNullableType<'db>, [1, 0, 0, 1, 0, 1, 1, 1], 1, 1, 0, 0, 0, 1, 0, 1);
-inline_payload!(JSDocNullableType<'db>, [1, 0, 0, 1, 1, 0, 0, 0], 1, 1, 0, 0, 0, 1, 1);
-payload!(JSDocAllType, [1, 0, 0, 1, 1, 0, 0, 1], 1, 1, 0, 0, 1, 0, 0, 0);
-payload!(JSDocVariadicType<'db>, [1, 0, 0, 1, 1, 0, 1, 0], 1, 1, 0, 0, 1, 0, 0, 1);
-inline_payload!(JSDocOptionalType<'db>, [1, 0, 0, 1, 1, 0, 1, 1], 1, 1, 0, 0, 1, 0, 1);
-payload!(JSDocTypeTag<'db>, [1, 0, 0, 1, 1, 1, 0, 0], 1, 1, 0, 0, 1, 1, 0, 0);
-payload!(JSDocUnknownTag<'db>, [1, 0, 0, 1, 1, 1, 0, 1], 1, 1, 0, 0, 1, 1, 0, 1);
-payload!(JSDocTemplateTag<'db>, [1, 0, 0, 1, 1, 1, 1, 0], 1, 1, 0, 0, 1, 1, 1);
-payload!(JSDocReturnTag<'db>, [1, 0, 0, 1, 1, 1, 1, 1], 1, 1, 0, 1, 0, 0, 0, 0);
-payload!(JSDocPublicTag<'db>, [1, 0, 1, 0, 0, 0, 0, 0], 1, 1, 0, 1, 0, 0, 0, 1);
-payload!(JSDocPrivateTag<'db>, [1, 0, 1, 0, 0, 0, 0, 1], 1, 1, 0, 1, 0, 0, 1);
-payload!(JSDocProtectedTag<'db>, [1, 0, 1, 0, 0, 0, 1, 0], 1, 1, 0, 1, 0, 1, 0, 0);
-payload!(JSDocReadonlyTag<'db>, [1, 0, 1, 0, 0, 0, 1, 1], 1, 1, 0, 1, 0, 1, 0, 1);
-payload!(JSDocOverrideTag<'db>, [1, 0, 1, 0, 0, 1, 0, 0], 1, 1, 0, 1, 0, 1, 1);
-payload!(JSDocDeprecatedTag<'db>, [1, 0, 1, 0, 0, 1, 0, 1], 1, 1, 0, 1, 1, 0, 0, 0);
-payload!(JSDocSeeTag<'db>, [1, 0, 1, 0, 0, 1, 1, 0], 1, 1, 0, 1, 1, 0, 0, 1);
-payload!(JSDocImplementsTag<'db>, [1, 0, 1, 0, 0, 1, 1, 1], 1, 1, 0, 1, 1, 0, 1);
-payload!(JSDocAugmentsTag<'db>, [1, 0, 1, 0, 1, 0, 0, 0], 1, 1, 0, 1, 1, 1, 0, 0);
-payload!(JSDocSatisfiesTag<'db>, [1, 0, 1, 0, 1, 0, 0, 1], 1, 1, 0, 1, 1, 1, 0, 1);
-payload!(JSDocThrowsTag<'db>, [1, 0, 1, 0, 1, 0, 1, 0], 1, 1, 0, 1, 1, 1, 1);
-payload!(JSDocThisTag<'db>, [1, 0, 1, 0, 1, 0, 1, 1], 1, 1, 1, 0, 0, 0, 0, 0);
-payload!(JSDocImportTag<'db>, [1, 0, 1, 0, 1, 1, 0, 0], 1, 1, 1, 0, 0, 0, 0, 1);
-payload!(JSDocCallbackTag<'db>, [1, 0, 1, 0, 1, 1, 0, 1], 1, 1, 1, 0, 0, 0, 1);
-payload!(JSDocOverloadTag<'db>, [1, 0, 1, 0, 1, 1, 1, 0], 1, 1, 1, 0, 0, 1, 0, 0);
-payload!(JSDocTypedefTag<'db>, [1, 0, 1, 0, 1, 1, 1, 1], 1, 1, 1, 0, 0, 1, 0, 1);
-payload!(JSDocSignature<'db>, [1, 0, 1, 1, 0, 0, 0, 0], 1, 1, 1, 0, 0, 1, 1);
-inline_payload!(JSDocNameReference<'db>, [1, 0, 1, 1, 0, 0, 0, 1], 1, 1, 1, 0, 1, 0, 0, 0);
-payload!(SourceFile<'db>, [1, 0, 1, 1, 0, 0, 1, 0], 1, 1, 1, 0, 1, 0, 0, 1);
-payload!(ModuleDeclaration<'db>, [1, 0, 1, 1, 0, 0, 1, 1], 1, 1, 1, 0, 1, 0, 1);
-payload!(ImportEqualsDeclaration<'db>, [1, 0, 1, 1, 0, 1, 0, 0], 1, 1, 1, 0, 1, 1, 0, 0);
-payload!(ExportDeclaration<'db>, [1, 0, 1, 1, 0, 1, 0, 1], 1, 1, 1, 0, 1, 1, 0, 1);
-payload!(ImportTypeNode<'db>, [1, 0, 1, 1, 0, 1, 1, 0], 1, 1, 1, 0, 1, 1, 1);
-payload!(ImportClause<'db>, [1, 0, 1, 1, 0, 1, 1, 1], 1, 1, 1, 1, 0, 0, 0, 0);
-payload!(ImportSpecifier<'db>, [1, 0, 1, 1, 1, 0, 0, 0], 1, 1, 1, 1, 0, 0, 0, 1);
-payload!(JSDocText<'db>, [1, 0, 1, 1, 1, 0, 0, 1], 1, 1, 1, 1, 0, 0, 1);
-payload!(JSDocLink<'db>, [1, 0, 1, 1, 1, 0, 1, 0], 1, 1, 1, 1, 0, 1, 0, 0);
-payload!(JSDocLinkPlain<'db>, [1, 0, 1, 1, 1, 0, 1, 1], 1, 1, 1, 1, 0, 1, 0, 1);
-payload!(JSDocLinkCode<'db>, [1, 0, 1, 1, 1, 1, 0, 0], 1, 1, 1, 1, 0, 1, 1);
-payload!(TypeParameterDeclaration<'db>, [1, 0, 1, 1, 1, 1, 0, 1], 1, 1, 1, 1, 1, 0, 0, 0);
-payload!(SyntheticReferenceExpression<'db>, [1, 0, 1, 1, 1, 1, 1, 0], 1, 1, 1, 1, 1, 0, 0, 1);
-payload!(JSDocTypeLiteral<'db>, [1, 0, 1, 1, 1, 1, 1, 1], 1, 1, 1, 1, 1, 0, 1);
-payload!(JSDocParameterOrPropertyTag<'db>, [1, 1, 0, 0, 0, 0, 0, 0], 1, 1, 1, 1, 1, 1, 0, 0);
-payload!(FlowSwitchClauseData<'db>, [1, 1, 0, 0, 0, 0, 0, 1], 1, 1, 1, 1, 1, 1, 0, 1);
-payload!(FlowReduceLabelData<'db>, [1, 1, 0, 0, 0, 0, 1, 0], 1, 1, 1, 1, 1, 1, 1);
+payload!(Token, 0, 0, 0, 0, 0, 0, 0, 0);
+inline_payload!(Identifier<'db>, 0, 0, 0, 0, 0, 0, 0, 1);
+payload!(PrivateIdentifier<'db>, 0, 0, 0, 0, 0, 0, 1, 0);
+payload!(QualifiedName<'db>, 0, 0, 0, 0, 0, 0, 1, 1);
+inline_payload!(ComputedPropertyName<'db>, 0, 0, 0, 0, 0, 1, 0, 0);
+inline_payload!(Decorator<'db>, 0, 0, 0, 0, 0, 1, 0, 1);
+payload!(EmptyStatement<'db>, 0, 0, 0, 0, 0, 1, 1);
+payload!(IfStatement<'db>, 0, 0, 0, 0, 1, 0, 0, 0);
+payload!(DoStatement<'db>, 0, 0, 0, 0, 1, 0, 0, 1);
+payload!(WhileStatement<'db>, 0, 0, 0, 0, 1, 0, 1);
+payload!(ForStatement<'db>, 0, 0, 0, 0, 1, 1, 0, 0);
+payload!(ForInOrOfStatement<'db>, 0, 0, 0, 0, 1, 1, 0, 1);
+payload!(BreakStatement<'db>, 0, 0, 0, 0, 1, 1, 1);
+payload!(ContinueStatement<'db>, 0, 0, 0, 1, 0, 0, 0, 0);
+payload!(ReturnStatement<'db>, 0, 0, 0, 1, 0, 0, 0, 1);
+payload!(WithStatement<'db>, 0, 0, 0, 1, 0, 0, 1);
+payload!(SwitchStatement<'db>, 0, 0, 0, 1, 0, 1, 0, 0);
+payload!(CaseBlock<'db>, 0, 0, 0, 1, 0, 1, 0, 1);
+payload!(CaseClause<'db>, 0, 0, 0, 1, 0, 1, 1);
+payload!(DefaultClause<'db>, 0, 0, 0, 1, 1, 0, 0, 0);
+payload!(ThrowStatement<'db>, 0, 0, 0, 1, 1, 0, 0, 1);
+payload!(TryStatement<'db>, 0, 0, 0, 1, 1, 0, 1);
+payload!(CatchClause<'db>, 0, 0, 0, 1, 1, 1, 0, 0);
+payload!(DebuggerStatement<'db>, 0, 0, 0, 1, 1, 1, 0, 1);
+payload!(LabeledStatement<'db>, 0, 0, 0, 1, 1, 1, 1);
+payload!(ExpressionStatement<'db>, 0, 0, 1, 0, 0, 0, 0, 0);
+payload!(Block<'db>, 0, 0, 1, 0, 0, 0, 0, 1);
+payload!(VariableStatement<'db>, 0, 0, 1, 0, 0, 0, 1);
+payload!(VariableDeclaration<'db>, 0, 0, 1, 0, 0, 1, 0, 0);
+inline_payload!(VariableDeclarationList<'db>, 0, 0, 1, 0, 0, 1, 0, 1);
+inline_payload!(BindingPattern<'db>, 0, 0, 1, 0, 0, 1, 1);
+payload!(ParameterDeclaration<'db>, 0, 0, 1, 0, 1, 0, 0, 0);
+payload!(BindingElement<'db>, 0, 0, 1, 0, 1, 0, 0, 1);
+payload!(MissingDeclaration<'db>, 0, 0, 1, 0, 1, 0, 1);
+payload!(FunctionDeclaration<'db>, 0, 0, 1, 0, 1, 1, 0, 0);
+payload!(ClassDeclaration<'db>, 0, 0, 1, 0, 1, 1, 0, 1);
+payload!(ClassExpression<'db>, 0, 0, 1, 0, 1, 1, 1);
+payload!(HeritageClause<'db>, 0, 0, 1, 1, 0, 0, 0, 0);
+payload!(InterfaceDeclaration<'db>, 0, 0, 1, 1, 0, 0, 0, 1);
+payload!(TypeAliasDeclaration<'db>, 0, 0, 1, 1, 0, 0, 1);
+payload!(EnumMember<'db>, 0, 0, 1, 1, 0, 1, 0, 0);
+payload!(EnumDeclaration<'db>, 0, 0, 1, 1, 0, 1, 0, 1);
+payload!(ModuleBlock<'db>, 0, 0, 1, 1, 0, 1, 1);
+payload!(NotEmittedStatement<'db>, 0, 0, 1, 1, 1, 0, 0, 0);
+payload!(NotEmittedTypeElement<'db>, 0, 0, 1, 1, 1, 0, 0, 1);
+payload!(ImportDeclaration<'db>, 0, 0, 1, 1, 1, 0, 1);
+inline_payload!(ExternalModuleReference<'db>, 0, 0, 1, 1, 1, 1, 0, 0);
+payload!(NamespaceImport<'db>, 0, 0, 1, 1, 1, 1, 0, 1);
+inline_payload!(NamedImports<'db>, 0, 0, 1, 1, 1, 1, 1);
+payload!(ExportAssignment<'db>, 0, 1, 0, 0, 0, 0, 0, 0);
+payload!(NamespaceExportDeclaration<'db>, 0, 1, 0, 0, 0, 0, 0, 1);
+payload!(NamespaceExport<'db>, 0, 1, 0, 0, 0, 0, 1, 0);
+inline_payload!(NamedExports<'db>, 0, 1, 0, 0, 0, 0, 1, 1);
+payload!(ExportSpecifier<'db>, 0, 1, 0, 0, 0, 1, 0, 0);
+payload!(CallSignatureDeclaration<'db>, 0, 1, 0, 0, 0, 1, 0, 1);
+payload!(ConstructSignatureDeclaration<'db>, 0, 1, 0, 0, 0, 1, 1);
+payload!(ConstructorDeclaration<'db>, 0, 1, 0, 0, 1, 0, 0, 0);
+payload!(GetAccessorDeclaration<'db>, 0, 1, 0, 0, 1, 0, 0, 1);
+payload!(SetAccessorDeclaration<'db>, 0, 1, 0, 0, 1, 0, 1);
+payload!(IndexSignatureDeclaration<'db>, 0, 1, 0, 0, 1, 1, 0, 0);
+payload!(MethodSignatureDeclaration<'db>, 0, 1, 0, 0, 1, 1, 0, 1);
+payload!(MethodDeclaration<'db>, 0, 1, 0, 0, 1, 1, 1);
+payload!(PropertySignatureDeclaration<'db>, 0, 1, 0, 1, 0, 0, 0, 0);
+payload!(PropertyDeclaration<'db>, 0, 1, 0, 1, 0, 0, 0, 1);
+payload!(SemicolonClassElement<'db>, 0, 1, 0, 1, 0, 0, 1);
+payload!(ClassStaticBlockDeclaration<'db>, 0, 1, 0, 1, 0, 1, 0, 0);
+payload!(OmittedExpression, 0, 1, 0, 1, 0, 1, 0, 1);
+inline_payload!(KeywordExpression<'db>, 0, 1, 0, 1, 0, 1, 1);
+payload!(StringLiteral<'db>, 0, 1, 0, 1, 1, 0, 0, 0);
+payload!(NumericLiteral<'db>, 0, 1, 0, 1, 1, 0, 0, 1);
+payload!(BigIntLiteral<'db>, 0, 1, 0, 1, 1, 0, 1);
+payload!(RegularExpressionLiteral<'db>, 0, 1, 0, 1, 1, 1, 0, 0);
+payload!(NoSubstitutionTemplateLiteral<'db>, 0, 1, 0, 1, 1, 1, 0, 1);
+payload!(BinaryExpression<'db>, 0, 1, 0, 1, 1, 1, 1);
+payload!(PrefixUnaryExpression<'db>, 0, 1, 1, 0, 0, 0, 0, 0);
+payload!(PostfixUnaryExpression<'db>, 0, 1, 1, 0, 0, 0, 0, 1);
+payload!(YieldExpression<'db>, 0, 1, 1, 0, 0, 0, 1);
+payload!(ArrowFunction<'db>, 0, 1, 1, 0, 0, 1, 0, 0);
+payload!(FunctionExpression<'db>, 0, 1, 1, 0, 0, 1, 0, 1);
+payload!(AsExpression<'db>, 0, 1, 1, 0, 0, 1, 1);
+payload!(SatisfiesExpression<'db>, 0, 1, 1, 0, 1, 0, 0, 0);
+payload!(ConditionalExpression<'db>, 0, 1, 1, 0, 1, 0, 0, 1);
+payload!(PropertyAccessExpression<'db>, 0, 1, 1, 0, 1, 0, 1);
+payload!(ElementAccessExpression<'db>, 0, 1, 1, 0, 1, 1, 0, 0);
+payload!(CallExpression<'db>, 0, 1, 1, 0, 1, 1, 0, 1);
+payload!(NewExpression<'db>, 0, 1, 1, 0, 1, 1, 1);
+payload!(MetaProperty<'db>, 0, 1, 1, 1, 0, 0, 0, 0);
+inline_payload!(NonNullExpression<'db>, 0, 1, 1, 1, 0, 0, 0, 1);
+inline_payload!(SpreadElement<'db>, 0, 1, 1, 1, 0, 0, 1);
+payload!(TemplateExpression<'db>, 0, 1, 1, 1, 0, 1, 0, 0);
+payload!(TemplateSpan<'db>, 0, 1, 1, 1, 0, 1, 0, 1);
+payload!(TaggedTemplateExpression<'db>, 0, 1, 1, 1, 0, 1, 1);
+inline_payload!(ParenthesizedExpression<'db>, 0, 1, 1, 1, 1, 0, 0, 0);
+payload!(ArrayLiteralExpression<'db>, 0, 1, 1, 1, 1, 0, 0, 1);
+payload!(ObjectLiteralExpression<'db>, 0, 1, 1, 1, 1, 0, 1);
+payload!(SpreadAssignment<'db>, 0, 1, 1, 1, 1, 1, 0, 0);
+payload!(PropertyAssignment<'db>, 0, 1, 1, 1, 1, 1, 0, 1);
+payload!(ShorthandPropertyAssignment<'db>, 0, 1, 1, 1, 1, 1, 1);
+inline_payload!(DeleteExpression<'db>, 1, 0, 0, 0, 0, 0, 0, 0);
+inline_payload!(TypeOfExpression<'db>, 1, 0, 0, 0, 0, 0, 0, 1);
+inline_payload!(VoidExpression<'db>, 1, 0, 0, 0, 0, 0, 1, 0);
+inline_payload!(AwaitExpression<'db>, 1, 0, 0, 0, 0, 0, 1, 1);
+payload!(TypeAssertion<'db>, 1, 0, 0, 0, 0, 1, 0, 0);
+payload!(KeywordTypeNode, 1, 0, 0, 0, 0, 1, 0, 1);
+inline_payload!(UnionTypeNode<'db>, 1, 0, 0, 0, 0, 1, 1);
+inline_payload!(IntersectionTypeNode<'db>, 1, 0, 0, 0, 1, 0, 0, 0);
+payload!(ConditionalTypeNode<'db>, 1, 0, 0, 0, 1, 0, 0, 1);
+payload!(TypeOperatorNode<'db>, 1, 0, 0, 0, 1, 0, 1);
+inline_payload!(InferTypeNode<'db>, 1, 0, 0, 0, 1, 1, 0, 0);
+inline_payload!(ArrayTypeNode<'db>, 1, 0, 0, 0, 1, 1, 0, 1);
+payload!(IndexedAccessTypeNode<'db>, 1, 0, 0, 0, 1, 1, 1);
+payload!(TypeReferenceNode<'db>, 1, 0, 0, 1, 0, 0, 0, 0);
+payload!(ExpressionWithTypeArguments<'db>, 1, 0, 0, 1, 0, 0, 0, 1);
+inline_payload!(LiteralTypeNode<'db>, 1, 0, 0, 1, 0, 0, 1);
+payload!(ThisTypeNode, 1, 0, 0, 1, 0, 1, 0, 0);
+payload!(TypePredicateNode<'db>, 1, 0, 0, 1, 0, 1, 0, 1);
+payload!(ImportAttribute<'db>, 1, 0, 0, 1, 0, 1, 1);
+payload!(ImportAttributes<'db>, 1, 0, 0, 1, 1, 0, 0, 0);
+payload!(TypeQueryNode<'db>, 1, 0, 0, 1, 1, 0, 0, 1);
+payload!(MappedTypeNode<'db>, 1, 0, 0, 1, 1, 0, 1);
+payload!(TypeLiteralNode<'db>, 1, 0, 0, 1, 1, 1, 0, 0);
+inline_payload!(TupleTypeNode<'db>, 1, 0, 0, 1, 1, 1, 0, 1);
+payload!(NamedTupleMember<'db>, 1, 0, 0, 1, 1, 1, 1);
+inline_payload!(OptionalTypeNode<'db>, 1, 0, 1, 0, 0, 0, 0, 0);
+inline_payload!(RestTypeNode<'db>, 1, 0, 1, 0, 0, 0, 0, 1);
+inline_payload!(ParenthesizedTypeNode<'db>, 1, 0, 1, 0, 0, 0, 1);
+payload!(FunctionTypeNode<'db>, 1, 0, 1, 0, 0, 1, 0, 0);
+payload!(ConstructorTypeNode<'db>, 1, 0, 1, 0, 0, 1, 0, 1);
+payload!(TemplateHead<'db>, 1, 0, 1, 0, 0, 1, 1);
+payload!(TemplateMiddle<'db>, 1, 0, 1, 0, 1, 0, 0, 0);
+payload!(TemplateTail<'db>, 1, 0, 1, 0, 1, 0, 0, 1);
+payload!(TemplateLiteralTypeNode<'db>, 1, 0, 1, 0, 1, 0, 1);
+payload!(TemplateLiteralTypeSpan<'db>, 1, 0, 1, 0, 1, 1, 0, 0);
+payload!(SyntheticExpression<'db>, 1, 0, 1, 0, 1, 1, 0, 1);
+payload!(PartiallyEmittedExpression<'db>, 1, 0, 1, 0, 1, 1, 1);
+payload!(JsxElement<'db>, 1, 0, 1, 1, 0, 0, 0, 0);
+payload!(JsxAttributes<'db>, 1, 0, 1, 1, 0, 0, 0, 1);
+payload!(JsxNamespacedName<'db>, 1, 0, 1, 1, 0, 0, 1);
+payload!(JsxOpeningElement<'db>, 1, 0, 1, 1, 0, 1, 0, 0);
+payload!(JsxSelfClosingElement<'db>, 1, 0, 1, 1, 0, 1, 0, 1);
+payload!(JsxFragment<'db>, 1, 0, 1, 1, 0, 1, 1);
+payload!(JsxOpeningFragment, 1, 0, 1, 1, 1, 0, 0, 0);
+payload!(JsxClosingFragment, 1, 0, 1, 1, 1, 0, 0, 1);
+payload!(JsxAttribute<'db>, 1, 0, 1, 1, 1, 0, 1);
+payload!(JsxSpreadAttribute<'db>, 1, 0, 1, 1, 1, 1, 0, 0);
+payload!(JsxClosingElement<'db>, 1, 0, 1, 1, 1, 1, 0, 1);
+payload!(JsxExpression<'db>, 1, 0, 1, 1, 1, 1, 1);
+payload!(JsxText<'db>, 1, 1, 0, 0, 0, 0, 0, 0);
+payload!(SyntaxList<'db>, 1, 1, 0, 0, 0, 0, 0, 1);
+payload!(JSDoc<'db>, 1, 1, 0, 0, 0, 0, 1);
+inline_payload!(JSDocTypeExpression<'db>, 1, 1, 0, 0, 0, 1, 0, 0);
+inline_payload!(JSDocNonNullableType<'db>, 1, 1, 0, 0, 0, 1, 0, 1);
+inline_payload!(JSDocNullableType<'db>, 1, 1, 0, 0, 0, 1, 1);
+payload!(JSDocAllType, 1, 1, 0, 0, 1, 0, 0, 0);
+payload!(JSDocVariadicType<'db>, 1, 1, 0, 0, 1, 0, 0, 1);
+inline_payload!(JSDocOptionalType<'db>, 1, 1, 0, 0, 1, 0, 1);
+payload!(JSDocTypeTag<'db>, 1, 1, 0, 0, 1, 1, 0, 0);
+payload!(JSDocUnknownTag<'db>, 1, 1, 0, 0, 1, 1, 0, 1);
+payload!(JSDocTemplateTag<'db>, 1, 1, 0, 0, 1, 1, 1);
+payload!(JSDocReturnTag<'db>, 1, 1, 0, 1, 0, 0, 0, 0);
+payload!(JSDocPublicTag<'db>, 1, 1, 0, 1, 0, 0, 0, 1);
+payload!(JSDocPrivateTag<'db>, 1, 1, 0, 1, 0, 0, 1);
+payload!(JSDocProtectedTag<'db>, 1, 1, 0, 1, 0, 1, 0, 0);
+payload!(JSDocReadonlyTag<'db>, 1, 1, 0, 1, 0, 1, 0, 1);
+payload!(JSDocOverrideTag<'db>, 1, 1, 0, 1, 0, 1, 1);
+payload!(JSDocDeprecatedTag<'db>, 1, 1, 0, 1, 1, 0, 0, 0);
+payload!(JSDocSeeTag<'db>, 1, 1, 0, 1, 1, 0, 0, 1);
+payload!(JSDocImplementsTag<'db>, 1, 1, 0, 1, 1, 0, 1);
+payload!(JSDocAugmentsTag<'db>, 1, 1, 0, 1, 1, 1, 0, 0);
+payload!(JSDocSatisfiesTag<'db>, 1, 1, 0, 1, 1, 1, 0, 1);
+payload!(JSDocThrowsTag<'db>, 1, 1, 0, 1, 1, 1, 1);
+payload!(JSDocThisTag<'db>, 1, 1, 1, 0, 0, 0, 0, 0);
+payload!(JSDocImportTag<'db>, 1, 1, 1, 0, 0, 0, 0, 1);
+payload!(JSDocCallbackTag<'db>, 1, 1, 1, 0, 0, 0, 1);
+payload!(JSDocOverloadTag<'db>, 1, 1, 1, 0, 0, 1, 0, 0);
+payload!(JSDocTypedefTag<'db>, 1, 1, 1, 0, 0, 1, 0, 1);
+payload!(JSDocSignature<'db>, 1, 1, 1, 0, 0, 1, 1);
+inline_payload!(JSDocNameReference<'db>, 1, 1, 1, 0, 1, 0, 0, 0);
+payload!(SourceFile<'db>, 1, 1, 1, 0, 1, 0, 0, 1);
+payload!(ModuleDeclaration<'db>, 1, 1, 1, 0, 1, 0, 1);
+payload!(ImportEqualsDeclaration<'db>, 1, 1, 1, 0, 1, 1, 0, 0);
+payload!(ExportDeclaration<'db>, 1, 1, 1, 0, 1, 1, 0, 1);
+payload!(ImportTypeNode<'db>, 1, 1, 1, 0, 1, 1, 1);
+payload!(ImportClause<'db>, 1, 1, 1, 1, 0, 0, 0, 0);
+payload!(ImportSpecifier<'db>, 1, 1, 1, 1, 0, 0, 0, 1);
+payload!(JSDocText<'db>, 1, 1, 1, 1, 0, 0, 1);
+payload!(JSDocLink<'db>, 1, 1, 1, 1, 0, 1, 0, 0);
+payload!(JSDocLinkPlain<'db>, 1, 1, 1, 1, 0, 1, 0, 1);
+payload!(JSDocLinkCode<'db>, 1, 1, 1, 1, 0, 1, 1);
+payload!(TypeParameterDeclaration<'db>, 1, 1, 1, 1, 1, 0, 0, 0);
+payload!(SyntheticReferenceExpression<'db>, 1, 1, 1, 1, 1, 0, 0, 1);
+payload!(JSDocTypeLiteral<'db>, 1, 1, 1, 1, 1, 0, 1);
+payload!(JSDocParameterOrPropertyTag<'db>, 1, 1, 1, 1, 1, 1, 0, 0);
+payload!(FlowSwitchClauseData<'db>, 1, 1, 1, 1, 1, 1, 0, 1);
+payload!(FlowReduceLabelData<'db>, 1, 1, 1, 1, 1, 1, 1);
 
 // ── Node casts and generic dispatch ──────────────────────────────────────
 

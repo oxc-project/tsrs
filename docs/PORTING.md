@@ -114,9 +114,9 @@ Choose the lifetime by what needs to read the result.
   region or dropping a loader region cannot shorten a graph borrow.
   [The migration notes](../notes/safe-storage-migration.md) track memory
   costs and which graphs can be released independently.
-- Compression defaults on for 64-bit Unix. A 32-bit target already has
-  four-byte pointers and uses native references. For shared scalar fields
-  use the atomic type's alignment, which can exceed the value's alignment.
+- A handle is one native reference on every target. For a shared scalar
+  field, use the atomic type's alignment, which can exceed the value's
+  alignment.
 - `Region::enter_scratch` and diagnostic routes select allocation
   destinations on the calling thread. Each guard retains the region
   it can enter, even if an outer guard closes first. When a destination
@@ -171,10 +171,11 @@ Use the graph's typed allocation interface.
   owns the payload even if the closure panics. For a frequently allocated
   header, check that `Option<H>` has the same size as `H`.
 - Use `Option<P<'db, T>>` for a nullable pointer. A handle stores the
-  original shared reference. Keep the handle returned
-  by the allocator. For a typed block, `allocate_with_handle` also returns
-  the payload handle. Use `record.handle(Self::ref_cast)` for a transparent
-  header view. Ordinary references and slices retain their original borrow.
+  original shared reference. Keep the handle returned by the allocator.
+  For a joined record, `allocate_with_handle` also returns the payload
+  handle. Use `Attached<H, D>` when the header does not need to borrow
+  the payload at construction. Its handle projects to a header handle
+  at the same address with `header()`.
   A reference to a Rust static can use `SP<T>`. Store identity keys with
   `p.key()` or `p.to_bits()`.
 - Checker link stores own their records. Borrow a link for an immediate read
@@ -202,8 +203,8 @@ In fast mode, files are assigned by directory locality; a checker that runs out 
 busiest one (notes/perf-checker-stealing.md). Canonical history removes selected order dependencies, but known
 exceptions remain (notes/open-history-dependence.md). Explicit `--checkerAssignment go` keeps Go's assignment and
 history; every named assignment disables stealing. Each graph provides worker-local allocation. Sharing
-`P<'db, T>` requires `T: Sync`. Compressed handles use `PhantomData<&'db T>` and plain
-handles contain `&'db T`. Both inherit Rust's thread-safety bounds. The record constructor checks
+`P<'db, T>` requires `T: Sync`. The handle contains an actual `&'db T` and inherits
+Rust's thread-safety bounds. The record constructor checks
 that inline node and type payloads are `Send + Sync`. Values with registered destructors
 require `Send` because another worker can drop the graph. The pool moves each checker under exclusive access.
 The builder and emit resolver cache belongs to the thread and is replaced when the checker
@@ -226,7 +227,7 @@ identity changes. Use `Rc` for the worker's emit context and `Weak` for callback
 Cell types for shared objects (`tsrs_core::frozen`):
 
 - `SharedCell<T>` selects storage through `SharedValue`. Store actual pointers in
-  `AtomicPtr` so they retain provenance. Compressed handles use `AtomicU32`. The
+  `AtomicPtr` through the typed pointer storage so they retain provenance. The
   `shared_scalar!` macro requires a fully initialized, pointer-free scalar with a native
   atomic layout. A size assertion alone cannot check these requirements. Use
   `shared_fallback!` for wide records and values with pointers or padding.
@@ -346,7 +347,7 @@ unreachable part.
 
 - The Go source is the specification. Read the Go function, write the Rust function. Do not port from memory
   of the old TypeScript `checker.ts`; the Go port differs in many details.
-- Keep compiler and generated AST code safe. Isolate any required platform or allocator operations in the audited low-level modules.
+- Keep all handwritten Rust free of unsafe code. Use typed library interfaces for platform and allocator operations. See the [source inventory](../notes/unsafe-audit.md).
 - No lint/clippy cleanups, no doc comments restating the code, no `// ported from` banners. Keep comments that
   the Go source has when they explain *why*. Do not add `#[allow]`s; workspace lints already silence the noisy ones.
   The lints that are on (`docs/RUST.md`) are denied by Clippy; an intended exception is

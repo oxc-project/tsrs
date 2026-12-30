@@ -138,10 +138,6 @@ fn node_fields(loc: TextRange, flags: NodeFlags) -> NodeFields {
     NodeFields { flags: OwnedCell::new(flags), loc: OwnedCell::new(encode_range(loc)) }
 }
 
-pub(crate) fn new_header(slots: NodeLinks<'_>) -> NodeHeader<'_> {
-    tsrs_core::ptr::record::Tagged(HeaderParts { parent: OwnedCell::default(), slots })
-}
-
 /// Creates a node that no factory makes (flow data), whose data struct is `data`.
 pub(crate) fn new_node<'db, T: NodePayload<'db>>(
     db: crate::Db<'db>,
@@ -519,9 +515,12 @@ pub struct SyntheticTypeId {
 ///
 /// The high bit of the 32-bit ID distinguishes ordinary IDs from a
 /// checker's reserved block. See `get_node_id`.
-#[repr(transparent)]
-#[derive(ref_cast::RefCast)]
-pub struct Node<'db>(NodeRecord<'db>);
+#[repr(C, align(8))]
+pub struct Node<'db> {
+    slots: NodeLinks<'db>,
+    parent: OwnedCell<ParentSlot<'db>>,
+    fields: NodeFields,
+}
 
 #[doc(hidden)]
 pub struct NodeFields {
@@ -567,32 +566,7 @@ pub struct LongRange<'db> {
     parent: OwnedCell<Option<P<'db, Node<'db>>>>,
     loc: LocationCell,
 }
-#[doc(hidden)]
-pub struct HeaderParts<'db> {
-    slots: NodeLinks<'db>,
-    parent: OwnedCell<ParentSlot<'db>>,
-}
-
-impl tsrs_core::ptr::record::Discriminant for HeaderParts<'_> {
-    #[inline]
-    fn discriminant(&self) -> u8 {
-        self.slots.variant() as u8
-    }
-}
-
-impl<'db> HeaderParts<'db> {
-    #[inline]
-    pub(crate) fn slots(&self) -> &NodeLinks<'db> {
-        &self.slots
-    }
-    #[inline]
-    fn kind(&self) -> Kind {
-        self.slots.info().1
-    }
-    #[inline]
-    fn variant(&self) -> NodeDataTag {
-        self.slots.variant()
-    }
+impl Node<'_> {
     #[inline]
     fn markers(&self) -> u8 {
         self.slots.info().0.get()
@@ -602,50 +576,32 @@ impl<'db> HeaderParts<'db> {
         let markers = self.slots.info().0;
         markers.set(markers.get() | mask);
     }
-    #[inline]
-    fn parent(&self) -> Option<P<'db, Node<'db>>> {
-        match self.parent.get() {
-            ParentSlot::Direct(p) => p,
-            ParentSlot::Indirect(ext) => ext.parent.get(),
-        }
-    }
-    #[inline]
-    fn set_parent(&self, parent: Option<P<'db, Node<'db>>>) {
-        match self.parent.get() {
-            ParentSlot::Direct(_) => self.parent.set(ParentSlot::Direct(parent)),
-            ParentSlot::Indirect(ext) => ext.parent.set(parent),
-        }
-    }
 }
-pub(crate) type NodeHeader<'db> = tsrs_core::ptr::record::Tagged<HeaderParts<'db>>;
-pub(crate) type NodeRecord<'db> =
-    tsrs_core::ptr::record::Record<NodeFamily<'db>, NodeFields, NodeHeader<'db>>;
-pub type NodeAlloc<'db, T> = tsrs_core::ptr::record::Joined<NodeRecord<'db>, T>;
 
-// Joined stores the header in an Option while the payload moves into place.
-const _: () = assert!(size_of::<Option<NodeRecord>>() == size_of::<NodeRecord>());
+pub type NodeAlloc<'db, T> = tsrs_core::ptr::record::Joined<Node<'db>, T>;
+// Joined installs the header after the payload reaches its final address.
+const _: () = assert!(size_of::<Option<Node>>() == size_of::<Node>());
 
 impl std::ops::Deref for Node<'_> {
     type Target = NodeFields;
     #[inline]
     fn deref(&self) -> &NodeFields {
-        self.0.fields()
+        &self.fields
     }
 }
 
 impl<'db> Node<'db> {
     #[inline]
-    pub(crate) fn handle(record: &'db NodeRecord<'db>) -> P<'db, Self> {
-        use ref_cast::RefCast;
-        record.handle(Self::ref_cast)
+    pub(crate) fn from_parts(fields: NodeFields, slots: NodeLinks<'db>) -> Self {
+        Self { slots, parent: OwnedCell::default(), fields }
     }
     #[inline]
     pub(crate) fn payload<T: NodePayload<'db>>(&self) -> &T {
-        self.0.payload(T::VARIANT)
+        self.try_payload().expect("wrong node variant")
     }
     #[inline]
     pub(crate) fn try_payload<T: NodePayload<'db>>(&self) -> Option<&T> {
-        self.0.try_payload(T::VARIANT)
+        T::project(&self.slots)
     }
 }
 
@@ -655,18 +611,18 @@ impl<'db> Node<'db> {
 impl<'db> Node<'db> {
     #[inline]
     pub fn kind(&self) -> Kind {
-        self.0.label().kind()
+        self.slots.info().1
     }
 
     /// Which data variant this header stores or references.
     #[inline]
     pub fn data_tag(&self) -> NodeDataTag {
-        self.0.label().variant()
+        self.slots.variant()
     }
 
     #[inline]
     pub(crate) fn id_word(&self) -> &AtomicU32 {
-        self.0.label().slots.info().2
+        self.slots.info().2
     }
     #[inline]
     pub fn pos(&self) -> TextPos {
@@ -696,14 +652,14 @@ impl<'db> Node<'db> {
     fn long_location(&self) -> TextRange {
         // Acquire pairs with publishing WIDE after installing the long range.
         std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
-        let ParentSlot::Indirect(ext) = self.0.label().parent.get() else {
+        let ParentSlot::Indirect(ext) = self.parent.get() else {
             unreachable!("long range without its parent slot")
         };
         ext.loc.get()
     }
     #[cold]
     fn set_long_location(&self, db: crate::Db<'db>, loc: TextRange) {
-        let slot = &self.0.label().parent;
+        let slot = &self.parent;
         match slot.get() {
             ParentSlot::Direct(parent) => {
                 let ext = crate::store(
@@ -728,7 +684,7 @@ impl<'db> Node<'db> {
     #[inline]
     pub(crate) fn identifier_text_tag(&self) -> u8 {
         debug_assert_eq!(self.data_tag(), NodeDataTag::Identifier);
-        self.0.label().markers() >> 1
+        self.markers() >> 1
     }
     #[inline]
     pub fn set_loc(&self, db: crate::Db<'db>, loc: TextRange) {
@@ -747,21 +703,27 @@ impl<'db> Node<'db> {
     }
     #[inline]
     pub fn parent(&self) -> Option<P<'db, Node<'db>>> {
-        self.0.label().parent()
+        match self.parent.get() {
+            ParentSlot::Direct(p) => p,
+            ParentSlot::Indirect(ext) => ext.parent.get(),
+        }
     }
     #[inline]
     pub fn set_parent(&self, parent: Option<P<'db, Node<'db>>>) {
-        self.0.label().set_parent(parent);
+        match self.parent.get() {
+            ParentSlot::Direct(_) => self.parent.set(ParentSlot::Direct(parent)),
+            ParentSlot::Indirect(ext) => ext.parent.set(parent),
+        }
     }
 
     #[inline]
     pub fn has_trailing_comma_marker(&self) -> bool {
-        self.0.label().markers() & 1 != 0
+        self.markers() & 1 != 0
     }
 
     #[inline]
     pub fn mark_trailing_comma(&self) {
-        self.0.label().mark(1);
+        self.mark(1);
     }
 
     /// Go `IterChildren`: the children in `for_each_child` order.
@@ -2307,19 +2269,18 @@ impl<'db> NodeFactory<'db> {
             ecma_line_map: OnceLock::new(),
             indexes: OnceLock::new(),
         };
-        let (record, file) =
+        let (node, file) =
             NodeAlloc::allocate_with_handle(&crate::storage::source(self.db), value, |data| {
-                SourceFile::VARIANT.header(
+                Node::from_parts(
                     node_fields(undefined_text_range(), NodeFlags::None),
-                    new_header(NodeLinks::SourceFile(
+                    NodeLinks::SourceFile(
                         OwnedCell::new(0),
                         Kind::SourceFile,
                         AtomicU32::default(),
                         data,
-                    )),
+                    ),
                 )
             });
-        let node = Node::handle(record);
         assert!(file.handles.set((node, file)).is_ok());
         self.created(node)
     }

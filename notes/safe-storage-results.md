@@ -339,3 +339,43 @@ on 17. The median changes were −2.00%, −2.54% and −1.62%, respectively.
 | opencode-core | -0.79% | -4.40% | -3.48% |
 | lobehub | -1.34% | -3.42% | -4.65% |
 | sentry | -2.39% | -2.37% | -3.59% |
+
+### Direct node, type and symbol headers
+
+The safe builds before and after this change use the same sizes for nodes,
+types and symbols. A typed enum now holds each node's or type's payload or
+the borrow of that payload. Rust matches the variant directly. Removing
+the intermediate family and path machinery also removes the need to test
+whether an independently supplied tag matches a projection path. The
+remaining integration cases exercise mismatched casts, arena growth,
+and the addresses of joined headers and borrowed payloads.
+
+Both runs compare against `4b0e07c44` in fast mode. The first uses two
+measured single-checker and four measured default-checker runs per build.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 69.26 → 69.11 (-0.22%) | 2929.8 → 2931.8 (+0.07%) | 983.2 → 983.2 (+0.00%) |
+| xstate-main | 5.20 → 5.19 (-0.09%) | 307.0 → 306.7 (-0.07%) | 125.0 → 124.7 (-0.25%) |
+| webpack | 8.96 → 8.95 (-0.05%) | 581.6 → 588.1 (+1.12%) | 154.2 → 157.4 (+2.09%) |
+| mikro-orm | 34.96 → 34.77 (-0.54%) | 2033.7 → 2052.9 (+0.94%) | 643.5 → 633.7 (-1.52%) |
+| drizzle-orm | 5.17 → 5.17 (-0.08%) | 695.6 → 682.5 (-1.88%) | 168.0 → 164.7 (-1.95%) |
+
+The repeat uses four measured runs of each configuration per build.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 69.06 → 68.55 (-0.74%) | 2926.3 → 2927.6 (+0.04%) | 1014.3 → 1042.9 (+2.82%) |
+| xstate-main | 5.38 → 5.19 (-3.45%) | 306.8 → 306.9 (+0.03%) | 123.5 → 124.4 (+0.79%) |
+| webpack | 8.95 → 8.95 (-0.07%) | 578.3 → 581.3 (+0.51%) | 162.2 → 159.0 (-1.95%) |
+| mikro-orm | 34.79 → 34.91 (+0.33%) | 2032.3 → 2038.9 (+0.33%) | 640.6 → 641.1 (+0.09%) |
+| drizzle-orm | 5.18 → 5.17 (-0.11%) | 677.5 → 697.7 (+2.97%) | 160.4 → 166.2 (+3.66%) |
+
+All exits, output hashes and diagnostic counts matched. Across the five
+projects the median instruction change was −0.09% and −0.11%. The median
+elapsed change moved from −0.25% to +0.79% and peak RSS from +0.07% to
++0.33%. The two runs disagreed on the direction of the larger RSS changes
+on Drizzle and of elapsed time on webpack. VS Code had a slow repetition
+for all four binaries in the second run (1.52–1.71 s, versus 0.96–1.11 s
+in the other repetitions). This is a simplification of the safe storage
+implementation. These data do not establish a wall-time or RSS improvement.

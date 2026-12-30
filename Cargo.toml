@@ -34,7 +34,6 @@ crossbeam-utils = "0.8.23"
 zerocopy = { version = "0.8.63", features = ["derive"] }
 ouroboros = "0.18.5"
 static_assertions = "1.1.0"
-ref-cast = "1.0.25"
 thread_local = "1.1.10"
 alloc_counter = { version = "0.0.4", default-features = false, features = ["std"] }
 elsa = "1.11.2"

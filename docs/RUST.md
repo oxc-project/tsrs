@@ -141,7 +141,7 @@ stays on oxc's allowlist: changing eager `unwrap_or(f())` evaluation can change 
    noise. Put them in the pull request. (Bun: "Performance claims need numbers ... must not regress ANY measured case".)
 2. **Build settings are measurements, not defaults.** `[profile.release]` (fat LTO, one codegen unit, PGO:
    `notes/perf-pgo.md`), mimalloc, transparent huge pages for the arena on Linux (`notes/linux-perf.md`,
-   `notes/linux-x86-round.md`), 32-bit handles (`notes/mem-pointer-compression.md`). Change one only with a
+   `notes/linux-x86-round.md`). Change one only with a
    measurement. (Bun: "Never change optimization levels,
    LTO modes, or tuning knobs assuming higher is better — existing settings encode prior measurements.")
 3. **Arena struct sizes are pinned.** A type with one instance per node, symbol, type, signature or link has
@@ -229,7 +229,7 @@ Not tried. Each needs a measurement before it is adopted; none is applied yet:
 | Candidate | Who does it | What it would give | What it needs |
 | --- | --- | --- | --- |
 | Allocation-count snapshot gate | oxc `tasks/track_memory_allocations` (`cargo allocs`, then `git diff --exit-code` in CI), Rolldown | A stray heap allocation on a hot path becomes a diff in a checked-in snapshot. Counts are exact on one thread. | A fixed corpus, one checker, and a new allocation-counting tool. |
-| Miri on all of `tsrs_core` | oxc (strict provenance, allocator and AST crates), rust-analyzer (`intern`), Bun (tree borrows, 17 crates) | Soundness of the handle and region code, where a third of the `unsafe` is. The arena lifetime, parser ownership and strict-provenance checker payload checks run in `.github/workflows/miri.yml` (`notes/fix-arena-recycle-uaf.md`). | Nightly with strict provenance. Run both default and `--features plain-ptrs`. Miri uses an aligned backing allocation for the compressed reservation. |
+| Miri on all of `tsrs_core` | oxc (strict provenance, allocator and AST crates), rust-analyzer (`intern`), Bun (tree borrows, 17 crates) | Ownership and lifetimes across the graph and its library boundaries. The arena lifetime, parser ownership and strict-provenance checker payload checks run in `.github/workflows/miri.yml` (`notes/fix-arena-recycle-uaf.md`). | Nightly with strict provenance. The `plain-ptrs` feature remains for compatibility. Both builds use native borrows. |
 | A symbol order file at link time | Bun (order file from a function-entry trace) | Part of BOLT's gain without a post-link step, on every platform. | A function-entry trace and `-Wl,--symbol-ordering-file` / `-order_file`. |
 | Arena-backed temporaries | oxc (arena `Vec` and `HashMap`), Bun (hashbrown on its arenas through `allocator-api2`, the stable stand-in for the nightly `Allocator` API) | Scratch vectors and maps skip malloc and free. | A scratch allocator whose reset point is provable; scope regions were rejected (above), so per-call scratch is the experiment. |
 | Inline small vectors beyond the measured checker buffers | `smallvec` in oxc, Rolldown, Ruff, Bun | No heap allocation for short temporaries. | A size/allocation profile and whole-project measurements for each additional site; `notes/data-structure-review.md` and `notes/data-structure-followups.md` cover the seven adopted buffers and rejected trials. |

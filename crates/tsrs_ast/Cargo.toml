@@ -17,7 +17,6 @@ workspace = true
 
 [dependencies]
 zerocopy.workspace = true
-ref-cast.workspace = true
 tsrs_core.workspace = true
 tsrs_diagnostics.workspace = true
 tsrs_spanmap.workspace = true

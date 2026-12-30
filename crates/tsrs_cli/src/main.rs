@@ -1,5 +1,4 @@
 #![forbid(unsafe_code)]
-#![recursion_limit = "256"]
 
 // Miri (which cannot run mimalloc) and `system-alloc` builds (sanitizers, which see only the system allocator's
 // blocks) keep the system allocator.

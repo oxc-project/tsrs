@@ -237,12 +237,15 @@ is ported in util.rs as `process_entrypoint_ending`.
 ## Types
 
 ```rust
-pub struct Type {                          // 24 bytes compressed, 40 with plain 64-bit pointers
+pub struct Type {                           // schematic, 40 bytes native, 32 on wasm32
+    links: TypeLinks,                       // typed payload, object flags and distribution bit
+    fields: TypeFields,
+}
+pub struct TypeFields {
     flags: TypeFlags,                       // fixed at construction
-    object_flags: SharedCell<ObjectFlags>,
-    pub id: TypeId,                         // u32 newtype
+    pub id: TypeId,
     alias: SharedCell<Option<P<TypeAlias>>>,
-    record: TypeRecord,                     // variant, distribution bit and typed handle
+    symbol: SharedCell<Option<P<Symbol>>>,
 }
 #[derive(Clone, Copy)]
 pub enum TypeData<'a> { Intrinsic(&'a IntrinsicType), Literal(&'a LiteralType), UniqueESSymbol(..),
@@ -253,15 +256,14 @@ pub enum TypeData<'a> { Intrinsic(&'a IntrinsicType), Literal(&'a LiteralType), 
 ```
 
 Use `P<Type>` and create types with `self.new_type(flags, object_flags, payload)`.
-A single arena block holds the header and its concrete payload. The constructor
-stores the payload first. It then initializes the header once with a typed handle
-to the payload at its final address. Only the constructor sees the `OnceCell`.
-The allocation keeps both values together for destruction.
+A single `Joined` allocation holds the header and its concrete payload.
+The writer places the payload in its final slot, then builds the header from
+a shared borrow of that payload. The allocation owns both values.
 
-Each `TypeRecord` variant contains a handle to its concrete payload. Match on the
-borrowed `TypeData` returned by `t.data()`. The flag words, ID and alias are on the
-header. The symbol belongs to the payload. Use `t.symbol()` and `t.alias()` to
-read them. The `tsrs_checker` crate forbids unsafe code. Keep the region owner alive
+Each `TypeLinks` variant borrows its concrete payload. Match on the borrowed
+`TypeData` returned by `t.data()`. The flag words, ID, alias and symbol reside
+in the header. Use `t.symbol()` and `t.alias()` to read the two links.
+The `tsrs_checker` crate forbids unsafe code. Keep the region owner alive
 while using a handle or any reference derived from it.
 
 Go models the type hierarchy by struct embedding (`TupleType` ⊃ `InterfaceType` ⊃ `TypeReference` ⊃ `ObjectType` ⊃
@@ -316,8 +318,8 @@ exactly like Go: `t.as_interface_type().resolved_type_arguments.get()`, `t.as_ob
   `t.distributed()` via `trait TypeExt` on `P<Type>`; Go's nil-receiver `alias.Symbol()` works on
   `Option<P<TypeAlias>>` via `TypeAliasOptExt`. `TypeFlags`/`VarianceFlags` implement `Display` (Go `String()`),
   `format_type_flags(flags)`.
-- `TypeMapper` holds a typed variant with its escape marker. It occupies 16 bytes with compressed
-  handles or on 32-bit targets and 24 bytes with 64-bit plain pointers. An array uses a private
+- `TypeMapper` holds a typed variant with its escape marker. It occupies 16 bytes on 32-bit
+  targets and 24 bytes on 64-bit targets. An array uses a private
   target descriptor except when two targets fit a typed pair handle. Both forms preserve slice
   identity in `m.data()`. The checker reuses simple, merged and composite mappers only after
   the owning call finishes and only in the same allocator. Temporary conditional mappings

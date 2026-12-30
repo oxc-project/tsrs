@@ -32,7 +32,6 @@ bumpalo.workspace = true
 static-alloc.workspace = true
 parking_lot.workspace = true
 crossbeam-utils.workspace = true
-zerocopy.workspace = true
 thread_local.workspace = true
 atomic_ref.workspace = true
 atomic_refcell.workspace = true

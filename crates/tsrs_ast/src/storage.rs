@@ -16,7 +16,7 @@ type Owned<'db> = (
         (Records<lazylist::LazyNodeList<'db>>, Records<ast::PatternAmbientModule<'db>>),
     ),
 );
-type Symbols<'db> = (Records<symbol::SymbolWithData<'db>>, Records<symbol::SymbolBlock<'db, ()>>);
+type Symbols<'db> = (Records<symbol::SymbolWithData<'db>>, Records<symbol::Symbol<'db>>);
 type Shared<'db> = tsrs_core::shared_graph!(
     storage(
         (

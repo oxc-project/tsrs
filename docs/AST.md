@@ -37,13 +37,16 @@ historical names do not require a process lifetime.
 ## Node
 
 ```rust
-pub struct Node<'db>(NodeRecord<'db>);
+pub struct Node<'db> {
+    slots: NodeLinks<'db>, // variant, kind, markers, ID and payload
+    parent: OwnedCell<ParentSlot<'db>>,
+    fields: NodeFields,
+}
 
 // Node dereferences to the fields of its record.
 pub struct NodeFields {
     pub flags: OwnedCell<NodeFlags>,
-    pub(crate) id: AtomicU32,
-    pub(crate) loc: LocationCell,
+    loc: OwnedCell<u32>,
 }
 
 // The payload view borrows the node for 'a. Its links still borrow the graph for 'db.
@@ -63,14 +66,17 @@ pub enum NodeData<'db, 'a> {
 
 Generated payload and base accessors borrow the node. For `Token`, `OmittedExpression`,
 `KeywordTypeNode`, `ThisTypeNode`, `JsxOpeningFragment`, `JsxClosingFragment` and `JSDocAllType`,
-the payload is a unit struct. These nodes allocate only the 24-byte header.
-Other nodes have a payload in the same allocation. The record label packs
-the kind, payload tag, markers and parent. Its typed variant selects the
-payload at construction and checks the tag on access, including in release
-builds. The entire AST crate forbids unsafe code. In `tsrs_core`,
-`Record::try_payload_with_label` derives the payload pointer from the
-compressed reservation or the containing slab. The resulting reference
-is tied to the header borrow.
+the payload is a unit struct. In an ordinary build the node header takes 32 bytes
+on 64-bit targets and 24 bytes on 32-bit targets. Small payloads such as
+identifiers fit in the header. Larger payloads live beside the header in
+a `Joined` allocation. A `NodeLinks` variant contains either the value or a
+typed borrow of it. An accessor matches the variant in every build. Its
+result borrows the node. The entire AST crate forbids unsafe code.
+
+A short range stores its start and length in one word. The parent slot
+holds a direct handle or, for unusual ranges, a handle to the full
+range and the parent. Pass the file graph to `set_loc` so it can create
+that record on demand.
 
 Nodes are always handled as `P<Node>`. A Go function that takes a typed data pointer
 (`*ast.BinaryExpression`) takes `P<Node>` in Rust. Keep the handle for operations that
@@ -80,12 +86,11 @@ and `eager_jsdoc`. These operations use the caller's existing handle.
 `TextRange` is 8 bytes and stores two `TextPos` values. A `TextPos` is either `Synthetic` or
 `Source(SourcePos)`; source positions and offsets are `u32` UTF-8 byte offsets. Use `source_offset()` when absence is
 valid and `expect_source(reason)` when the Go invariant requires a parsed/source position. Collection indexes and
-counts are `usize`; an absent index is `Option<usize>`, never `-1`. These choices preserve the pinned layouts:
-`TextRange` 8 bytes, `Node` 24 bytes, and `NodeList` 16 bytes with compressed pointers.
+counts are `usize`. Use `Option<usize>` when an index can be absent.
 
 Methods on `Node` (all `&self`), hand-written in `ast.rs` unless noted:
 
-- `pos()`, `end()`, `loc()`, `set_loc(TextRange)`, `flags()`, `set_flags(NodeFlags)`, `parent()`,
+- `pos()`, `end()`, `loc()`, `set_loc(db, range)`, `flags()`, `set_flags(NodeFlags)`, `parent()`,
   `set_parent(Option<P<Node>>)`, `kind_string()`, `kind_value()`.
   Go `node.Parent.Kind` (Go assumes non-nil) -> `node.parent().unwrap().kind()`.
 - Casts (generated): `as_<snake_case struct name>() -> &<Struct>` for every node struct, e.g.
@@ -116,11 +121,11 @@ Methods on `Node` (all `&self`), hand-written in `ast.rs` unless noted:
 - Base-struct accessors (generated) return `Option<&XxxBase>`: `case_or_default_clause_data()`,
   `declaration_data()`, `exportable_data()`, `locals_container_data()`, `function_like_data()`, `class_like_data()`,
   `body_data()`, `literal_like_data()`, `template_literal_like_data()`. The flow node is read and written only through
-  the node-level accessors above. Compressed identifiers keep a typed flow link and a
-  handle to a string descriptor. For a source token of 1–62 bytes, six spare header bits
-  store the byte length and the descriptor is shared with its source file. Longer tokens
-  and synthetic names keep their own slice. Plain pointers use a packed string. A verified
-  source token of up to 131,071 bytes keeps its original end in either layout.
+  the node-level accessors above. An identifier uses a typed link to its source descriptor
+  or to the descriptor and a flow node. A source token of 1–62 bytes
+  shares the file descriptor and stores its length in six header bits.
+  Longer tokens and synthetic names keep their own slice. A verified
+  source token of up to 131,071 bytes keeps its original end.
 - Mutators (Go `node.AsMutable().SetX`; `as_mutable()` exists and returns `&Node`):
   `set_modifiers(Option<P<ModifierList>>)`, `set_type(Option<P<Node>>)`, `set_expression(P<Node>)`,
   `set_initializer(P<Node>)`. Only the kinds the reparser mutates are supported (see the Cell list);
@@ -141,7 +146,7 @@ hand-written utilities one). Everything from `utilities.go` is under its snake_c
 
 Parent pointers work exactly as in Go: `parent` is a `Cell`, so the parser's
 `finishNode`/`overrideParentInImmediateChildren` is
-`node.for_each_child(&mut |c| { c.parent.set(Some(node)); false })`, and `set_parent_in_children`
+`node.for_each_child(&mut |c| { c.set_parent(Some(node)); false })`, and `set_parent_in_children`
 (utilities) walks the same way.
 
 ## Node data structs
@@ -233,9 +238,10 @@ at every node they visit). Outside it, calling `subtree_facts()` on every node o
 transformers, they prune the JSX module-indicator walk (`parseoptions.rs`) and the JS parameter-decorator walk in the
 compiler; both prune exactly like Go (the pruning is observable: e.g. a function without a body reports only `ContainsTypeScript`).
 
-A `NodeList` takes 16 bytes with compressed pointers. Every list keeps its location and a packed
-slice descriptor. An eager list borrows its elements. A deferred list stores a handle to the lazy
-parser and binder state in the descriptor. A missing list uses the same alternative with no handle.
+In ordinary builds, a `NodeList` takes 24 bytes on 64-bit targets and
+16 on 32-bit targets. Every list keeps its location. An eager list
+borrows its elements. A deferred list stores a handle to the lazy parser
+and binder state. A missing list uses the same alternative with no handle.
 Read the location through the list. Calling `nodes()` forces a deferred list and returns an empty
 slice for a missing list. Use `is_missing()` to distinguish missing lists from ordinary empty ones
 and `lazy_record()` to find the deferred record even after parsing.
@@ -319,19 +325,17 @@ shared pointer). As in Go (`requiredChild`), `visit_each_child` panics when visi
 
 ## Symbols
 
-The symbol header contains the flags, an atomic ID and a private link. A link stores the
-check flags and the key together, so a reader always sees a matching tag and key. An ordinary
-allocation puts the name and declaration slice after the header. Its link points to the parent
-or to the optional tables. A shared symbol has only a header and its link names the ordinary owner.
+The symbol header holds flags, an atomic ID, check flags and a typed
+link to the owner. The owner stores its name and declarations beside the
+header and has space for a parent or a table record. An instance shares
+the owner's data and has its own flags and ID.
 
 | Target | Ordinary symbol | Shared symbol |
 | --- | ---: | ---: |
-| Compressed 64-bit | 32 bytes | 16 bytes |
-| Plain 64-bit | 40 bytes | 24 bytes |
-| 32-bit | 40 bytes | 16 bytes |
+| 64-bit | 56 bytes | 24 bytes |
+| 32-bit | 32 bytes | 16 bytes |
 
-The sizes above are for ordinary builds. The table excludes optional data,
-string descriptors and backing storage.
+The sizes above are for ordinary builds. The table excludes optional tables and backing storage.
 
 Use `Symbol::new(db, flags, name)` or `Symbol::new_shared_data(db, source)`. The latter resolves nested
 instances to the same ordinary owner. `shared_data_owner()` returns that owner on an instance.
@@ -340,7 +344,7 @@ Use `set_check_flags` for semantic bits. Both `set_declarations(db, items)` (cop
 the list changes. The owner stores a tag when
 the first entry is the value declaration. The three high bits of the check flags word encode shared
 data, first declaration and table storage. Updating semantic flags preserves these bits. Symbol
-names are immutable. A `PackedStr<'db>` borrows the name for the life of the graph.
+names are immutable. The owner stores an `&'db str` for the name.
 All mutation of the link and declaration storage goes through the symbol methods.
 
 The insertion-ordered `SymbolTable` keeps two entries inline and searches linearly through 16
@@ -361,9 +365,8 @@ methods `get(name)` (**on a `P<SymbolTable>` receiver `.get(name)` resolves to `
 `for_each(FnMut(&'db str, P<Symbol>))`, `entries()`, `keys()`, `values()` (iteration returns a
 snapshot so callers may mutate while iterating). A Go nil table is `None`. Insertion order.
 
-A compressed map entry stores the symbol handle and 31 bits of the key hash alongside
-the name-proxy flag. Growing the index can reuse the stored hash. Plain pointers keep a
-length and hash fingerprint. Both layouts compare the text to confirm a match.
+A full map entry keeps a typed handle and a four-byte metadata word. It takes
+12 bytes on a 64-bit target and eight on a 32-bit target.
 
 Internal symbol names: Go's prefix byte `0xFE` is invalid UTF-8, so the port uses `"\u{7f}"` (one byte,
 not valid in identifiers). Constants keep Go names: `InternalSymbolNamePrefix`, `InternalSymbolNameCall`,
@@ -375,9 +378,9 @@ working byte-for-byte. (Sort order differs from Go only against non-ASCII names.
 
 Use `FlowNode::flags()` and `FlowNode::node()`. Call `antecedent()` for a single predecessor,
 and `antecedents()` or `set_antecedents()` for a label's list. A `FlowList` holds a flow and the next list cell.
-With compressed pointers, `FlowNode` has separate typed handles for the two links and occupies 16 bytes.
-With plain 64-bit pointers, an enum distinguishes the link kinds and stores the source index alongside
-the tag. Temporary branch labels collect distinct predecessors in the binder and materialize a graph
+Each `FlowNode` stores an optional syntax node and a typed choice of a predecessor
+or a list of predecessors. Both choices include the flags. A flow node takes
+24 bytes on 64-bit targets and 16 bytes on 32-bit targets. Temporary branch labels collect distinct predecessors in the binder and materialize a graph
 node only for a join. Loop and exception targets that need an identity retain their own nodes.
 
 `new_flow_switch_clause_data(db, switch_statement, clause_start: usize, clause_end: usize) -> P<Node>` and

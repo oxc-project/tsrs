@@ -1258,7 +1258,7 @@ const inlineData = new Set([
 function genNodeDataEnum() {
     w("// ── NodeData ──────────────────────────────────────────────────────────────");
     w();
-    w("/// The node's data struct, as returned by `Node::data()` (the data itself lives right after the header).");
+    w("/// The node's data struct, as returned by `Node::data()` (the header holds the payload or a borrow of it).");
     w("#[derive(Clone, Copy)]");
     w("pub enum NodeData<'db, 'a> {");
     for (const n of nodes) {
@@ -1269,7 +1269,7 @@ function genNodeDataEnum() {
     for (const e of EXTRA_DATA) w(`    ${e}(&'a ${e}<'db>),`);
     w("}");
     w();
-    w("/// Which data struct follows a node's header (one variant per `NodeData` variant).");
+    w("/// Which payload a node contains (one variant per `NodeData` variant).");
     w("#[repr(u8)]");
     w("#[derive(Clone, Copy, PartialEq, Eq, Debug, zerocopy::IntoBytes, zerocopy::Immutable)]");
     w("pub enum NodeDataTag {");
@@ -1278,24 +1278,13 @@ function genNodeDataEnum() {
     w("}");
     w();
     const tags = [...nodes.map(n => n.name), ...EXTRA_DATA];
-    // Leaf indices are the payload tags. Fill the last level to get a complete tree.
-    const leaves = tags.map(name => {
-        const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
-        return `tsrs_core::ptr::record::Leaf<${name}${suffix}>`;
-    });
-    while (leaves.length < 256) leaves.push("()");
-    function tree(types: string[]): string {
-        if (types.length === 1) return types[0];
-        const mid = types.length / 2;
-        return `(${tree(types.slice(0, mid))}, ${tree(types.slice(mid))})`;
-    }
     // Split the record types evenly to keep both writer paths and Rust's type depth short.
     const paths = new Map<string, number[]>();
     function blocks(names: string[], path: number[] = []): string {
         if (names.length === 1) {
             const name = names[0];
             paths.set(name, path);
-            if (inlineData.has(name)) return "tsrs_core::arena::Records<NodeRecord<'db>>";
+            if (inlineData.has(name)) return "tsrs_core::arena::Records<Node<'db>>";
             const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
             return `tsrs_core::arena::Records<NodeAlloc<'db, ${name}${suffix}>>`;
         }
@@ -1326,89 +1315,55 @@ function genNodeDataEnum() {
     w("    }");
     w("}");
     w(`#[doc(hidden)]
-    pub struct NodeFamily<'db>(std::marker::PhantomData<&'db ()>);
-    impl<'db> tsrs_core::ptr::record::Family for NodeFamily<'db> {
-        type Tree = ${tree(leaves)};
-        type Slots = ();
-    }
-    #[doc(hidden)]
     pub type NodeBlocks<'db> = tsrs_core::shared_graph!(storage ${blocks(tags)});
-    mod sealed {
-        pub trait Sealed {}
-    }
-    pub(crate) trait NodePayload<'db>: sealed::Sealed + tsrs_core::ptr::record::Project<NodeFamily<'db>,NodeHeader<'db>> + Sized + Send + Sync + 'db {
-        const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self>;
+
+    pub(crate) trait NodePayload<'db>: Sized + Send + Sync + 'db {
+        fn project<'s>(slots:&'s NodeLinks<'db>) -> Option<&'s Self>;
         fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self);
     }
     macro_rules! inline_payload {
-        ($name:ident<$lt:lifetime>, [$($step:tt),+], $($side:tt),+) => {
-            impl<$lt> sealed::Sealed for $name<$lt> {}
-            impl<'db> tsrs_core::ptr::record::Project<NodeFamily<'db>,NodeHeader<'db>> for $name<'db> {
-                #[inline]
-                fn slots() {}
-                #[inline]
-                fn project<'s>(():&'s (),header:&'s NodeHeader<'db>) -> Option<&'s Self> {
-                    if let NodeLinks::$name(_, _, _, data)=header.slots() {Some(data)} else {None}
-                }
-            }
+        ($name:ident<$lt:lifetime>, $($side:tt),+) => {
             impl<'db> NodePayload<'db> for $name<'db> {
-                const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self> = {
-                    let path = tsrs_core::ptr::record::Path::<NodeFamily<'db>,_>::root()$(.split().$step)+;
-                    assert!(path.index() == NodeDataTag::$name as u8);
-                    path
-                };
+                #[inline]
+                fn project<'s>(slots:&'s NodeLinks<'db>) -> Option<&'s Self> {
+                    if let NodeLinks::$name(_, _, _, data) = slots {Some(data)} else {None}
+                }
                 #[inline]
                 fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
-                    let label = new_header(NodeLinks::$name(OwnedCell::new(markers), kind, Default::default(),self));
-                    let value = Self::VARIANT.header(fields, label);
-                    let record = tsrs_core::shared_graph!(
-                        crate::storage::nodes(db)$(.split().$side)+.alloc_ref(value),
-                        local.alloc_ref_dropless(value)
+                    let node = Node::from_parts(fields, NodeLinks::$name(OwnedCell::new(markers), kind, Default::default(),self));
+                    let handle = tsrs_core::shared_graph!(
+                        crate::storage::nodes(db)$(.split().$side)+.alloc(node),
+                        local.alloc_dropless(node)
                     );
-                    (Node::handle(record),record.payload(Self::VARIANT))
+                    (handle,handle.into_ref().payload())
                 }
             }
         };
     }
     macro_rules! payload {
-        ($name:ident $(<$lt:lifetime>)?, [$($step:tt),+], $($side:tt),+) => {
-            impl $(<$lt>)? sealed::Sealed for $name $(<$lt>)? {}
-            impl<'db> tsrs_core::ptr::record::Project<NodeFamily<'db>,NodeHeader<'db>> for $name $(<$lt>)? {
-                #[inline]
-                fn slots() {}
-                #[inline]
-                fn project<'s>(():&'s (),header:&'s NodeHeader<'db>) -> Option<&'s Self> {
-                    if let NodeLinks::$name(_, _, _, data)=header.slots() {Some(*data)} else {None}
-                }
-            }
+        ($name:ident $(<$lt:lifetime>)?, $($side:tt),+) => {
             impl<'db> NodePayload<'db> for $name $(<$lt>)? {
-                const VARIANT: tsrs_core::ptr::record::Variant<NodeFamily<'db>,Self> = {
-                    let path = tsrs_core::ptr::record::Path::<NodeFamily<'db>,_>::root()$(.split().$step)+;
-                    assert!(path.index() == NodeDataTag::$name as u8);
-                    path
-                };
+                #[inline]
+                fn project<'s>(slots:&'s NodeLinks<'db>) -> Option<&'s Self> {
+                    if let NodeLinks::$name(_, _, _, data) = slots {Some(*data)} else {None}
+                }
                 #[inline]
                 fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
-                    let make_header=|data| {
-                        let label=new_header(NodeLinks::$name(OwnedCell::new(markers),kind,Default::default(),data));
-                        Self::VARIANT.header(fields,label)
-                    };
-                    let (record,payload)=tsrs_core::shared_graph!(
-                        NodeAlloc::<Self>::allocate(&crate::storage::nodes(db)$(.split().$side)+,self,make_header),
-                        NodeAlloc::<Self>::allocate_local(local,self,make_header)
-                    );
-                    (Node::handle(record),payload)
+                    let header=|data|Node::from_parts(fields, NodeLinks::$name(OwnedCell::new(markers),kind,Default::default(),data));
+                    tsrs_core::shared_graph!(
+                        NodeAlloc::<Self>::allocate(&crate::storage::nodes(db)$(.split().$side)+,self,header),
+                        NodeAlloc::<Self>::allocate_local(local,self,header)
+                    )
                 }
             }
         };
     }`);
     for (const [name, path] of paths) {
         const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
-        const bits = tags.indexOf(name).toString(2).padStart(8, "0").split("");
         const method = inlineData.has(name) ? "inline_payload" : "payload";
-        w(`${method}!(${name}${suffix}, [${bits.join(", ")}], ${path.join(", ")});`);
+        w(`${method}!(${name}${suffix}, ${path.join(", ")});`);
     }
     w();
 }

@@ -60,21 +60,10 @@ use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 const FIRST_CHUNK: usize = 1 << 20;
 const CHUNK_ALIGN: usize = 16;
 const PAGE: usize = 4096;
-/// An aligned arena allocation or a view starting at the same address.
+/// A typed arena allocation.
 pub(crate) struct Allocation<'a, T>(&'a T);
 
 impl<'a, T> Allocation<'a, T> {
-    /// Only arena allocations can expose a Record. The view has the same
-    /// address and borrows its own source for the full handle lifetime.
-    #[inline]
-    pub(crate) fn of_record<S: crate::ptr::record::Family, H, L>(
-        record: &'a crate::ptr::record::Record<S, H, L>,
-        project: fn(&crate::ptr::record::Record<S, H, L>) -> &T,
-    ) -> Self {
-        let view = project(record);
-        assert!(std::ptr::addr_eq(record, view));
-        Self(view)
-    }
     #[inline]
     pub(crate) fn get(self) -> &'a T {
         self.0

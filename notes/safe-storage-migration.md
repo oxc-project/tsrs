@@ -1,9 +1,24 @@
 # Safe storage migration
 
+## Typed string and slice borrows
+
+On 64-bit targets a handle now references the original `&str`, slice
+or alternate value in its owner's storage. A shared field publishes
+that reference through `AtomicRef`. No reader has to reconstruct a slice
+from an address and a length or assume that a byte slice contains UTF-8.
+The length and address limits of the old encoding no longer constrain
+storage. An optional handle now occupies eight bytes instead of sixteen.
+
+Short inputs previously needed no separate descriptor. Storing one for
+every symbol name cost sixteen bytes in the name proxy regression case.
+Keeping the name directly in the immutable symbol data saves that
+allocation and increases the 64-bit payload from sixteen to twenty-four
+bytes. These are layout measurements. They do not predict peak RSS.
+
 ## Who owns a long list
 
-A packed slice can store the address and length in a single word. On
-a 64-bit target, a list of 65,536 type handles needs an extra descriptor.
+The original packed slice stored the address and length in a single
+word. A list of 65,536 type handles needed an extra descriptor.
 That allocation used to follow an implicit conversion from the checker
 to the file graph. In the regression case, setting the outer parameters
 of a type node, setting a signature's type parameters and cloning the

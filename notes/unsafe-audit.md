@@ -11,9 +11,9 @@ audit below used a different baseline.
 | --- | ---: | ---: |
 | Compiler logic | 140 | 0 |
 | Ownership | 91 | 0 |
-| Core allocator | 132 | 17 |
-| Native boundaries | 103 | 60 |
-| Total | 466 | 77 |
+| Core allocator | 132 | 14 |
+| Native boundaries | 103 | 38 |
+| Total | 466 | 52 |
 
 The 29 manual `Send` and `Sync` implementations are gone. Both compressed
 offsets and plain pointers carry a borrow, including handles loaded from
@@ -21,8 +21,8 @@ shared fields. The [porting guide](../docs/PORTING.md#memory-model-the-important
 how to choose the owner of a new record. The [migration log](safe-storage-migration.md#borrowed-compiler-graphs)
 records the measurements and tradeoffs.
 
-Of the 17 core sites, eight implement the virtual address reservation,
-six reconstruct typed references or packed views and three manage
+Of the 14 core sites, eight implement the virtual address reservation,
+three reconstruct typed references and three manage
 storage and destruction. The retirement queue accepts a consumed slab
 or a region whose destructors have run. Only that queue can give the
 reservation a batch of whole pages to discard. Rust checks that callers
@@ -31,7 +31,7 @@ preserve pointer provenance, alignment, publication order and record
 layout.
 
 The core crate denies unsafe code by default. Its exceptions apply to
-12 individual functions across the allocator, typed views and virtual
+9 individual functions across the allocator, typed views and virtual
 memory reservation. A new unsafe operation elsewhere in those modules
 fails to compile. The source check also compares the inventory with
 the individual sites inside those functions.

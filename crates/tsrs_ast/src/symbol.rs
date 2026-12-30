@@ -5,7 +5,7 @@ use std::hash::BuildHasher;
 use std::sync::atomic::AtomicU32;
 
 use rustc_hash::FxBuildHasher;
-use tsrs_core::{FrozenCell, OwnedCell, P, PackedStr, ThinSlice};
+use tsrs_core::{FrozenCell, OwnedCell, P, ThinSlice};
 
 use crate::*;
 
@@ -42,16 +42,15 @@ pub struct SymbolFields {
 pub struct SymbolData<'db> {
     // A table can store this symbol directly and cache a fingerprint of
     // its name. Aliases use a name proxy, leaving this key immutable.
-    name: PackedStr<'db>,
-    // Go slice: shared by copies, replaced (not mutated) on append. ThinSlice keeps this 8 bytes
-    // with compressed and plain pointers, with a long form for unusually large declaration lists.
+    name: &'db str,
+    // Copies share a slice descriptor. Appending replaces it.
     declarations: OwnedCell<ThinSlice<'db, P<'db, Node<'db>>>>,
 }
 
 impl<'db> SymbolData<'db> {
     #[inline]
-    fn new(writer: crate::FileWriter<'db>, name: &'db str) -> Self {
-        Self { name: PackedStr::new_in(writer.local, name), declarations: OwnedCell::default() }
+    fn new(name: &'db str) -> Self {
+        Self { name, declarations: OwnedCell::default() }
     }
 }
 
@@ -99,7 +98,8 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     // A wide parent pointer and its flags occupy two words.
     let header = if tsrs_core::COMPRESSED_PTRS { 16 } else { 24 };
     assert!(std::mem::size_of::<Symbol>() == header);
-    assert!(std::mem::size_of::<SymbolWithData>() == header + 16);
+    // Store the original &str inline. A separate descriptor would cost another word per name.
+    assert!(std::mem::size_of::<SymbolWithData>() == header + 24);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
@@ -164,15 +164,14 @@ impl<'db> Symbol<'db> {
         );
         let link = SymbolLink::new(check_flags.bits(), Target::Direct(None));
         let s = if let Some(batches) = batches {
-            let data =
-                SymbolData { name: PackedStr::new(db, name), declarations: OwnedCell::default() };
+            let data = SymbolData { name, declarations: OwnedCell::default() };
             let block = Self::owner_block(flags, data, link);
             block
                 .allocate_batch(&batches.owners, || crate::storage::symbols(db).split().0)
                 .handle(Self::ref_cast)
         } else {
             let writer = db.into();
-            Symbol::alloc(writer, flags, SymbolData::new(writer, name), link)
+            Symbol::alloc(writer, flags, SymbolData::new(name), link)
         };
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
@@ -195,7 +194,7 @@ impl<'db> Symbol<'db> {
                 writer.local,
                 std::slice::from_ref(declaration),
             )),
-            name: PackedStr::new_in(writer.local, name),
+            name,
         };
         let tags = if flags.intersects(SymbolFlags::Value) { TAG_VALUE_FIRST } else { 0 };
         let s = Symbol::alloc(writer, flags, data, SymbolLink::new(tags, Target::Direct(parent)));
@@ -220,7 +219,7 @@ impl<'db> Symbol<'db> {
         Symbol::alloc(
             writer,
             SymbolFlags::NameProxy,
-            SymbolData::new(writer, name),
+            SymbolData::new(name),
             SymbolLink::new(0, Target::Direct(Some(target))),
         )
     }
@@ -414,7 +413,7 @@ impl<'db> Symbol<'db> {
     }
     #[inline]
     pub fn name(&self) -> &'db str {
-        self.with_data(|data, _| data.name.as_str())
+        self.with_data(|data, _| data.name)
     }
     #[inline]
     pub fn declarations(&self) -> &'db [P<'db, Node<'db>>] {

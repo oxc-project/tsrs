@@ -449,11 +449,11 @@ impl<T> fmt::Debug for SP<T> {
 pub type PackedStr<'db> = PackedText<'db>;
 pub type ThinSlice<'db, T, E = std::convert::Infallible> = PackedSlice<'db, T, E>;
 
-/// An immutable string borrow in eight bytes. On 64-bit targets the upper
-/// 16 bits store the length, or a marker for an out-of-line descriptor.
+/// A borrow of a UTF-8 string descriptor. Retain the original str so
+/// reading it needs neither byte validation nor a pointer conversion.
 #[derive(Clone)]
 #[cfg(target_pointer_width = "64")]
-pub struct PackedText<'a>(PackedSlice<'a, u8>);
+pub struct PackedText<'a>(&'a &'a str);
 
 /// A string borrow already fits in eight bytes on 32-bit targets.
 #[derive(Clone)]
@@ -464,7 +464,7 @@ impl<'db> PackedStr<'db> {
     pub const fn empty() -> Self {
         #[cfg(target_pointer_width = "64")]
         {
-            Self(PackedSlice::from_pointer(std::ptr::dangling_mut()))
+            Self(&"")
         }
         #[cfg(target_pointer_width = "32")]
         {
@@ -474,7 +474,7 @@ impl<'db> PackedStr<'db> {
     #[inline]
     pub fn new(db: &'db crate::arena::GraphArena<impl Sized>, text: &'db str) -> Self {
         #[cfg(target_pointer_width = "64")]
-        return Self(PackedSlice::new(db, text.as_bytes()));
+        return Self::new_in(db.local(), text);
         #[cfg(target_pointer_width = "32")]
         {
             let _ = db;
@@ -484,11 +484,16 @@ impl<'db> PackedStr<'db> {
 }
 
 impl<'a> PackedText<'a> {
-    /// Borrow the input bytes. Store an overflow descriptor with the graph.
+    /// Store the descriptor beside its owner without copying the input.
     #[inline]
     pub fn new_in<T>(storage: &'a arena::RecordArena<T>, text: &'a str) -> Self {
         #[cfg(target_pointer_width = "64")]
-        return Self(PackedSlice::new_in(storage, text.as_bytes()));
+        {
+            if std::ptr::eq(text, "") {
+                return Self::empty();
+            }
+            Self(storage.alloc_ref_dropless(text))
+        }
         #[cfg(target_pointer_width = "32")]
         {
             let _ = storage;
@@ -496,25 +501,9 @@ impl<'a> PackedText<'a> {
         }
     }
 
-    #[cfg(target_pointer_width = "32")]
     #[inline]
     pub fn as_str(&self) -> &'a str {
         self.0
-    }
-}
-
-#[cfg(target_pointer_width = "64")]
-impl<'a> PackedText<'a> {
-    #[inline]
-    #[expect(
-        clippy::disallowed_methods,
-        unsafe_code,
-        reason = "PackedText only stores UTF-8 from str. Rechecking costs 5% more instructions (notes/lint-paydown-compiler.md)."
-    )]
-    pub fn as_str(&self) -> &'a str {
-        // SAFETY: only slices borrowed from str enter this wrapper. Its
-        // atomic storage is private to PackedText and preserves the slice.
-        unsafe { std::str::from_utf8_unchecked(self.0.get()) }
     }
 }
 
@@ -524,35 +513,10 @@ impl fmt::Debug for PackedText<'_> {
     }
 }
 
-/// A slice borrow in eight bytes.
-///
-/// The 64-bit representation stores the length above the address. Aligned
-/// elements leave the low bit free for overflow descriptors. Byte-aligned
-/// elements reserve length 65535 instead.
-/// Both forms preserve the original slice's pointer and length. A
-/// caller may also keep an alternative in the overflow descriptor,
-/// for example a lazy list in place of an eager slice.
+/// A one-word reference to a slice or its alternate representation.
+/// The descriptor and the original elements both outlive the handle.
 #[cfg(target_pointer_width = "64")]
-pub struct PackedSlice<'a, T, E = std::convert::Infallible>(
-    std::sync::atomic::AtomicPtr<()>,
-    std::marker::PhantomData<&'a Result<&'a [T], E>>,
-);
-
-#[cfg(target_pointer_width = "64")]
-impl<T, E> PackedSlice<'_, T, E> {
-    // AtomicPtr retains provenance across thread handoff. This word is
-    // immutable after construction. The slice borrow controls Send and Sync.
-    #[inline]
-    const fn from_pointer(pointer: *mut ()) -> Self {
-        Self(std::sync::atomic::AtomicPtr::new(pointer), std::marker::PhantomData)
-    }
-
-    #[inline]
-    fn pointer(&self) -> *mut () {
-        // Relaxed: this descriptor is immutable. Its owner publishes the borrow.
-        self.0.load(std::sync::atomic::Ordering::Relaxed)
-    }
-}
+pub struct PackedSlice<'a, T, E = std::convert::Infallible>(&'a Result<&'a [T], E>);
 
 /// A slice already fits in eight bytes on 32-bit targets.
 #[cfg(target_pointer_width = "32")]
@@ -566,11 +530,16 @@ impl<'db, T> ThinSlice<'db, T> {
 }
 
 impl<'a, T> PackedSlice<'a, T> {
-    /// Borrow the input elements. Store an overflow descriptor with the graph.
+    /// Store a descriptor with the graph and borrow the original elements.
     #[inline]
     pub fn new_in<U>(storage: &'a arena::RecordArena<U>, items: &'a [T]) -> Self {
         #[cfg(target_pointer_width = "64")]
-        return Self::pack(items, |s| storage.alloc_ref_dropless(Ok(s)));
+        {
+            if std::ptr::eq(items, &[] as &[T]) {
+                return Self::default();
+            }
+            Self(storage.alloc_ref_dropless(Ok(items)))
+        }
         #[cfg(target_pointer_width = "32")]
         {
             let _ = storage;
@@ -592,7 +561,7 @@ impl<'a, T, E: Copy> PackedSlice<'a, T, E> {
     #[inline]
     pub fn from_slice(db: &'a crate::arena::GraphArena<impl Sized>, items: &'a [T]) -> Self {
         #[cfg(target_pointer_width = "64")]
-        return Self::pack(items, |s| db.local().alloc_ref_dropless(Ok(s)));
+        return Self(db.local().alloc_ref_dropless(Ok(items)));
         #[cfg(target_pointer_width = "32")]
         {
             let _ = db;
@@ -603,7 +572,7 @@ impl<'a, T, E: Copy> PackedSlice<'a, T, E> {
     #[inline]
     pub fn alternate_in<U>(storage: &'a arena::RecordArena<U>, value: E) -> Self {
         #[cfg(target_pointer_width = "64")]
-        return Self::new_long(storage.alloc_ref_dropless(Err(value)));
+        return Self(storage.alloc_ref_dropless(Err(value)));
         #[cfg(target_pointer_width = "32")]
         {
             let _ = storage;
@@ -619,86 +588,44 @@ impl<'a, T, E: Copy> PackedSlice<'a, T, E> {
 }
 
 #[cfg(target_pointer_width = "64")]
-const THIN_LEN_SHIFT: u32 = 48;
-#[cfg(target_pointer_width = "64")]
-const THIN_ADDR_MASK: usize = (1 << THIN_LEN_SHIFT) - 1;
+impl<'a, T, E: Copy> PackedSlice<'a, T, E> {
+    #[inline]
+    pub fn try_get(&self) -> Result<&'a [T], E> {
+        *self.0
+    }
+
+    /// Whether this value exceeds the original short-slice encoding.
+    /// No address bits are overwritten, including for high addresses.
+    #[inline]
+    pub fn is_long(&self) -> bool {
+        let Ok(slice) = *self.0 else {
+            return true;
+        };
+        slice.len() > usize::from(u16::MAX) - usize::from(std::mem::align_of::<T>() == 1)
+            || slice.as_ptr().addr() >> 48 != 0
+    }
+}
 
 impl<T, E: Copy> Clone for PackedSlice<'_, T, E> {
     #[inline]
     fn clone(&self) -> Self {
-        #[cfg(target_pointer_width = "64")]
-        return Self::from_pointer(self.pointer());
-        #[cfg(target_pointer_width = "32")]
-        return Self(self.0);
+        Self(self.0)
     }
 }
 
-/// Identity: the same pointer and length (the shared-graph overlay's "unset" test).
+/// Identity compares the borrowed elements and length, not the descriptor.
 impl<T> PartialEq for PackedSlice<'_, T> {
     fn eq(&self, other: &Self) -> bool {
-        #[cfg(target_pointer_width = "64")]
-        return self.pointer() == other.pointer();
-        #[cfg(target_pointer_width = "32")]
-        return std::ptr::eq(self.get(), other.get());
+        std::ptr::eq(self.get(), other.get())
     }
 }
 
 impl<T> Default for PackedSlice<'_, T> {
     fn default() -> Self {
         #[cfg(target_pointer_width = "64")]
-        return Self::pack(&[], |_| &Ok(&[] as &[T]));
+        return Self(&Ok(&[]));
         #[cfg(target_pointer_width = "32")]
         return Self(Ok(&[]));
-    }
-}
-
-#[cfg(target_pointer_width = "64")]
-impl<'a, T, E: Copy> PackedSlice<'a, T, E> {
-    const TAG: usize = if std::mem::align_of::<T>() == 1 { !THIN_ADDR_MASK } else { 1 };
-
-    #[inline]
-    fn pack(s: &'a [T], descriptor: impl FnOnce(&'a [T]) -> &'a Result<&'a [T], E>) -> Self {
-        let p = std::ptr::NonNull::from(s).cast::<()>();
-        if p.addr().get() <= THIN_ADDR_MASK
-            && s.len() <= (u16::MAX as usize - usize::from(std::mem::align_of::<T>() == 1))
-        {
-            return Self::from_pointer(p.as_ptr().map_addr(|a| a | (s.len() << THIN_LEN_SHIFT)));
-        }
-        Self::new_long(descriptor(s))
-    }
-
-    #[cold]
-    fn new_long(descriptor: &'a Result<&'a [T], E>) -> Self {
-        let p = std::ptr::NonNull::from(descriptor).cast::<()>();
-        assert!(p.addr().get() >> THIN_LEN_SHIFT == 0, "descriptor address above 2^48");
-        Self::from_pointer(p.as_ptr().map_addr(|a| a | Self::TAG))
-    }
-
-    /// Whether the length or address required an out-of-line descriptor.
-    #[inline]
-    pub fn is_long(&self) -> bool {
-        self.pointer().addr() & Self::TAG == Self::TAG
-    }
-
-    #[inline]
-    #[expect(unsafe_code, reason = "restore a slice from its packed pointer and length")]
-    pub fn try_get(&self) -> Result<&'a [T], E> {
-        let pointer = self.pointer();
-        let w = pointer.addr();
-        if w & Self::TAG == Self::TAG {
-            return self.get_long();
-        }
-        let p = pointer.map_addr(|a| a & THIN_ADDR_MASK);
-        // SAFETY: built by `pack` from a `&'a [T]` of this length.
-        Ok(unsafe { std::slice::from_raw_parts(p as *const T, w >> THIN_LEN_SHIFT) })
-    }
-
-    #[cold]
-    #[expect(unsafe_code, reason = "read an overflow descriptor kept alive by the slice owner")]
-    fn get_long(&self) -> Result<&'a [T], E> {
-        // SAFETY: built by `new_long` from a descriptor of this exact type.
-        // The storage owner keeps it live through the slice borrow.
-        unsafe { *(self.pointer().map_addr(|a| a & !Self::TAG) as *const Result<&'a [T], E>) }
     }
 }
 
@@ -784,19 +711,23 @@ shared_pointer!([<'owner, T>] Option<ArenaPtr<'owner, T>>, std::sync::atomic::At
 mod plain;
 
 #[cfg(target_pointer_width = "64")]
-shared_pointer!([<'a>] PackedText<'a>, std::sync::atomic::AtomicPtr<()>,
-    |s| s.0.0.into_inner(),
-    |ptr| PackedText(PackedSlice::from_pointer(ptr))
+shared_pointer!([<'a>] PackedText<'a>, atomic_ref::AtomicRef<'a, &'a str>,
+    |s| Some(s.0),
+    |value| PackedText(value.expect("a string descriptor is always present"))
+);
+
+#[cfg(target_pointer_width = "64")]
+type SliceRef<'a, T> = atomic_ref::AtomicRef<'a, Result<&'a [T], std::convert::Infallible>>;
+
+#[cfg(target_pointer_width = "64")]
+shared_pointer!([<'a,T>] PackedSlice<'a,T>, SliceRef<'a, T>,
+    |s| Some(s.0),
+    |value| PackedSlice(value.expect("a slice descriptor is always present"))
 );
 #[cfg(target_pointer_width = "64")]
-shared_pointer!([<'a,T>] PackedSlice<'a,T>, std::sync::atomic::AtomicPtr<()>,
-    |s| s.0.into_inner(),
-    |ptr| PackedSlice::from_pointer(ptr)
-);
-#[cfg(target_pointer_width = "64")]
-shared_pointer!([<'a,T>] Option<PackedSlice<'a,T>>, std::sync::atomic::AtomicPtr<()>,
-    |s| s.map_or(std::ptr::null_mut(), |s| s.0.into_inner()),
-    |ptr| std::ptr::NonNull::new(ptr).map(|p| PackedSlice::from_pointer(p.as_ptr()))
+shared_pointer!([<'a,T>] Option<PackedSlice<'a,T>>, SliceRef<'a, T>,
+    |s| s.map(|slice| slice.0),
+    |value| value.map(PackedSlice)
 );
 
 // A 32-bit slice has two words. Keep the pointer and length together.

@@ -139,12 +139,11 @@ fn borrowed_descriptors_preserve_input_and_share_the_owner() {
     let slice = Cell::new(Some(PackedSlice::new_in(&records, &items[..1])));
     assert_eq!(size_of::<PackedText<'_>>(), 8);
     assert_eq!(size_of::<PackedSlice<'_, u32>>(), 8);
-    // Optional slice fields encode None in the published pointer itself.
-    // Only the temporary Rust Option around an atomic loses the null niche.
+    // Both the optional descriptor and its published cell fit in one word.
     #[cfg(target_pointer_width = "64")]
     {
         assert_eq!(std::mem::size_of_val(&slice), 8);
-        assert_eq!(size_of::<Option<PackedSlice<'_, u32>>>(), 16);
+        assert_eq!(size_of::<Option<PackedSlice<'_, u32>>>(), 8);
     }
     #[cfg(target_pointer_width = "32")]
     assert_eq!(size_of::<Option<PackedSlice<'_, u32>>>(), 8);

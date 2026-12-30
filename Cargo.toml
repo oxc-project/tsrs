@@ -36,6 +36,7 @@ ouroboros = "0.18.5"
 static_assertions = "1.1.0"
 ref-cast = "1.0.25"
 thread_local = "1.1.10"
+atomic_ref = "0.2.1"
 atomic_refcell = "0.1.13"
 criterion2 = { version = "3.2.0", default-features = false } # Benchmarking
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }

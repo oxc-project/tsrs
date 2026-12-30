@@ -15,8 +15,6 @@ fn publish<T>(p: ArenaPtr<'_, T>) -> *mut T {
 // Bind the decoded reference to the lifetime carried by the stored value,
 // independently of how long the atomic cell itself is borrowed.
 trait Published<'owner> {}
-impl<'owner, T> Published<'owner> for ArenaPtr<'owner, T> {}
-impl<'owner, T> Published<'owner> for Option<ArenaPtr<'owner, T>> {}
 impl<'owner, A, B> Published<'owner> for PointerPair<'owner, A, B> {}
 #[cfg(target_pointer_width = "64")]
 impl<'owner, T> Published<'owner> for HeaderLink<'owner, T> {}
@@ -36,13 +34,13 @@ fn read_published<'owner, T>(
     ArenaPtr(unsafe { ptr.as_ref() })
 }
 
-shared_pointer!([<'owner, T>] ArenaPtr<'owner, T>, AtomicPtr<T>,
-    |p| publish(p),
-    |ptr, origin| read_published(origin, NonNull::new(ptr).expect("nonnull handle"))
+shared_pointer!([<'owner, T>] ArenaPtr<'owner, T>, atomic_ref::AtomicRef<'owner, T>,
+    |p| Some(p.0),
+    |value| ArenaPtr(value.expect("nonnull handle"))
 );
-shared_pointer!([<'owner, T>] Option<ArenaPtr<'owner, T>>, AtomicPtr<T>,
-    |p| p.map_or(std::ptr::null_mut(), publish),
-    |ptr, origin| NonNull::new(ptr).map(|p| read_published(origin, p))
+shared_pointer!([<'owner, T>] Option<ArenaPtr<'owner, T>>, atomic_ref::AtomicRef<'owner, T>,
+    |p| p.map(|p| p.0),
+    |value| value.map(ArenaPtr)
 );
 
 impl<A, B> PointerPair<'_, A, B> {

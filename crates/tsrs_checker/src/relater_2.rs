@@ -5057,19 +5057,13 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         target: P<'cx, Type<'db, 'cx>>,
     ) -> bool {
         if source.flags().intersects(TypeFlags::Union) {
-            !(source
-                .as_union_type()
-                .types
-                .get()
-                .iter()
-                .any(|&t| !self.is_type_derived_from(t, target)))
+            !(source.as_union_type().types.iter().any(|&t| !self.is_type_derived_from(t, target)))
         } else if target.flags().intersects(TypeFlags::Union) {
-            target.as_union_type().types.get().iter().any(|&t| self.is_type_derived_from(source, t))
+            target.as_union_type().types.iter().any(|&t| self.is_type_derived_from(source, t))
         } else if source.flags().intersects(TypeFlags::Intersection) {
             source
                 .as_intersection_type()
                 .types
-                .get()
                 .iter()
                 .any(|&t| self.is_type_derived_from(t, target))
         } else if source.flags().intersects(TypeFlags::InstantiableNonPrimitive) {

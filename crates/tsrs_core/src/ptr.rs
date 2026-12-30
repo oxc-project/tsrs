@@ -400,7 +400,7 @@ pub struct PackedSlice<'a, T, E = std::convert::Infallible>(Result<&'a [T], E>);
 impl<'db, T> ThinSlice<'db, T> {
     #[inline]
     pub fn new(db: &'db crate::arena::Graph<impl Sized>, items: &'db [T]) -> Self {
-        Self::from_slice(db, items)
+        Self::new_in(db.local(), items)
     }
 }
 
@@ -566,7 +566,7 @@ mod packed_pair;
 pub use packed_pair::{AlignedPair, PackedPair, PairValue};
 #[forbid(unsafe_code)]
 mod pair;
-pub use pair::{PointerPair, PointerSlice};
+pub use pair::{AlignedSlice, PointerPair, PointerSlice};
 
 mod plain;
 

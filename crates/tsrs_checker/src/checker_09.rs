@@ -2969,15 +2969,14 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if d.resolved_properties().is_none() {
             let mut checked: FxHashSet<&'db str> = FxHashSet::default();
             let mut props: Vec<P<'db, Symbol<'db>>> = Vec::new();
-            let mut types = d.types.get();
-            let is_intersection = t.flags().intersects(TypeFlags::Intersection);
+            let mut types = d.types;
             if t.flags().intersects(TypeFlags::Union) {
                 // Find the constituent type of the union with the fewest properties and no index signature. This type
                 // will be used as the representative for checking properties of the union, as all properties must be
                 // present in all constituent types.
                 let mut smallest_type: Option<&'cx P<'cx, Type<'db, 'cx>>> = None;
                 let mut smallest_property_count = 0;
-                for current in d.types.get() {
+                for current in d.types {
                     if self.get_index_infos_of_type(*current).is_empty() {
                         let count = self.get_property_count_of_type(*current);
                         if smallest_type.is_none() || count < smallest_property_count {
@@ -4401,7 +4400,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             members: layout_members.clone(),
             declared: u32::try_from(declared).expect("member count fits the table's slot index"),
             inherited: alloc_slice(&self.db.data, &inherited),
-            layout_properties: tsrs_core::sharedgraph::OvOptionThinSliceCell::default(),
+            layout_properties: crate::storage::OvOptionListCell::default(),
         });
         self.member_layout_count += 1;
         layout_members.clear();

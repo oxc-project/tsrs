@@ -1,5 +1,9 @@
 # Safe storage migration
 
+See the [current results](safe-storage-results.md) for the Rust-owned
+allocator, layout changes and remaining cost against the original compiler.
+This log includes intermediate designs that have since been replaced.
+
 ## Typed string and slice borrows
 
 On 64-bit targets a handle now references the original `&str`, slice

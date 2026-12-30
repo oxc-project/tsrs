@@ -2969,8 +2969,8 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
             );
         }
         if t.flags().intersects(TypeFlags::TemplateLiteral) {
-            let texts = t.as_template_literal_type().texts.get();
-            let types = t.as_template_literal_type().types.get();
+            let texts = t.as_template_literal_type().texts;
+            let types = t.as_template_literal_type().types;
             let template_head = self.f.new_template_head(texts[0], "", TokenFlags::None);
             self.e.add_emit_flags(template_head, EmitFlags::NoAsciiEscaping);
             let spans: Vec<P<'db, Node<'db>>> = types

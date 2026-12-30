@@ -235,7 +235,7 @@ impl<T: crate::frozen::SharedValue + std::fmt::Debug> std::fmt::Debug for OvCell
 
 impl<T: crate::frozen::SharedValue + Default + PartialEq> OvCell<T> {
     #[inline]
-    fn new(v: T) -> Self {
+    pub fn new(v: T) -> Self {
         OvCell(OvExact::new(v))
     }
 

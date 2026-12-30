@@ -156,6 +156,11 @@ Use the graph's typed allocation interface.
   handle copies a reference and leaves the elements in place. Both
   `OptionThinSliceCell` and `Option<ThinSlice<'db, T>>` fit in one word.
   On 32-bit targets the handle stores the borrow directly.
+- In checker cells containing aligned handles, use `ListCell` or
+  `OptionListCell` to borrow a singleton from its existing slot. The
+  optional form distinguishes an absent list from a present empty one.
+  Use `OvOptionListCell` when a frozen seed needs a checker-local overlay.
+  Use the general slice cells for elements with byte alignment.
 - For frequently allocated records, a `RecordBatch` reserves slots of
   one type from the graph. Its writer closure can be skipped on a hit.
   Keep the batch with its worker and start new batches on a fork.

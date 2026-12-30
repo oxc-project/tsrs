@@ -28,10 +28,11 @@ accounting, identity or overlay lookup. Only an existing borrow can read
 the record. Graph writers own values with destructors in typed lists,
 and each worker allocates dropless records in its own blocks.
 
-The source check recognizes calls to `Box::leak` at an identifier boundary.
-The `static-alloc` method `LeakBox::leak` gives the caller exclusive access
-to uninitialized slots for the lifetime of the block. The owner releases
-the block when its last lease ends.
+Private workers allocate downward in `bumpalo` chunks. Shared regions
+serialize allocations in upward-growing `static-alloc` slabs. In the latter
+case `LeakBox::leak` gives the caller exclusive access to uninitialized
+slots for the lifetime of the block. The owner releases the block when
+its last lease ends. The source check recognizes `Box::leak` separately.
 
 See the [porting guide](../docs/PORTING.md#memory-model-the-important-part)
 for the allocation rules. The [migration log](safe-storage-migration.md#borrowed-compiler-graphs)

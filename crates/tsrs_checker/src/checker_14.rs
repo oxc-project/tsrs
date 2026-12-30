@@ -2314,8 +2314,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         } else if t.flags().intersects(TypeFlags::TemplateLiteral) {
             let (texts, types) = self.apply_template_string_mapping(
                 symbol,
-                t.as_template_literal_type().texts.get(),
-                t.as_template_literal_type().types.get(),
+                t.as_template_literal_type().texts,
+                t.as_template_literal_type().types,
             );
             let text_refs: Vec<&str> = texts.iter().map(std::string::String::as_str).collect();
             self.get_template_literal_type(&text_refs, &types)
@@ -2358,12 +2358,12 @@ fn add_template_spans<'db: 'cx, 'cx>(
             checker::Checker::push_template_string_for_type(&mut state.sb, t);
             state.sb.push_str(texts[i + 1]);
         } else if t.flags().intersects(TypeFlags::TemplateLiteral) {
-            state.sb.push_str(t.as_template_literal_type().texts.get()[0]);
+            state.sb.push_str(t.as_template_literal_type().texts[0]);
             if !add_template_spans(
                 c,
                 state,
-                t.as_template_literal_type().texts.get(),
-                t.as_template_literal_type().types.get(),
+                t.as_template_literal_type().texts,
+                t.as_template_literal_type().types,
             ) {
                 return false;
             }

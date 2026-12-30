@@ -667,3 +667,27 @@ fn changing_a_range_and_a_parent_keeps_both_exact() {
         assert_eq!(copy.loc(), range);
     }
 }
+
+#[test]
+fn optional_access_keeps_its_token_across_flow_writes() {
+    use tsrs_ast::{FlowFlags, FlowNode};
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let f = NodeFactory::fresh(db);
+    let object = f.new_identifier("object");
+    let property = f.new_identifier("property");
+    let first = tsrs_ast::store(db, FlowNode::new(FlowFlags::Start, None, None));
+    let second = tsrs_ast::store(db, FlowNode::new(FlowFlags::Start, None, None));
+    for token in [None, Some(f.new_token(Kind::QuestionDotToken))] {
+        let flags = if token.is_some() { NodeFlags::OptionalChain } else { NodeFlags::None };
+        let named = f.new_property_access_expression(object, token, property, flags);
+        let indexed = f.new_element_access_expression(object, token, property, flags);
+        for flow in [None, Some(first), Some(second), None] {
+            named.set_flow_node(flow);
+            assert_eq!(named.flow_node(), flow);
+            assert_eq!(named.as_property_access_expression().question_dot_token(), token);
+            indexed.set_flow_node(flow);
+            assert_eq!(indexed.flow_node(), flow);
+            assert_eq!(indexed.as_element_access_expression().question_dot_token(), token);
+        }
+    }
+}

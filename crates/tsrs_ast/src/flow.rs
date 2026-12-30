@@ -6,6 +6,49 @@ use tsrs_core::{OwnedCell, P, PKey};
 use crate::ast::{Node, new_node};
 use crate::kind::Kind;
 
+// Only optional accesses need both pointers. Keep the immutable token
+// beside its own flow cell so rebinding cannot lose the syntax.
+#[derive(Default)]
+pub(crate) struct FlowSlot<'db>(OwnedCell<FlowLink<'db>>);
+type FlowLink<'db> = tsrs_core::ptr::PointerPair<'db, FlowNode<'db>, OptionalAccess<'db>>;
+
+#[doc(hidden)]
+pub struct OptionalAccess<'db> {
+    token: P<'db, Node<'db>>,
+    flow: OwnedCell<Option<P<'db, FlowNode<'db>>>>,
+}
+
+impl<'db> FlowSlot<'db> {
+    #[inline]
+    pub(crate) fn access(db: crate::Db<'db>, token: Option<P<'db, Node<'db>>>) -> Self {
+        let Some(token) = token else { return Self::default() };
+        let access = crate::store(db, OptionalAccess { token, flow: OwnedCell::default() });
+        Self(OwnedCell::new(FlowLink::Indirect(access)))
+    }
+
+    #[inline]
+    pub(crate) fn token(&self) -> Option<P<'db, Node<'db>>> {
+        match self.0.get() {
+            FlowLink::Direct(_) => None,
+            FlowLink::Indirect(access) => Some(access.token),
+        }
+    }
+    #[inline]
+    pub(crate) fn get(&self) -> Option<P<'db, FlowNode<'db>>> {
+        match self.0.get() {
+            FlowLink::Direct(flow) => flow,
+            FlowLink::Indirect(access) => access.flow.get(),
+        }
+    }
+    #[inline]
+    pub(crate) fn set(&self, flow: Option<P<'db, FlowNode<'db>>>) {
+        match self.0.get() {
+            FlowLink::Direct(_) => self.0.set(FlowLink::Direct(flow)),
+            FlowLink::Indirect(access) => access.flow.set(flow),
+        }
+    }
+}
+
 // FlowFlags
 
 bitflags! {

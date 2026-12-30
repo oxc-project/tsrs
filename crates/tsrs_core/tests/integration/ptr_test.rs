@@ -349,3 +349,18 @@ fn packed_lists_distinguish_empty_missing_and_deferred_values() {
         });
     });
 }
+
+#[test]
+fn aligned_lists_preserve_the_borrow_even_for_an_empty_subslice() {
+    use tsrs_core::{SharedCell, arena::GraphArena, ptr::AlignedSlice};
+    let db = &GraphArena::<()>::new(4096);
+    let values = [1u32, 2, 3];
+    let cell = SharedCell::new(AlignedSlice::optional(db, None));
+    assert!(cell.get().as_option().is_none());
+    for items in [&[] as &[u32], &values[1..1], &values[1..2], &values[..]] {
+        cell.set(AlignedSlice::optional(db, Some(items)));
+        assert!(std::ptr::eq(cell.get().as_option().unwrap(), items));
+        cell.set(AlignedSlice::new(db, items));
+        assert!(std::ptr::eq(cell.get().get(), items));
+    }
+}

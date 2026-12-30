@@ -962,7 +962,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let u = t.as_union_type();
         let types = match u.origin() {
             Some(origin) if origin.flags().intersects(TypeFlags::Union) => origin.types(),
-            _ => u.types.get(),
+            _ => u.types,
         };
         if types.len() < 8 {
             return None;

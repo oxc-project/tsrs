@@ -3539,7 +3539,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 &self.db.data,
                 CompositeSignature {
                     is_union: tsrs_core::SharedCell::new(is_union),
-                    signatures: tsrs_core::ThinSliceCell::new(
+                    signatures: crate::storage::ListCell::new(
                         &self.db.data,
                         alloc_vec(&self.db.data, left_signatures),
                     ),

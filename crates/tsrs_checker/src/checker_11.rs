@@ -3176,7 +3176,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     }
                     ot
                 }
-                _ => u.types.get(),
+                _ => u.types,
             }
         };
         if dist_types.len() < 8 {
@@ -3866,7 +3866,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             &self.db.data,
             TypeAlias {
                 symbol: alias.symbol(),
-                type_arguments: ThinSliceCell::new(
+                type_arguments: crate::storage::ListCell::new(
                     &self.db.data,
                     alloc_vec(&self.db.data, type_arguments),
                 ),

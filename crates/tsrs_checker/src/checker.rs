@@ -327,7 +327,7 @@ bitflags! {
 // 1.43M contexts on the private monorepo single, so the four fields that fewer than 4% of them set (return mappers, inferred type
 // parameters, intra-expression sites) live in a tail allocated on the first non-default write (`InferenceContextRare`,
 // read through accessors that return the zero value when it is absent), and `inferences` packs with `flags`:
-// 64 bytes instead of 128 (40 with compressed pointers, where `inferences` is a one-word `ThinSliceCell`).
+// 64 bytes instead of 128 (40 with compressed pointers, where `inferences` is a one-word `crate::storage::ListCell`).
 
 #[derive(Default)]
 pub struct InferenceContext<'db, 'cx> {
@@ -355,7 +355,7 @@ const _: () = assert!(std::mem::size_of::<InferenceContext>() == 40);
 pub(crate) struct InferenceContextRare<'db, 'cx> {
     return_mapper: tsrs_core::SharedCell<Option<P<'cx, TypeMapper<'db, 'cx>>>>, // Type mapper for inferences from return types (if any)
     outer_return_mapper: tsrs_core::SharedCell<Option<P<'cx, TypeMapper<'db, 'cx>>>>, // Type mapper for inferences from return types of outer function (if any)
-    inferred_type_parameters: tsrs_core::ThinSliceCell<'cx, P<'cx, Type<'db, 'cx>>>, // Inferred type parameters for function result
+    inferred_type_parameters: crate::storage::ListCell<'cx, P<'cx, Type<'db, 'cx>>>, // Inferred type parameters for function result
     intra_expression_inference_sites:
         tsrs_core::FrozenCell<Vec<IntraExpressionInferenceSite<'db, 'cx>>>,
 }
@@ -1270,8 +1270,8 @@ impl<'db: 'cx, 'cx> IterationTypesResolver<'db> {
 pub struct WideningContext<'db, 'cx> {
     pub(crate) parent: Option<P<'cx, WideningContext<'db, 'cx>>>, // Parent context
     pub(crate) property_name: &'db str,                           // Name of property in parent
-    pub(crate) siblings: tsrs_core::OptionThinSliceCell<'cx, P<'cx, Type<'db, 'cx>>>, // Types of siblings (nil = not computed)
-    pub(crate) resolved_properties: tsrs_core::OptionThinSliceCell<'cx, P<'db, Symbol<'db>>>, // Properties occurring in sibling object literals (nil = not computed)
+    pub(crate) siblings: crate::storage::OptionListCell<'cx, P<'cx, Type<'db, 'cx>>>, // Types of siblings (nil = not computed)
+    pub(crate) resolved_properties: crate::storage::OptionListCell<'cx, P<'db, Symbol<'db>>>, // Properties occurring in sibling object literals (nil = not computed)
     pub(crate) child_contexts: GoMap<'cx, &'db str, P<'cx, WideningContext<'db, 'cx>>>,
     pub(crate) widened_types: GoMap<'cx, P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>>,
 }

@@ -59,7 +59,7 @@ impl<'db> LocalsContainerBase<'db> {
 }
 
 pub struct FlowNodeBase<'db> {
-    pub(crate) flow_node: OwnedCell<Option<P<'db, FlowNode<'db>>>>,
+    pub(crate) flow_node: FlowSlot<'db>,
 }
 
 pub struct FunctionLikeBase<'db> {
@@ -1948,7 +1948,6 @@ impl<'db> ConditionalExpression<'db> {
 pub struct PropertyAccessExpression<'db> {
     flow_node_base: FlowNodeBase<'db>,
     pub expression: P<'db, Node<'db>>,
-    question_dot_token: Option<P<'db, Node<'db>>>,
     pub name: P<'db, Node<'db>>,
 }
 
@@ -1959,7 +1958,7 @@ impl<'db> PropertyAccessExpression<'db> {
     }
     #[inline]
     pub fn question_dot_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.question_dot_token
+        self.flow_node_base.flow_node.token()
     }
     #[inline]
     pub fn name(&self) -> P<'db, Node<'db>> {
@@ -1970,7 +1969,6 @@ impl<'db> PropertyAccessExpression<'db> {
 pub struct ElementAccessExpression<'db> {
     flow_node_base: FlowNodeBase<'db>,
     pub expression: P<'db, Node<'db>>,
-    question_dot_token: Option<P<'db, Node<'db>>>,
     pub argument_expression: P<'db, Node<'db>>,
 }
 
@@ -1981,7 +1979,7 @@ impl<'db> ElementAccessExpression<'db> {
     }
     #[inline]
     pub fn question_dot_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.question_dot_token
+        self.flow_node_base.flow_node.token()
     }
     #[inline]
     pub fn argument_expression(&self) -> P<'db, Node<'db>> {
@@ -10562,7 +10560,7 @@ impl<'db> NodeFactory<'db> {
                 self.new_node_at(
                     kind,
                     KeywordExpression {
-                        flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                        flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                     },
                     0,
                     loc,
@@ -10599,7 +10597,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::QualifiedName,
             QualifiedName {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 left,
                 right,
             },
@@ -10654,7 +10652,7 @@ impl<'db> NodeFactory<'db> {
     pub fn new_empty_statement(&self) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::EmptyStatement,
-            EmptyStatement { flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) } },
+            EmptyStatement { flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() } },
         )
     }
 
@@ -10667,7 +10665,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::IfStatement,
             IfStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 expression,
                 then_statement,
                 else_statement,
@@ -10705,7 +10703,7 @@ impl<'db> NodeFactory<'db> {
             Kind::DoStatement,
             DoStatement {
                 iteration_statement_base: IterationStatementBase {
-                    flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                    flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                     statement,
                 },
                 expression,
@@ -10735,7 +10733,7 @@ impl<'db> NodeFactory<'db> {
             Kind::WhileStatement,
             WhileStatement {
                 iteration_statement_base: IterationStatementBase {
-                    flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                    flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                     statement,
                 },
                 expression,
@@ -10767,7 +10765,7 @@ impl<'db> NodeFactory<'db> {
             Kind::ForStatement,
             ForStatement {
                 iteration_statement_base: IterationStatementBase {
-                    flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                    flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                     statement,
                 },
                 locals_container_base: LocalsContainerBase {
@@ -10819,7 +10817,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             kind,
             ForInOrOfStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 locals_container_base: LocalsContainerBase {
                     locals: OwnedCell::new(None),
                     next_container: OwnedCell::new(None),
@@ -10865,7 +10863,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::BreakStatement,
             BreakStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 label,
             },
         )
@@ -10887,7 +10885,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ContinueStatement,
             ContinueStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 label,
             },
         )
@@ -10909,7 +10907,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ReturnStatement,
             ReturnStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 expression: OwnedCell::new(expression),
             },
         )
@@ -10935,7 +10933,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::WithStatement,
             WithStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 expression,
                 statement,
             },
@@ -10963,7 +10961,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::SwitchStatement,
             SwitchStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 expression,
                 case_block,
             },
@@ -11066,7 +11064,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ThrowStatement,
             ThrowStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 expression,
             },
         )
@@ -11093,7 +11091,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::TryStatement,
             TryStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 try_block,
                 catch_clause,
                 finally_block,
@@ -11156,7 +11154,7 @@ impl<'db> NodeFactory<'db> {
     pub fn new_debugger_statement(&self) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::DebuggerStatement,
-            DebuggerStatement { flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) } },
+            DebuggerStatement { flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() } },
         )
     }
 
@@ -11168,7 +11166,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::LabeledStatement,
             LabeledStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 label,
                 statement,
             },
@@ -11192,7 +11190,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ExpressionStatement,
             ExpressionStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 expression,
             },
         )
@@ -11218,7 +11216,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::Block,
             Block {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 locals_container_base: LocalsContainerBase {
                     locals: OwnedCell::new(None),
                     next_container: OwnedCell::new(None),
@@ -11250,7 +11248,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::VariableStatement,
             VariableStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 declaration_list,
             },
@@ -11444,7 +11442,7 @@ impl<'db> NodeFactory<'db> {
             BindingElement {
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 name,
                 rare: if dot_dot_dot_token.is_some()
                     || property_name.is_some()
@@ -11491,7 +11489,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::MissingDeclaration,
             MissingDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
             },
@@ -11524,7 +11522,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::FunctionDeclaration,
             FunctionDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
@@ -11596,7 +11594,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ClassDeclaration,
             ClassDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 class_like_base: ClassLikeBase {
                     exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
@@ -11736,7 +11734,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::InterfaceDeclaration,
             InterfaceDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
@@ -11789,7 +11787,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::TypeAliasDeclaration,
             TypeAliasDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
@@ -11814,7 +11812,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::JSTypeAliasDeclaration,
             TypeAliasDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
@@ -11898,7 +11896,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::EnumDeclaration,
             EnumDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
@@ -11926,7 +11924,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ModuleBlock,
             ModuleBlock {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 statements,
             },
         )
@@ -11947,9 +11945,7 @@ impl<'db> NodeFactory<'db> {
     pub fn new_not_emitted_statement(&self) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::NotEmittedStatement,
-            NotEmittedStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
-            },
+            NotEmittedStatement { flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() } },
         )
     }
 
@@ -11972,7 +11968,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ImportDeclaration,
             ImportDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 import_clause,
@@ -11992,7 +11988,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::JSImportDeclaration,
             ImportDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 import_clause,
@@ -12104,7 +12100,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ExportAssignment,
             ExportAssignment {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 is_export_equals,
@@ -12145,7 +12141,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::NamespaceExportDeclaration,
             NamespaceExportDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 name,
@@ -12435,7 +12431,7 @@ impl<'db> NodeFactory<'db> {
                     body,
                     end_flow_node: OwnedCell::new(None),
                 },
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
             },
         )
     }
@@ -12511,7 +12507,7 @@ impl<'db> NodeFactory<'db> {
                     body,
                     end_flow_node: OwnedCell::new(None),
                 },
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
             },
         )
     }
@@ -12697,7 +12693,7 @@ impl<'db> NodeFactory<'db> {
                     full_signature: OwnedCell::new(full_signature),
                 },
                 body_base: BodyBase { asterisk_token, body, end_flow_node: OwnedCell::new(None) },
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
             },
         )
     }
@@ -12918,7 +12914,7 @@ impl<'db> NodeFactory<'db> {
         );
         self.new_node(
             kind,
-            KeywordExpression { flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) } },
+            KeywordExpression { flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() } },
         )
     }
 
@@ -13151,7 +13147,7 @@ impl<'db> NodeFactory<'db> {
                     body,
                     end_flow_node: OwnedCell::new(None),
                 },
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 equals_greater_than_token,
             },
         )
@@ -13221,7 +13217,7 @@ impl<'db> NodeFactory<'db> {
                     full_signature: OwnedCell::new(full_signature),
                 },
                 body_base: BodyBase { asterisk_token, body, end_flow_node: OwnedCell::new(None) },
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 name,
                 return_flow_node: OwnedCell::new(None),
             },
@@ -13368,9 +13364,10 @@ impl<'db> NodeFactory<'db> {
         let node = self.new_node(
             Kind::PropertyAccessExpression,
             PropertyAccessExpression {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase {
+                    flow_node: FlowSlot::access(self.db, question_dot_token),
+                },
                 expression,
-                question_dot_token,
                 name,
             },
         );
@@ -13411,9 +13408,10 @@ impl<'db> NodeFactory<'db> {
         let node = self.new_node(
             Kind::ElementAccessExpression,
             ElementAccessExpression {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase {
+                    flow_node: FlowSlot::access(self.db, question_dot_token),
+                },
                 expression,
-                question_dot_token,
                 argument_expression,
             },
         );
@@ -13543,7 +13541,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::MetaProperty,
             MetaProperty {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 keyword_token,
                 name,
             },
@@ -15934,7 +15932,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ModuleDeclaration,
             ModuleDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
@@ -15989,7 +15987,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ImportEqualsDeclaration,
             ImportEqualsDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
@@ -16034,7 +16032,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ExportDeclaration,
             ExportDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 is_type_only,
@@ -16478,7 +16476,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::QualifiedName,
             QualifiedName {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 left,
                 right,
             },
@@ -16503,7 +16501,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::IfStatement,
             IfStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 expression,
                 then_statement,
                 else_statement,
@@ -16524,7 +16522,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::ReturnStatement,
             ReturnStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 expression: OwnedCell::new(expression),
             },
             0,
@@ -16543,7 +16541,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::ExpressionStatement,
             ExpressionStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 expression,
             },
             0,
@@ -16566,7 +16564,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::Block,
             Block {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 locals_container_base: LocalsContainerBase {
                     locals: OwnedCell::new(None),
                     next_container: OwnedCell::new(None),
@@ -16594,7 +16592,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::VariableStatement,
             VariableStatement {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 declaration_list,
             },
@@ -16707,7 +16705,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::ImportDeclaration,
             ImportDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 import_clause,
@@ -16736,7 +16734,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::JSImportDeclaration,
             ImportDeclaration {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
                 import_clause,
@@ -16786,7 +16784,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         );
         let (node, _) = self.factory.new_node_at(
             kind,
-            KeywordExpression { flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) } },
+            KeywordExpression { flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() } },
             0,
             self.loc,
             self.flags,
@@ -16948,9 +16946,10 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::PropertyAccessExpression,
             PropertyAccessExpression {
-                flow_node_base: FlowNodeBase { flow_node: OwnedCell::new(None) },
+                flow_node_base: FlowNodeBase {
+                    flow_node: FlowSlot::access(self.factory.db, question_dot_token),
+                },
                 expression,
-                question_dot_token,
                 name,
             },
             0,

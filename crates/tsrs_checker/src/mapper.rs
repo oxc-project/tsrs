@@ -40,7 +40,7 @@ enum MapperValue<'db, 'cx> {
     Array {
         escaped: tsrs_core::SharedCell<bool>,
         ordered: bool,
-        targets: P<'cx, ThinSlice<'cx, P<'cx, Type<'db, 'cx>>>>,
+        targets: P<'cx, &'cx [P<'cx, Type<'db, 'cx>>]>,
         sources: ThinSlice<'cx, P<'cx, Type<'db, 'cx>>>,
     },
     ArrayToSingle {
@@ -114,7 +114,7 @@ pub struct ConditionalSnapshot<'db, 'cx, 'a> {
 }
 
 struct ConditionalSlots<'db, 'cx> {
-    sources: tsrs_core::ThinSliceCell<'cx, P<'cx, Type<'db, 'cx>>>,
+    sources: crate::storage::ListCell<'cx, P<'cx, Type<'db, 'cx>>>,
     targets: [SharedCell<P<'cx, Type<'db, 'cx>>>; 4],
 }
 
@@ -169,7 +169,7 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
                 TypeMapperData::Array { sources, targets: targets.get() }
             }
             MapperValue::Array { ref sources, targets, .. } => {
-                TypeMapperData::Array { sources: sources.get(), targets: targets.get().get() }
+                TypeMapperData::Array { sources: sources.get(), targets: targets.into_ref() }
             }
             MapperValue::ConditionalArray { ref slots, .. } => {
                 TypeMapperData::ConditionalArray(slots.snapshot())
@@ -326,10 +326,10 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
                     return sources
                         .iter()
                         .position(|&s| s == t)
-                        .map_or(t, |i| targets.get().get()[i]);
+                        .map_or(t, |i| targets.into_ref()[i]);
                 }
                 match sources.binary_search_by_key(&t.id, |source| source.id) {
-                    Ok(i) if sources[i] == t => targets.get().get()[i],
+                    Ok(i) if sources[i] == t => targets.into_ref()[i],
                     _ => t,
                 }
             }
@@ -389,7 +389,7 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
                 Some(Self::map_pair(*sources, targets, t))
             }
             MapperValue::Array { ref sources, targets, .. } => Some(
-                sources.get().iter().position(|&s| s == t).map_or(t, |i| targets.get().get()[i]),
+                sources.get().iter().position(|&s| s == t).map_or(t, |i| targets.into_ref()[i]),
             ),
             MapperValue::ConditionalArray { slots, .. } => Some(slots.map(t)),
             MapperValue::ArrayToSingle { ref sources, target, .. } => {
@@ -543,7 +543,7 @@ impl<'db: 'cx, 'cx> ConditionalMapper<'db, 'cx> {
                 slots: P::new(
                     &db.data,
                     ConditionalSlots {
-                        sources: tsrs_core::ThinSliceCell::new(&db.data, sources),
+                        sources: crate::storage::ListCell::new(&db.data, sources),
                         targets: values.map(SharedCell::new),
                     },
                 ),
@@ -913,7 +913,7 @@ pub fn new_array_type_mapper<'db: 'cx, 'cx>(
             escaped: tsrs_core::SharedCell::new(false),
             ordered,
             sources: ThinSlice::new(&db.data, sources),
-            targets: P::new(&db.data, ThinSlice::new(&db.data, targets)),
+            targets: P::new(&db.data, targets),
         },
     )
 }

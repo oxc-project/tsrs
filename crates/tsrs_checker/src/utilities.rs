@@ -969,18 +969,14 @@ fn compare_types_same_flags<'db: 'cx, 'cx>(
             return r;
         }
     } else if flags.intersects(TypeFlags::TemplateLiteral) {
-        let r = t1
-            .as_template_literal_type()
-            .texts
-            .get()
-            .cmp(t2.as_template_literal_type().texts.get());
+        let r = t1.as_template_literal_type().texts.cmp(t2.as_template_literal_type().texts);
         if r != Ordering::Equal {
             return r;
         }
         let r = compare_type_lists(
             c,
-            t1.as_template_literal_type().types.get(),
-            t2.as_template_literal_type().types.get(),
+            t1.as_template_literal_type().types,
+            t2.as_template_literal_type().types,
         );
         if r != Ordering::Equal {
             return r;
@@ -2082,7 +2078,7 @@ pub(crate) fn contains_non_missing_undefined_type<'db: 'cx, 'cx>(
     t: P<'cx, Type<'db, 'cx>>,
 ) -> bool {
     let candidate =
-        if t.flags().intersects(TypeFlags::Union) { t.as_union_type().types.get()[0] } else { t };
+        if t.flags().intersects(TypeFlags::Union) { t.as_union_type().types[0] } else { t };
     candidate.flags().intersects(TypeFlags::Undefined) && candidate != c.missing_type
 }
 
@@ -2258,15 +2254,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return true;
         }
         if t.flags().intersects(TypeFlags::Union) {
-            return t.as_union_type().types.get().iter().all(|&t| self.is_js_literal_type(t));
+            return t.as_union_type().types.iter().all(|&t| self.is_js_literal_type(t));
         }
         if t.flags().intersects(TypeFlags::Intersection) {
-            return t
-                .as_intersection_type()
-                .types
-                .get()
-                .iter()
-                .any(|&t| self.is_js_literal_type(t));
+            return t.as_intersection_type().types.iter().any(|&t| self.is_js_literal_type(t));
         }
         if t.flags().intersects(TypeFlags::Instantiable) {
             let constraint = self

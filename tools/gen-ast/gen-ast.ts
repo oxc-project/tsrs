@@ -42,7 +42,7 @@ const SURFACE = [
     ["","field","ContinueStatement","flow_node_base"],
     ["","field","DebuggerStatement","flow_node_base"],
     ["","field","DoStatement","iteration_statement_base"],
-    ["","field","ElementAccessExpression","flow_node_base question_dot_token"],
+    ["","field","ElementAccessExpression","flow_node_base"],
     ["","field","EmptyStatement","flow_node_base"],
     ["","field","EnumDeclaration","declaration_base exportable_base flow_node_base modifiers_base"],
     ["","field","EnumMember","declaration_base named_member_base"],
@@ -107,7 +107,7 @@ const SURFACE = [
     ["","field","ObjectLiteralExpression","declaration_base"],
     ["","field","ParameterDeclaration","declaration_base modifiers_base"],
     ["","field","PrivateIdentifier","text"],
-    ["","field","PropertyAccessExpression","flow_node_base question_dot_token"],
+    ["","field","PropertyAccessExpression","flow_node_base"],
     ["","field","PropertyAssignment","declaration_base"],
     ["","field","PropertyDeclaration","declaration_base"],
     ["","field","PropertySignatureDeclaration","initializer named_member_base"],
@@ -765,7 +765,14 @@ function w(s = "") {
 // Identifier keeps a shared source descriptor and a compact token length.
 const HAND_WRITTEN_DATA = new Set(["Identifier"]);
 
+// Optional accesses share the flow slot with their question-dot token.
+function accessToken(f: Field): boolean {
+    return f.name === "QuestionDotToken" &&
+        (f.owner === "PropertyAccessExpression" || f.owner === "ElementAccessExpression");
+}
+
 function fieldDecl(f: Field): string {
+    if (f.owner === "FlowNodeBase" && f.name === "FlowNode") return "FlowSlot<'db>";
     return f.cell ? `OwnedCell<${f.ty}>` : f.ty;
 }
 
@@ -855,7 +862,8 @@ function genGetters(l: Layout) {
         const fnName = f.rust;
         w(`    #[inline]`);
         w(`    pub fn ${fnName}(&self) -> ${f.ty} {`);
-        if (f.rare) w(`        self.rare?.${f.rust}`);
+        if (accessToken(f)) w("        self.flow_node_base.flow_node.token()");
+        else if (f.rare) w(`        self.rare?.${f.rust}`);
         else w(`        self.${f.path}${f.cell ? ".get()" : ""}`);
         w(`    }`);
         if (f.cell) {
@@ -882,7 +890,7 @@ function genStruct(node: NodeType) {
     w(`pub struct ${node.name}<'db> {`);    if (needsStorage(l)) w("    pub(crate) db: crate::Db<'db>,");
     if (rare.length > 0) w(`    rare: Option<P<'db, ${node.name}Rare<'db>>>,`);
     for (const e of l.embeds) w(`    pub ${snake(e)}: ${e}<'db>,`);
-    for (const f of l.fields) if (!f.rare) w(`    pub ${f.rust}: ${fieldDecl(f)},`);
+    for (const f of l.fields) if (!f.rare && !accessToken(f)) w(`    pub ${f.rust}: ${fieldDecl(f)},`);
     w("}");
     w();
     if (rare.length > 0) {
@@ -900,10 +908,20 @@ function structLiteral(l: Layout, values: Map<string, string>, indent: string, d
     const lines: string[] = [`${l.name} {`];
     if (needsStorage(l)) lines.push(`${indent}    db: ${db},`);
     for (const e of l.embeds) {
+        if (e === "FlowNodeBase" && l.fields.some(accessToken)) {
+            const token = values.get("QuestionDotToken") ?? "None";
+            lines.push(`${indent}    flow_node_base: FlowNodeBase { flow_node: FlowSlot::access(${db}, ${token}) },`);
+            continue;
+        }
         lines.push(`${indent}    ${snake(e)}: ${structLiteral(baseLayout(e), values, indent + "    ", db)},`);
     }
     for (const f of l.fields) {
-        if (f.rare) continue;
+        if (f.rare || accessToken(f)) continue;
+        if (l.name === "FlowNodeBase" && f.name === "FlowNode") {
+            if (values.has(f.name)) throw new Error("unexpected flow in constructor");
+            lines.push(`${indent}    flow_node: FlowSlot::default(),`);
+            continue;
+        }
         const v = values.get(f.name) ?? defaultValue(f.ty);
         const value = f.cell ? `OwnedCell::new(${v})` : v;
         lines.push(value === f.rust ? `${indent}    ${f.rust},` : `${indent}    ${f.rust}: ${value},`);

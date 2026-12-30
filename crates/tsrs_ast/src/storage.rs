@@ -23,7 +23,10 @@ type Shared<'db> = tsrs_core::shared_graph!(
             (Records<ast::NodeList<'db>>, Records<ast::LongRange<'db>>),
             Records<symbol::SymbolTables<'db>>
         ),
-        (Records<flow::FlowNode<'db>>, Records<flow::FlowList<'db>>),
+        (
+            Records<flow::FlowNode<'db>>,
+            (Records<flow::FlowList<'db>>, Records<flow::OptionalAccess<'db>>)
+        ),
     )
 );
 pub type FileStorage<'db> =
@@ -122,4 +125,5 @@ shared!(ast::NodeList<'db>,0 0 0);
 shared!(ast::LongRange<'db>,0 0 1);
 shared!(symbol::SymbolTables<'db>,0 1);
 shared!(flow::FlowNode<'db>,1 0);
-shared!(flow::FlowList<'db>,1 1);
+shared!(flow::FlowList<'db>,1 1 0);
+shared!(flow::OptionalAccess<'db>, 1 1 1);

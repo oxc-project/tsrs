@@ -4,8 +4,8 @@ use std::num::NonZeroU32;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::direct_bitflags as bitflags;
-use tsrs_core::sharedgraph::{OvCell, OvExact, OvOptionThinSliceCell};
-use tsrs_core::{OptionThinSliceCell, TextPos, ThinSlice, ThinSliceCell};
+use tsrs_core::sharedgraph::{OvCell, OvExact};
+use tsrs_core::{TextPos, ThinSlice};
 
 use crate::*;
 
@@ -807,7 +807,7 @@ pub struct SymbolNodeLinks<'db> {
 
 pub struct OuterTypeParameters<'db, 'cx> {
     db: crate::CheckerDb<'db, 'cx>,
-    list: ThinSliceCell<'cx, P<'cx, Type<'db, 'cx>>>,
+    list: crate::storage::ListCell<'cx, P<'cx, Type<'db, 'cx>>>,
 }
 #[derive(Default)]
 pub struct TypeNodeLinks<'db, 'cx> {
@@ -834,7 +834,10 @@ impl<'db: 'cx, 'cx> TypeNodeLinks<'db, 'cx> {
                 } else {
                     self.outer_type_parameters.set(Some(P::new(
                         &db.data,
-                        OuterTypeParameters { db, list: ThinSliceCell::new(&db.data, types) },
+                        OuterTypeParameters {
+                            db,
+                            list: crate::storage::ListCell::new(&db.data, types),
+                        },
                     )));
                 }
             }
@@ -1183,7 +1186,7 @@ bitflags! {
 #[derive(Default)]
 pub struct TypeAlias<'db, 'cx> {
     pub(crate) symbol: Option<P<'db, Symbol<'db>>>,
-    pub(crate) type_arguments: ThinSliceCell<'cx, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) type_arguments: crate::storage::ListCell<'cx, P<'cx, Type<'db, 'cx>>>,
 }
 
 impl<'db: 'cx, 'cx> TypeAlias<'db, 'cx> {
@@ -1270,7 +1273,7 @@ impl<'db: 'cx, 'cx, 'a> AliasArg<'db, 'cx, 'a> {
                     &db.data,
                     TypeAlias {
                         symbol: p.symbol,
-                        type_arguments: ThinSliceCell::new(
+                        type_arguments: crate::storage::ListCell::new(
                             &db.data,
                             alloc_slice(&db.data, &p.type_arguments),
                         ),
@@ -1913,12 +1916,12 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     #[inline]
     pub fn types(&self) -> &'cx [P<'cx, Type<'db, 'cx>>] {
         match self.data_tag() {
-            TypeDataTag::Union => self.0.payload::<UnionType>(UnionType::PATH).types.get(),
+            TypeDataTag::Union => self.0.payload::<UnionType>(UnionType::PATH).types,
             TypeDataTag::Intersection => {
-                self.0.payload::<IntersectionType>(IntersectionType::PATH).types.get()
+                self.0.payload::<IntersectionType>(IntersectionType::PATH).types
             }
             TypeDataTag::TemplateLiteral => {
-                self.0.payload::<TemplateLiteralType>(TemplateLiteralType::PATH).types.get()
+                self.0.payload::<TemplateLiteralType>(TemplateLiteralType::PATH).types
             }
             _ => panic!("Unhandled case in Type.Types"),
         }
@@ -2050,7 +2053,7 @@ impl<'db: 'cx, 'cx> TypeExt<'db, 'cx> for P<'cx, Type<'db, 'cx>> {
     #[inline]
     fn distributed_iter(self) -> DistributedIter<'db, 'cx> {
         if self.flags.intersects(TypeFlags::Union) {
-            return DistributedIter { one: None, many: self.as_union_type().types.get().iter() };
+            return DistributedIter { one: None, many: self.as_union_type().types.iter() };
         }
         let one = (!self.flags.intersects(TypeFlags::Never)).then_some(self);
         DistributedIter { one, many: [].iter() }
@@ -2059,7 +2062,7 @@ impl<'db: 'cx, 'cx> TypeExt<'db, 'cx> for P<'cx, Type<'db, 'cx>> {
     #[inline]
     fn distributed(self) -> Vec<P<'cx, Type<'db, 'cx>>> {
         if self.flags.intersects(TypeFlags::Union) {
-            return self.as_union_type().types.get().to_vec();
+            return self.as_union_type().types.to_vec();
         }
         if self.flags.intersects(TypeFlags::Never) {
             return Vec::new();
@@ -2279,11 +2282,10 @@ pub struct StructuredType<'db, 'cx> {
 pub(crate) struct StructuredMembers<'db, 'cx> {
     // Overlay cells: a lazily laid out type writes these after it is resolved (`get_members`, `get_properties`).
     members: OvCell<Option<P<'db, SymbolTable<'db>>>>,
-    // On 64-bit targets these packed slices are one word each. On 32-bit
-    // targets each fat slice needs a checked borrow counter.
+    // A tagged list cell uses one pointer on both 32-bit and 64-bit targets.
     // For a lazy layout the list is absent until all slots were visited.
     // Some(&[]) means resolution finished without a single value member.
-    properties: OvOptionThinSliceCell<'cx, P<'db, Symbol<'db>>>,
+    properties: crate::storage::OvOptionListCell<'cx, P<'db, Symbol<'db>>>,
     // An optional immutable snapshot holds calls, constructors and index infos.
     extra: OvExact<Option<P<'cx, StructuredMembersExtra<'db, 'cx>>>>,
 }
@@ -2300,7 +2302,7 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<StructuredMembers>() == 20);
+    assert!(std::mem::size_of::<StructuredMembers>() == 12);
 };
 
 // Publish the signatures, their split point and index infos together. The common
@@ -2735,7 +2737,8 @@ pub struct TypeReference<'db, 'cx> {
     object_type: ObjectType<'db, 'cx>,
     pub(crate) node: Option<P<'db, Node<'db>>>, // TypeReferenceNode | ArrayTypeNode | TupleTypeNode when deferred, else nil
     pub(crate) lazy: OvCell<Option<P<'cx, LazyState<'db, 'cx>>>>, // Resolved member layout and instantiation state
-    pub(crate) resolved_type_arguments: OvOptionThinSliceCell<'cx, P<'cx, Type<'db, 'cx>>>, // nil = not computed (Go tests against nil)
+    pub(crate) resolved_type_arguments:
+        crate::storage::OvOptionListCell<'cx, P<'cx, Type<'db, 'cx>>>, // nil = not computed (Go tests against nil)
 }
 embeds!(TypeReference, object_type, ObjectType);
 
@@ -2752,7 +2755,7 @@ impl<'db: 'cx, 'cx> TypeReference<'db, 'cx> {
                 target: tsrs_core::SharedCell::new(Some(target)),
                 ..Default::default()
             },
-            resolved_type_arguments: OvOptionThinSliceCell::new(
+            resolved_type_arguments: crate::storage::OvOptionListCell::new(
                 &db.data,
                 Some(alloc_slice(&db.data, arguments)),
             ),
@@ -2776,7 +2779,7 @@ pub struct LazyState<'db, 'cx> {
     // once all are filled (`Checker::get_properties`). Allocated on first use, like Go's list.
     // The overlay identifies frozen cells by their addresses. Keep the slots
     // themselves in the arena, including any left empty when a seed is frozen.
-    slots: OvOptionThinSliceCell<'cx, MemberSlot<'db>>,
+    slots: crate::storage::OvOptionListCell<'cx, MemberSlot<'db>>,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -2785,7 +2788,7 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<LazyState>() == 28);
+    assert!(std::mem::size_of::<LazyState>() == 20);
 };
 
 impl<'db: 'cx, 'cx> LazyState<'db, 'cx> {
@@ -2805,7 +2808,7 @@ impl<'db: 'cx, 'cx> LazyState<'db, 'cx> {
             layout,
             mapper,
             base_types: ThinSlice::new(&db.data, base_types),
-            slots: OvOptionThinSliceCell::default(),
+            slots: crate::storage::OvOptionListCell::default(),
         }
     }
 
@@ -2872,7 +2875,7 @@ pub struct MemberLayout<'db, 'cx> {
     pub(crate) members: ast::LayoutMembers<'db>, // Uninstantiated symbols keyed by property name; an entry's position is its slot
     pub(crate) declared: u32,
     pub(crate) inherited: &'cx [InheritedMember],
-    pub(crate) layout_properties: OvOptionThinSliceCell<'cx, P<'db, Symbol<'db>>>, // Lazily created list of layout properties (the symbols in members)
+    pub(crate) layout_properties: crate::storage::OvOptionListCell<'cx, P<'db, Symbol<'db>>>, // Lazily created list of layout properties (the symbols in members)
 }
 
 #[derive(Copy, Clone)]
@@ -2968,11 +2971,11 @@ impl<'db: 'cx, 'cx> ReferenceInstantiations<'db, 'cx> {
 /// These interface lists use empty for both unset and empty. The optional
 /// overlay already handles long slices and leaves the seed's empty value
 /// available to a checker that later resolves the list.
-pub(crate) struct InterfaceList<'db, T: 'db>(OvOptionThinSliceCell<'db, P<'db, T>>);
+pub(crate) struct InterfaceList<'db, T: 'db>(crate::storage::OvOptionListCell<'db, P<'db, T>>);
 
 impl<T> Default for InterfaceList<'_, T> {
     fn default() -> Self {
-        Self(OvOptionThinSliceCell::default())
+        Self(crate::storage::OvOptionListCell::default())
     }
 }
 
@@ -2992,7 +2995,7 @@ impl<'db, T: Sync> InterfaceList<'db, T> {
 #[repr(C)]
 pub struct InterfaceType<'db, 'cx> {
     type_reference: TypeReference<'db, 'cx>,
-    pub(crate) all_type_parameters: tsrs_core::ThinSliceCell<'cx, P<'cx, Type<'db, 'cx>>>, // Type parameters (outer + local + thisType)
+    pub(crate) all_type_parameters: crate::storage::ListCell<'cx, P<'cx, Type<'db, 'cx>>>, // Type parameters (outer + local + thisType)
     pub(crate) resolved_base_types: InterfaceList<'cx, Type<'db, 'cx>>,
     pub(crate) declared_call_signatures: InterfaceList<'cx, Signature<'db, 'cx>>, // Declared call signatures
     pub(crate) declared_construct_signatures: InterfaceList<'cx, Signature<'db, 'cx>>, // Declared construct signatures
@@ -3218,7 +3221,7 @@ embeds!(EvolvingArrayType, object_type, ObjectType);
 #[repr(C)]
 pub struct UnionOrIntersectionType<'db, 'cx> {
     structured_type: StructuredType<'db, 'cx>,
-    pub(crate) types: ThinSlice<'cx, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) types: &'cx [P<'cx, Type<'db, 'cx>>],
     rare: OvExact<TypeTail<'db, 'cx>>,
 }
 embeds!(UnionOrIntersectionType, structured_type, StructuredType);
@@ -3226,7 +3229,7 @@ embeds!(UnionOrIntersectionType, structured_type, StructuredType);
 #[derive(Default)]
 #[repr(C)]
 struct UnionOrIntersectionRare<'db, 'cx> {
-    resolved_properties: OvOptionThinSliceCell<'cx, P<'db, Symbol<'db>>>, // nil = not computed (Go tests against nil)
+    resolved_properties: crate::storage::OvOptionListCell<'cx, P<'db, Symbol<'db>>>, // nil = not computed (Go tests against nil)
     property_cache: OvExact<Option<P<'db, SymbolTable<'db>>>>,
     property_cache_without_function_property_augment: OvExact<Option<P<'db, SymbolTable<'db>>>>,
 }
@@ -3293,12 +3296,12 @@ impl Default for TypeTail<'_, '_> {
 
 impl<'db: 'cx, 'cx> UnionOrIntersectionType<'db, 'cx> {
     fn new(db: crate::CheckerDb<'db, 'cx>, types: &[P<'cx, Type<'db, 'cx>>]) -> Self {
-        Self { types: ThinSlice::new(&db.data, alloc_slice(&db.data, types)), ..Self::default() }
+        Self { types: alloc_slice(&db.data, types), ..Self::default() }
     }
 
     #[inline]
     pub fn types(&self) -> &'cx [P<'cx, Type<'db, 'cx>>] {
-        self.types.get()
+        self.types
     }
     #[inline]
     fn rare(&self) -> Option<PresentTail<'db, 'cx>> {
@@ -3393,7 +3396,7 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     assert!(
         std::mem::size_of::<UnionType>()
             == std::mem::size_of::<StructuredType>().next_multiple_of(8)
-                + 8
+                + std::mem::size_of::<&[P<'_, Type<'_, '_>>]>()
                 + std::mem::size_of::<OvExact<TypeTail>>()
     );
 };
@@ -3506,7 +3509,7 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     assert!(
         std::mem::size_of::<IntersectionType>()
             == std::mem::size_of::<StructuredType>().next_multiple_of(8)
-                + 8
+                + std::mem::size_of::<&[P<'_, Type<'_, '_>>]>()
                 + std::mem::size_of::<OvExact<TypeTail>>()
     );
 };
@@ -3687,31 +3690,23 @@ impl<'db: 'cx, 'cx> IndexedAccessType<'db, 'cx> {
 #[repr(C)]
 pub struct TemplateLiteralType<'db, 'cx> {
     constrained_type: ConstrainedType<'db, 'cx>,
-    pub(crate) types: ThinSlice<'cx, P<'cx, Type<'db, 'cx>>>, // Same offset as UnionOrIntersectionType.types
-    pub(crate) texts: ThinSlice<'cx, &'db str>, // Always one element longer than types
+    pub(crate) types: &'cx [P<'cx, Type<'db, 'cx>>], // Same offset as UnionOrIntersectionType.types
+    pub(crate) texts: &'cx [&'db str],               // Always one element longer than types
 }
 embeds!(TemplateLiteralType, constrained_type, ConstrainedType);
 
 impl<'db: 'cx, 'cx> TemplateLiteralType<'db, 'cx> {
-    pub(crate) fn new(
-        db: crate::CheckerDb<'db, 'cx>,
-        texts: &'cx [&'db str],
-        types: &'cx [P<'cx, Type<'db, 'cx>>],
-    ) -> Self {
-        Self {
-            texts: ThinSlice::new(&db.data, texts),
-            types: ThinSlice::new(&db.data, types),
-            ..Default::default()
-        }
+    pub(crate) fn new(texts: &'cx [&'db str], types: &'cx [P<'cx, Type<'db, 'cx>>]) -> Self {
+        Self { types, texts, ..Default::default() }
     }
 
     #[inline]
     pub fn texts(&self) -> &'cx [&'db str] {
-        self.texts.get()
+        self.texts
     }
     #[inline]
     pub(crate) fn types(&self) -> &'cx [P<'cx, Type<'db, 'cx>>] {
-        self.types.get()
+        self.types
     }
 }
 
@@ -3890,7 +3885,7 @@ pub struct Signature<'db, 'cx> {
     resolved_min_argument_count: OvExact<u16>,
     no_type_predicate: OvExact<bool>,
     pub(crate) declaration: tsrs_core::SharedCell<Option<P<'db, Node<'db>>>>,
-    pub(crate) parameters: ThinSliceCell<'cx, P<'db, Symbol<'db>>>,
+    pub(crate) parameters: crate::storage::ListCell<'cx, P<'db, Symbol<'db>>>,
     pub resolved_return_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
     pub(crate) target: tsrs_core::SharedCell<Option<P<'cx, Signature<'db, 'cx>>>>,
     pub(crate) mapper: MapperCell<'db, 'cx>,
@@ -3907,12 +3902,12 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<Signature>() == 44);
+    assert!(std::mem::size_of::<Signature>() == 36);
 };
 
 #[derive(Default)]
 pub struct SignatureRare<'db, 'cx> {
-    type_parameters: OptionThinSliceCell<'cx, P<'cx, Type<'db, 'cx>>>,
+    type_parameters: crate::storage::OptionListCell<'cx, P<'cx, Type<'db, 'cx>>>,
     this_parameter: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>,
     isolated_signature_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
     composite: tsrs_core::SharedCell<Option<P<'cx, CompositeSignature<'db, 'cx>>>>,
@@ -3929,7 +3924,7 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<SignatureRare>() == 36);
+    assert!(std::mem::size_of::<SignatureRare>() == 28);
 };
 
 /// Less common signature fields are allocated only on demand.
@@ -4107,7 +4102,7 @@ impl<'db: 'cx, 'cx> Signature<'db, 'cx> {
 #[derive(Default)]
 pub struct CompositeSignature<'db, 'cx> {
     pub(crate) is_union: tsrs_core::SharedCell<bool>, // True for union, false for intersection
-    pub(crate) signatures: tsrs_core::ThinSliceCell<'cx, P<'cx, Signature<'db, 'cx>>>, // Individual signatures
+    pub(crate) signatures: crate::storage::ListCell<'cx, P<'cx, Signature<'db, 'cx>>>, // Individual signatures
 }
 
 #[repr(u32)]

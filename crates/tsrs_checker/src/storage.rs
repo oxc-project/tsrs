@@ -143,3 +143,74 @@ impl<'db: 'cx, 'cx> MapperPool<'db, 'cx> {
         Self { db, mappers: Default::default(), inference: RefCell::default() }
     }
 }
+
+/// A checker list usually has zero or one element. Its elements are handles
+/// or aligned slots. Keep the existing element address for a singleton.
+pub struct ListCell<'a, T: 'a>(tsrs_core::SharedCell<tsrs_core::ptr::AlignedSlice<'a, T>>);
+impl<'a, T> ListCell<'a, T> {
+    #[inline]
+    pub(crate) fn new(db: &'a tsrs_core::arena::Graph<impl Sized>, items: &'a [T]) -> Self {
+        Self(tsrs_core::SharedCell::new(tsrs_core::ptr::AlignedSlice::new(db, items)))
+    }
+    #[inline]
+    pub(crate) fn get(&self) -> &'a [T] {
+        self.0.get().get()
+    }
+    #[inline]
+    pub(crate) fn set(&self, db: &'a tsrs_core::arena::Graph<impl Sized>, items: &'a [T]) {
+        self.0.set(tsrs_core::ptr::AlignedSlice::new(db, items));
+    }
+}
+impl<T> Default for ListCell<'_, T> {
+    fn default() -> Self {
+        Self(tsrs_core::SharedCell::default())
+    }
+}
+pub struct OptionListCell<'a, T: 'a>(tsrs_core::SharedCell<tsrs_core::ptr::AlignedSlice<'a, T>>);
+impl<'a, T> OptionListCell<'a, T> {
+    #[inline]
+    pub(crate) fn get(&self) -> Option<&'a [T]> {
+        self.0.get().as_option()
+    }
+    #[inline]
+    pub(crate) fn set(&self, db: &'a tsrs_core::arena::Graph<impl Sized>, items: Option<&'a [T]>) {
+        self.0.set(tsrs_core::ptr::AlignedSlice::optional(db, items));
+    }
+}
+impl<T> Default for OptionListCell<'_, T> {
+    fn default() -> Self {
+        Self(tsrs_core::SharedCell::default())
+    }
+}
+/// A list whose writes to a frozen address go to the overlay.
+pub struct OvOptionListCell<'db, T: 'db>(
+    tsrs_core::sharedgraph::OvCell<tsrs_core::ptr::AlignedSlice<'db, T>>,
+);
+
+impl<'db, T> OvOptionListCell<'db, T> {
+    #[inline]
+    pub(crate) fn new(db: &'db tsrs_core::arena::Graph<impl Sized>, s: Option<&'db [T]>) -> Self {
+        OvOptionListCell(tsrs_core::sharedgraph::OvCell::new(
+            tsrs_core::ptr::AlignedSlice::optional(db, s),
+        ))
+    }
+    #[inline]
+    pub(crate) fn get(&self) -> Option<&'db [T]> {
+        self.0.get().as_option()
+    }
+    #[inline]
+    pub(crate) fn set(&self, db: &'db tsrs_core::arena::Graph<impl Sized>, s: Option<&'db [T]>)
+    where
+        T: Sync,
+    {
+        self.0.set(tsrs_core::ptr::AlignedSlice::optional(db, s));
+    }
+}
+
+impl<T> Default for OvOptionListCell<'_, T> {
+    fn default() -> Self {
+        OvOptionListCell(tsrs_core::sharedgraph::OvCell::new(
+            tsrs_core::ptr::AlignedSlice::default(),
+        ))
+    }
+}

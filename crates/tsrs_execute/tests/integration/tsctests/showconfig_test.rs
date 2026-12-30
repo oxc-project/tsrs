@@ -429,7 +429,7 @@ fn scenarios() -> Vec<Scenario> {
         ),
         (
             "/home/src/projects/myproject/types/sometype.ts",
-            r"
+            "
                 export const x = 10;
             ",
         ),

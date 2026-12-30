@@ -287,7 +287,7 @@ fn test_unmarshal_rejects_incomplete_objects() {
         ),
         (
             "Location empty object",
-            error_text::<Location>(r"{}"),
+            error_text::<Location>("{}"),
             "missing required properties: uri, range",
         ),
     ];

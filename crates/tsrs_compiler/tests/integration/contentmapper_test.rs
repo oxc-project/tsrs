@@ -1359,15 +1359,15 @@ fn test_content_mapper_dynamic_rewrite_validation() {
             [
                 (
                     "/project/main.ts",
-                    r"declare const path: string; export const load = import(path);",
+                    "declare const path: string; export const load = import(path);",
                 ),
                 (
                     "/project/require.js",
-                    r"/** @param {string} path */ export function load(path) { return require(path); }",
+                    "/** @param {string} path */ export function load(path) { return require(path); }",
                 ),
                 (
                     "/project/globals.d.ts",
-                    r"interface Promise<T> {} declare const Promise: any; declare function require(path: string): unknown;",
+                    "interface Promise<T> {} declare const Promise: any; declare function require(path: string): unknown;",
                 ),
             ],
             true,

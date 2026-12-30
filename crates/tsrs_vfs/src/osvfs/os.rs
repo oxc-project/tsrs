@@ -352,7 +352,6 @@ fn is_local(path: &str) -> bool {
 
 // isReservedName (internal/filepathlite) reports if name is a Windows reserved device name.
 #[cfg(windows)]
-#[expect(unsafe_code, reason = "asks Windows to classify a device name")]
 fn is_reserved_name(name: &str) -> bool {
     // Device names can have arbitrary trailing characters following a dot or colon.
     let mut base = name;
@@ -371,16 +370,14 @@ fn is_reserved_name(name: &str) -> bool {
     if base.len() == name.len() {
         return true;
     }
-    // The path element is a reserved name with an extension.
-    // Since Windows 11, reserved names with extensions are no
-    // longer reserved. For example, "CON.txt" is a valid file
-    // name. Use RtlIsDosDeviceName_U to see if the name is reserved.
-    if name.contains('\0') {
-        return false;
-    }
-    let p: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: `p` is a NUL-terminated UTF-16 string that outlives the call, which only reads it.
-    unsafe { windows_sys::Wdk::Storage::FileSystem::RtlIsDosDeviceName_U(p.as_ptr()) > 0 }
+    // Go asks Windows about a device name with a suffix. GetFullPathNameW
+    // (std::path::absolute) normalizes a legacy DOS device to the device
+    // namespace. In particular, Windows 11 can keep CON.txt as a file.
+    // This component has no path prefix or separators of its own.
+    std::path::absolute(name).is_ok_and(|path| {
+        matches!(path.components().next(), Some(std::path::Component::Prefix(prefix))
+            if matches!(prefix.kind(), std::path::Prefix::DeviceNS(device) if device.eq_ignore_ascii_case(base)))
+    })
 }
 
 // isReservedBaseName (internal/filepathlite).

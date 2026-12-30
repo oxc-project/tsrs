@@ -2799,8 +2799,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         self.mapped_symbol_links.insert_new(
             prop,
             MappedSymbolLinks {
-                key_type: tsrs_core::SharedCell::new(Some(key_type)),
-                synthetic_origin: tsrs_core::SharedCell::new(modifiers_prop),
+                key_type: std::cell::Cell::new(Some(key_type)),
+                synthetic_origin: std::cell::Cell::new(modifiers_prop),
             },
         );
         if should_link_prop_declarations && let Some(modifiers_prop) = modifiers_prop {

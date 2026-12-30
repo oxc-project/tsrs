@@ -576,10 +576,12 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
 // Additional links for mapped symbols (`ValueLinkStore::mapped`). In front of a symbol they begin as zeros, like
 // `ValueSymbolLinks`.
 
+// Forks copy these checker-local links. Only the handles refer to
+// shared records, so each checker can update its own slots through Cell.
 #[derive(Clone, Default)]
 pub struct MappedSymbolLinks<'db, 'cx> {
-    pub(crate) key_type: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>, // Key type for mapped type member
-    pub(crate) synthetic_origin: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // For a property on a mapped or spread type, points back to the original property
+    pub(crate) key_type: Cell<Option<P<'cx, Type<'db, 'cx>>>>, // Key type for mapped type member
+    pub(crate) synthetic_origin: Cell<Option<P<'db, Symbol<'db>>>>, // For a property on a mapped or spread type, points back to the original property
 }
 
 const _: () = {
@@ -601,8 +603,8 @@ pub struct DeferredSymbolLinks<'db, 'cx> {
 
 #[derive(Clone, Default)]
 pub struct AliasSymbolLinks<'db> {
-    pub(crate) immediate_target: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Immediate target of an alias. May be another alias. Do not access directly, use `checker.getImmediateAliasedSymbol` instead.
-    pub(crate) alias_target: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Resolved (non-alias) target of an alias
+    pub(crate) immediate_target: Cell<Option<P<'db, Symbol<'db>>>>, // Immediate target of an alias. May be another alias. Do not access directly, use `checker.getImmediateAliasedSymbol` instead.
+    pub(crate) alias_target: Cell<Option<P<'db, Symbol<'db>>>>, // Resolved (non-alias) target of an alias
     pub(crate) referenced: Cell<bool>, // True if alias symbol has been referenced as a value that can be emitted
     pub(crate) type_only_declaration: Cell<Option<P<'db, Node<'db>>>>, // First resolved alias declaration that makes the symbol only usable in type constructs
 }
@@ -619,22 +621,22 @@ pub struct ModuleSymbolLinks<'db, 'cx> {
 #[derive(Clone, Default)]
 pub struct ReverseMappedSymbolLinks<'db, 'cx> {
     pub(crate) property_type: Cell<Option<P<'cx, Type<'db, 'cx>>>>,
-    pub(crate) mapped_type: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>, // References a mapped type
-    pub(crate) constraint_type: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>, // References an index type
+    pub(crate) mapped_type: Cell<Option<P<'cx, Type<'db, 'cx>>>>, // References a mapped type
+    pub(crate) constraint_type: Cell<Option<P<'cx, Type<'db, 'cx>>>>, // References an index type
 }
 
 // Links for late-bound symbols
 
 #[derive(Clone, Default)]
 pub struct LateBoundLinks<'db> {
-    pub(crate) late_symbol: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>,
+    pub(crate) late_symbol: Cell<Option<P<'db, Symbol<'db>>>>,
 }
 
 // Links for export type symbols
 
 #[derive(Clone, Default)]
 pub struct ExportTypeLinks<'db> {
-    pub(crate) target: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Target symbol
+    pub(crate) target: Cell<Option<P<'db, Symbol<'db>>>>, // Target symbol
     pub(crate) originating_import: Cell<Option<P<'db, Node<'db>>>>, // Import declaration which produced the symbol, present if the symbol is marked as uncallable but had call signatures in `resolveESModuleSymbol`
 }
 
@@ -712,8 +714,8 @@ impl<'db> std::ops::Deref for MembersAndExportsLinks<'db> {
 
 #[derive(Clone, Default)]
 pub struct SpreadLinks<'db> {
-    pub(crate) left_spread: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Left source for synthetic spread property
-    pub(crate) right_spread: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Right source for synthetic spread property
+    pub(crate) left_spread: Cell<Option<P<'db, Symbol<'db>>>>, // Left source for synthetic spread property
+    pub(crate) right_spread: Cell<Option<P<'db, Symbol<'db>>>>, // Right source for synthetic spread property
 }
 
 // Links for variances of type aliases and interface types
@@ -811,7 +813,7 @@ pub struct NodeLinks {
 
 #[derive(Clone, Default)]
 pub struct SymbolNodeLinks<'db> {
-    pub(crate) resolved_symbol: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>, // Resolved symbol associated with node
+    pub(crate) resolved_symbol: Cell<Option<P<'db, Symbol<'db>>>>, // Resolved symbol associated with node
 }
 
 pub struct OuterTypeParameters<'db, 'cx> {
@@ -886,7 +888,7 @@ pub struct AssertionLinks<'db, 'cx> {
 pub struct SourceFileLinks<'db, 'cx> {
     pub(crate) type_checked: Cell<bool>,
     pub(crate) unused_checked: Cell<bool>,
-    pub(crate) external_helpers_module: tsrs_core::SharedCell<Option<P<'db, Symbol<'db>>>>,
+    pub(crate) external_helpers_module: Cell<Option<P<'db, Symbol<'db>>>>,
     pub(crate) requested_external_emit_helpers: Cell<ExternalEmitHelpers>,
     pub(crate) deferred_nodes: OrderedSet<P<'db, Node<'db>>>,
     pub(crate) identifier_check_nodes: Vec<P<'db, Node<'db>>>,

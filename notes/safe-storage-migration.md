@@ -1,5 +1,68 @@
 # Safe storage migration
 
+## Checker-local symbol and file links
+
+A checker fork copies its link tables. Twelve fields storing handles
+to types or symbols now use `Cell` in those tables. The old shared
+slots were needed for records reachable from several workers. Those
+shared records keep their synchronization. A checker can still move
+between workers, but the affected symbol link structs can no longer
+be shared by reference across threads. Their fields are crate private.
+
+### Comparison
+
+I measured this change in isolation on `6b373c292`, with the original
+`9cb24ea7c20d` and a fourth build that also avoided a second lookup of
+a resolved type. Each release had full debug symbols and no stripping.
+The M3 Max ran one warmup per mode, two single-checker runs for
+instructions and four default-checker runs for memory and time in
+rotation. All 320 outputs and exit codes matched.
+
+Compared with the borrowed build, the median differences were +0.00%
+instructions, −0.06% peak RSS and −0.74% time. The purpose of the
+change is to make ownership explicit. The measurements show no clear
+speedup. Avoiding the second lookup changed those medians by another
+−0.04%, +0.17% and +0.95%, so I kept the lookup. Against the original
+compiler the medians for local links were +2.50%, −2.05% and +5.24%.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.19 → 72.70 (+0.71%) | 2056.9 → 2054.4 (−0.12%) | 1005.9 → 1009.3 (+0.34%) |
+| xstate-main | 5.48 → 5.48 (+0.06%) | 217.2 → 216.8 (−0.16%) | 121.8 → 122.9 (+0.85%) |
+| webpack | 9.43 → 9.43 (−0.07%) | 400.4 → 402.8 (+0.61%) | 151.9 → 145.8 (−3.96%) |
+| Compiler | 1.51 → 1.51 (−0.10%) | 73.2 → 73.0 (−0.27%) | 61.7 → 59.8 (−3.15%) |
+| Compiler-Unions | 2.52 → 2.52 (+0.04%) | 78.2 → 78.3 (+0.16%) | 92.2 → 96.1 (+4.14%) |
+| supabase-studio | 38.37 → 38.41 (+0.10%) | 1354.2 → 1354.2 (+0.00%) | 813.5 → 776.0 (−4.60%) |
+| mikro-orm | 38.07 → 38.08 (+0.01%) | 1372.9 → 1379.2 (+0.46%) | 624.4 → 619.4 (−0.81%) |
+| drizzle-orm | 5.47 → 5.47 (−0.01%) | 445.6 → 446.3 (+0.16%) | 158.3 → 155.7 (−1.64%) |
+| date-fns | 4.24 → 4.24 (−0.05%) | 168.9 → 167.9 (−0.59%) | 129.8 → 130.7 (+0.69%) |
+| sentry | 76.30 → 75.13 (−1.54%) | 1942.5 → 1929.0 (−0.70%) | 1179.0 → 1171.2 (−0.66%) |
+
+The language server and API produced matching results. The language
+server took longer in all three samples. Four of five API workloads
+used fewer instructions, less memory and less time.
+
+| Edits, file | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 800, small | 1.769 → 1.763 (−0.35%) | 47.25 → 47.23 (−0.03%) | 214.2 → 217.4 (+1.51%) |
+| 400, large | 2.745 → 2.745 (−0.01%) | 67.33 → 67.36 (+0.05%) | 216.4 → 217.6 (+0.57%) |
+| 2,000, large | 13.023 → 13.021 (−0.01%) | 71.80 → 71.60 (−0.27%) | 985.7 → 1020.9 (+3.57%) |
+
+| Edits × functions | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| 300 × 125 | 1.604 → 1.603 (−0.08%) | 17.80 → 17.73 (−0.35%) | 148.4 → 147.0 (−0.94%) |
+| 80 × 600 | 1.597 → 1.596 (−0.03%) | 20.05 → 19.98 (−0.31%) | 114.8 → 113.1 (−1.53%) |
+| 60 × 1,200 | 2.284 → 2.283 (−0.03%) | 23.78 → 23.72 (−0.26%) | 149.5 → 148.4 (−0.78%) |
+| 120 × 250 with library | 2.742 → 2.745 (+0.09%) | 80.00 → 80.17 (+0.21%) | 201.0 → 209.4 (+4.17%) |
+| 2,500 × 100 | 11.070 → 11.057 (−0.11%) | 17.69 → 17.64 (−0.27%) | 1068.1 → 1025.2 (−4.01%) |
+
+Each compiler mode covered 15,854 variants. The same three known
+differences remained for checks and forced lazy declarations, and
+five for fast mode. The poisoned regression run passed 262 cases.
+FourSlash passed 4,243 with 408 skipped. The Rust selection passed
+1,083 with four ignored. On the combined tree, all 43 checker
+integration cases passed.
+
 ## Retiring the old thread arena handoff
 
 The earlier [thread arena experiment](mem-round4.md) shared partially

@@ -8,8 +8,8 @@
 //! (`GRANULE`, or 4 GiB when `BASE_ADDR == 0`) are never handed out, so handle 0 is never an object (the
 //! `Option<P<T>>` niche). Released chunks (region slabs) are decommitted and their ranges reused.
 //!
-//! Linux: thread-arena chunks from 2 MiB up (`alloc_chunk` with `huge`) are whole, aligned 2 MiB blocks advised
-//! with `MADV_HUGEPAGE`, so the kernel backs them with transparent huge pages where THP is `madvise` or `always`
+//! On Linux, thread arenas and process-lifetime CLI graphs request whole, aligned 2 MiB blocks for chunks
+//! of at least 2 MiB. `MADV_HUGEPAGE` lets the kernel use transparent huge pages where THP is `madvise` or `always`
 //! (notes/linux-x86-round.md). Region slabs are released piecemeal and keep 4 KiB pages, except after
 //! `advise_huge_slabs` (one-shot lint runs).
 

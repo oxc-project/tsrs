@@ -70,7 +70,8 @@ impl<T> GraphArena<T> {
     }
 
     /// A static graph has no Drop call. Avoid queues of destructors that will
-    /// never run. This applies only to newly created worker arenas.
+    /// never run. On Linux, large chunks of the default compressed graph
+    /// also request huge pages. Both policies apply only to new workers.
     pub fn process_lifetime(&'static self) {
         assert!(self.buffer.is_none(), "a graph buffer can outlive its private records");
         let _ = self.process.set(());
@@ -113,7 +114,7 @@ impl<T> GraphArena<T> {
             new_worker(
                 self.first_chunk,
                 self.label,
-                self.process.get().is_none(),
+                self.process.get().is_some(),
                 self.mode,
                 self.measured.as_ref(),
             )
@@ -133,10 +134,13 @@ impl<T> GraphArena<T> {
 fn new_worker(
     first_chunk: usize,
     label: &'static str,
-    track_drops: bool,
+    process: bool,
     mode: super::SlabMode,
     measured: Option<&GraphCapacity>,
 ) -> RecordArena {
+    #[cfg(all(compressed_ptrs, target_os = "linux"))]
+    let mode =
+        if process && mode == super::SlabMode::Small { super::SlabMode::Process } else { mode };
     let mut records = RecordArena::with_mode(first_chunk, mode);
     let arena = &mut records.storage.arena;
     if !label.is_empty() && crate::memsplit::enabled() {
@@ -150,7 +154,7 @@ fn new_worker(
         capacity.add(arena.capacity());
         arena.measured = Some(capacity.clone());
     }
-    arena.track_drops = track_drops;
+    arena.track_drops = !process;
     records
 }
 

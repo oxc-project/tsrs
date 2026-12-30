@@ -426,12 +426,23 @@ impl Arena {
         if self.is_region {
             let size =
                 size.checked_next_multiple_of(CHUNK_ALIGN).expect("arena chunk size overflow");
-            let (base, slab) = match self.slab_mode {
+            let (base, slab, size) = match self.slab_mode {
+                // A command graph keeps its chunks until exit. Use the
+                // thread arena's page policy and make all padding usable.
+                #[cfg(all(compressed_ptrs, target_os = "linux"))]
+                SlabMode::Process if size >= crate::reserve::HUGE_CHUNK => {
+                    let chunk = alloc_chunk(size, true);
+                    let size = chunk.size();
+                    (chunk.as_ptr(), Slab::from_chunk(chunk, size), size)
+                }
                 SlabMode::Independent => {
                     let slab = new_slab(size);
-                    (slab.base(), slab)
+                    (slab.base(), slab, size)
                 }
-                mode => slab_carve(size, mode == SlabMode::Large),
+                mode => {
+                    let (base, slab) = slab_carve(size, mode == SlabMode::Large);
+                    (base, slab, size)
+                }
             };
             self.slabs.borrow_mut().push(slab);
             self.new_chunk_at(base, size);
@@ -679,6 +690,12 @@ struct Slab {
 }
 
 impl Slab {
+    fn from_chunk(chunk: Chunk, size: usize) -> Arc<Self> {
+        #[cfg(not(compressed_ptrs))]
+        origins::register(chunk.as_ptr(), size);
+        Arc::new(Self { chunk: Some(chunk), size, retired: AtomicBool::new(false) })
+    }
+
     fn base(&self) -> *mut u8 {
         self.chunk.as_ref().unwrap().as_ptr()
     }
@@ -689,6 +706,8 @@ enum SlabMode {
     Small,
     Large,
     Independent,
+    #[cfg(all(compressed_ptrs, target_os = "linux"))]
+    Process,
 }
 
 const SLAB_SIZE: usize = 1 << 20;
@@ -746,10 +765,7 @@ fn new_slab(size: usize) -> Arc<Slab> {
     #[cfg(not(compressed_ptrs))]
     let size =
         if size > SLAB_SIZE / 4 && size < SLAB_SIZE && !poison_mode() { SLAB_SIZE } else { size };
-    let chunk = slab_chunk(size);
-    #[cfg(not(compressed_ptrs))]
-    origins::register(chunk.as_ptr(), size);
-    Arc::new(Slab { chunk: Some(chunk), size, retired: AtomicBool::new(false) })
+    Slab::from_chunk(slab_chunk(size), size)
 }
 
 fn slab_carve(size: usize, large: bool) -> (*mut u8, Arc<Slab>) {

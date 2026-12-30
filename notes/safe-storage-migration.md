@@ -1,5 +1,28 @@
 # Safe storage migration
 
+## Restoring Linux page advice on the command graph
+
+The one-shot CLI used to request transparent huge pages for large
+thread-arena chunks. Moving file and checker allocations to borrowed
+graphs sent even process-lifetime chunks to the regular slab allocator.
+In an x86-64 Linux 6.18.52 VM, the new integration case reproduced the
+missing `hg` flag in `/proc/self/smaps` on the old allocation path.
+
+With compressed pointers, the default graph marked `process_lifetime`
+now requests the existing aligned allocation for chunks of at least
+2 MiB. The graph owns the chunk and counts the entire rounded capacity.
+Its workers can use that extra capacity. Small chunks and replaceable
+graphs keep their previous policy. The kernel decides whether to back a
+mapping with huge pages. Where it does, the last partially used page of
+each worker may cost up to 2 MiB of resident memory.
+
+The test verified page advice, alignment, capacity and contents against
+an ordinary graph. All 259 Linux core integration cases passed, as did
+257 compressed and 245 plain-pointer cases on macOS. The VM verifies
+mapping policy only. Native Linux timing, instructions and peak RSS
+remain unmeasured for this change. [Previous Linux measurements](linux-x86-round.md)
+describe why the one-shot allocator requested this advice.
+
 ## Giving cached diagnostics a single owner
 
 File storage already owns diagnostics, their chains and related

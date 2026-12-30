@@ -115,6 +115,41 @@ fn advised_slabs_get_huge_pages() {
     );
 }
 
+/// A command graph lives until exit. It can request large pages for
+/// whole chunks without changing how editor graphs return short-lived slabs.
+#[test]
+#[cfg(target_os = "linux")]
+#[cfg_attr(
+    miri,
+    ignore = "re-runs itself in a child process and reads /proc, which Miri's isolation forbids"
+)]
+fn only_large_process_graph_chunks_request_huge_pages() {
+    use tsrs_core::arena::GraphArena;
+    static COMMAND: GraphArena = GraphArena::new(GRANULE);
+
+    if !std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists()
+        || !crate::isolated::in_child(
+            "reserve_test::only_large_process_graph_chunks_request_huge_pages",
+        )
+    {
+        return;
+    }
+    let input = vec![0x2au8; HUGE_CHUNK + 37];
+    let temporary = GraphArena::<()>::new(GRANULE);
+    let ordinary = temporary.local().alloc_slice(&input);
+    assert!(!advised_for_huge_pages(ordinary.as_ptr().cast_mut()));
+
+    COMMAND.process_lifetime();
+    let worker = COMMAND.local();
+    let small = worker.alloc_slice(&[1u8, 2]);
+    let large = worker.alloc_slice(&input);
+    assert!(!advised_for_huge_pages(small.as_ptr().cast_mut()));
+    assert!(advised_for_huge_pages(large.as_ptr().cast_mut()));
+    assert_eq!(large.as_ptr().addr() % HUGE_CHUNK, 0);
+    assert_eq!(worker.allocated_bytes(), GRANULE + 2 * HUGE_CHUNK);
+    assert_eq!(large, ordinary);
+}
+
 #[cfg(target_os = "linux")]
 fn advised_for_huge_pages(p: *mut u8) -> bool {
     let smaps = std::fs::read_to_string("/proc/self/smaps").unwrap();

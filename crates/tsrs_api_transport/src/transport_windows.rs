@@ -3,136 +3,38 @@
 use std::ffi::c_void;
 use std::fs::File;
 use std::io::{self, Read, Write};
-use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use std::num::NonZeroU8;
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
-use std::ptr::{self, NonNull};
+use std::ptr;
 use std::sync::{Arc, Mutex};
 
-use windows_sys::Win32::Foundation::{
-    ERROR_INSUFFICIENT_BUFFER, ERROR_PIPE_CONNECTED, INVALID_HANDLE_VALUE, LocalFree,
+use interprocess::os::windows::{
+    named_pipe::{PipeListenerOptions, pipe_mode},
+    security_descriptor::{AsSecurityDescriptor, SecurityDescriptor},
 };
-use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-};
-use windows_sys::Win32::Security::{
-    GetTokenInformation, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
-};
-use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
+use widestring::U16CString;
+use win_security_identifier::{GetCurrentSid, SecurityIdentifier};
+use windows_sys::Win32::Foundation::ERROR_PIPE_CONNECTED;
 use windows_sys::Win32::System::IO::CancelIoEx;
-use windows_sys::Win32::System::Pipes::{
-    ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, PIPE_REJECT_REMOTE_CLIENTS,
-};
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+use windows_sys::Win32::System::Pipes::{ConnectNamedPipe, DisconnectNamedPipe};
 
-/// Owns one buffer returned by a Win32 security conversion. Only the
-/// successful conversion calls in this module may construct an owner.
-pub struct LocalAllocation(NonNull<c_void>);
+/// Owns the security descriptor and its access-control list.
+pub struct LocalAllocation(SecurityDescriptor);
 
 impl LocalAllocation {
-    /// Borrow the buffer for a Win32 call. The allocation must stay live
-    /// for the call and retains responsibility for freeing the buffer.
+    /// Borrow the descriptor for a read-only Win32 query.
     pub fn as_ptr(&self) -> *mut c_void {
-        self.0.as_ptr()
+        self.0.as_sd().cast_mut()
     }
 }
 
-impl Drop for LocalAllocation {
-    fn drop(&mut self) {
-        // SAFETY: the conversion functions allocate these pointers with LocalAlloc; this is their matching free.
-        unsafe { LocalFree(self.as_ptr()) };
-    }
-}
-
-fn current_user_sid() -> io::Result<String> {
-    let mut raw_token = ptr::null_mut();
-    // SAFETY: the process pseudo-handle is valid; `raw_token` is a writable out-parameter.
-    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut raw_token) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: a successful OpenProcessToken returned a newly owned, non-null handle.
-    let token = unsafe { OwnedHandle::from_raw_handle(raw_token) };
-
-    let mut bytes = 0;
-    // SAFETY: a null buffer and zero length ask Windows for the required TokenUser size.
-    let first_call = unsafe {
-        GetTokenInformation(token.as_raw_handle(), TokenUser, ptr::null_mut(), 0, &raw mut bytes)
-    };
-    if first_call != 0 || bytes < size_of::<TOKEN_USER>() as u32 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid token user size"));
-    }
-    let first_error = io::Error::last_os_error();
-    if first_error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) {
-        return Err(first_error);
-    }
-
-    // GetTokenInformation writes a TOKEN_USER plus variable-length SID. usize storage supplies
-    // TOKEN_USER's pointer alignment, which a Vec<u8> would not formally guarantee.
-    let mut token_user = vec![0_usize; (bytes as usize).div_ceil(size_of::<usize>())];
-    // SAFETY: the aligned allocation has at least `bytes` writable bytes and lives through SID conversion.
-    if unsafe {
-        GetTokenInformation(
-            token.as_raw_handle(),
-            TokenUser,
-            token_user.as_mut_ptr().cast(),
-            bytes,
-            &raw mut bytes,
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    if bytes < size_of::<TOKEN_USER>() as u32 {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid token user"));
-    }
-    // SAFETY: the successful call filled an aligned TOKEN_USER at the start of this allocation.
-    let sid = unsafe { (*token_user.as_ptr().cast::<TOKEN_USER>()).User.Sid };
-    let mut sid_wide = ptr::null_mut();
-    // SAFETY: `sid` points into the live TokenUser allocation; Windows writes a LocalAlloc result.
-    if unsafe { ConvertSidToStringSidW(sid, &raw mut sid_wide) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let sid_wide = NonNull::new(sid_wide)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing current user SID"))?;
-    let _sid_allocation = LocalAllocation(sid_wide.cast());
-    let mut sid_units = Vec::new();
-    let mut cursor = sid_wide.as_ptr();
-    // SAFETY: ConvertSidToStringSidW returns a NUL-terminated UTF-16 string. The allocation is
-    // held by `_sid_allocation` until after the returned string has been constructed.
-    unsafe {
-        while *cursor != 0 {
-            sid_units.push(*cursor);
-            cursor = cursor.add(1);
-        }
-    }
-    String::from_utf16(&sid_units)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid current user SID"))
-}
-
-/// Construct the upstream `D:P(A;;GA;;;current-user-SID)` descriptor. The protected DACL has
-/// exactly one access-control entry, so an inherited grant cannot expose the API pipe.
+/// A protected DACL with exactly one access-control entry for the
+/// current process user. No inherited grant can expose the API pipe.
 pub fn private_security_descriptor() -> io::Result<LocalAllocation> {
-    let mut sddl: Vec<u16> =
-        format!("D:P(A;;GA;;;{})", current_user_sid()?).encode_utf16().collect();
-    sddl.push(0);
-
-    let mut descriptor = ptr::null_mut();
-    // SAFETY: SDDL is NUL-terminated and both output pointers are valid. Windows allocates the
-    // returned self-relative descriptor with LocalAlloc.
-    if unsafe {
-        ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl.as_ptr(),
-            SDDL_REVISION_1,
-            &raw mut descriptor,
-            ptr::null_mut(),
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error());
-    }
-    NonNull::new(descriptor)
-        .map(LocalAllocation)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing security descriptor"))
+    let sid = SecurityIdentifier::get_current_user_sid().map_err(io::Error::other)?;
+    let sddl = U16CString::from_str(format!("D:P(A;;GA;;;{sid})")).map_err(io::Error::other)?;
+    SecurityDescriptor::deserialize(&sddl).map(LocalAllocation)
 }
 
 /// A listener owns its first pipe instance from bind until the single accept. This makes the
@@ -148,38 +50,24 @@ impl PipeListener {
     }
 
     pub fn bind(path: &Path) -> io::Result<Self> {
-        let mut wide_path: Vec<u16> = path.as_os_str().encode_wide().collect();
-        if wide_path.is_empty() || wide_path.contains(&0) {
+        if path.as_os_str().is_empty() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid pipe path"));
         }
-        wide_path.push(0);
-
+        let wide = U16CString::from_os_str(path.as_os_str())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "invalid pipe path"))?;
         let descriptor = private_security_descriptor()?;
-        let attributes = SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor.as_ptr(),
-            bInheritHandle: 0,
-        };
-        // SAFETY: the path is NUL-terminated; the descriptor and SECURITY_ATTRIBUTES remain live
-        // until CreateNamedPipeW returns. The first-instance flag prevents attaching to an
-        // existing pipe with weaker permissions.
-        let raw_pipe = unsafe {
-            CreateNamedPipeW(
-                wide_path.as_ptr(),
-                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
-                PIPE_REJECT_REMOTE_CLIENTS,
-                1,
-                64 * 1024,
-                64 * 1024,
-                0,
-                &raw const attributes,
-            )
-        };
-        if raw_pipe == INVALID_HANDLE_VALUE {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: CreateNamedPipeW returned a newly owned, valid file handle.
-        let pipe = unsafe { File::from_raw_handle(raw_pipe) };
+        let listener = PipeListenerOptions::new()
+            .path(wide.as_ucstr())
+            .instance_limit(NonZeroU8::new(1))
+            .accept_remote(false)
+            .input_buffer_size_hint(64 * 1024)
+            .output_buffer_size_hint(64 * 1024)
+            .security_descriptor(Some(descriptor.0))
+            .create_duplex::<pipe_mode::Bytes>()?;
+        // Take the first server handle directly. The generic listener
+        // creates a replacement instance on accept. This listener permits
+        // only one connection for the lifetime of the server.
+        let pipe = File::from(OwnedHandle::from(listener));
         Ok(Self { path: path.to_path_buf(), pipe: Mutex::new(Some(pipe)) })
     }
 
@@ -187,6 +75,7 @@ impl PipeListener {
         &self.path
     }
 
+    #[expect(unsafe_code, reason = "connects and cancels blocking I/O on the owned pipe")]
     pub fn accept(&self) -> io::Result<super::Stream> {
         let pipe = self
             .pipe

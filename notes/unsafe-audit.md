@@ -12,8 +12,8 @@ audit below used a different baseline.
 | Compiler logic | 140 | 0 |
 | Ownership | 91 | 0 |
 | Core allocator | 132 | 14 |
-| Native boundaries | 103 | 38 |
-| Total | 466 | 52 |
+| Native boundaries | 103 | 24 |
+| Total | 466 | 38 |
 
 The 29 manual `Send` and `Sync` implementations are gone. Both compressed
 offsets and plain pointers carry a borrow, including handles loaded from

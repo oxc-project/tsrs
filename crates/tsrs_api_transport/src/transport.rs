@@ -19,7 +19,6 @@ use crate::protocol::{ProtocolReader, WireProtocol};
 #[path = "transport_unix.rs"]
 pub mod pipe_os;
 #[cfg(windows)]
-#[expect(unsafe_code, reason = "creates and secures native Windows pipes")]
 #[path = "transport_windows.rs"]
 pub mod pipe_os;
 #[cfg(not(any(unix, windows)))]

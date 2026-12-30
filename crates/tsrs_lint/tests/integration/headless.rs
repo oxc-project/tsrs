@@ -44,6 +44,29 @@ fn parse_frames(mut bytes: &[u8]) -> Vec<(u8, Value)> {
     frames
 }
 
+fn run_with_timeout(payload: &Value, flags: &[&str], limit: Duration) -> (i32, Vec<(u8, Value)>) {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_tsrs-lint"))
+        .arg("headless")
+        .args(flags)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(json::marshal(payload).unwrap().as_bytes()).unwrap();
+    let deadline = Instant::now() + limit;
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("tsrs-lint was still running after {limit:?}");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().unwrap();
+    (output.status.code().unwrap(), parse_frames(&output.stdout))
+}
+
 /// Lints `source` with no-base-to-string alone and returns the descriptions it reports, in order.
 /// Fails if the process is still running after `limit`. Only for output that fits in a pipe's
 /// buffer: nothing reads it until the process has exited.
@@ -3191,6 +3214,37 @@ fn no_unnecessary_condition_matches_regression_records() {
         assert_eq!(status, 0, "{label}: {frames:?}");
         assert_eq!(frames, expected, "{label}");
     }
+}
+
+#[test]
+fn no_unnecessary_qualifier_terminates_on_self_aliased_export() {
+    let file = std::env::current_dir()
+        .unwrap()
+        .join("target/lint-qualifier/self-alias.ts")
+        .to_string_lossy()
+        .into_owned();
+    let source = "export var x = 1;\nexport { x };\nnamespace N {\n  x.y;\n}\n";
+    let payload = protocol::object([
+        ("version", Value::Integer(2)),
+        (
+            "configs",
+            Value::Array(vec![protocol::object([
+                ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                (
+                    "rules",
+                    Value::Array(vec![protocol::object([(
+                        "name",
+                        Value::String("no-unnecessary-qualifier".into()),
+                    )])]),
+                ),
+            ])]),
+        ),
+        (
+            "source_overrides",
+            Value::Object(std::iter::once((file, Value::String(source.into()))).collect()),
+        ),
+    ]);
+    assert_eq!(run_with_timeout(&payload, &[], Duration::from_secs(10)), (0, Vec::new()));
 }
 
 #[test]

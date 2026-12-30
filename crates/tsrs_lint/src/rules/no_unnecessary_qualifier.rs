@@ -1,5 +1,7 @@
 //! Port of tsgolint's `internal/rules/no_unnecessary_qualifier/no_unnecessary_qualifier.go`.
 
+use rustc_hash::FxHashSet;
+
 use tsrs_ast::{Kind, Node, Symbol, SymbolFlags};
 use tsrs_core::P;
 
@@ -27,7 +29,13 @@ impl NoUnnecessaryQualifier {
         &self,
         context: &mut RuleContext<'_>,
         symbol: P<Symbol>,
+        visited: &mut FxHashSet<P<Symbol>>,
     ) -> bool {
+        // A circular alias chain (for example a merged `export var x` and `export { x }`) never
+        // reaches a non-alias symbol, so stop at the first symbol that has been visited.
+        if !visited.insert(symbol) {
+            return false;
+        }
         if symbol
             .declarations()
             .iter()
@@ -37,7 +45,7 @@ impl NoUnnecessaryQualifier {
         }
         if symbol.flags().intersects(SymbolFlags::Alias) {
             let target = context.checker.get_aliased_symbol(symbol);
-            return self.symbol_is_namespace_in_scope(context, target);
+            return self.symbol_is_namespace_in_scope(context, target, visited);
         }
         false
     }
@@ -51,7 +59,7 @@ impl NoUnnecessaryQualifier {
         let Some(namespace) = context.checker.get_symbol_at_location_exported(qualifier) else {
             return false;
         };
-        if !self.symbol_is_namespace_in_scope(context, namespace) {
+        if !self.symbol_is_namespace_in_scope(context, namespace, &mut FxHashSet::default()) {
             return false;
         }
         let Some(accessed) = context.checker.get_symbol_at_location_exported(name) else {

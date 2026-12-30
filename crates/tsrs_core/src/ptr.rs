@@ -4,10 +4,7 @@
 //! or a region and every handle keeps the owner's lifetime. A reference
 //! obtained through `get` also borrows the handle. Consuming a copy with
 //! `into_ref` recovers the shared borrow of the allocation.
-//! Equality, hashing and ordering are by identity, like Go pointers. With compressed pointers (the default on
-//! 64-bit Unix, `cfg(compressed_ptrs)`) a `P<T>` is a 32-bit handle: the value's offset in 8-byte units from the one
-//! reserved range every arena allocates from (`reserve`). Handles are position independent: nothing that stores a
-//! `P` (or its `to_bits` / `key`) stores an address.
+//! Equality, hashing and ordering are by identity, like Go pointers.
 //!
 //! Sharing a handle between threads requires the referent to implement Sync.
 //! Fields of shared arena objects use checked cells for interior mutation.
@@ -63,11 +60,9 @@ pub(crate) fn own_arena() -> &'static ThreadArena {
 /// Hands the calling thread's own arena to the next thread that needs one, for a thread that is done
 /// allocating. File and checker graphs have their own worker storage.
 ///
-/// That thread continues in the arena's current chunk, whose unused end is resident when the chunk has
-/// transparent huge pages (the partly used 2 MiB block under the finger), instead of starting a chunk of its
-/// own (notes/mem-linux-residency-32.md). The arena's objects stay where they are; the next owner only
-/// allocates past the finger and can take the arena's typed reuse tokens. An allocation on this thread
-/// afterwards takes another arena. An active scope or diagnostic route keeps its arena.
+/// Published records remain in place. A new worker can use the arena's
+/// reuse tokens and gets its own cursor. An active scope or diagnostic
+/// route keeps its arena.
 pub fn release_own_arena() {
     let Some(a) = ARENA.with(std::cell::Cell::get) else {
         return;
@@ -133,16 +128,8 @@ impl<T: Copy + Send + 'static> arena::ReuseCache<T> {
 }
 
 /// A handle borrowing its allocation's owner. Copies carry the same lifetime.
-/// The representation retains pointer provenance on plain-pointer targets.
-#[cfg(not(compressed_ptrs))]
 #[repr(transparent)]
 pub struct ArenaPtr<'owner, T: ?Sized>(&'owner T);
-
-/// Handle of an arena value: its offset from `reserve::base()` in 8-byte units (notes/mem-pointer-compression.md).
-/// Never 0; `Option<P<T>>` is 4 bytes too.
-#[cfg(compressed_ptrs)]
-#[repr(transparent)]
-pub struct ArenaPtr<'owner, T: ?Sized>(std::num::NonZeroU32, std::marker::PhantomData<&'owner T>);
 
 /// A graph handle. Each copy borrows its allocation's owner.
 pub type P<'db, T> = ArenaPtr<'db, T>;
@@ -174,39 +161,12 @@ impl<'owner, T> ArenaPtr<'owner, T> {
         Self::from_aligned(block.get())
     }
 
-    // Only called for an arena allocation or its aligned, nonempty payload
-    // at publication. A later reborrow can carry narrower access rights,
-    // even if its address is in the reservation.
     #[inline]
-    #[cfg_attr(
-        compressed_ptrs,
-        expect(
-            clippy::verbose_bit_mask,
-            reason = "the mask directly documents the arena's 8-byte alignment invariant"
-        )
-    )]
     fn from_aligned(r: &'owner T) -> Self {
-        #[cfg(compressed_ptrs)]
-        {
-            let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::address());
-            debug_assert!(
-                off < crate::reserve::RESERVE && off & 7 == 0 && off != 0,
-                "arena allocation outside the reservation"
-            );
-            // The first granule is reserved. Keep the zero niche checked even
-            // in optimized builds so a bad cursor cannot create a null handle.
-            let units = (off >> crate::reserve::UNIT_SHIFT) as u32;
-            ArenaPtr(
-                std::num::NonZeroU32::new(units).expect("arena handle in first granule"),
-                std::marker::PhantomData,
-            )
-        }
-        #[cfg(not(compressed_ptrs))]
         ArenaPtr(r)
     }
 }
 
-#[cfg(not(compressed_ptrs))]
 impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
     /// Borrow the value through this handle.
     #[inline]
@@ -225,83 +185,26 @@ impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
         std::ptr::from_ref(self.0).addr()
     }
 
-    /// Position-independent bits for packed words: the address here, the offset from the arena base in compressed
-    /// mode. 8-aligned when `T` is (always with compressed pointers, where `p_layout` pads every target to 8), and below
-    /// 2^48 (user-space addresses are below 2^48 on every supported platform), so callers may keep tags in the low 3
-    /// bits of 8-aligned types and in the high 16 bits.
+    /// Address bits for identity tables.
     #[inline]
     pub fn to_bits(self) -> usize {
         self.addr()
     }
 }
 
-#[cfg(compressed_ptrs)]
-impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
-    /// Borrow the value through this handle.
-    #[inline]
-    pub fn get(&self) -> &T
-    where
-        T: Sized,
-    {
-        self.into_ref()
-    }
-
-    /// Recover the original shared borrow. It cannot outlive the allocation's owner.
-    #[inline]
-    #[expect(
-        unsafe_code,
-        reason = "restore a published borrow from its offset within the reservation"
-    )]
-    pub fn into_ref(self) -> &'owner T
-    where
-        T: Sized,
-    {
-        // SAFETY: every handle borrows a published arena allocation.
-        // The sole write of the mapping therefore precedes this
-        // read. Address replacement keeps that mapping's provenance, and
-        // the original borrow guarantees a live T at this offset.
-        unsafe { &*crate::reserve::base_slot().read().with_addr(self.addr()).cast::<T>() }
-    }
-
-    /// The object's address.
-    #[inline]
-    pub fn addr(self) -> usize {
-        crate::reserve::address() + self.to_bits()
-    }
-
-    /// See the pointer-mode `to_bits`: here the byte offset from the base.
-    #[inline]
-    pub fn to_bits(self) -> usize {
-        (self.0.get() as usize) << crate::reserve::UNIT_SHIFT
-    }
-}
-
-/// The narrowest integer that identifies a `P` (`P::key`): the handle in compressed mode, else the address.
-#[cfg(compressed_ptrs)]
-pub type PKey = u32;
-#[cfg(not(compressed_ptrs))]
+/// An address used for identity comparisons. Keys never create borrows.
 pub type PKey = usize;
 
 #[inline]
 pub fn key_to_usize(key: PKey) -> usize {
-    #[cfg(compressed_ptrs)]
-    {
-        key as usize
-    }
-    #[cfg(not(compressed_ptrs))]
-    {
-        key
-    }
+    key
 }
 
 impl<T: ?Sized> ArenaPtr<'_, T> {
     /// Nonzero identity for tables keyed by object. Equality and hashing agree with `P`.
     #[inline]
     pub fn key(self) -> PKey {
-        #[cfg(compressed_ptrs)]
-        return self.0.get();
-        #[cfg(not(compressed_ptrs))]
-        return self.addr();
+        self.addr()
     }
 
     /// `key` of an optional pointer, 0 for `None`.
@@ -325,7 +228,6 @@ impl<T: ?Sized> Clone for ArenaPtr<'_, T> {
 }
 impl<T: ?Sized> Copy for ArenaPtr<'_, T> {}
 
-#[cfg(not(compressed_ptrs))]
 impl<T: ?Sized> Deref for ArenaPtr<'_, T> {
     type Target = T;
     #[inline]
@@ -334,27 +236,10 @@ impl<T: ?Sized> Deref for ArenaPtr<'_, T> {
     }
 }
 
-#[cfg(compressed_ptrs)]
-impl<T> Deref for ArenaPtr<'_, T> {
-    type Target = T;
-    #[inline]
-    fn deref(&self) -> &T {
-        self.get()
-    }
-}
-
-#[cfg(not(compressed_ptrs))]
 impl<T: ?Sized> PartialEq for ArenaPtr<'_, T> {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
         self.addr() == other.addr()
-    }
-}
-#[cfg(compressed_ptrs)]
-impl<T: ?Sized> PartialEq for ArenaPtr<'_, T> {
-    #[inline]
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
     }
 }
 impl<T: ?Sized> Eq for ArenaPtr<'_, T> {}
@@ -362,10 +247,7 @@ impl<T: ?Sized> Eq for ArenaPtr<'_, T> {}
 impl<T: ?Sized> Hash for ArenaPtr<'_, T> {
     #[inline]
     fn hash<H: Hasher>(&self, state: &mut H) {
-        #[cfg(not(compressed_ptrs))]
         state.write_usize(self.addr());
-        #[cfg(compressed_ptrs)]
-        state.write_u32(self.0.get());
     }
 }
 
@@ -378,26 +260,19 @@ impl<T: ?Sized> PartialOrd for ArenaPtr<'_, T> {
 impl<T: ?Sized> Ord for ArenaPtr<'_, T> {
     #[inline]
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        #[cfg(not(compressed_ptrs))]
-        return self.addr().cmp(&other.addr());
-        #[cfg(compressed_ptrs)]
-        return self.0.cmp(&other.0);
+        self.addr().cmp(&other.addr())
     }
 }
 
-/// Prints the address (the handle in compressed mode) only: arena graphs are cyclic, so a structural Debug would
-/// recurse forever.
+/// Only print the address. Graphs can contain cycles.
 impl<T: ?Sized> fmt::Debug for ArenaPtr<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        #[cfg(not(compressed_ptrs))]
-        return write!(f, "P({:#x})", self.addr());
-        #[cfg(compressed_ptrs)]
-        return write!(f, "P(#{:#x})", self.0.get());
+        write!(f, "P({:#x})", self.addr())
     }
 }
 
 /// A pointer to a `static` with `P`'s identity semantics (eq / hash / order by address): for Go package-level
-/// `*T` variables such as the emit helpers, which a compressed `P` cannot point to.
+/// `*T` variables such as the emit helpers.
 #[repr(transparent)]
 pub struct SP<T: 'static>(&'static T);
 
@@ -642,9 +517,8 @@ impl<T: fmt::Debug> fmt::Debug for PackedSlice<'_, T> {
 #[repr(transparent)]
 pub struct PointerStorage<T, A>(A, std::marker::PhantomData<T>, std::marker::PhantomData<fn(T)>);
 
-// Raw addresses stay pointers across publication, including their provenance.
-// Only compressed handles are integers. Release publishes the referent's
-// initialization, Acquire observes it, and a swap performs both roles.
+// Publication retains the original borrow. Release publishes initialization,
+// acquire observes it and a swap performs both roles.
 macro_rules! shared_pointer {
     ([$($generics:tt)*] $ty:ty, $atomic:ty, |$value:ident| $pack:expr, |$bits:ident | $unpack:expr) => {
         impl $($generics)* crate::frozen::SharedValue for $ty {
@@ -694,18 +568,6 @@ pub use packed_pair::{PackedPair, PairValue};
 mod pair;
 pub use pair::PointerPair;
 
-#[cfg(compressed_ptrs)]
-shared_pointer!([<'owner, T>] ArenaPtr<'owner, T>, std::sync::atomic::AtomicU32,
-    |p| p.0.get(),
-    |bits| ArenaPtr(std::num::NonZeroU32::new(bits).expect("nonzero handle"), std::marker::PhantomData)
-);
-#[cfg(compressed_ptrs)]
-shared_pointer!([<'owner, T>] Option<ArenaPtr<'owner, T>>, std::sync::atomic::AtomicU32,
-    |p| p.map_or(0, |p| p.0.get()),
-    |bits| std::num::NonZeroU32::new(bits).map(|p| ArenaPtr(p, std::marker::PhantomData))
-);
-
-#[cfg(not(compressed_ptrs))]
 mod plain;
 
 #[cfg(target_pointer_width = "64")]
@@ -838,22 +700,6 @@ pub fn arena_used_bytes() -> usize {
         return region.used_bytes();
     }
     ARENA.get().map_or(0, |thread| thread.inspect(arena::Arena::used_bytes))
-}
-
-/// Compressed pointers: (bytes of the reserved range handed out as chunks now, how far into it chunks were ever
-/// carved). `None` with plain pointers.
-#[cfg_attr(
-    compressed_ptrs,
-    expect(
-        clippy::unnecessary_wraps,
-        reason = "Plain-pointer builds have no compressed reservation and return None through the same API."
-    )
-)]
-pub fn reserve_stats() -> Option<(usize, usize)> {
-    #[cfg(compressed_ptrs)]
-    return Some((crate::reserve::reserved_in_use(), crate::reserve::reserved_high_water()));
-    #[cfg(not(compressed_ptrs))]
-    None
 }
 
 /// Checks that only the owner mutates shared arena objects.

@@ -273,16 +273,7 @@ impl SharedValue for u64 {
     }
 }
 
-// A tag and one compressed handle make one initialized word. The plain
-// representation contains a real pointer, which must stay typed.
-#[cfg(compressed_ptrs)]
-#[macro_export]
-macro_rules! shared_record {
-    ($ty:ty) => {
-        $crate::shared_scalar!($ty);
-    };
-}
-#[cfg(not(compressed_ptrs))]
+// Shared records preserve the type of each embedded reference.
 #[macro_export]
 macro_rules! shared_record {
     ($ty:ty) => {

@@ -1,12 +1,3 @@
 # Every unsafe site and lifetime escape (tools/lint/source.mjs --update; notes/unsafe-audit.md).
 # file	item	kind	class	safety	verdict	note. --update keeps class, verdict and note of a row whose key
 # (file, item, kind, safety) still exists; a new site gets a class from its crate and verdict `unknown`.
-crates/tsrs_core/src/arena/records.rs	Initialized::register	block	core-allocator	each entry owns one initialized T until disposal.	keep	A consumed entry owns the original allocation and its matching destructor until teardown.
-crates/tsrs_core/src/arena/records.rs	Writable::into_slice	block	core-allocator	the private constructors select aligned, writable slots	keep	An exclusive owner supplies the initialized byte range of a fresh chunk or the uninitialized slots of a fresh allocation or released region.
-crates/tsrs_core/src/ptr.rs	ArenaPtr::into_ref	block	core-allocator	every handle borrows a published arena allocation.	keep	a typed allocation keeps the mapping live and follows its one-time publication
-crates/tsrs_core/src/reserve.rs	commit	block	core-allocator	`p .. p + len` lies inside the reservation and is not in use.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
-crates/tsrs_core/src/reserve.rs	commit	block	core-allocator	`p .. p + len` lies inside the reservation. Advice only: it fails on kernels without THP and does	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
-crates/tsrs_core/src/reserve.rs	commit	block	core-allocator	the caller exclusively holds this committed prefix.	keep	Apple VM reuse and zeroing apply only to whole pages exclusively owned by the new chunk
-crates/tsrs_core/src/reserve.rs	decommit	block	core-allocator	only unused whole pages in the reservation are discarded.	keep	discard pages without replacing the allocation used by compressed handles
-crates/tsrs_core/src/reserve.rs	decommit	block	core-allocator	there are no live objects or users of this range.	keep	prevent access to inactive pages until the reservation hands them out again
-crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	this request creates a fresh inaccessible mapping. No fixed	keep	A private anonymous reservation preserves sparse Linux commitments and is published only at the planned address.

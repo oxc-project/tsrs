@@ -266,8 +266,8 @@ anything that writes (mutation testing, scripts that create files) uses the disp
 
 ## Arena recycling checks
 
-`TSRS_ARENA_POISON=1` disables region reuse, fills released regions with poison and keeps their
-memory mapped. Run the recycling and language-server lifetime regressions after changes to arena ownership:
+`TSRS_ARENA_POISON=1` disables token reuse and retains released region storage so
+subsequent allocations cannot reuse its addresses. Run the recycling and language-server lifetime regressions after changes to arena ownership:
 
 ```sh
 cargo build --profile dev -p tsrs_cli -p tsrs_testrunner
@@ -296,10 +296,10 @@ of a region, its share is estimated in proportion to its length. The process RSS
 remain independent OS counters. Unavailable range samples contribute zero.
 
 The mimalloc counters report allocated and committed bytes. Deferred counters can lag worker
-allocations. On Linux the report also sums `/proc/self/status` and `/proc/self/smaps` into the arena reservation, thread stacks, the
-heap and other anonymous memory, and file-backed pages, with a one-line split `arena used + arena unused resident |
-heap live + heap retained (in pages, outside pages) | stacks | file` (`crates/tsrs_core/src/memsplit.rs`,
-notes/mem-linux-residency-32.md). `TSRS_MEM_SPLIT=purge` also has mimalloc purge its freed memory after `check end`
+allocations. On Linux the report also sums `/proc/self/status` and `/proc/self/smaps` by thread stacks,
+heap and other anonymous memory, and file-backed pages. The arena and graph figures describe
+allocations within the heap. Adding them to heap usage would double count those bytes
+(`crates/tsrs_core/src/memsplit.rs`). `TSRS_MEM_SPLIT=purge` also has mimalloc purge its freed memory after `check end`
 (`mi_collect(true)`) and prints the split again. Under `tsc -b` with more than one builder, programs build at once, so
 it prints only at `exit`, without the mimalloc walk (which collects frees on pages other threads own).
 The checker region lines report the scratch regions. An unused checker region
@@ -336,9 +336,7 @@ The CLI and compiler aliases for these features have been removed. Creation-site
 Selecting `tsrs_checker` alongside `tsrs_cli` lets Cargo enable its features without a direct CLI dependency.
 The `system-alloc` CLI feature selects the system allocator instead of mimalloc.
 
-Pointer compression is automatic on Unix. Use `--features tsrs_core/plain-ptrs` to disable it;
-`--no-default-features` no longer disables compression, and the `compressed-ptrs` feature has been removed.
-Non-Unix targets continue to use plain pointers.
+Every target uses native borrows. The compatibility flag `tsrs_core/plain-ptrs` has no effect.
 
 ## Where checker time goes by source pattern: the work census
 
@@ -508,7 +506,7 @@ For current memory use, inspect the file graph with `TSRS_MEM_SPLIT=1`.
 The CLI skips tracking unless you set a memory target (`--maxMemory` or
 `TSRS_MAX_MEMORY`) or request tracking with `TSRS_FREE_LEAVES`. A checker that
 recycles its state still prioritizes eligible leaves after heavy files.
-Tracking requires a Unix build with compressed pointers and a one-shot
+Tracking requires a 64-bit Unix build and a one-shot
 `--noEmit` check without declaration output or `--explainFiles`. The default
 upper bound is 16 checkers. Build mode, watch, the server, the API and diagnostic tools that inspect files
 after checking keep tracking off. The incremental path additionally requires default
@@ -555,7 +553,7 @@ finishes deferred member and export tables before the audit marks the file read-
 
 After a change to what the binder does for members of interfaces, classes or type literals, or to what a member list
 can contain, run the suite with `TSRS_LAZY_DTS=force` (also with `TS_TEST_PROGRAM_SINGLE_THREADED=false`) and a corpus
-with `TSRS_ARENA_POISON=1` (rewound first parses are filled with `0xA5` and never reused); both must equal main.
+with `TSRS_ARENA_POISON=1` (released region addresses are retained); both must equal main.
 testdata/regressions/lazy-dts-members holds the cases where a lazy list could differ.
 
 ## Checking a heavy declaration file on several checkers: `TSRS_SPLIT_FILES`
@@ -596,7 +594,7 @@ with edits, and a language-server session. Prepare the benchmark projects first,
 node bench/bench.mjs prepare --projects xstate-main,webpack
 RUSTFLAGS=-Zsanitizer=thread CARGO_PROFILE_DEV_DEBUG=line-tables-only \
   CARGO_TARGET_DIR=target/thread-sanitizer cargo +nightly-2026-10-04 build --profile dev -p tsrs_cli -Zbuild-std \
-  --features tsrs_core/plain-ptrs,tsrs_cli/system-alloc --target "$(rustc -vV | sed -n 's/^host: //p')"
+  --features tsrs_cli/system-alloc --target "$(rustc -vV | sed -n 's/^host: //p')"
 vp run ci:thread-sanitizer target/thread-sanitizer/<host triple>/debug/tsrs
 ```
 
@@ -606,8 +604,7 @@ optimized `ci` profile, retaining debug locations and symbols. The `xstate-main`
 separate preparation cache. Results are uploaded as the `thread-sanitizer` artifact on success or failure and kept
 for 14 days; sanitizer failures fail the job.
 
-`plain-ptrs` because ThreadSanitizer's shadow memory takes the compressed handles' address range; `system-alloc`
-because it cannot see mimalloc reuse memory across threads (with mimalloc it reports about 120 races that are not).
+Use `system-alloc` because it cannot see mimalloc reuse memory across threads (with mimalloc it reports about 120 races that are not).
 On Linux, ThreadSanitizer needs `sudo sysctl vm.mmap_rnd_bits=28` on kernels that randomize 32 bits.
 The task rejects an uninstrumented binary and fails on sanitizer reports, abnormal exits, LSP request errors,
 or timeouts. It continues independent workloads after a failure and never retries a failed workload into a pass.

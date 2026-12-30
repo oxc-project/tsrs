@@ -227,14 +227,11 @@ fn own_stack_resident() -> Option<usize> {
     None
 }
 
-/// The OS page size used for resident memory accounting and page reclamation.
+/// The OS page size used for resident memory accounting.
 #[cfg(unix)]
 pub fn page_size() -> usize {
     static PAGE_SIZE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *PAGE_SIZE.get_or_init(|| {
-        #[cfg(all(not(target_os = "linux"), target_pointer_width = "64"))]
-        let size = region::page::size();
-        #[cfg(any(target_os = "linux", target_pointer_width = "32"))]
         let size = rustix::param::page_size();
         if size.is_power_of_two() { size } else { 4096 }
     })
@@ -400,9 +397,6 @@ pub fn report(what: &str) {
             mib(r.drops_capacity),
         );
     }
-    #[cfg(compressed_ptrs)]
-    let _ =
-        writeln!(out, "  reservation: {} MiB in chunks", mib(crate::reserve::reserved_in_use()));
     // Relaxed: set before the builder threads were spawned.
     let concurrent = CONCURRENT_PROGRAMS.load(Ordering::Relaxed);
     let heap = if concurrent { None } else { HEAP_STATS.get().and_then(|f| f()) };
@@ -430,14 +424,13 @@ pub fn report(what: &str) {
         );
     }
     #[cfg(target_os = "linux")]
-    linux::append(&mut out, &arenas, &graphs, heap);
+    linux::append(&mut out, heap);
     eprint!("{out}");
 }
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use super::{ArenaTotals, GraphStats, HeapStats, mib};
-    use std::collections::BTreeMap;
+    use super::{HeapStats, mib};
     use std::fmt::Write;
 
     #[derive(Default)]
@@ -451,12 +444,7 @@ mod linux {
         line.split_whitespace().nth(1).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0) << 10
     }
 
-    pub(super) fn append(
-        out: &mut String,
-        arenas: &ArenaTotals,
-        graphs: &BTreeMap<&str, GraphStats>,
-        heap: Option<HeapStats>,
-    ) {
+    pub(super) fn append(out: &mut String, heap: Option<HeapStats>) {
         let status = crate::utf8::read_to_string("/proc/self/status").unwrap_or_default();
         let field = |name: &str| status.lines().find(|l| l.starts_with(name)).map_or(0, kb);
         let threads = status
@@ -473,14 +461,8 @@ mod linux {
             mib(field("RssFile:"))
         );
         let smaps = crate::utf8::read_to_string("/proc/self/smaps").unwrap_or_default();
-        #[cfg(compressed_ptrs)]
-        let arena_range =
-            (crate::reserve::address(), crate::reserve::address() + crate::reserve::RESERVE);
-        #[cfg(not(compressed_ptrs))]
-        let arena_range = (0usize, 0usize);
-        let names =
-            ["arena reservation", "thread stacks", "heap and other anonymous", "file-backed"];
-        let mut buckets: [Bucket; 4] = Default::default();
+        let names = ["thread stacks", "heap and other anonymous", "file-backed"];
+        let mut buckets: [Bucket; 3] = Default::default();
         let mut stacks_by_size: std::collections::BTreeMap<usize, (usize, usize)> =
             std::collections::BTreeMap::new();
         let mut cur: Option<(usize, usize)> = None;
@@ -501,18 +483,16 @@ mod linux {
                 let size = end - start;
                 // Thread stacks by size: the checker threads' and the CLI thread's 512 MiB, the parse workers' 256 MiB
                 // (nothing else maps anonymous memory of that size).
-                let class = if start >= arena_range.0 && end <= arena_range.1 {
-                    0
-                } else if path == "[stack]"
+                let class = if path == "[stack]"
                     || (path.is_empty()
                         && perms.starts_with("rw")
                         && (200 << 20..=600 << 20).contains(&size))
                 {
-                    1
+                    0
                 } else if path.starts_with('/') {
-                    3
-                } else {
                     2
+                } else {
+                    1
                 };
                 buckets[class].vmas += 1;
                 cur = Some((class, size));
@@ -520,7 +500,7 @@ mod linux {
                 if first == "Rss:" {
                     let rss = kb(line);
                     buckets[class].rss += rss;
-                    if class == 1 {
+                    if class == 0 {
                         let e = stacks_by_size.entry(size >> 20).or_default();
                         e.0 += 1;
                         e.1 += rss;
@@ -540,25 +520,14 @@ mod linux {
         for (size, (n, rss)) in &stacks_by_size {
             let _ = writeln!(out, "    stacks of {size} MiB: {n}, {} MiB resident", mib(*rss));
         }
-        let arena_slack = arenas.tail_resident + arenas.retired_resident;
-        // Plain-pointer graphs are already included in the allocator heap.
-        let graph_bytes = if cfg!(compressed_ptrs) {
-            graphs.values().map(|graph| graph.resident).sum()
-        } else {
-            0
-        };
-        let arena_other = buckets[0].rss as f64 - (arenas.used + arena_slack + graph_bytes) as f64;
+        // Graph and arena allocations are already part of the allocator heap.
         let _ = writeln!(
             out,
-            "  split MiB: arena used {} + arena unused resident {} + graph resident in reservation {} + arena other (regions, untouched used) {:.1} | heap allocated {} + other anonymous RSS {} | stacks {} | file {} | = {}",
-            mib(arenas.used),
-            mib(arena_slack),
-            mib(graph_bytes),
-            arena_other / super::MIB,
+            "  split MiB: heap allocated {} + other anonymous RSS {} | stacks {} | file {} | = {}",
             heap.map_or("?".into(), |h| mib(h.used)),
-            heap.map_or("?".into(), |h| mib(buckets[2].rss.saturating_sub(h.used))),
-            mib(buckets[1].rss),
-            mib(buckets[3].rss),
+            heap.map_or("?".into(), |h| mib(buckets[1].rss.saturating_sub(h.used))),
+            mib(buckets[0].rss),
+            mib(buckets[2].rss),
             mib(rss_total)
         );
     }

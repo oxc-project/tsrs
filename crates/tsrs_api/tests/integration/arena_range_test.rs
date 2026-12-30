@@ -1,12 +1,9 @@
-// The compressed-pointer range (tsrs_core reserve.rs): one 32 GiB block of address space holds the arena data of
-// every open project. What a snapshot of many projects takes of it. The range is process-wide, so the test runs
-// alone in its own process.
 #![cfg(unix)]
 use crate::common::*;
 use std::fmt::Write;
 use tsrs_api::Handler;
+use tsrs_core::arena::chunk_stats;
 use tsrs_core::json::Value;
-use tsrs_core::ptr::reserve_stats;
 
 fn arr(v: &Value) -> &[Value] {
     match v {
@@ -56,19 +53,16 @@ fn write_projects(dir: &TempDir, projects: usize, files: usize, lines: usize) ->
         .collect()
 }
 
-/// Every open project keeps the memory regions its program was built in. A region whose first chunk is larger than
-/// a quarter of a slab takes a slab of its own, which counts in full against the range: with 1 MiB first chunks,
-/// one per loader thread of every program, kibana's 1,610 projects ran out of the 32 GiB with 5 GiB of it used
-/// (#1357). Small projects must take well under 1 MiB each.
+/// Measure live chunk capacity per small project after warming the shared
+/// libraries and loader workers. The process-wide counters require isolation.
 #[test]
-fn many_small_projects_in_one_snapshot_take_little_of_the_range() {
+fn small_projects_use_less_than_a_megabyte_of_chunks_each() {
     tsrs_compiler::with_session(|db| {
         // A fixed worker pool: what each thread takes once (its slabs, its arena) must be paid before the count.
         if !crate::isolated::in_child_with_env(
-            "arena_range_test::many_small_projects_in_one_snapshot_take_little_of_the_range",
+            "arena_range_test::small_projects_use_less_than_a_megabyte_of_chunks_each",
             &[("RAYON_NUM_THREADS", "4")],
-        ) || reserve_stats().is_none()
-        {
+        ) {
             return;
         }
         let dir = TempDir::new("range-small");
@@ -76,14 +70,14 @@ fn many_small_projects_in_one_snapshot_take_little_of_the_range() {
         let s = server(db, &dir.dir(), false);
         // The first 100 parse the default libraries, which the others share, and give every loader thread its slabs.
         open_projects(&s, &configs[..100]).unwrap();
-        let (before, _) = reserve_stats().unwrap();
+        let (before, _) = chunk_stats();
         let r = open_projects(&s, &configs[100..]).unwrap();
         assert_eq!(arr(get(&r, "projects")).len(), 100);
-        let (after, _) = reserve_stats().unwrap();
+        let (after, _) = chunk_stats();
         let per_project = (after - before) / 100;
         assert!(
             per_project < 1 << 20,
-            "each small project took {} KiB of the range",
+            "each small project took {} KiB of arena chunks",
             per_project >> 10
         );
     });

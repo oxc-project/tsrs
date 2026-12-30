@@ -229,7 +229,7 @@ function classify(rel, item, kind, body) {
     if (kind === "extern") return "boundary";
     if (
         ["leak", "from_raw", "forget", "lifetime"].includes(kind) ||
-        /free_program|free_unshared_program|SharedProgramData|\.free\(\)|free_checkers|free_project_reference_file_mapper|free_api_orchestrator|drop_replaced|free_replaced|Box::from_raw|Box::leak/.test(
+        /free_program|free_unshared_program|SharedProgramData|\.free\(\)|free_checkers|free_project_reference_file_mapper|free_api_orchestrator|drop_replaced|free_replaced|\bBox::from_raw|\bBox::leak/.test(
             body,
         ) ||
         /^(assume_static$|free_|SharedProgramData::|Program::(drop|free)_replaced$)/.test(item)
@@ -243,7 +243,7 @@ function unsafeSites(rel, text) {
         lines = text.split("\n"),
         rows = [];
     for (const m of code.matchAll(
-        /\bunsafe\s*\{|\bunsafe\s+fn\s+(?<fn>\w+)|\bunsafe\s+impl\b|\bunsafe\s+extern\b|Box::leak\b|Box::from_raw\b|mem::forget\b|\btransmute\b|\bassume_static\b/g,
+        /\bunsafe\s*\{|\bunsafe\s+fn\s+(?<fn>\w+)|\bunsafe\s+impl\b|\bunsafe\s+extern\b|\bBox::leak\b|\bBox::from_raw\b|\bmem::forget\b|\btransmute\b|\bassume_static\b/g,
     )) {
         const kind = m.groups.fn
             ? "fn"

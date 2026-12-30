@@ -18,14 +18,17 @@ workspace = true
 [features]
 # Compatibility flag. Borrow checking is always enabled.
 checked-cells = []
-# Opt out of 64-bit Unix pointer compression (build.rs; for comparisons: `--features tsrs_core/plain-ptrs`).
-plain-ptrs = ["dep:atomic_cell", "dep:enum-ptr"]
+# Compatibility flag. Arena handles always borrow their typed owners.
+plain-ptrs = []
 # The shared type graph (src/sharedgraph.rs, on with TSRS_SHARED_GRAPH=1). Without it every frozen-object test is a
 # constant false and its read and write paths fold away.
 shared-graph = []
 
 [dependencies]
+atomic_cell.workspace = true
+enum-ptr.workspace = true
 elsa.workspace = true
+static-alloc.workspace = true
 parking_lot.workspace = true
 crossbeam-utils.workspace = true
 zerocopy.workspace = true
@@ -46,23 +49,9 @@ num-traits.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc.workspace = true
 
-[target.'cfg(all(target_os = "linux", target_pointer_width = "64"))'.dependencies]
-rustix = { workspace = true, features = ["mm"] }
-
-[target.'cfg(all(unix, not(target_os = "linux"), target_pointer_width = "64"))'.dependencies]
-region.workspace = true
-
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 rustix = { workspace = true, features = ["param", "thread"] }
-
-[target.'cfg(all(unix, target_pointer_width = "64"))'.dependencies]
-atomic_cell = { workspace = true, optional = true }
-enum-ptr = { workspace = true, optional = true }
-
-[target.'cfg(not(all(unix, target_pointer_width = "64")))'.dependencies]
-atomic_cell.workspace = true
-enum-ptr.workspace = true
 
 [dev-dependencies]
 static_assertions.workspace = true

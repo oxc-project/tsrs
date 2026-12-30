@@ -18,10 +18,7 @@ fn identity_and_mutation() {
     b.next.set(Some(a));
     a.next.get().unwrap().n.set(5);
     assert_eq!(b.n.get(), 5);
-    assert_eq!(
-        std::mem::size_of::<Option<P<Thing>>>(),
-        if tsrs_core::COMPRESSED_PTRS { 4 } else { std::mem::size_of::<usize>() }
-    );
+    assert_eq!(std::mem::size_of::<Option<P<Thing>>>(), std::mem::size_of::<usize>());
 }
 
 #[test]
@@ -44,9 +41,7 @@ fn pointer_pair_keeps_both_referents_through_publication() {
     let direct = P::new(db, 71u16);
     let indirect = P::new(db, 89u64);
     let cell = Cell::<Pair>::default();
-    if !tsrs_core::COMPRESSED_PTRS {
-        assert_eq!(std::mem::size_of_val(&cell), std::mem::size_of::<usize>());
-    }
+    assert_eq!(std::mem::size_of_val(&cell), std::mem::size_of::<usize>());
     assert!(matches!(cell.get(), Pair::Direct(None)));
     cell.set(Pair::Direct(Some(direct)));
     let Pair::Direct(Some(first)) = cell.replace(Pair::Indirect(indirect)) else {
@@ -214,10 +209,7 @@ fn tagged_link_replaces_flags_and_target_together() {
     let record = P::new(db, 89u64);
     let empty = Link::new(0, PointerPair::Direct(None));
     let cell = Cell::new(empty);
-    if tsrs_core::COMPRESSED_PTRS {
-        assert_eq!(std::mem::size_of_val(&cell), 8);
-        assert_eq!(std::mem::size_of::<Link>(), 8);
-    }
+    assert_eq!(std::mem::size_of::<Link>(), 8 + std::mem::size_of::<usize>());
     cell.set(Link::new(1 << 31, PointerPair::Direct(Some(parent))));
     let old = cell.replace(Link::new(0x25, PointerPair::Indirect(record)));
     assert_eq!(old.flags(), 1 << 31);
@@ -303,14 +295,14 @@ fn typed_pairs_keep_their_variant_and_their_owners() {
     for (left, right) in
         [(None, None), (None, Some(mapper)), (Some(symbol), None), (Some(symbol), Some(mapper))]
     {
-        let value = Pair::pack(PairValue::Primary(left, right)).unwrap();
+        let value = Pair::pack(PairValue::Primary(left, right));
         let PairValue::Primary(a, b) = value.unpack() else { panic!("expected primary pair") };
         assert_eq!((a, b), (left, right));
     }
     for (left, right) in
         [(None, None), (None, Some(name)), (Some(ty), None), (Some(ty), Some(name))]
     {
-        let value = Pair::pack(PairValue::Secondary(left, right)).unwrap();
+        let value = Pair::pack(PairValue::Secondary(left, right));
         let PairValue::Secondary(a, b) = value.unpack() else { panic!("expected secondary pair") };
         assert_eq!((a, b), (left, right));
     }
@@ -320,25 +312,18 @@ fn typed_pairs_keep_their_variant_and_their_owners() {
     assert_eq!(*tail, 8);
 }
 
-#[cfg(compressed_ptrs)]
 #[test]
 fn typed_pairs_accept_wide_indirect_handles_without_truncation() {
     type Pair<'a> = PackedPair<'a, 'a, u32, u32, u32, u32>;
-    if !crate::isolated::in_child(
-        "ptr_test::typed_pairs_accept_wide_indirect_handles_without_truncation",
-    ) {
-        return;
-    }
-    // Move the next allocation past the high bit without touching the
-    // intervening pages. The child exits with the reservation intact.
-    let _padding = tsrs_core::reserve::alloc_chunk(1 << 34, false);
     let arena = tsrs_core::arena::GraphArena::<()>::new(4096);
     let wide = P::new(&arena, 42u32);
-    assert!(Pair::pack(PairValue::Primary(None, Some(wide))).is_none());
-    assert!(Pair::pack(PairValue::Secondary(None, Some(wide))).is_none());
-    let primary = Pair::pack(PairValue::Primary(Some(wide), None)).unwrap();
+    let right = Pair::pack(PairValue::Primary(None, Some(wide)));
+    assert!(matches!(right.unpack(), PairValue::Primary(None, Some(p)) if p == wide));
+    let right = Pair::pack(PairValue::Secondary(None, Some(wide)));
+    assert!(matches!(right.unpack(), PairValue::Secondary(None, Some(p)) if p == wide));
+    let primary = Pair::pack(PairValue::Primary(Some(wide), None));
     assert!(matches!(primary.unpack(), PairValue::Primary(Some(p), None) if *p == 42));
-    let secondary = Pair::pack(PairValue::Secondary(Some(wide), None)).unwrap();
+    let secondary = Pair::pack(PairValue::Secondary(Some(wide), None));
     assert!(matches!(secondary.unpack(), PairValue::Secondary(Some(p), None) if *p == 42));
     assert!(matches!(Pair::indirect(wide).unpack(), PairValue::Indirect(p) if *p == 42));
 }

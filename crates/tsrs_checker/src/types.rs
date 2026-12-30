@@ -358,16 +358,15 @@ const _: () = assert!(std::mem::size_of::<ValueSymbolLinksTail>() == 24);
 impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
     #[inline]
     pub(crate) fn synthetic(
-        db: crate::CheckerDb<'db, 'cx>,
         containing_type: P<'cx, Type<'db, 'cx>>,
         name_type: P<'cx, Type<'db, 'cx>>,
     ) -> Self {
         Self {
             resolved_type: Cell::new(None),
-            fields: Cell::new(Self::packed(
-                db,
-                ValueSymbolFields::Secondary(Some(containing_type), Some(name_type)),
-            )),
+            fields: Cell::new(PackedFields::pack(ValueSymbolFields::Secondary(
+                Some(containing_type),
+                Some(name_type),
+            ))),
         }
     }
 
@@ -398,20 +397,10 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
             escape_mapper(mapper);
             ValueSymbolFields::Primary(Some(target), Some(mapper))
         };
-        Self { resolved_type: Cell::new(None), fields: Cell::new(Self::packed(db, fields)) }
+        Self { resolved_type: Cell::new(None), fields: Cell::new(PackedFields::pack(fields)) }
     }
 
-    #[inline]
-    fn packed(
-        db: crate::CheckerDb<'db, 'cx>,
-        value: ValueSymbolFields<'db, 'cx>,
-    ) -> PackedFields<'db, 'cx> {
-        PackedFields::pack(value)
-            .unwrap_or_else(|| PackedFields::indirect(Self::new_tail(db, value)))
-    }
-
-    // A write to another field and a pair with a wide second handle
-    // both need the same transition to full-sized storage.
+    // Allocate a tail only when a link needs additional fields.
     #[inline(never)]
     fn new_tail(
         db: crate::CheckerDb<'db, 'cx>,
@@ -471,7 +460,7 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
     pub fn set_target(&self, db: crate::CheckerDb<'db, 'cx>, target: Option<P<'db, Symbol<'db>>>) {
         match self.fields.get().unpack() {
             ValueSymbolFields::Primary(_, mapper) => {
-                self.fields.set(Self::packed(db, ValueSymbolFields::Primary(target, mapper)));
+                self.fields.set(PackedFields::pack(ValueSymbolFields::Primary(target, mapper)));
             }
             ValueSymbolFields::Secondary(..) if target.is_none() => {}
             _ => self.tail_for_write(db).target.set(target),
@@ -498,7 +487,7 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
                 if let Some(m) = mapper {
                     escape_mapper(m);
                 }
-                self.fields.set(Self::packed(db, ValueSymbolFields::Primary(target, mapper)));
+                self.fields.set(PackedFields::pack(ValueSymbolFields::Primary(target, mapper)));
             }
             ValueSymbolFields::Secondary(..) if mapper.is_none() => {}
             _ => self.tail_for_write(db).mapper.set(mapper),
@@ -526,7 +515,8 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
             ValueSymbolFields::Secondary(_, name_type) => name_type,
             _ => return self.tail_for_write(db).containing_type.set(containing_type),
         };
-        self.fields.set(Self::packed(db, ValueSymbolFields::Secondary(containing_type, name_type)));
+        self.fields
+            .set(PackedFields::pack(ValueSymbolFields::Secondary(containing_type, name_type)));
     }
 
     #[inline]
@@ -550,7 +540,8 @@ impl<'db: 'cx, 'cx> ValueSymbolLinks<'db, 'cx> {
             ValueSymbolFields::Secondary(containing_type, _) => containing_type,
             _ => return self.tail_for_write(db).name_type.set(name_type),
         };
-        self.fields.set(Self::packed(db, ValueSymbolFields::Secondary(containing_type, name_type)));
+        self.fields
+            .set(PackedFields::pack(ValueSymbolFields::Secondary(containing_type, name_type)));
     }
 
     #[inline]

@@ -94,8 +94,8 @@ Choose the lifetime by what needs to read the result.
   still borrows its configuration and file graph directly. A checker
   does not coerce to either. Inside the checker, pass `&db.data` for
   semantic records, including the storage argument of a packed slice.
-  A slice with more than 65,535 entries can allocate a descriptor even
-  if the elements already live in the graph. Pass `db.config` explicitly
+  On 64-bit targets a slice can use a descriptor even if its elements
+  already live in the graph. Pass `db.config` explicitly
   for file records that must outlive the checker.
 - Use `Program::for_each_checker_query` when a callback can leave its
   types and signatures with the checker. The compiler keeps each worker's
@@ -125,10 +125,11 @@ Choose the lifetime by what needs to read the result.
   the thread holds one. Reading `ptr::arena_used_bytes` leaves that
   state unchanged.
 
-- In the compressed allocator, `reserve::alloc_chunk` returns a `Chunk`.
-  Move the owner with its storage. Its destructor releases the entire
-  committed range, including alignment padding at the end. A pointer
-  from `as_ptr()` does not extend the allocation's lifetime.
+- A worker owns the storage for its dropless records. For values with
+  drop glue, add a `Records<T>` leaf to the owning graph. Split the
+  graph writer to reach the concrete record type. Rust checks that
+  borrows used by a destructor outlive that owner. The owner also
+  retains records created by scoped workers after they exit.
 
 Use the graph's typed allocation interface.
 
@@ -155,9 +156,8 @@ Use the graph's typed allocation interface.
   one type from the graph. Its writer closure can be skipped on a hit.
   Keep the batch with its worker and start new batches on a fork.
   A published handle borrows the graph even after the batch drops.
-- Use `Option<P<'db, T>>` for a nullable pointer. On compressed targets a
-  handle stores a 32-bit offset in eight-byte units from the reservation
-  base. Plain handles retain the original pointer. Keep the handle returned
+- Use `Option<P<'db, T>>` for a nullable pointer. A handle stores the
+  original shared reference. Keep the handle returned
   by the allocator. For a typed block, `allocate_with_handle` also returns
   the payload handle. Use `record.handle(Self::ref_cast)` for a transparent
   header view. Ordinary references and slices retain their original borrow.

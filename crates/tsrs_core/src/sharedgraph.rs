@@ -36,7 +36,6 @@ struct FrozenSeed {
 struct FrozenChunk {
     start: usize,
     end: usize,
-    #[cfg(not(compressed_ptrs))]
     first_line: usize,
 }
 
@@ -47,27 +46,18 @@ impl FrozenSeed {
         let start = ranges[0].0;
         let &(last, len) = ranges.last().expect("a region always owns its first chunk");
         let span = last + len - start;
-        #[cfg(compressed_ptrs)]
-        let lines = span.div_ceil(64);
         // Plain pointers can be arbitrarily far apart. Give only the chunks
         // themselves line numbers, avoiding a bitmap over the gaps.
-        #[cfg(not(compressed_ptrs))]
         let mut lines = 0;
         let chunks = ranges
             .into_iter()
             .map(|(start, len)| {
-                #[cfg(not(compressed_ptrs))]
                 let first_line = {
                     let first = lines;
                     lines += len.div_ceil(64);
                     first
                 };
-                FrozenChunk {
-                    start,
-                    end: start + len,
-                    #[cfg(not(compressed_ptrs))]
-                    first_line,
-                }
+                FrozenChunk { start, end: start + len, first_line }
             })
             .collect();
         let dirty = std::iter::repeat_with(|| AtomicU64::new(0)).take(lines.div_ceil(64)).collect();
@@ -88,18 +78,8 @@ impl FrozenSeed {
 
     #[inline]
     fn line(&self, addr: usize) -> Option<usize> {
-        #[cfg(compressed_ptrs)]
-        {
-            // The reservation bounds the span. A dirty line shared by two
-            // chunks can only trigger an extra lookup, keyed by exact address.
-            let offset = addr.wrapping_sub(self.start);
-            (offset < self.span).then_some(offset >> 6)
-        }
-        #[cfg(not(compressed_ptrs))]
-        {
-            let chunk = self.chunk(addr)?;
-            Some(chunk.first_line + ((addr - chunk.start) >> 6))
-        }
+        let chunk = self.chunk(addr)?;
+        Some(chunk.first_line + ((addr - chunk.start) >> 6))
     }
 
     #[inline]

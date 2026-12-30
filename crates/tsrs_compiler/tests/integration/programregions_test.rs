@@ -32,7 +32,7 @@ fn leaf_tracking_respects_the_checker_cutoff_under_a_memory_target() {
         return;
     }
     tsrs_compiler::set_max_memory_from_cli(1 << 30);
-    let expected = if tsrs_core::COMPRESSED_PTRS && cfg!(unix) {
+    let expected = if cfg!(all(unix, target_pointer_width = "64")) {
         tsrs_compiler::LeafMode::Free
     } else {
         tsrs_compiler::LeafMode::Off

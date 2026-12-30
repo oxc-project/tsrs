@@ -1,5 +1,4 @@
-#[cfg(all(compressed_ptrs, unix))]
-mod arena_retired_test;
+mod arena_storage_test;
 mod arena_test;
 mod bfs_test;
 mod collections {
@@ -42,8 +41,6 @@ mod ownership_test;
 mod pattern_test;
 mod ptr_test;
 mod record_test;
-#[cfg(compressed_ptrs)]
-mod reserve_test;
 mod runslots_test;
 mod semver {
     mod version_range_test;

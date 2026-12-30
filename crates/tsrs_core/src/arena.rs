@@ -10,25 +10,22 @@
 //! its destructor registered. Allocations stay in place until the entire
 //! region is released. Parser speculation restores logical state only.
 //!
-//! With `TSRS_ARENA_POISON=1` the allocator bypasses reuse bins, fills
-//! released region storage with `POISON`, and leaves it allocated.
-
+//! With `TSRS_ARENA_POISON=1` the allocator bypasses reuse bins and
+//! holds released region addresses out of circulation.
+#![forbid(unsafe_code)]
+mod slabs;
+use slabs::SLAB_SIZE;
+use static_alloc::unsync::BumpSlice;
 mod audit;
 mod graph;
 mod records;
 pub use audit::FileRecords;
-use records::DropList;
 pub use records::RecordBatch;
+pub use records::Records;
 #[cfg(any(debug_assertions, feature = "checked-cells", feature = "shared-graph"))]
 pub(crate) mod ranges;
 #[cfg(any(debug_assertions, feature = "checked-cells"))]
 pub(crate) use audit::contains as in_bound_file;
-#[cfg(not(compressed_ptrs))]
-mod plain;
-#[cfg(compressed_ptrs)]
-use crate::reserve::{Backing as Chunk, alloc_backing as alloc_chunk};
-#[cfg(not(compressed_ptrs))]
-use plain::{Chunk, alloc_chunk};
 pub type Db<'db> = &'db GraphArena;
 
 pub use graph::{Graph, GraphArena, GraphBuffer, GraphCapacity};
@@ -57,45 +54,12 @@ use std::alloc::Layout;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 
 const FIRST_CHUNK: usize = 1 << 20;
 const CHUNK_ALIGN: usize = 16;
 const PAGE: usize = 4096;
-/// Linux with compressed pointers: thread-arena chunks of at least this size (all but a thread's first chunk) are
-/// whole 2 MiB blocks backed by transparent huge pages (`reserve::alloc_chunk`), and their sizes are rounded to it,
-/// since an unused tail would be resident with the huge page it shares. A thread that allocates less than its first
-/// chunk keeps 4 KiB pages. `None` elsewhere.
-#[cfg(all(compressed_ptrs, target_os = "linux"))]
-const HUGE_THREAD_CHUNK: Option<usize> = Some(crate::reserve::HUGE_CHUNK);
-#[cfg(not(all(compressed_ptrs, target_os = "linux")))]
-const HUGE_THREAD_CHUNK: Option<usize> = None;
-/// Largest chunk a thread arena grows to in compressed mode (larger single allocations still get their own size).
-#[cfg(compressed_ptrs)]
-const MAX_CHUNK: usize = 64 << 20;
-/// 32-bit targets (wasm32) cap the doubling too: a doubled 1 GiB chunk would waste half of a 4 GiB address space.
-#[cfg(all(not(compressed_ptrs), target_pointer_width = "32"))]
-const MAX_CHUNK: usize = 64 << 20;
-
-/// Fill byte for freed and rewound memory in poison mode (and in debug builds).
-const POISON: u8 = 0xA5;
-
-/// The layout `P::new` allocates for a `T`. Compressed handles count 8-byte units, so every `P` target is 8-aligned
-/// and padded to a whole number of units.
-#[inline]
-const fn p_layout<T>() -> std::alloc::Layout {
-    let l = std::alloc::Layout::new::<T>();
-    if cfg!(compressed_ptrs) {
-        match l.align_to(8) {
-            Ok(l) => l.pad_to_align(),
-            Err(_) => panic!("layout"),
-        }
-    } else {
-        l
-    }
-}
-
 /// An aligned arena allocation or a view starting at the same address.
 pub(crate) struct Allocation<'a, T>(&'a T);
 
@@ -117,60 +81,69 @@ impl<'a, T> Allocation<'a, T> {
     }
 }
 
-// A worker owns the allocation cursor. A shared region additionally locks
-// its state on access. AtomicPtr permits a handoff without converting
-// pointers to integers or overriding their thread-safety traits.
-struct Cursor(std::sync::atomic::AtomicPtr<u8>);
+// Count live chunk capacity across owners. This excludes retained address
+// ranges, the allocator's own metadata and boxed values outside the bumps.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
 
-impl Cursor {
-    fn empty() -> Self {
-        Self(std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()))
+/// Live and peak chunk capacity in bytes. Concurrent observations are
+/// approximate. Only growth, trimming and owner teardown change the totals.
+pub fn chunk_stats() -> (usize, usize) {
+    // Relaxed: diagnostic counters publish no references.
+    let live = LIVE.load(Ordering::Relaxed);
+    // Relaxed: a new high-water mark can still be in flight.
+    (live, PEAK.load(Ordering::Relaxed).max(live))
+}
+
+#[derive(Default)]
+struct Chunks(Cell<usize>);
+
+impl Chunks {
+    fn grow(&self, bytes: usize) {
+        self.0.set(self.0.get() + bytes);
+        // Relaxed: these counters describe usage only.
+        let live = LIVE.fetch_add(bytes, Ordering::Relaxed) + bytes;
+        // Relaxed: the maximum is independent of allocation order.
+        PEAK.fetch_max(live, Ordering::Relaxed);
     }
-    #[inline]
-    fn get(&self) -> *mut u8 {
-        // Relaxed: only the owning worker or the region lock holder reads the cursor.
-        self.0.load(Ordering::Relaxed)
+    fn release(&self, bytes: usize) {
+        self.0.set(self.0.get() - bytes);
+        // Relaxed: ownership of a range is checked separately.
+        LIVE.fetch_sub(bytes, Ordering::Relaxed);
     }
-    #[inline]
-    fn set(&self, ptr: *mut u8) {
-        // Relaxed: publication is through the owner, never through this pointer.
-        self.0.store(ptr, Ordering::Relaxed);
+}
+
+impl Drop for Chunks {
+    fn drop(&mut self) {
+        self.release(self.0.get());
     }
 }
 
 pub struct Arena {
+    chunks: Chunks,
     #[cfg(any(debug_assertions, feature = "checked-cells"))]
     audit: OnceCell<Arc<ranges::Owner>>,
     #[cfg(feature = "shared-graph")]
     seed: OnceCell<Arc<crate::sharedgraph::ranges::Owner>>,
-    /// First unused byte in the current chunk. A compressed cursor always stays eight-aligned.
-    ptr: Cursor,
-    // A four-byte slice can use the second half of an earlier granule.
-    #[cfg(compressed_ptrs)]
-    spare: Cursor,
-    /// Region chunks come from slabs.
+    first_chunk: usize,
     is_region: bool,
-    /// Only storage guaranteed to survive until process exit can skip this list.
     track_drops: bool,
-    start: Cursor,
-    end: Cursor,
-    /// Older chunks: (start, end, finger when the chunk was retired).
+    // Addresses are for accounting and membership only. All references
+    // come from the typed owner that allocated their slots.
+    start: Cell<usize>,
+    ptr: Cell<usize>,
+    end: Cell<usize>,
+    sealed: Cell<bool>,
     retired: RefCell<Vec<(usize, usize, usize)>>,
-    /// The last retired chunk that contained a reused record. Only the
-    /// current chunk can be trimmed, so these bounds stay valid.
     retired_hit: Cell<(usize, usize)>,
     capacity: Cell<usize>,
     reusable: ReuseSlot,
-    /// Backlink for the chunk registry. Scratch and thread arenas never register chunks.
     region: Option<Weak<RegionInner>>,
-    /// Regions only: values that need drop, dropped when the region is freed.
-    drops: RefCell<DropList>,
+    drop_count: Cell<usize>,
+    blocks: slabs::Blocks,
+    owned: records::OwnedValues,
     graph: Option<crate::memsplit::GraphWorker>,
     measured: Option<GraphCapacity>,
-    /// Regions only: the slab each chunk was carved from, in chunk order (retired chunks, then the current one).
-    slabs: RefCell<Vec<Arc<Slab>>>,
-    /// Regions only: the chunks are in the registry (`Region::containing`); scratch regions are not.
-    registered: bool,
     slab_mode: SlabMode,
 }
 
@@ -186,7 +159,6 @@ struct ReuseBin<T: ?Sized> {
 struct Tokens<T> {
     // Recursive instantiations can return several mappers of one class
     // together. Keep the newest two at the front of each short stack.
-    // A pair of compressed handles fits in one 64-bit word.
     heads: [Cell<[Option<T>; 2]>; 4],
     overflow: OnceCell<Box<RefCell<Vec<Vec<T>>>>>,
 }
@@ -277,8 +249,8 @@ pub(crate) struct Residency {
 }
 
 impl Arena {
-    pub(crate) fn new() -> Arena {
-        Arena::with_first_chunk(FIRST_CHUNK, None, false, SlabMode::Small)
+    pub(crate) fn new() -> Self {
+        Self::with_first_chunk(FIRST_CHUNK, None, false, SlabMode::Small)
     }
 
     fn with_first_chunk(
@@ -286,234 +258,134 @@ impl Arena {
         region: Option<Weak<RegionInner>>,
         is_region: bool,
         slab_mode: SlabMode,
-    ) -> Arena {
-        let a = Arena {
+    ) -> Self {
+        Self {
             #[cfg(any(debug_assertions, feature = "checked-cells"))]
             audit: OnceCell::new(),
             #[cfg(feature = "shared-graph")]
             seed: OnceCell::new(),
-            ptr: Cursor::empty(),
-            #[cfg(compressed_ptrs)]
-            spare: Cursor::empty(),
+            chunks: Chunks::default(),
+            first_chunk,
             is_region,
             track_drops: is_region,
-            start: Cursor::empty(),
-            end: Cursor::empty(),
+            start: Cell::new(0),
+            ptr: Cell::new(0),
+            end: Cell::new(0),
+            sealed: Cell::new(false),
             retired: RefCell::new(Vec::new()),
             retired_hit: Cell::new((0, 0)),
             capacity: Cell::new(0),
             reusable: OnceCell::new(),
-            registered: region.is_some(),
             region,
-            drops: RefCell::new(DropList::default()),
-            slabs: RefCell::new(Vec::new()),
+            drop_count: Cell::new(0),
+            blocks: slabs::Blocks::new(),
+            owned: records::OwnedValues::default(),
             graph: None,
             measured: None,
             slab_mode,
-        };
-        if first_chunk != 0 {
-            a.new_chunk(first_chunk.max(PAGE));
         }
-        a
+    }
+
+    #[cold]
+    fn growth(&self, layout: Layout) -> usize {
+        let need =
+            layout.size().checked_add(layout.align()).expect("arena allocation size overflow");
+        let next = if self.slab_mode == SlabMode::Independent {
+            (self.capacity.get() / 2).clamp(64 * 1024, 2 * SLAB_SIZE)
+        } else if self.is_region {
+            (self.capacity.get() / 4).max(PAGE)
+        } else {
+            ((self.end.get() - self.start.get()) * 2).clamp(PAGE, 64 << 20)
+        };
+        next.max(need)
     }
 
     #[inline]
-    fn is_region(&self) -> bool {
-        self.is_region
-    }
-
-    #[inline]
-    fn alloc_layout(&self, layout: Layout) -> *mut u8 {
-        // Round up smaller slice allocations here so every eight-aligned
-        // record can use the existing cursor directly.
-        #[cfg(compressed_ptrs)]
-        let ptr = if layout.align() < 8 { self.bump_slice(layout) } else { self.bump(layout) };
-        #[cfg(not(compressed_ptrs))]
-        let ptr = self.bump(layout);
+    fn observe(&self, base: usize, size: usize) {
+        let _ = (base, size);
         #[cfg(any(debug_assertions, feature = "checked-cells"))]
         if self.is_region && crate::ptr::shared_check::enabled() {
-            audit::observe(&self.audit, ptr.addr(), layout.size());
+            audit::observe(&self.audit, base, size);
         }
         #[cfg(feature = "shared-graph")]
         if self.is_region && crate::sharedgraph::on_seed_thread() {
             crate::sharedgraph::ranges::observe(
                 self.seed.get_or_init(crate::sharedgraph::ranges::owner),
-                ptr.addr(),
-                ptr.addr() + layout.size(),
+                base,
+                base + size,
             );
         }
-        ptr
     }
 
-    #[cfg(compressed_ptrs)]
-    #[inline]
-    fn bump_slice(&self, layout: Layout) -> *mut u8 {
-        let size = layout.size();
-        if size == 4 {
-            let spare = self.spare.get();
-            if !spare.is_null() {
-                self.spare.set(std::ptr::null_mut());
-                return spare;
-            }
-        }
-        let ptr = self.bump(layout.align_to(8).expect("arena slice layout").pad_to_align());
-        if size % 8 == 4 {
-            // The spare belongs to this ordinary chunk. Trimming the
-            // unused tail cannot release a byte behind its cursor.
-            self.spare.set(ptr.wrapping_add(size));
-        }
-        ptr
-    }
-
-    #[inline]
-    fn bump(&self, layout: Layout) -> *mut u8 {
-        let ptr = self.ptr.get();
-        let mask = layout.align() - 1;
-        let aligned = if cfg!(compressed_ptrs) && layout.align() == 8 {
-            debug_assert!(ptr.addr().is_multiple_of(8));
-            ptr.addr()
-        } else {
-            ptr.addr().wrapping_add(mask) & !mask
-        };
-        debug_assert!(
-            !cfg!(compressed_ptrs) || (layout.align() >= 8 && layout.size().is_multiple_of(8))
-        );
-        let next = aligned.wrapping_add(layout.size());
-        // Layout rounds size up to alignment within isize::MAX. Hence
-        // size + mask fits in isize::MAX. Compressed chunks reside entirely
-        // in the low half of the address space (checked when installed).
-        // A plain-pointer cursor can be higher and must also check wrap.
-        if next <= self.end.get().addr() && (cfg!(compressed_ptrs) || next >= ptr.addr()) {
-            self.ptr.set(ptr.with_addr(next));
-            return ptr.with_addr(aligned);
-        }
-        self.alloc_layout_slow(layout)
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn alloc_layout_slow(&self, layout: Layout) -> *mut u8 {
-        let prev = self.end.get().addr() - self.start.get().addr();
-        let need =
-            layout.size().checked_add(layout.align()).expect("arena allocation size overflow");
-        // A region grows by a quarter of what it has (at least 4 KiB): many regions are small (one per parsed file),
-        // and the unused tail of a doubled chunk would dominate their footprint.
-        // Compressed pointers: thread-arena chunks stop doubling at `MAX_CHUNK`, since every chunk takes its size out
-        // of the fixed reservation, touched or not.
-        let next = if self.slab_mode == SlabMode::Independent {
-            // A dedicated chunk needs an OS allocation. Amortize those
-            // requests while keeping a small first chunk for each worker.
-            (self.capacity.get() / 2).clamp(64 * 1024, 2 * SLAB_SIZE)
-        } else if self.is_region() {
-            (self.capacity.get() / 4).max(PAGE)
-        } else {
-            #[cfg(any(compressed_ptrs, target_pointer_width = "32"))]
-            {
-                (prev * 2).min(MAX_CHUNK)
-            }
-            #[cfg(not(any(compressed_ptrs, target_pointer_width = "32")))]
-            {
-                prev * 2
-            }
-        };
-        self.new_chunk(next.max(need));
-        self.bump(layout)
-    }
-
-    fn new_chunk(&self, size: usize) {
-        if self.is_region {
-            let size =
-                size.checked_next_multiple_of(CHUNK_ALIGN).expect("arena chunk size overflow");
-            let (base, slab, size) = match self.slab_mode {
-                // A command graph keeps its chunks until exit. Use the
-                // thread arena's page policy and make all padding usable.
-                #[cfg(all(compressed_ptrs, target_os = "linux"))]
-                SlabMode::Process if size >= crate::reserve::HUGE_CHUNK => {
-                    let chunk = alloc_chunk(size, true);
-                    let size = chunk.size();
-                    (chunk.as_ptr(), Slab::from_chunk(chunk, size), size)
-                }
-                SlabMode::Independent => {
-                    let slab = new_slab(size);
-                    (slab.base(), slab, size)
-                }
-                mode => {
-                    let (base, slab) = slab_carve(size, mode == SlabMode::Large);
-                    (base, slab, size)
-                }
-            };
-            self.slabs.borrow_mut().push(slab);
-            self.new_chunk_at(base, size);
-        } else {
-            let huge = HUGE_THREAD_CHUNK.filter(|&h| size >= h);
-            let size = size
-                .checked_next_multiple_of(huge.unwrap_or(PAGE))
-                .expect("arena chunk size overflow");
-            self.new_chunk_at(alloc_chunk(size, huge.is_some()).into_permanent(), size);
-        }
-    }
-
-    fn new_chunk_at(&self, base: *mut u8, size: usize) {
-        if !self.start.get().is_null() {
-            self.retired.borrow_mut().push((
-                self.start.get().addr(),
-                self.end.get().addr(),
-                self.ptr.get().addr(),
-            ));
-        }
+    fn publish(&self, base: usize, size: usize) {
         if let Some(graph) = &self.graph {
-            graph.add_chunk(base.addr(), size);
+            graph.add_chunk(base, size);
         }
         if let Some(measured) = &self.measured {
             measured.add(size);
         }
-        self.start.set(base);
-        let end = base.wrapping_add(size);
-        #[cfg(compressed_ptrs)]
-        assert!(isize::try_from(end.addr()).is_ok());
-        self.end.set(end);
-        self.ptr.set(base);
         self.capacity.set(self.capacity.get() + size);
-        if let (Some(region), true) = (&self.region, self.registered) {
-            REGISTRY
-                .write()
-                .unwrap()
-                .insert(reg_key(base.addr()), (reg_key(base.addr() + size), Weak::clone(region)));
+        self.register(base, base + size);
+    }
+
+    fn register(&self, start: usize, end: usize) {
+        if let Some(region) = &self.region {
+            REGISTRY.write().unwrap().insert(reg_key(start), (reg_key(end), Weak::clone(region)));
         }
     }
 
-    /// Region only: gives the unused end of the current chunk back to the slab it was carved from, if it was the
-    /// last carve on this thread (a file region right after parse and bind).
-    fn trim(&self) {
-        let (start, end, ptr) = (self.start.get(), self.end.get(), self.ptr.get());
-        let new_end = ptr.addr().next_multiple_of(CHUNK_ALIGN).max(start.addr() + CHUNK_ALIGN);
-        let slabs = self.slabs.borrow();
-        let Some(slab) = slabs.last() else {
+    // Drop-bearing records have stable typed owners outside the bumps.
+    // Include their occupied ranges in region, audit and overlay lookups.
+    fn track<T>(&self, values: &[T], entries: usize) {
+        if self.track_drops {
+            self.drop_count.set(self.drop_count.get() + entries);
+        }
+        if values.is_empty() {
             return;
-        };
-        if new_end >= end.addr()
-            || self.slab_mode == SlabMode::Independent
-            || !slab_trim(slab, end.addr(), new_end, self.slab_mode == SlabMode::Large)
+        }
+        let base = values.as_ptr().addr();
+        let size = std::mem::size_of_val(values).max(1);
+        self.retired.borrow_mut().push((base, base + size, base + size));
+        self.publish(base, size);
+        self.observe(base, size);
+    }
+
+    fn new_chunk_at(&self, base: usize, size: usize) {
+        if self.start.get() != 0 {
+            self.retired.borrow_mut().push((self.start.get(), self.end.get(), self.ptr.get()));
+        }
+        self.chunks.grow(size);
+        self.start.set(base);
+        self.ptr.set(base);
+        self.end.set(base + size);
+        self.sealed.set(false);
+        self.publish(base, size);
+    }
+
+    fn trim(&self, pool: &slabs::Pool) {
+        let (start, end) = (self.start.get(), self.end.get());
+        if start == 0 || self.sealed.get() {
+            return;
+        }
+        let new_end =
+            start + (self.ptr.get() - start).next_multiple_of(CHUNK_ALIGN).max(CHUNK_ALIGN);
+        if new_end < end
+            && let Some(lease) = pool.leases.get(pool.leases.len() - 1)
+            && lease.trim(new_end, end)
         {
-            return;
-        }
-        self.end.set(end.with_addr(new_end));
-        self.capacity.set(self.capacity.get() - (end.addr() - new_end));
-        if let (Some(region), true) = (&self.region, self.registered) {
-            REGISTRY
-                .write()
-                .unwrap()
-                .insert(reg_key(start.addr()), (reg_key(new_end), Weak::clone(region)));
+            self.sealed.set(true);
+            self.end.set(new_end);
+            self.chunks.release(end - new_end);
+            self.capacity.set(self.capacity.get() - (end - new_end));
+            self.register(start, new_end);
         }
     }
-
     /// Every chunk, (start, size).
     fn chunks(&self) -> Vec<(usize, usize)> {
-        if self.start.get().is_null() {
+        if self.start.get() == 0 {
             return Vec::new();
         }
-        let mut out =
-            vec![(self.start.get().addr(), self.end.get().addr() - self.start.get().addr())];
+        let mut out = vec![(self.start.get(), self.end.get() - self.start.get())];
         out.extend(self.retired.borrow().iter().map(|&(start, end, _)| (start, end - start)));
         out
     }
@@ -521,7 +393,7 @@ impl Arena {
     /// Containment identifies the allocator of an already live value.
     #[inline]
     pub(crate) fn owns(&self, addr: usize) -> bool {
-        if self.start.get().addr() <= addr && addr < self.end.get().addr() {
+        if self.start.get() <= addr && addr < self.end.get() {
             return true;
         }
         let (start, end) = self.retired_hit.get();
@@ -571,23 +443,11 @@ impl Arena {
         let tokens = self.tokens::<T, false>()?;
         tokens.pop(usize::from(class))
     }
-
-    /// Every handle needs a distinct address inside a chunk. A zero-byte
-    /// allocation can otherwise point one past the compressed reservation.
-    #[inline]
-    fn alloc_value<T>(&self, layout: Layout) -> *mut T {
-        let layout = if std::mem::size_of::<T>() == 0 {
-            Layout::from_size_align(1, layout.align()).expect("valid alignment").pad_to_align()
-        } else {
-            layout
-        };
-        self.alloc_layout(layout).cast()
-    }
 }
 
-// A borrow of either owner keeps all previously allocated chunks alive.
-// The guard protects only the cursor, never the lifetime of an allocation.
-// Neither variant replaces its arena while an allocation can still be read.
+// A borrow of either owner keeps every previously allocated block alive.
+// The region lock serializes metadata changes and never supplies a borrow
+// of the actual storage. Each lease issues mutable slots on its own worker.
 #[derive(Clone, Copy)]
 enum Storage<'owner> {
     Private(&'owner Arena),
@@ -599,30 +459,60 @@ impl<'owner> Storage<'owner> {
     fn access<R>(self, f: impl FnOnce(&Arena) -> R) -> R {
         match self {
             Self::Private(arena) => f(arena),
-            Self::Shared(shared) => shared.read(|arena| {
-                // An empty region can be used just for scope and cleanup.
-                // Install the first chunk under the cursor lock, before even
-                // a zero-sized slice can ask for a non-null pointer.
-                if arena.start.get().is_null() {
-                    arena.new_chunk(PAGE);
-                }
-                f(arena)
-            }),
+            Self::Shared(shared) => shared.read(f),
         }
     }
 
-    /// Initialize a shared value and register its original allocation pointer.
-    /// Derive the published borrow and the drop entry from that same pointer.
-    /// Reborrowing an intermediate mutable reference separately for each can
-    /// invalidate the drop entry when an interior field is written.
     #[inline]
-    fn allocate<T: Send + 'static>(self, value: T) -> Allocation<'owner, T> {
-        self.write_record(value)
+    fn start(self) {
+        self.access(|arena| {
+            if arena.first_chunk != 0 {
+                self.grow(arena, arena.first_chunk.max(PAGE));
+            }
+        });
+    }
+
+    #[cold]
+    fn grow(self, arena: &Arena, size: usize) -> &'owner BumpSlice {
+        let size = size.checked_next_multiple_of(CHUNK_ALIGN).expect("arena chunk size overflow");
+        let block = match self {
+            Self::Private(local) => local.blocks.push_get(BumpSlice::new(size)),
+            Self::Shared(shared) => {
+                let lease = slabs::Lease::new(size, arena.slab_mode);
+                shared.1.leases.push_get(Box::new(lease)).block().unwrap()
+            }
+        };
+        arena.new_chunk_at(slabs::position(block), size);
+        block
     }
 
     #[inline]
-    fn alloc_vec<T: Send + 'static>(self, items: Vec<T>) -> &'owner [T] {
-        self.write_records(items)
+    fn with_bump<R>(self, layout: Layout, fill: impl FnOnce(&'owner BumpSlice) -> R) -> R {
+        self.access(|arena| {
+            let ptr = arena.ptr.get();
+            let padding = ptr.wrapping_neg() & (layout.align() - 1);
+            let block = if !arena.sealed.get() && padding + layout.size() <= arena.end.get() - ptr {
+                match self {
+                    Self::Private(local) => local.blocks.last(),
+                    Self::Shared(shared) => shared
+                        .1
+                        .leases
+                        .get(shared.1.leases.len() - 1)
+                        .and_then(slabs::Lease::block)
+                        .filter(|b| slabs::position(b) == ptr),
+                }
+            } else {
+                None
+            };
+            let block = block.unwrap_or_else(|| self.grow(arena, arena.growth(layout)));
+            // Only reserve slots here. Initialization may call Clone, which
+            // is allowed to allocate again or to unwind.
+            let result = fill(block);
+            arena.ptr.set(slabs::position(block));
+            debug_assert!(arena.ptr.get() <= arena.end.get());
+            arena.observe(arena.ptr.get() - layout.size(), layout.size());
+            result
+        })
     }
 
     #[inline]
@@ -631,7 +521,6 @@ impl<'owner> Storage<'owner> {
         crate::utf8::basic::from_utf8(bytes).expect("copied a UTF-8 string")
     }
 }
-
 impl Arena {
     /// Total size of the chunks (like bumpalo's `allocated_bytes`).
     fn capacity(&self) -> usize {
@@ -640,7 +529,7 @@ impl Arena {
 
     /// Sum the current and retired cursors without allocating a range list.
     pub(crate) fn used_bytes(&self) -> usize {
-        let current = self.ptr.get().addr() - self.start.get().addr();
+        let current = self.ptr.get() - self.start.get();
         current
             + self.retired.borrow().iter().map(|&(start, _, finger)| finger - start).sum::<usize>()
     }
@@ -649,8 +538,7 @@ impl Arena {
     /// current chunk and of each retired chunk (start, len), and whether the current chunk is a huge-page chunk.
     pub(crate) fn residency(&self) -> Residency {
         debug_assert!(!self.is_region);
-        let (start, end, ptr) =
-            (self.start.get().addr(), self.end.get().addr(), self.ptr.get().addr());
+        let (end, ptr) = (self.end.get(), self.ptr.get());
         let retired = self.retired.borrow();
         Residency {
             capacity: self.capacity.get(),
@@ -661,46 +549,21 @@ impl Arena {
                 .filter(|&&(_, e, f)| f < e)
                 .map(|&(_, e, f)| (f, e - f))
                 .collect(),
-            current_huge: HUGE_THREAD_CHUNK.is_some_and(|h| end - start >= h),
+            current_huge: false,
         }
     }
 
     /// Used (start, len) in allocation order, matching the slab owners.
     pub(crate) fn used_ranges(&self) -> Vec<(usize, usize)> {
-        if self.start.get().is_null() {
+        if self.start.get() == 0 {
             return Vec::new();
         }
         let retired = self.retired.borrow();
         let mut out = Vec::with_capacity(retired.len() + 1);
         out.extend(retired.iter().map(|&(start, _, finger)| (start, finger - start)));
-        let start = self.start.get().addr();
-        out.push((start, self.ptr.get().addr() - start));
+        let start = self.start.get();
+        out.push((start, self.ptr.get() - start));
         out
-    }
-}
-
-/// Region chunks are carved from per-thread slabs, packed back to back: one region per parsed file means tens of
-/// thousands of small regions, and a separate allocation per chunk costs a partly used page at each end (the
-/// allocator writes the first word of the next block). A file region's chunk is trimmed to what parse and bind used
-/// (`Region::trim`). A slab is released when every chunk carved from it is freed and it is no longer the thread's
-/// current slab; large chunks get a slab of their own.
-struct Slab {
-    // The last reference either returns the chunk to the cache, retires
-    // its address or drops it. All three operations consume the owner.
-    chunk: Option<Chunk>,
-    size: usize,
-    /// A chunk of a retired region (`Region::retire_on_free`) was carved from it: once every chunk is released, its
-    /// pages go back to the system but its range is never handed out again.
-    retired: AtomicBool,
-}
-
-impl Slab {
-    fn from_chunk(chunk: Chunk, size: usize) -> Arc<Self> {
-        Arc::new(Self { chunk: Some(chunk), size, retired: AtomicBool::new(false) })
-    }
-
-    fn base(&self) -> *mut u8 {
-        self.chunk.as_ref().unwrap().as_ptr()
     }
 }
 
@@ -709,141 +572,7 @@ enum SlabMode {
     Small,
     Large,
     Independent,
-    #[cfg(all(compressed_ptrs, target_os = "linux"))]
-    Process,
 }
-
-const SLAB_SIZE: usize = 1 << 20;
-
-/// Slab size of the regions of `Region::new_scratch_in_large_slabs` (the CLI's file regions, most of which are
-/// retired once checked). A retired region's pages go back in one system call per run of neighbouring retired pages,
-/// and each call flushes the TLB of every core running a thread of the process (`retired`); one thread's file regions
-/// in 1 MiB slabs scattered among the other threads' chunks made about 850 calls for vscode's 409 MB of leaves.
-/// Untouched pages of a slab cost address space only.
-const LARGE_SLAB_SIZE: usize = 16 << 20;
-
-thread_local! {
-    /// The thread's current slab and its bump position (upwards).
-    static SLAB: Cell<Option<CurrentSlab>> = const { Cell::new(None) };
-    /// The same for large slabs (`LARGE_SLAB_SIZE`).
-    static LARGE_SLAB: Cell<Option<CurrentSlab>> = const { Cell::new(None) };
-}
-
-/// The thread drops its reference on replacement or exit. Each carved chunk
-/// keeps a separate reference, even when its region moves to another thread.
-struct CurrentSlab {
-    slab: Arc<Slab>,
-    offset: usize,
-}
-
-fn slab_slot(large: bool) -> &'static std::thread::LocalKey<Cell<Option<CurrentSlab>>> {
-    if large { &LARGE_SLAB } else { &SLAB }
-}
-
-/// Released standard-size slabs kept for reuse instead of going back to the system (compressed pointers: a
-/// decommit and, at the next slab, a commit and fresh page faults). Short-lived regions (one per file during emit)
-/// release and take slabs at a high rate. Keep at most `SLAB_CACHE_MAX` chunks.
-static SLAB_CACHE: Mutex<Vec<Chunk>> = Mutex::new(Vec::new());
-#[cfg(compressed_ptrs)]
-const SLAB_CACHE_MAX: usize = 64;
-// A plain slab holds a heap allocation. Keep a small working set for
-// repeated parses without tying up a large part of a 32-bit address space.
-#[cfg(not(compressed_ptrs))]
-const SLAB_CACHE_MAX: usize = 8;
-
-fn slab_chunk(size: usize) -> Chunk {
-    if size == SLAB_SIZE
-        && let Some(chunk) = SLAB_CACHE.lock().unwrap().pop()
-    {
-        return chunk;
-    }
-    alloc_chunk(size, false)
-}
-
-fn new_slab(size: usize) -> Arc<Slab> {
-    let size = size.checked_next_multiple_of(PAGE).expect("arena slab size overflow");
-    // Dedicated chunks grow with each parse. Let neighbouring sizes
-    // reuse the same storage instead of fragmenting the heap. Keep small
-    // requests from TLS destructors and poisoned allocations at their size.
-    #[cfg(not(compressed_ptrs))]
-    let size =
-        if size > SLAB_SIZE / 4 && size < SLAB_SIZE && !poison_mode() { SLAB_SIZE } else { size };
-    Slab::from_chunk(slab_chunk(size), size)
-}
-
-fn slab_carve(size: usize, large: bool) -> (*mut u8, Arc<Slab>) {
-    let slab_size = if large { LARGE_SLAB_SIZE } else { SLAB_SIZE };
-    if size <= slab_size / 4
-        && let Ok(chunk) = slab_slot(large).try_with(|slot| {
-            // Check the remaining length before advancing. An absolute address
-            // plus a candidate size could wrap near the end of address space.
-            let mut cur = slot
-                .take()
-                .map(|mut cur| {
-                    // Only the thread's cursor remains. No live region can
-                    // access the old contents and no retired address may be reused.
-                    if let Some(slab) = Arc::get_mut(&mut cur.slab)
-                        && !*slab.retired.get_mut()
-                    {
-                        cur.offset = 0;
-                    }
-                    cur
-                })
-                .filter(|cur| size <= cur.slab.size - cur.offset)
-                .unwrap_or_else(|| CurrentSlab { slab: new_slab(slab_size), offset: 0 });
-            let base = cur.slab.base().wrapping_add(cur.offset);
-            let slab = Arc::clone(&cur.slab);
-            cur.offset += size;
-            slot.set(Some(cur));
-            (base, slab)
-        })
-    {
-        return chunk;
-    }
-    // Large requests and allocations from a late TLS destructor own a whole slab.
-    let slab = new_slab(size);
-    (slab.base(), slab)
-}
-
-/// Moves the thread's slab position back from `end` to `new_end` if the chunk ending at `end` was its last carve.
-fn slab_trim(slab: &Arc<Slab>, end: usize, new_end: usize, large: bool) -> bool {
-    slab_slot(large)
-        .try_with(|slot| {
-            let Some(mut cur) = slot.take() else {
-                return false;
-            };
-            let last = Arc::ptr_eq(&cur.slab, slab) && slab.base().addr() + cur.offset == end;
-            if last {
-                cur.offset -= end - new_end;
-            }
-            slot.set(Some(cur));
-            last
-        })
-        .unwrap_or(false)
-}
-
-impl Drop for Slab {
-    fn drop(&mut self) {
-        let chunk = self.chunk.take().unwrap();
-        if *self.retired.get_mut() {
-            // Retired addresses must never be reused. Plain pointers keep
-            // the allocation. Compressed pointers can discard its pages.
-            #[cfg(compressed_ptrs)]
-            retired::retire_slab(chunk);
-            #[cfg(not(compressed_ptrs))]
-            chunk.into_permanent();
-            return;
-        }
-        if self.size == SLAB_SIZE {
-            let mut cache = SLAB_CACHE.lock().unwrap();
-            if cache.len() < SLAB_CACHE_MAX {
-                cache.push(chunk);
-            }
-        }
-    }
-}
-
-/// 0 unknown, 1 normal, 2 poison (`TSRS_ARENA_POISON=1`).
 static MODE: AtomicU8 = AtomicU8::new(0);
 
 #[inline]
@@ -1047,7 +776,7 @@ impl OwnerLock {
 
 // A scope can be reentered on the same thread. The separate state lock is
 // held only during an individual operation, never across user code.
-struct SharedArena(Mutex<Arena>);
+struct SharedArena(Mutex<Arena>, slabs::Pool);
 
 impl SharedArena {
     #[inline]
@@ -1079,39 +808,15 @@ impl RegionInner {
     }
 
     fn from_arena(arena: Arena) -> Self {
+        let arena = SharedArena(Mutex::new(arena), slabs::Pool::default());
+        Storage::Shared(&arena).start();
         Self {
-            arena: SharedArena(Mutex::new(arena)),
+            arena,
             lock: OwnerLock { state: Mutex::new((None, 0, 0)), released: Condvar::new() },
             on_free: Mutex::new(Vec::new()),
             retire: AtomicBool::new(false),
             escaped: AtomicBool::new(false),
         }
-    }
-}
-
-/// Typed ownership of a family of records. A tuple of these is a tree
-/// of independent writers, with one leaf per concrete type.
-pub struct Records<T> {
-    batches: std::sync::OnceLock<Box<Batches<T>>>,
-}
-
-type Batches<T> = elsa::sync::FrozenVec<Box<parking_lot::Mutex<Box<[T]>>>>;
-
-impl<T> Default for Records<T> {
-    fn default() -> Self {
-        Self { batches: std::sync::OnceLock::new() }
-    }
-}
-
-impl<T> Records<T> {
-    fn batch(&self, values: Vec<T>) -> &[T] {
-        let batches = self.batches.get_or_init(|| Box::new(Batches::new()));
-        // Each lock is acquired exactly once. Its unique guard gives the
-        // inserting worker access for the lifetime of the owner, even for
-        // Send-only elements. No lookup or second lock operation is exposed.
-        // The vector owns and drops the lock and its slice, including on unwind.
-        let entry = batches.push_get(Box::new(parking_lot::Mutex::new(values.into_boxed_slice())));
-        parking_lot::MutexGuard::leak(entry.lock())
     }
 }
 
@@ -1139,7 +844,7 @@ struct PrivateStorage {
 
 impl Drop for PrivateStorage {
     fn drop(&mut self) {
-        self.arena.dispose(|| {}, false);
+        self.arena.dispose(|| {});
     }
 }
 
@@ -1148,12 +853,9 @@ impl<T> RecordOwner<T> {
         Self::with_mode(first_chunk, SlabMode::Small)
     }
     fn with_mode(first_chunk: usize, mode: SlabMode) -> Self {
-        Self {
-            storage: PrivateStorage {
-                arena: Box::new(Arena::with_first_chunk(first_chunk.max(PAGE), None, true, mode)),
-            },
-            records: OnceCell::new(),
-        }
+        let arena = Box::new(Arena::with_first_chunk(first_chunk.max(PAGE), None, true, mode));
+        Storage::Private(&arena).start();
+        Self { storage: PrivateStorage { arena }, records: OnceCell::new() }
     }
 
     /// Allocated bytes in the current and completed chunks, including padding.
@@ -1167,9 +869,9 @@ impl<T> RecordOwner<T> {
         self.storage.arena.capacity()
     }
 
-    /// Heap capacity of the destructor lists, separate from the record chunks.
+    /// Estimated bookkeeping bytes for records that require destruction.
     pub fn destructor_bytes(&self) -> usize {
-        self.storage.arena.drops.borrow().heap_bytes()
+        self.storage.arena.drop_count.get() * size_of::<usize>()
     }
 
     /// Whether this worker's occupied storage includes the given address.
@@ -1285,12 +987,12 @@ pub struct Writer<'arena, T> {
 impl<'arena, T: Send> RecordWriter<'arena, T> {
     #[inline]
     pub fn alloc_ref(&self, value: T) -> &'arena T {
-        Storage::Private(self.arena).write_record(value).get()
+        self.write(value).get()
     }
 
     #[inline]
     pub fn alloc(&self, value: T) -> crate::ArenaPtr<'arena, T> {
-        crate::ArenaPtr::from_allocation(Storage::Private(self.arena).write_record(value))
+        crate::ArenaPtr::from_allocation(self.write(value))
     }
 
     /// Clone records into the graph itself. Shared checker overlays
@@ -1303,18 +1005,14 @@ impl<'arena, T: Send> RecordWriter<'arena, T> {
         if items.is_empty() {
             return &[];
         }
-        Storage::Private(self.arena).clone_records(items)
+        self.clone_slice(items)
     }
 
     /// Own a vector as a boxed slice. Its elements retain heap addresses
     /// outside the arena, so use `alloc_slice_clone` for overlay slots.
     #[inline]
     pub fn alloc_vec(&self, items: Vec<T>) -> &'arena [T] {
-        match items.len() {
-            0 => &[],
-            1 => Storage::Private(self.arena).write_records(items),
-            _ => self.records.batch(items),
-        }
+        self.batch(items)
     }
 }
 
@@ -1384,7 +1082,7 @@ impl WeakRegion {
 }
 
 pub(crate) fn scratch_batch_size(first_chunk: usize) -> usize {
-    if cfg!(compressed_ptrs) && !poison_mode() { first_chunk.max(SLAB_SIZE) } else { first_chunk }
+    first_chunk
 }
 impl Region {
     /// Borrow this region for allocation. Handles remain usable after the
@@ -1415,18 +1113,12 @@ impl Region {
         Region::new_in(first_chunk, false, false)
     }
 
-    /// For short batches of temporary allocations. A whole cached slab
-    /// returns to the pool as soon as the batch ends. Carving small chunks
-    /// from a shared slab would retain their pages with longer lived regions.
-    /// Plain pointers and poison mode use the requested size without pooling.
+    /// Scratch storage for a batch of temporary allocations.
     pub fn new_scratch_batch(first_chunk: usize) -> Region {
         Self::new_scratch(scratch_batch_size(first_chunk))
     }
 
-    /// `new_scratch` for one of many regions that are mostly retired (`retire_on_free`) in an order unrelated to
-    /// their creation (the CLI's file regions): its chunks are carved from the thread's large slabs
-    /// (`LARGE_SLAB_SIZE`), so the regions one thread made lie together and retired neighbours give their pages back
-    /// in long runs, one system call (and one TLB flush on every core of the process) each.
+    /// Put long-lived scratch regions in a separate set of worker slabs.
     pub fn new_scratch_in_large_slabs(first_chunk: usize) -> Region {
         Region::new_in(first_chunk, false, true)
     }
@@ -1457,8 +1149,7 @@ impl Region {
 
     /// Reserve this region's addresses permanently when the last owner drops.
     /// This keeps stale address keys from matching a later allocation.
-    /// On compressed targets the retirement queue gives back physical pages
-    /// once all the chunks sharing each page have retired.
+    /// All slabs containing these addresses stay allocated until exit.
     pub fn retire_on_free(&self) {
         // Relaxed: read by `Drop`, after the last handle's release, which the `Arc` orders after this store.
         self.0.retire.store(true, Ordering::Relaxed);
@@ -1516,7 +1207,7 @@ impl Region {
     /// after a phase that will not allocate much more, such as parsing and binding a file).
     pub fn trim(&self) {
         let _scope = self.enter();
-        self.0.arena.read(Arena::trim);
+        self.0.arena.read(|arena| arena.trim(&self.0.arena.1));
     }
 
     /// The region's chunks, (start, size) (the shared graph freezes the seed's).
@@ -1536,7 +1227,8 @@ impl Region {
     /// tracked again.
     pub fn forget_drops(&self) {
         let _scope = self.enter();
-        self.0.arena.read(|a| *a.drops.borrow_mut() = DropList::default());
+        self.0.arena.1.owned.retain_prefix();
+        self.0.arena.read(|a| a.drop_count.set(0));
     }
 
     pub fn ptr_eq(&self, other: &Region) -> bool {
@@ -1545,7 +1237,8 @@ impl Region {
 
     /// No live scope, owner, or weak reference may reopen the seed for allocation.
     pub(crate) fn is_unique_scratch(&mut self) -> bool {
-        Arc::get_mut(&mut self.0).is_some_and(|inner| !inner.arena.0.get_mut().unwrap().registered)
+        Arc::get_mut(&mut self.0)
+            .is_some_and(|inner| inner.arena.0.get_mut().unwrap().region.is_none())
     }
 
     /// Whether an object in the region was stored in a structure that may outlive it (`note_escape`).
@@ -1571,14 +1264,14 @@ impl Region {
         let _entered = EnteredRegion::new(self);
         self.0.arena.read(|a| {
             let used = a.used_ranges();
-            let drops = a.drops.borrow();
+            let drops = a.drop_count.get();
             RegionSplit {
                 chunks: a.chunks().len(),
                 capacity: a.capacity(),
                 used: used.iter().map(|&(_, l)| l).sum(),
                 used_resident: used.iter().map(|&(s, l)| crate::memsplit::resident(s, l)).sum(),
-                drops: drops.entries(),
-                drops_capacity: drops.heap_bytes(),
+                drops,
+                drops_capacity: drops * size_of::<usize>(),
             }
         })
     }
@@ -2034,260 +1727,47 @@ pub fn scratch_contains(addr: usize) -> bool {
 
 impl Drop for RegionInner {
     fn drop(&mut self) {
-        let retire = *self.retire.get_mut();
+        // Preserve address storage during cleanup, even if a callback panics.
+        let pool = std::mem::take(&mut self.arena.1);
+        let mut guard = OnRelease { pool, retire: true };
         let callbacks = self.on_free.get_mut().unwrap();
-        self.arena.0.get_mut().unwrap().dispose(
-            || {
-                for callback in callbacks.drain(..) {
-                    callback();
-                }
-            },
-            retire,
-        );
+        self.arena.0.get_mut().unwrap().dispose(|| {
+            for callback in callbacks.drain(..) {
+                callback();
+            }
+        });
+        guard.retire = *self.retire.get_mut() || poison_mode();
+    }
+}
+
+struct OnRelease {
+    pool: slabs::Pool,
+    retire: bool,
+}
+
+impl Drop for OnRelease {
+    fn drop(&mut self) {
+        self.pool.dispose(self.retire);
     }
 }
 
 impl Arena {
-    fn dispose(&mut self, on_free: impl FnOnce(), retire: bool) {
-        // Forget the published ranges before another arena can use these addresses.
+    fn dispose(&mut self, on_free: impl FnOnce()) {
         drop(self.graph.take());
         #[cfg(any(debug_assertions, feature = "checked-cells"))]
         drop(self.audit.take());
         #[cfg(feature = "shared-graph")]
         drop(self.seed.take());
-        // Keep the backing storage if a cleanup callback unwinds before it
-        // removes external references, or if poison mode forbids all reuse.
-        let slabs = std::mem::ManuallyDrop::new(std::mem::take(self.slabs.get_mut()));
         on_free();
-        let arena = self;
-        let chunks = arena.chunks();
-        if arena.registered && !chunks.is_empty() {
-            let mut reg = REGISTRY.write().unwrap();
-            for &(start, _) in &chunks {
-                reg.remove(&reg_key(start));
+        if self.region.is_some() {
+            let mut registry = REGISTRY.write().unwrap();
+            for (start, _) in self.chunks() {
+                registry.remove(&reg_key(start));
             }
-        }
-        let drops = arena.drops.take();
-        let mut disposal = Disposal {
-            arena,
-            slabs: std::mem::ManuallyDrop::into_inner(slabs),
-            #[cfg(all(compressed_ptrs, unix))]
-            chunks,
-            retire,
-            pending: drops.pending(),
-        };
-        // Run outside Drop so a panic starts unwinding with the rest of
-        // the queue and its backing storage still owned by the guard.
-        disposal.drop_records();
-    }
-}
-
-/// The callbacks have released their references and the registry entries
-/// are gone. This guard owns the storage until all destructors finish.
-struct Disposal<'a> {
-    arena: &'a Arena,
-    slabs: Vec<Arc<Slab>>,
-    #[cfg(all(compressed_ptrs, unix))]
-    chunks: Vec<(usize, usize)>,
-    retire: bool,
-    pending: records::Pending,
-}
-
-impl Disposal<'_> {
-    fn drop_records(&mut self) {
-        // Advance before calling a destructor. If it unwinds, the guard
-        // resumes at the next record with all storage still live.
-        for entry in self.pending.by_ref() {
-            entry.dispose();
         }
     }
 }
 
-impl Drop for Disposal<'_> {
-    fn drop(&mut self) {
-        // Normally the queue is exhausted. During unwinding, resume
-        // at the first entry that has not started its destructor.
-        self.drop_records();
-        if poison_mode() {
-            self.poison_released();
-        } else if self.retire {
-            // Relaxed: Arc orders each store before the final slab destructor.
-            for slab in &self.slabs {
-                slab.retired.store(true, Ordering::Relaxed);
-            }
-            #[cfg(all(compressed_ptrs, unix))]
-            retired::retire_region(self);
-        }
-    }
-}
-
-/// Return the pages of retired regions while keeping their addresses reserved.
-///
-/// Retired ranges (the chunks of retired regions, and retired slabs once their last chunk goes) are kept as
-/// coalesced spans, so the page that two neighbouring chunks share goes once both are retired: file regions
-/// are carved back to back, leaves are often neighbours (vscode: 4,691 leaf chunks form 924 runs), and with
-/// 16 KiB pages the shared pages are a tenth of what the leaves hold. They are given back in batches of
-/// `BATCH` bytes (`flush_retired` gives back the rest): each `madvise` / `mmap` call flushes the TLB of every
-/// core running a thread of the process, and one call per chunk cost the check pass 2-3% at 32 checkers on
-/// Linux, against one per run of neighbouring pages in a batch.
-#[cfg(all(compressed_ptrs, unix))]
-#[forbid(unsafe_code)]
-pub mod retired {
-    use std::collections::BTreeMap;
-    use std::sync::Mutex;
-
-    /// Bytes retired before a batch is given back. They are still resident, and a check pass reaches its peak with a
-    /// batch almost full, so 16 MiB batches cost about 10 MiB of peak memory. Below 4 MiB nothing more is gained.
-    const BATCH: usize = 4 << 20;
-
-    pub struct State {
-        /// Retired spans, start -> end, coalesced (touching or overlapping ranges merge).
-        pub spans: BTreeMap<usize, usize>,
-        /// Retired since the last batch, not given back yet.
-        pub pending: Vec<(usize, usize)>,
-        pub pending_bytes: usize,
-    }
-
-    static STATE: Mutex<State> =
-        Mutex::new(State { spans: BTreeMap::new(), pending: Vec::new(), pending_bytes: 0 });
-
-    /// Whole pages from the private queue. The public span calculations
-    /// used by the integration suite cannot authorize a page release.
-    pub(crate) struct Pages(Vec<(usize, usize)>);
-
-    impl Pages {
-        pub(crate) fn into_ranges(self) -> Vec<(usize, usize)> {
-            self.0
-        }
-    }
-
-    /// The last slab reference has gone. Consume the reservation owner
-    /// without returning its address to the free list.
-    pub(super) fn retire_slab(chunk: crate::reserve::Backing) {
-        let size = chunk.size();
-        retire(chunk.into_permanent().addr(), size);
-    }
-
-    /// Destructors have finished and every backing slab has been marked
-    /// for retirement. Neighbors may still be using other parts of a slab.
-    pub(super) fn retire_region(disposal: &mut super::Disposal<'_>) {
-        debug_assert_eq!(disposal.pending.size_hint().1, Some(0));
-        for (start, len) in disposal.chunks.drain(..) {
-            retire(start, len);
-        }
-    }
-
-    fn retire(start: usize, len: usize) {
-        let calls = {
-            let mut s = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.pending.push((start, start + len));
-            s.pending_bytes += len;
-            if s.pending_bytes < BATCH {
-                return;
-            }
-            let pages = take_pages(&mut s);
-            Pages(spans_of(&s, &pages))
-        };
-        crate::reserve::discard(calls);
-    }
-
-    pub(super) fn flush() {
-        let calls = {
-            let mut s = STATE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let pages = take_pages(&mut s);
-            Pages(spans_of(&s, &pages))
-        };
-        crate::reserve::discard(calls);
-    }
-
-    /// The whole pages of each span that `pages` (from `take_pages`) lie in: a span's pages are all retired, and the
-    /// ones it absorbed were given back before (they hold no memory, and giving them back again costs nothing), so
-    /// one call per span gives back what `pages` lists. Freed with many checkers, a batch's ranges sit between ranges
-    /// retired earlier, and their pages would take a call for each piece; each call flushes the TLB of every core
-    /// running a thread of the process.
-    #[expect(
-        clippy::too_long_first_doc_paragraph,
-        reason = "The integration tests reach this helper; its comment stays one paragraph."
-    )]
-    pub fn spans_of(s: &State, pages: &[(usize, usize)]) -> Vec<(usize, usize)> {
-        let page = crate::reserve::page_size();
-        let mut out: Vec<(usize, usize)> = Vec::with_capacity(pages.len());
-        for &(first, _) in pages {
-            let Some((&lo, &hi)) = s.spans.range(..=first).next_back() else {
-                continue;
-            };
-            let whole = (lo.next_multiple_of(page), hi & !(page - 1));
-            if out.last() != Some(&whole) {
-                out.push(whole);
-            }
-        }
-        out
-    }
-
-    /// Merges the pending ranges into the spans and returns the pages that became wholly retired: for each pending
-    /// range, the whole pages of its coalesced span minus those of the spans it absorbed (given back already, or
-    /// earlier in this batch), merged where they touch.
-    #[expect(
-        clippy::too_long_first_doc_paragraph,
-        reason = "The integration tests reach this helper; its comment stays one paragraph."
-    )]
-    pub fn take_pages(s: &mut State) -> Vec<(usize, usize)> {
-        let page = crate::reserve::page_size();
-        let interior = |lo: usize, hi: usize| (lo.next_multiple_of(page), hi & !(page - 1));
-        let mut pages = Vec::new();
-        for (start, end) in std::mem::take(&mut s.pending) {
-            let (mut lo, mut hi) = (start, end);
-            let mut absorbed: Vec<(usize, usize)> = Vec::new();
-            if let Some((&ps, &pe)) = s.spans.range(..=start).next_back()
-                && pe >= start
-            {
-                absorbed.push((ps, pe));
-                lo = ps;
-                hi = hi.max(pe);
-                s.spans.remove(&ps);
-            }
-            while let Some((&ns, &ne)) = s.spans.range(lo..).next() {
-                if ns > hi {
-                    break;
-                }
-                absorbed.push((ns, ne));
-                hi = hi.max(ne);
-                s.spans.remove(&ns);
-            }
-            s.spans.insert(lo, hi);
-            // The span's whole pages, minus the absorbed spans' (sorted, disjoint, inside it).
-            let (mut next, last) = interior(lo, hi);
-            for (a, b) in absorbed {
-                let (done_first, done_last) = interior(a, b);
-                if done_last <= done_first {
-                    continue;
-                }
-                if done_first > next {
-                    pages.push((next, done_first.min(last)));
-                }
-                next = next.max(done_last);
-            }
-            if last > next {
-                pages.push((next, last));
-            }
-        }
-        pages.retain(|&(first, last)| last > first);
-        s.pending_bytes = 0;
-        pages.sort_unstable();
-        let mut merged: Vec<(usize, usize)> = Vec::with_capacity(pages.len());
-        for (first, last) in pages {
-            match merged.last_mut() {
-                Some(prev) if prev.1 >= first => prev.1 = prev.1.max(last),
-                _ => merged.push((first, last)),
-            }
-        }
-        merged
-    }
-}
-
-/// Gives back the pages of the regions retired since the last batch (`Region::retire_on_free`), for a caller that has
-/// freed the last of them (the end of the type-check pass).
-pub fn flush_retired() {
-    #[cfg(all(compressed_ptrs, unix))]
-    retired::flush();
-}
+/// Retired native blocks retain their addresses for the life of the process.
+/// There are no deferred page releases.
+pub fn flush_retired() {}

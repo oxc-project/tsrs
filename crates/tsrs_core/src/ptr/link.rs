@@ -1,20 +1,20 @@
-#[cfg(compressed_ptrs)]
-use super::PointerStorage;
 use super::{ArenaPtr, PointerPair};
 
 /// A target and flags published together.
-///
-/// Compressed links decode the target only on demand. Its tag stays private.
 pub struct TaggedLink<'owner, A, B, const BIT: u32> {
-    #[cfg(compressed_ptrs)]
-    word: u64,
-    #[cfg(compressed_ptrs)]
-    // A compressed word borrows both possible referents for the link's lifetime.
-    marker: std::marker::PhantomData<PointerPair<'owner, A, B>>,
-    #[cfg(not(compressed_ptrs))]
-    flags: u32,
-    #[cfg(not(compressed_ptrs))]
-    target: PointerPair<'owner, A, B>,
+    value: LinkValue<'owner, A, B>,
+}
+
+// Keep flags beside the discriminant, leaving one word for the borrow.
+enum LinkValue<'owner, A, B> {
+    Direct(u32, Option<ArenaPtr<'owner, A>>),
+    Indirect(u32, ArenaPtr<'owner, B>),
+}
+impl<A, B> Copy for LinkValue<'_, A, B> {}
+impl<A, B> Clone for LinkValue<'_, A, B> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 impl<A, B, const BIT: u32> Copy for TaggedLink<'_, A, B, BIT> {}
@@ -29,59 +29,34 @@ impl<'owner, A, B, const BIT: u32> TaggedLink<'owner, A, B, BIT> {
     pub fn new(flags: u32, target: PointerPair<'owner, A, B>) -> Self {
         const { assert!(BIT.is_power_of_two()) };
         assert_eq!(flags & BIT, 0, "link flags overlap its discriminant");
-        #[cfg(compressed_ptrs)]
-        {
-            let (flags, key) = match target {
-                PointerPair::Direct(parent) => (flags, ArenaPtr::key_opt(parent)),
-                PointerPair::Indirect(record) => (flags | BIT, record.key()),
-            };
-            Self {
-                word: u64::from(flags) | (u64::from(key) << 32),
-                marker: std::marker::PhantomData,
-            }
-        }
-        #[cfg(not(compressed_ptrs))]
-        Self { flags, target }
+        let value = match target {
+            PointerPair::Direct(link) => LinkValue::Direct(flags, link),
+            PointerPair::Indirect(link) => LinkValue::Indirect(flags, link),
+        };
+        Self { value }
     }
 
     #[inline]
     pub fn flags(self) -> u32 {
-        #[cfg(compressed_ptrs)]
-        return self.word as u32 & !BIT;
-        #[cfg(not(compressed_ptrs))]
-        return self.flags;
+        match self.value {
+            LinkValue::Direct(flags, _) | LinkValue::Indirect(flags, _) => flags,
+        }
     }
 
     #[inline]
     pub fn set_flags(&mut self, flags: u32) {
         assert_eq!(flags & BIT, 0, "link flags overlap its discriminant");
-        #[cfg(compressed_ptrs)]
-        {
-            let keep = !u64::from(!BIT);
-            self.word = (self.word & keep) | u64::from(flags);
-        }
-        #[cfg(not(compressed_ptrs))]
-        {
-            self.flags = flags;
+        match &mut self.value {
+            LinkValue::Direct(word, _) | LinkValue::Indirect(word, _) => *word = flags,
         }
     }
 
     #[inline]
     pub fn target(self) -> PointerPair<'owner, A, B> {
-        #[cfg(compressed_ptrs)]
-        {
-            let ptr = std::num::NonZeroU32::new((self.word >> 32) as u32);
-            if self.word as u32 & BIT == 0 {
-                PointerPair::Direct(ptr.map(|p| super::ArenaPtr(p, std::marker::PhantomData)))
-            } else {
-                PointerPair::Indirect(super::ArenaPtr(
-                    ptr.expect("record link is nonnull"),
-                    std::marker::PhantomData,
-                ))
-            }
+        match self.value {
+            LinkValue::Direct(_, p) => PointerPair::Direct(p),
+            LinkValue::Indirect(_, p) => PointerPair::Indirect(p),
         }
-        #[cfg(not(compressed_ptrs))]
-        self.target
     }
 
     #[inline]
@@ -93,14 +68,6 @@ impl<'owner, A, B, const BIT: u32> TaggedLink<'owner, A, B, BIT> {
     }
 }
 
-// The only other source of a word is private, invariant storage of this
-// exact link type. Neither a raw key nor a tag can be supplied separately.
-#[cfg(compressed_ptrs)]
-shared_pointer!([<'owner, A, B, const BIT: u32>] TaggedLink<'owner, A, B, BIT>, std::sync::atomic::AtomicU64,
-    |link| link.word, |word| Self { word, marker: std::marker::PhantomData }
-);
-
-#[cfg(not(compressed_ptrs))]
 impl<A, B, const BIT: u32> crate::frozen::SharedValue for TaggedLink<'_, A, B, BIT> {
     crate::shared_fallback!(@body);
 }

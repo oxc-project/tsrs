@@ -363,9 +363,10 @@ impl<'db> Program<'db> {
         }
 
         times.record();
-        if let (true, Some((in_use, high_water))) = (mem_log, tsrs_core::ptr::reserve_stats()) {
+        if mem_log {
+            let (in_use, high_water) = tsrs_core::arena::chunk_stats();
             eprintln!(
-                "emitmem\treserve\tin use {} MiB\thigh water {} MiB",
+                "emitmem\tchunks\tin use {} MiB\thigh water {} MiB",
                 in_use >> 20,
                 high_water >> 20
             );

@@ -11,30 +11,31 @@ audit below used a different baseline.
 | --- | ---: | ---: |
 | Compiler logic | 140 | 0 |
 | Ownership | 91 | 0 |
-| Core allocator | 132 | 14 |
-| Native boundaries | 103 | 24 |
-| Total | 466 | 38 |
+| Core allocator | 132 | 0 |
+| Native boundaries | 103 | 0 |
+| Total | 466 | 0 |
 
-The 29 manual `Send` and `Sync` implementations are gone. Both compressed
-offsets and plain pointers carry a borrow, including handles loaded from
-shared fields. The [porting guide](../docs/PORTING.md#memory-model-the-important-part) explains
-how to choose the owner of a new record. The [migration log](safe-storage-migration.md#borrowed-compiler-graphs)
-records the measurements and tradeoffs.
+The source inventory has no remaining sites. The 29 manual `Send` and
+`Sync` implementations are gone. The core crate forbids unsafe code.
+This inventory covers handwritten Rust in the repository. Dependencies
+supply lower-level operations such as typed bump allocation and OS calls.
+The WebAssembly guest uses generated canonical ABI adapters from
+`wit-bindgen`, with a lint expectation scoped to the export macro.
 
-Of the 14 core sites, eight implement the virtual address reservation,
-three reconstruct typed references and three manage
-storage and destruction. The retirement queue accepts a consumed slab
-or a region whose destructors have run. Only that queue can give the
-reservation a batch of whole pages to discard. Rust checks that callers
-respect the graph lifetime. The remaining low-level code must also
-preserve pointer provenance, alignment, publication order and record
-layout.
+Graph handles contain ordinary borrows. Typed fields link headers to
+their payloads after allocation. An address can identify a record for
+accounting, identity or overlay lookup. Only an existing borrow can read
+the record. Graph writers own values with destructors in typed lists,
+and each worker allocates dropless records in its own blocks.
 
-The core crate denies unsafe code by default. Its exceptions apply to
-9 individual functions across the allocator, typed views and virtual
-memory reservation. A new unsafe operation elsewhere in those modules
-fails to compile. The source check also compares the inventory with
-the individual sites inside those functions.
+The source check recognizes calls to `Box::leak` at an identifier boundary.
+The `static-alloc` method `LeakBox::leak` gives the caller exclusive access
+to uninitialized slots for the lifetime of the block. The owner releases
+the block when its last lease ends.
+
+See the [porting guide](../docs/PORTING.md#memory-model-the-important-part)
+for the allocation rules. The [migration log](safe-storage-migration.md#borrowed-compiler-graphs)
+contains measurements for earlier stages, including the former compressed layout.
 
 ## Original audit
 

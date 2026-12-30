@@ -428,11 +428,7 @@ impl<'a, N, K, T, U> Parent<'a, N, K, T, U> {
 /// Neither changing the target nor changing its flags can change the
 /// choice made when allocating the record.
 pub struct Link<'a, A, B, const BIT: u32> {
-    #[cfg(compressed_ptrs)]
-    word: OwnedCell<super::TaggedLink<'a, A, B, BIT>>,
-    #[cfg(not(compressed_ptrs))]
     target: OwnedCell<super::PointerPair<'a, A, B>>,
-    #[cfg(not(compressed_ptrs))]
     flags: OwnedCell<u32>,
 }
 
@@ -456,30 +452,17 @@ impl<'a, A: Sync, B: Sync, const BIT: u32> Link<'a, A, B, BIT> {
     #[inline]
     pub fn new(link: super::TaggedLink<'a, A, B, BIT>) -> Self {
         const { assert!(BIT != 1 << 31) };
-        Self {
-            #[cfg(compressed_ptrs)]
-            word: OwnedCell::new(link),
-            #[cfg(not(compressed_ptrs))]
-            target: OwnedCell::new(link.target()),
-            #[cfg(not(compressed_ptrs))]
-            flags: OwnedCell::new(link.flags()),
-        }
+        Self { target: OwnedCell::new(link.target()), flags: OwnedCell::new(link.flags()) }
     }
 
     #[inline]
     pub fn snapshot(&self) -> super::TaggedLink<'a, A, B, BIT> {
-        #[cfg(compressed_ptrs)]
-        return self.word.get();
-        #[cfg(not(compressed_ptrs))]
-        return super::TaggedLink::new(self.flags.get(), self.target.get());
+        super::TaggedLink::new(self.flags.get(), self.target.get())
     }
 
     #[inline]
     pub fn publish(&self, link: super::TaggedLink<'a, A, B, BIT>) {
         assert_eq!(self.tag(), ((link.flags() >> 24) & 128) as u8, "cannot change record variant");
-        #[cfg(compressed_ptrs)]
-        self.word.set(link);
-        #[cfg(not(compressed_ptrs))]
         {
             self.flags.set(link.flags());
             self.target.set(link.target());

@@ -38,6 +38,7 @@ ref-cast = "1.0.25"
 thread_local = "1.1.10"
 alloc_counter = { version = "0.0.4", default-features = false, features = ["std"] }
 elsa = "1.11.2"
+static-alloc = { version = "0.4.1", features = ["alloc"] }
 parking_lot = "0.13.0"
 atomic_cell = "0.2.0"
 enum-ptr = { version = "0.2.0", default-features = false }
@@ -45,7 +46,6 @@ atomic_ref = "0.2.1"
 atomic_refcell = "0.1.13"
 criterion2 = { version = "3.2.0", default-features = false } # Benchmarking
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
-region = "4.1.2"
 rustc-hash = "2"
 indexmap = "2"
 hashbrown = { version = "0.17", default-features = false, features = ["inline-more"] }

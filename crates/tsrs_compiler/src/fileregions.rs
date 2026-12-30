@@ -235,7 +235,7 @@ fn global_library_files<'db>(
 
 /// Reads the leaf-reclamation policy selected for CLI programs.
 ///
-/// With a memory target, track leaves by default on compressed Unix builds
+/// With a memory target, track leaves by default on 64-bit Unix builds
 /// with up to `MAX_DEFAULT_CHECKERS` workers.
 /// The comma-separated `TSRS_FREE_LEAVES` options select tracking at any
 /// checker count (1), disable tracking (0), count without retiring (keep),
@@ -245,7 +245,7 @@ pub fn leaf_settings_from_env(checkers: usize) -> LeafSettings {
         return LeafSettings::default();
     }
     // Keep the existing target policy for single-pass checks.
-    if !(tsrs_core::COMPRESSED_PTRS && cfg!(unix)) {
+    if !cfg!(all(unix, target_pointer_width = "64")) {
         return LeafSettings::default();
     }
     let mut settings = LeafSettings { mode: LeafMode::Free, stats: false, every_file: false };
@@ -626,10 +626,9 @@ pub fn stats_report() -> Option<String> {
     let mb = |b: usize| b as f64 / (1 << 20) as f64;
     // Relaxed (all loads): read on the main thread after the pass's threads joined.
     let load = |c: &AtomicUsize| c.load(Ordering::Relaxed);
-    let reserve = tsrs_core::ptr::reserve_stats()
-        .map_or_default(|(_, high)| format!("; arena address space used {:.1} MB", mb(high)));
+    let peak = mb(tsrs_core::arena::chunk_stats().1);
     Some(format!(
-        "tsrs: leaf files: {} of {} checked files ({} more not predicted, {:.1}% of the leaves' nodes), {} candidates; freed {} (registrations only, file graph retains syntax and symbols){reserve}\n",
+        "tsrs: leaf files: {} of {} checked files ({} more not predicted, {:.1}% of the leaves' nodes), {} candidates; freed {} (registrations only, file graph retains syntax and symbols), peak arena chunks {peak:.1} MB\n",
         load(&LEAVES),
         load(&CHECKED_FILES),
         load(&MISSED),

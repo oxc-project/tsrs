@@ -1219,7 +1219,6 @@ fn scratch_regions_route_escapes_to_the_outer_target() {
 /// A retired region's range is never handed out again (fileregions.rs in `tsrs_compiler` frees a checked
 /// file's tree while caches keyed by the address of a node in it may keep stale entries): no later chunk,
 /// of any arena or region on any thread, overlaps it.
-#[cfg(compressed_ptrs)]
 #[test]
 fn retired_regions_are_never_reused() {
     use tsrs_core::arena::Region;
@@ -1987,7 +1986,7 @@ fn packed_slices_do_not_overlap_records_across_chunk_boundaries() {
 }
 
 #[test]
-fn packed_slices_reuse_padding_after_trim_and_growth() {
+fn packed_slices_keep_their_storage_after_trim_and_growth() {
     let region = tsrs_core::arena::Region::new(4096);
     let first = region.allocator().alloc_slice(&[1_u32, 2, 3]);
     region.trim();
@@ -1996,10 +1995,7 @@ fn packed_slices_reuse_padding_after_trim_and_growth() {
     assert!(region.chunks().len() > 1);
     let used = region.used_bytes();
     let single = region.allocator().alloc_slice(&[4_u32]);
-    if tsrs_core::COMPRESSED_PTRS {
-        assert_eq!(single.as_ptr().addr(), first.as_ptr().addr() + size_of_val(first));
-        assert_eq!(region.used_bytes(), used);
-    }
+    assert!(region.used_bytes() >= used + size_of_val(single));
     let next = region.allocator().alloc_slice(&[5_u32]);
     assert_eq!(first, &[1, 2, 3]);
     assert_eq!(single, &[4]);

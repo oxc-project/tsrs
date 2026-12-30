@@ -39,8 +39,7 @@ Details:
 - Run from the repository root, where Cargo selects every workspace crate by default. The command covers all
   targets, including tests and examples. The Fourslash task package is included; the upstream Go suite runs
   through `tools/go-fourslash` without generating Rust fixtures.
-- Also check `--all-features` when changing lint policy. It enables `plain-ptrs`, so check optional features with
-  compressed pointers separately. These scopes include profiling tools and both pointer representations.
+- Also check `--all-features` when changing lint policy. This includes profiling tools and the shared graph.
 - Published crates inherit crates.io metadata from the workspace and declare a description. Benchmarks, test support,
   task crates and WebAssembly stay `publish = false`. See [crate releases](RELEASING_CRATES.md).
 - Generated Rust is linted; fix its generator when Clippy finds something. When generated code intentionally needs
@@ -185,7 +184,7 @@ In place:
 | BOLT on top of PGO for the Linux release binaries (`.github/scripts/bolt.sh`, gates run on the BOLT-optimized glibc binaries) | `notes/perf-build-level.md`: -2.7% / -3.2% / -1.0% wall at 1 / 4 / 8 checkers on the 38k-file codebase, -3.4 to -4.0% on vscode; instruction-cache misses -20%. PGO and BOLT on musl: `notes/perf-musl-pgo-bolt.md` | rustc (its Linux toolchain builds), CPython (`--enable-bolt`) |
 | mimalloc as the global allocator | `notes/perf-build-level.md`: mimalloc v3 beats mimalloc v2, jemalloc and glibc by 3-14% wall; `notes/perf-mimalloc-safe.md` | oxc, Rolldown, Turborepo, Bun |
 | Borrowed graphs, typed writers and scoped workers | [Memory model](PORTING.md#memory-model-the-important-part), [migration measurements](../notes/safe-storage-migration.md) | oxc and Bun (arenas with no `Drop`) |
-| Compressed handles with a niche (`Option<P<'db, T>>` is 4 bytes on compressed targets) | `notes/mem-pointer-compression.md`: -14 to -15% peak memory, +6.5% instructions | oxc and Ruff (`NonMax`/`NonZero` u32 ids), Bun (`StoreRef`) |
+| Historical compressed handles, retired with the raw address reservation | `notes/mem-pointer-compression.md`: -14 to -15% peak memory, +6.5% instructions | oxc and Ruff (`NonMax`/`NonZero` u32 ids), Bun (`StoreRef`) |
 | Packed layouts with size assertions | `notes/mem-layout3.md`, `mem-round2.md`, `mem-round3.md`, `mem-small.md` | oxc, ty, rust-analyzer, Bun |
 | Fx hashing everywhere | `notes/perf-checker-cpu2.md` | oxc, Rolldown, Ruff, rust-analyzer |
 | Inline small vectors for the checker's temporary union filters, applicable index signatures and union-merge metadata | `notes/data-structure-review.md`: four buffers with four inline handles; `notes/data-structure-followups.md`: three merge buffers with four inline indexes, allocation census and paired catalog measurements. Wall time and RSS are mixed | smallvec in oxc, Rolldown, Ruff, Bun |
@@ -205,8 +204,8 @@ In place:
 | Historical leaf reclamation experiment. The compiler tracks candidates under a memory target or on explicit request. It keeps syntax and symbols until the file graph drops. See [safe storage](../notes/safe-storage-migration.md). | `notes/mem-free-leaf-files.md`, `notes/mem-leaf-regions-cost.md`: byte-identical output; vscode -13 to -16% peak RSS at 1-8 checkers on the 8-vCPU runner for 0-1.5% wall time, -11% at 16 checkers on 64 vCPUs for under 1%, -12 to -14% footprint on macOS; other projects -1 to -5%. At 32 checkers +2.4-3.9% wall time (each give-back flushes the TLB of every core running a checker), so off there by default; regions for every file cost 6-9%. Huge-page region slabs (half the memory win) and pre-faulted slabs measured and rejected; at 32 checkers, giving back from another thread, single-page-flush-sized calls, larger batches and holding short spans until the pass ends measured and rejected too (`notes/mem-leaf-regions-32.md`: the cost is the flush interrupts on every checker core, and freeing without any give-back already costs 0.3-2% there, against 0.9-3.8% with them) | Bun (`free_tree`) |
 
 Measured and rejected (do not retry without new evidence): explicit huge pages on top of mimalloc's, pre-faulting and
-mmap'd arena chunks without advice (`notes/linux-perf.md`; the compressed arena's reservation is not mimalloc memory and
-needs the advice: `notes/linux-x86-round.md`); global identifier interning (`notes/mem-round2.md`: parse +9% time); rolling back whole
+mmap'd arena chunks without advice (`notes/linux-perf.md`; the former compressed reservation was separate from mimalloc memory and
+needed the advice: `notes/linux-x86-round.md`); global identifier interning (`notes/mem-round2.md`: parse +9% time); rolling back whole
 regions of speculative work (`notes/mem-overload-rollback.md`); bump regions per inference scope
 (`notes/mem-scoped-arenas.md`: 25 to 50% of scopes keep something reachable). Restructuring generic
 callbacks to cut monomorphization (`notes/monomorphization-audit.md`: closures are 3.6% of the checker's LLVM IR, the

@@ -1,13 +1,11 @@
-#![deny(unsafe_code)]
+#![forbid(unsafe_code)]
 
 pub mod allocator;
 pub mod arena;
 pub mod ptr;
-#[cfg(compressed_ptrs)]
-pub mod reserve;
 pub mod scoped;
-/// Whether `P<T>` is a 32-bit handle (`cfg(compressed_ptrs)`, see build.rs) rather than a reference.
-pub const COMPRESSED_PTRS: bool = cfg!(compressed_ptrs);
+/// Retained for callers with layout-specific assertions. All handles are native borrows.
+pub const COMPRESSED_PTRS: bool = false;
 /// True on targets that cannot start threads (wasm32 without atomics, such as `wasm32-wasip1`, where
 /// `std::thread::spawn` returns `Unsupported`).
 ///

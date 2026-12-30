@@ -70,8 +70,7 @@ impl<T> Graph<T> {
     }
 
     /// A static graph has no Drop call. Avoid queues of destructors that will
-    /// never run. On Linux, large chunks of the default compressed graph
-    /// also request huge pages. Both policies apply only to new workers.
+    /// never run. This applies only to new workers.
     pub fn process_lifetime(&'static self) {
         assert!(self.buffer.is_none(), "a graph buffer can outlive its private records");
         let _ = self.process.set(());
@@ -80,14 +79,7 @@ impl<T> Graph<T> {
     /// Keep a replaceable syntax graph off the worker's shared slabs.
     /// Otherwise a few long-lived chunks can pin most of a retired graph.
     pub fn independent(first_chunk: usize, label: &'static str) -> Self {
-        Self {
-            mode: if cfg!(compressed_ptrs) {
-                super::SlabMode::Independent
-            } else {
-                super::SlabMode::Small
-            },
-            ..Self::named(first_chunk, label)
-        }
+        Self { mode: super::SlabMode::Independent, ..Self::named(first_chunk, label) }
     }
 
     /// Match the lifetime policy of a related graph. Each retains its
@@ -144,17 +136,11 @@ fn new_worker(
     mode: super::SlabMode,
     measured: Option<&GraphCapacity>,
 ) -> RecordArena {
-    #[cfg(all(compressed_ptrs, target_os = "linux"))]
-    let mode =
-        if process && mode == super::SlabMode::Small { super::SlabMode::Process } else { mode };
     let mut records = RecordArena::with_mode(first_chunk, mode);
     let arena = &mut records.storage.arena;
     if !label.is_empty() && crate::memsplit::enabled() {
-        arena.graph = Some(crate::memsplit::GraphWorker::new(
-            label,
-            arena.start.get().addr(),
-            arena.capacity(),
-        ));
+        arena.graph =
+            Some(crate::memsplit::GraphWorker::new(label, arena.start.get(), arena.capacity()));
     }
     if let Some(capacity) = measured {
         capacity.add(arena.capacity());

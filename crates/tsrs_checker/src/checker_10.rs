@@ -2794,8 +2794,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 | if is_readonly { CheckFlags::Readonly } else { CheckFlags::None }
                 | if strip_optional { CheckFlags::StripOptional } else { CheckFlags::None },
         );
-        self.value_symbol_links
-            .insert_new(prop, ValueSymbolLinks::synthetic(self.db, t, prop_name_type));
+        self.value_symbol_links.insert_new(prop, ValueSymbolLinks::synthetic(t, prop_name_type));
         self.mapped_symbol_links.insert_new(
             prop,
             MappedSymbolLinks {

@@ -4,6 +4,7 @@
 
 use rustc_hash::FxHashMap;
 use tsrs_core::CompilerOptions;
+use tsrs_core::arena::Region;
 use tsrs_execute::tsc::{self, System};
 use tsrs_fswatch::{Event, EventKind};
 use tsrs_vfs::FS;
@@ -871,4 +872,41 @@ fn watch_new_unmatched_directory_starts_a_cycle() {
         "{output}"
     );
     assert!(output.contains("Found 0 errors. Watching for file changes."), "{output}");
+}
+
+// tsrs-only: each root file that appears or goes reloads the config, with its whole list of root files. The replaced
+// config lives as long as the programs built from it, not for the session.
+#[test]
+fn watch_frees_replaced_configs() {
+    let mut w = Watch::new(
+        "/home/src/workspaces/project",
+        &[
+            ("/home/src/workspaces/project/tsconfig.json", "{}"),
+            ("/home/src/workspaces/project/a.ts", "export const a = 1;"),
+        ],
+    );
+    let region = |w: &Watch| Region::containing(w.concrete().config().addr());
+    let add = |w: &mut Watch, path: &str| {
+        let full_builds = w.full_builds();
+        w.write(path, "export const x = 1;");
+        w.send(&[(EventKind::UPDATE, path)]);
+        assert_eq!(w.full_builds(), full_builds + 1);
+        assert_eq!(w.concrete().config().file_names().last().map(String::as_str), Some(path));
+    };
+
+    add(&mut w, "/home/src/workspaces/project/b.ts");
+    let first = w.concrete().config().addr();
+    assert!(region(&w).is_some());
+
+    // The program updated in place still uses the config of the full build.
+    let fast_path_builds = w.fast_path_builds();
+    w.write("/home/src/workspaces/project/a.ts", "export const a = 2;");
+    w.send(&[(EventKind::UPDATE, "/home/src/workspaces/project/a.ts")]);
+    assert_eq!(w.fast_path_builds(), fast_path_builds + 1);
+    assert!(Region::containing(first).is_some());
+
+    add(&mut w, "/home/src/workspaces/project/c.ts");
+    // Freed, unless the new config's region took its place.
+    let current = region(&w).unwrap();
+    assert!(Region::containing(first).is_none_or(|region| region.ptr_eq(&current)));
 }

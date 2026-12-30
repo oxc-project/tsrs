@@ -33,7 +33,7 @@ use crate::reserve::{Chunk, alloc_chunk};
 use plain::{Chunk, alloc_chunk};
 pub type Db<'db> = &'db GraphArena;
 
-pub use graph::{GraphArena, GraphBuffer};
+pub use graph::{GraphArena, GraphBuffer, GraphCapacity};
 
 /// Select a storage strategy consistently across crates under feature unification.
 #[macro_export]
@@ -168,6 +168,7 @@ pub struct Arena {
     /// Regions only: values that need drop, dropped when the region is freed.
     drops: RefCell<DropList>,
     graph: Option<crate::memsplit::GraphWorker>,
+    measured: Option<GraphCapacity>,
     /// Regions only: the slab each chunk was carved from, in chunk order (retired chunks, then the current one).
     slabs: RefCell<Vec<Arc<Slab>>>,
     /// Regions only: the chunks are in the registry (`Region::containing`); scratch regions are not.
@@ -309,6 +310,7 @@ impl Arena {
             drops: RefCell::new(DropList::default()),
             slabs: RefCell::new(Vec::new()),
             graph: None,
+            measured: None,
             slab_mode,
         };
         if first_chunk != 0 {
@@ -452,6 +454,9 @@ impl Arena {
         }
         if let Some(graph) = &self.graph {
             graph.add_chunk(base.addr(), size);
+        }
+        if let Some(measured) = &self.measured {
+            measured.add(size);
         }
         self.start.set(base);
         let end = base.wrapping_add(size);

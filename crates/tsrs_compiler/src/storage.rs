@@ -13,6 +13,11 @@ impl<'db> std::ops::Deref for ProgramStorage<'db> {
     }
 }
 impl<'db> ProgramStorage<'db> {
+    pub fn count_chunks(&mut self, capacity: &tsrs_core::arena::GraphCapacity) {
+        self.checker.count_chunks(capacity);
+        self.data.count_chunks(capacity);
+    }
+
     pub fn new(config: tsrs_tsoptions::ConfigDb<'db>) -> Self {
         Self {
             workers: tsrs_core::scoped::Workers::default(),

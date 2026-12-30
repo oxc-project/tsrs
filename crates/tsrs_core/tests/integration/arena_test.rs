@@ -1948,3 +1948,49 @@ fn packed_slices_reuse_padding_after_trim_and_growth() {
     assert_eq!(*record, 7);
     assert!(growth.iter().all(|&b| b == 8));
 }
+
+// One watch generation includes configuration, file and checker storage.
+// Worker arenas can grow independently while the driver is between edits.
+#[test]
+fn graph_capacity_counts_every_worker_and_growth_once() {
+    use tsrs_core::arena::{GraphArena, GraphBuffer, GraphCapacity};
+
+    let capacity = GraphCapacity::default();
+    let mut files = GraphArena::<u32>::new(4096);
+    let mut checker = GraphArena::<u32>::new(4096);
+    files.count_chunks(&capacity);
+    checker.count_chunks(&capacity);
+    assert_eq!(capacity.bytes(), 0);
+
+    let _first = files.writer().alloc(1);
+    let initial = files.local().allocated_bytes();
+    assert_eq!(capacity.bytes(), initial);
+    let _second = files.writer().alloc(2);
+    assert_eq!(capacity.bytes(), initial);
+
+    let worker = std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                let _symbol = files.writer().alloc(3);
+                let arena = checker.local();
+                let bytes = arena.allocated_bytes();
+                let data = arena.alloc_slice(&vec![42_u8; bytes + 1]);
+                assert_eq!(data[bytes], 42);
+                assert!(arena.allocated_bytes() > bytes);
+                files.local().allocated_bytes() + arena.allocated_bytes()
+            })
+            .join()
+            .unwrap()
+    });
+    assert_eq!(capacity.bytes(), initial + worker);
+
+    // A shared buffer can outlive several measured graphs. Only the
+    // graph's private records belong to this generation.
+    let buffer = GraphBuffer::new(4096);
+    let mut buffered = buffer.graph::<String>();
+    buffered.count_chunks(&capacity);
+    let _shared = buffered.local().alloc_copy(123);
+    assert_eq!(capacity.bytes(), initial + worker);
+    let _private = buffered.writer().alloc(String::from("private"));
+    assert!(capacity.bytes() > initial + worker);
+}

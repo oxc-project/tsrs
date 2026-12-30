@@ -64,6 +64,11 @@ impl<'db> std::ops::Deref for ConfigStorage<'db> {
     }
 }
 impl<'db> ConfigStorage<'db> {
+    pub fn count_chunks(&mut self, capacity: &tsrs_core::arena::GraphCapacity) {
+        self.files.count_chunks(capacity);
+        self.data.count_chunks(capacity);
+    }
+
     pub fn store_config(
         &'db self,
         v: ParsedCommandLine<'db>,

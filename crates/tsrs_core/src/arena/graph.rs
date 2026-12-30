@@ -4,8 +4,25 @@
 
 use super::{RecordArena, RecordWriter};
 use std::marker::PhantomData;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use thread_local::ThreadLocal;
+
+/// Cumulative bytes of arena chunks acquired by a group of graphs.
+/// Only chunk growth touches the counter. Worker cursors stay private.
+#[derive(Clone, Default)]
+pub struct GraphCapacity(Arc<AtomicUsize>);
+
+impl GraphCapacity {
+    pub(super) fn add(&self, bytes: usize) {
+        // Relaxed: this estimate does not publish any graph data.
+        self.0.fetch_add(bytes, Ordering::Relaxed);
+    }
+    pub fn bytes(&self) -> usize {
+        // Relaxed: a concurrent allocation may count towards the next cycle.
+        self.0.load(Ordering::Relaxed)
+    }
+}
 
 /// A graph that keeps each worker's records alive after the worker exits.
 ///
@@ -22,6 +39,7 @@ pub struct GraphArena<T = ()> {
     label: &'static str,
     mode: super::SlabMode,
     process: OnceLock<()>,
+    measured: Option<GraphCapacity>,
     records: PhantomData<Mutex<T>>,
 }
 
@@ -39,8 +57,16 @@ impl<T> GraphArena<T> {
             buffer: None,
             first_chunk,
             process: OnceLock::new(),
+            measured: None,
             records: PhantomData,
         }
+    }
+
+    /// Include this graph's private storage in the count, starting
+    /// with the first worker. Shared buffers belong to several graphs.
+    pub fn count_chunks(&mut self, capacity: &GraphCapacity) {
+        assert!(self.private.get().is_none(), "graph already has workers");
+        self.measured = Some(capacity.clone());
     }
 
     /// A static graph has no Drop call. Avoid queues of destructors that will
@@ -78,7 +104,13 @@ impl<T> GraphArena<T> {
     #[inline]
     fn private(&self) -> &RecordArena {
         self.private.get_or_init(Default::default).get_or(|| {
-            new_worker(self.first_chunk, self.label, self.process.get().is_none(), self.mode)
+            new_worker(
+                self.first_chunk,
+                self.label,
+                self.process.get().is_none(),
+                self.mode,
+                self.measured.as_ref(),
+            )
         })
     }
 
@@ -97,6 +129,7 @@ fn new_worker(
     label: &'static str,
     track_drops: bool,
     mode: super::SlabMode,
+    measured: Option<&GraphCapacity>,
 ) -> RecordArena {
     let mut records = RecordArena::with_mode(first_chunk, mode);
     let arena = &mut records.storage.arena;
@@ -106,6 +139,10 @@ fn new_worker(
             arena.start.get().addr(),
             arena.capacity(),
         ));
+    }
+    if let Some(capacity) = measured {
+        capacity.add(arena.capacity());
+        arena.measured = Some(capacity.clone());
     }
     arena.track_drops = track_drops;
     records

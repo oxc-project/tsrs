@@ -24,6 +24,10 @@ impl<'db: 'cx, 'cx> std::ops::Deref for CheckerStorage<'db, 'cx> {
     }
 }
 impl<'db: 'cx, 'cx> CheckerStorage<'db, 'cx> {
+    pub fn count_chunks(&mut self, capacity: &tsrs_core::arena::GraphCapacity) {
+        self.data.count_chunks(capacity);
+    }
+
     /// The CLI owns these two graphs for its only invocation.
     pub fn process_lifetime(&'static self) {
         self.config.files.process_lifetime();

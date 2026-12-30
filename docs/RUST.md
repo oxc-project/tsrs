@@ -64,7 +64,8 @@ An upgrade is a pull request of its own:
 
 ## Source checks
 
-Compiler libraries, including the allocator and platform transports, forbid unsafe code at
+The workspace denies unsafe code in every target, including build scripts, examples and
+integration tests. Compiler libraries, including the allocator and platform transports, forbid it at
 the crate root. The WebAssembly guest denies unsafe code and scopes a lint expectation to
 the generated `wit-bindgen` exports. The [source audit](../notes/unsafe-audit.md) covers
 handwritten Rust. Use safe library APIs for platform calls and low-level memory operations.

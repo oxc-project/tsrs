@@ -1,18 +1,18 @@
 #![deny(unsafe_code)]
+#![expect(
+    clippy::multiple_crate_versions,
+    reason = "the WIT generator uses heck 0.5 while ouroboros uses 0.4"
+)]
 
 // tsc as a WebAssembly module (wasm32-wasip1) over a host file system: notes/wasm-build.md has the design and the
 // numbers, npm/tsrs-wasm the JS host.
 //
-// ABI (one request per module instance; the host compiles the module once and instantiates it per run):
-//   tsrs_input(len) -> ptr    a buffer of `len` bytes for the request
-//   tsrs_run() -> status      runs it; tsc's text goes to stdout (WASI fd 1); returns the exit status
-//   tsrs_output() -> ptr      the reply (empty, or the JSON diagnostics with REQUEST_JSON_DIAGNOSTICS)
-//   tsrs_output_len() -> len
+// Each instance compiles one request. The host passes the request bytes and receives
+// the exit status and optional JSON reply. tsc's normal output goes to WASI fd 1.
 // Request: NUL-separated UTF-8, `cwd \0 flags` then `\0 arg` per tsc argument; flags is the decimal of the
 // REQUEST_* bits. A panic prints Rust's message on stderr and exits with status 5 (native tsrs's status for a panicked
 // driver thread). A trap (shadow-stack overflow, allocation failure) never returns here; the JS host maps it to 5 too.
 
-#[cfg_attr(target_family = "wasm", expect(unsafe_code, reason = "imports the host filesystem ABI"))]
 mod host;
 mod json;
 mod sys;
@@ -84,45 +84,47 @@ fn run_with_output(request: &[u8], out: Box<dyn Write + Send>) -> (i32, Vec<u8>)
 }
 
 #[cfg(target_family = "wasm")]
-#[expect(unsafe_code, reason = "exports stable WebAssembly entry point names")]
+#[expect(
+    clippy::mem_forget,
+    clippy::same_length_and_capacity,
+    reason = "wit-bindgen transfers boxed slices through the canonical ABI"
+)]
 mod abi {
-    use std::cell::RefCell;
+    // The canonical ABI owns the request, reply and file data. No buffer
+    // has to remain live between calls to the compiler or the host.
+    wit_bindgen::generate!({
+        inline: "
+            package tsrs:driver;
+            world compiler {
+                variant response { data(list<u8>), not-found, error(list<u8>) }
+                import fs: func(op: u32, arg: list<u8>) -> response;
+                export compile: func(request: list<u8>) -> tuple<s32, list<u8>>;
+            }
+        ",
+    });
 
-    thread_local! {
-        static INPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
-        static OUTPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    #[expect(
+        unsafe_code,
+        reason = "wit-bindgen generates the canonical ABI export and post-return adapters"
+    )]
+    mod exports {
+        use crate::Compiler;
+        super::export!(Compiler with_types_in super);
     }
+}
 
-    #[unsafe(no_mangle)]
-    pub extern "C" fn tsrs_input(len: usize) -> *mut u8 {
-        INPUT.with_borrow_mut(|input| {
-            input.clear();
-            input.resize(len, 0);
-            input.as_mut_ptr()
-        })
-    }
+#[cfg(target_family = "wasm")]
+struct Compiler;
 
-    #[unsafe(no_mangle)]
-    pub extern "C" fn tsrs_run() -> i32 {
+#[cfg(target_family = "wasm")]
+impl abi::Guest for Compiler {
+    fn compile(request: Vec<u8>) -> (i32, Vec<u8>) {
         let default_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             default_hook(info);
             std::process::exit(tsrs_execute::tsc::ExitStatus::NotImplemented as i32);
         }));
-        let request = INPUT.with_borrow_mut(std::mem::take);
-        let (status, reply) = super::run(&request);
-        OUTPUT.with_borrow_mut(|output| *output = reply);
-        status
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "C" fn tsrs_output() -> *const u8 {
-        OUTPUT.with_borrow(Vec::as_ptr)
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "C" fn tsrs_output_len() -> usize {
-        OUTPUT.with_borrow(Vec::len)
+        run(&request)
     }
 }
 

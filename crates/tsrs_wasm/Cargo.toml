@@ -28,6 +28,9 @@ tsrs_compiler.workspace = true
 tsrs_execute.workspace = true
 tsrs_contentmapper.workspace = true
 
+[target.'cfg(target_family = "wasm")'.dependencies]
+wit-bindgen.workspace = true
+
 [dev-dependencies]
 # Only the encoder-equality test uses it; dev-dependencies never link into the module.
 tsrs_api.workspace = true

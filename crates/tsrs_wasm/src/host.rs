@@ -1,10 +1,8 @@
-// The host file system: every file operation is a call to the JS host (`tsrs_host.fs` / `tsrs_host.fs_take`), so the
+// The host file system: every file operation is a call to the JS host through WIT, so the
 // same module serves Node's real file system, an in-memory map and browsers. Reads go through tsrs_vfs's `Common`
 // (as osvfs does), so BOM handling, UTF-16 decoding and symlink following are the native code.
 //
-// Protocol: `fs(op, ptr, len)` gets the op's argument bytes and returns the result length n >= 0 (the host stages n
-// bytes, which `fs_take(ptr)` copies into a buffer of n bytes), -1 for "not found", or -2 - n with an n-byte error
-// text staged. Ops and their argument / result bytes:
+// The host returns bytes, a missing-path marker or the error text. Operations and argument bytes
 //   0 Read      path                          -> file bytes
 //   1 Stat      path                          -> "<f|d|o> <size> <mtime ns>" (symlinks followed)
 //   2 ReadDir   path                          -> "<f|d|l|o><name>\0" per entry (l = symlink, o = other)
@@ -36,50 +34,14 @@ pub enum HostError {
 }
 
 #[cfg(target_family = "wasm")]
-enum HostCallResult {
-    Data(usize),
-    NotFound,
-    Error(usize),
-}
-
-#[cfg(target_family = "wasm")]
-impl HostCallResult {
-    fn from_wire(value: i32) -> Self {
-        match value {
-            -1 => Self::NotFound,
-            0.. => Self::Data(value as usize),
-            _ => Self::Error(
-                usize::try_from(-2_i64 - i64::from(value)).expect("host error length is invalid"),
-            ),
-        }
-    }
-}
-
-#[cfg(target_family = "wasm")]
-#[link(wasm_import_module = "tsrs_host")]
-unsafe extern "C" {
-    fn fs(op: u32, ptr: *const u8, len: usize) -> i32;
-    fn fs_take(ptr: *mut u8);
-}
-
-/// One host call: the op's argument bytes in, its result bytes (or error) out.
-#[cfg(target_family = "wasm")]
 pub fn call(op: u32, arg: &[u8]) -> Result<Vec<u8>, HostError> {
-    // SAFETY: the host reads `arg.len()` bytes at `arg.as_ptr()` during the call and keeps no reference to them.
-    let status = HostCallResult::from_wire(unsafe { fs(op, arg.as_ptr(), arg.len()) });
-    let n = match status {
-        HostCallResult::Data(length) | HostCallResult::Error(length) => length,
-        HostCallResult::NotFound => return Err(HostError::NotFound),
-    };
-    let mut out = vec![0u8; n];
-    // SAFETY: the host staged exactly `n` bytes for this call; `fs_take` copies them into `out`, which has `n` bytes.
-    unsafe { fs_take(out.as_mut_ptr()) };
-    match status {
-        HostCallResult::Data(_) => Ok(out),
-        HostCallResult::Error(_) => {
-            Err(HostError::Other(tsrs_core::utf8::from_utf8_lossy(&out).into_owned()))
+    use crate::abi::{Response, fs};
+    match fs(op, arg) {
+        Response::Data(bytes) => Ok(bytes),
+        Response::NotFound => Err(HostError::NotFound),
+        Response::Error(bytes) => {
+            Err(HostError::Other(tsrs_core::utf8::from_utf8_lossy(&bytes).into_owned()))
         }
-        HostCallResult::NotFound => unreachable!(),
     }
 }
 

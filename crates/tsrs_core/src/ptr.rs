@@ -737,11 +737,11 @@ impl crate::frozen::SharedValue for PackedText<'_> {
 }
 
 #[cfg(target_pointer_width = "32")]
-impl<'a, T> crate::frozen::SharedValue for PackedSlice<'a, T> {
+impl<T> crate::frozen::SharedValue for PackedSlice<'_, T> {
     crate::shared_fallback!(@clone);
 }
 #[cfg(target_pointer_width = "32")]
-impl<'a, T> crate::frozen::SharedValue for Option<PackedSlice<'a, T>> {
+impl<T> crate::frozen::SharedValue for Option<PackedSlice<'_, T>> {
     crate::shared_fallback!(@clone);
 }
 

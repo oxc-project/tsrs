@@ -21,6 +21,18 @@ ts-rust's wasm build (pingdotgg/ts-rust, `crates/ts_wasm`, `npm/wasm`); the code
 
 ## ABI and file-system protocol
 
+The Rust guest uses WIT byte lists for the request, reply and host files. A file operation returns one
+of three variants carrying data, a missing-path marker or the error bytes. `wit-bindgen` generates the
+canonical ABI and its allocation and return adapters. Only that generated export code needs a Rust
+unsafe-code lint exception.
+
+`tools/wasm/build.sh` uses Binaryen 133 to link `tools/wasm/host.wat` with the guest. The adapter
+converts the existing two-call host protocol to the WIT variant, asks the guest allocator for the
+exact result size, and transfers the request once. The reply lives until the instance is discarded.
+The build removes internal exports and checks the public surface. Both `wasm-merge` and `wasm-opt`
+are required even when `WASM_OPT=none` skips optimization passes. The npm module and host use the same
+wire format as before.
+
 Exports: `tsrs_input(len) -> ptr`, `tsrs_run() -> status`, `tsrs_output() -> ptr`, `tsrs_output_len() -> len`.
 Request: NUL-separated UTF-8, `cwd \0 flags` then `\0 arg` per argument; flags 1 = JSON diagnostics (reply = the
 API's `DiagnosticResponse` array, UTF-16 positions), 2 = case-insensitive host fs, 4 = stdout is a tty. tsc's text

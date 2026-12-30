@@ -3,7 +3,7 @@
 #   tools/wasm/build.sh                 release with opt-level s, then wasm-opt -Os
 #   OPT=z tools/wasm/build.sh           opt-level z (wasm-opt --flatten --rereloop -Oz -Oz)
 #   OPT=s tools/wasm/build.sh           opt-level s + -C llvm-args=-inlinehint-threshold=150 (wasm-opt -Os)
-#   WASM_OPT=none tools/wasm/build.sh   skip wasm-opt (fast development builds)
+#   WASM_OPT=none tools/wasm/build.sh   skip optimization passes (still links with Binaryen)
 #   OUT=<file>                          also copy the module there
 # Fails when a build path (worktree, $HOME, cargo registry, rust sysroot) is left in the module, when the module
 # imports anything but tsrs_host.{fs,fs_take} and wasi_snapshot_preview1.*, or when it imports thread-spawn.
@@ -36,27 +36,32 @@ CARGO_PROFILE_RELEASE_OPT_LEVEL="$wasm_opt_level" \
 RAW="$TARGET_DIR/wasm32-wasip1/release/tsrs_wasm.wasm"
 WORK="$TARGET_DIR/wasm-build"
 mkdir -p "$WORK"
-cp "$RAW" "$WORK/tsrs.raw.wasm"
+# The features rustc enabled, from the module's target_features section.
+features=$(node -e '
+  const m = new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));
+  const s = WebAssembly.Module.customSections(m, "target_features")[0];
+  const out = [];
+  if (s) {
+    const b = new Uint8Array(s); let i = 0;
+    const leb = () => { let r = 0, sh = 0, x; do { x = b[i++]; r |= (x & 127) << sh; sh += 7; } while (x & 128); return r; };
+    const n = leb();
+    for (let k = 0; k < n; k++) { const prefix = String.fromCharCode(b[i++]); const len = leb(); const name = new TextDecoder().decode(b.subarray(i, i + len)); i += len; if (prefix === "+") out.push("--enable-" + (name === "nontrapping-fptoint" ? "nontrapping-float-to-int" : name)); }
+  }
+  console.log(out.join(" "));' "$RAW")
 
-if [ "${WASM_OPT:-}" = none ]; then
-  cp "$RAW" "$WORK/tsrs.wasm"
-else
-  # The features rustc enabled, from the module's target_features section.
-  features=$(node -e '
-    const m = new WebAssembly.Module(require("fs").readFileSync(process.argv[1]));
-    const s = WebAssembly.Module.customSections(m, "target_features")[0];
-    const out = [];
-    if (s) {
-      const b = new Uint8Array(s); let i = 0;
-      const leb = () => { let r = 0, sh = 0, x; do { x = b[i++]; r |= (x & 127) << sh; sh += 7; } while (x & 128); return r; };
-      const n = leb();
-      for (let k = 0; k < n; k++) { const prefix = String.fromCharCode(b[i++]); const len = leb(); const name = new TextDecoder().decode(b.subarray(i, i + len)); i += len; if (prefix === "+") out.push("--enable-" + (name === "nontrapping-fptoint" ? "nontrapping-float-to-int" : name)); }
-    }
-    console.log(out.join(" "));' "$RAW")
+# Link the typed guest to the stable npm host protocol. Both tools must use
+# the guest's features so the linker cannot introduce newer Wasm encodings.
+# shellcheck disable=SC2086
+wasm-merge $features "$RAW" compiler tools/wasm/host.wat '$root' -o "$WORK/tsrs.raw.wasm"
+passes=""
+if [ "${WASM_OPT:-}" != none ]; then
   if [ "$OPT" = z ]; then passes="--flatten --rereloop -Oz -Oz"; else passes="-Os"; fi
-  # shellcheck disable=SC2086 # word splitting of the flag lists is intended
-  wasm-opt $features $passes --strip-debug --strip-producers "$RAW" -o "$WORK/tsrs.wasm"
 fi
+# Only the four tsrs entry points are callable by a host. In particular,
+# the canonical ABI allocation and post-return functions stay private.
+# shellcheck disable=SC2086
+wasm-opt $features --remove-exports=fs --remove-exports='cabi_*' --remove-exports=compile \
+  $passes --strip-debug --strip-producers "$WORK/tsrs.raw.wasm" -o "$WORK/tsrs.wasm"
 MOD="$WORK/tsrs.wasm"
 
 # Leak check: no build path may remain.
@@ -78,6 +83,9 @@ node -e '
     console.error("error: unexpected import " + i.module + "." + i.name); bad = true;
   }
   if (wasi.includes("thread-spawn") || WebAssembly.Module.imports(m).some((i) => i.name === "thread-spawn")) { console.error("error: thread-spawn import"); bad = true; }
+  const actual = WebAssembly.Module.exports(m).map((e) => e.name).sort();
+  const expected = ["_initialize", "memory", "tsrs_input", "tsrs_output", "tsrs_output_len", "tsrs_run"];
+  if (actual.join() !== expected.join()) { console.error("error: unexpected module exports " + actual); bad = true; }
   console.log("WASI imports: " + wasi.join(" "));
   process.exit(bad ? 1 : 0);' "$MOD"
 

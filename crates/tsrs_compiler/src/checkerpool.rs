@@ -546,8 +546,8 @@ pub(super) fn max_memory() -> usize {
     })
 }
 
-// `TSRS_CHECKER_REGIONS=1` (docs/DEBUGGING.md): every checker of the pool runs in a region of its own, as in watch mode
-// and the language server, also in a one-shot run, to measure what regions cost against the thread arenas.
+// `TSRS_CHECKER_REGIONS=1` also enables scratch scopes for retained
+// checkers in a one-shot run. Typed records still belong to their graphs.
 fn checker_regions_forced() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("TSRS_CHECKER_REGIONS").is_some_and(|v| v == "1"))

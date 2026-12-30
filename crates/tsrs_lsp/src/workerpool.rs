@@ -2,10 +2,8 @@
 // goroutine per request). As in Go, a job never waits for a thread: when every worker is busy (often blocked on a
 // checker, e.g. behind the one diagnostics checker), `go` starts another, so a request that needs no checker or a
 // free one does not queue behind them. Up to `max(4, available_parallelism)` workers can wait for more jobs on
-// this compiler graph; one started beyond that exits as soon as it finds no job, handing back its thread arena
-// and slab (tsrs_core ptr `ReleaseAtExit`, arena `CurrentSlab`), so the number of threads follows the number of
-// requests in flight, like Go's goroutines. Each has a 512 MB stack (the checker recurses as deeply as in the CLI;
-// Go's goroutine stacks grow without a fixed limit); the reservation is virtual.
+// this compiler graph. Extra workers exit as soon as they find no job. Their published records stay
+// alive until the graph drops. Each worker reserves a 512 MiB virtual stack for deep checker recursion.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};

@@ -198,8 +198,8 @@ fn transpile_program<'db>(
     );
     let mut program_options = ProgramOptions::new(db.store_config(config), host);
     program_options.skip_module_resolution = true;
-    // Single-threaded: parsing, binding and checking must allocate on this thread so everything lands in the
-    // scratch region (worker threads would allocate into their own never-freed arenas).
+    // Each request has its own compiler graph. Keep the single-input
+    // pipeline on this thread until its output and diagnostics are owned.
     program_options.single_threaded = Tristate::True;
     // Go transpiles under the request's context.
     let ctx = crate::session::request_context();

@@ -384,7 +384,7 @@ Keep the result alive while using its borrowed view.
 
 ## `P::get` shadows `T::get`
 
-`P<T>` has an inherent `get(&self) -> &T`. Method lookup finds it before any `get` defined on `T`, so
-`p.get(key)` on a `P<SymbolTable>`/`P<Relation>`-like value does not compile. Arena types therefore do not name
-methods `get`: use `lookup` (`SymbolTable::lookup(name)`), or call through the deref explicitly: `(*p).get(key)`.
+`P<'db, T>` has an inherent `get(&self) -> &T`. Method lookup finds it before any `get` defined on `T`, so
+`p.get(key)` on a `P<'db, SymbolTable<'db>>` does not compile. Prefer `p.lookup(name)` for a
+symbol table, or call `(*p).get(key)` through the dereference explicitly.
 Field access is unaffected (`p.field.get()` is `Cell::get`).

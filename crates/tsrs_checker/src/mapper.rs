@@ -561,7 +561,7 @@ impl<'db: 'cx, 'cx> ConditionalMapper<'db, 'cx> {
         let m = self.0;
         if matches!(m.0, MapperValue::ConditionalArray { .. }) {
             // Only this consuming token can return the mapper and all of
-            // its slots. They were allocated together in the same region.
+            // its slots. They borrow the same checker graph.
             if !m.escaped() && !tsrs_core::sharedgraph::frozen(&*m) {
                 IdleMapper(m).keep(pool, CONDITIONAL_ARRAY);
             }

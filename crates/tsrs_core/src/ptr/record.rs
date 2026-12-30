@@ -313,17 +313,37 @@ impl<T: zerocopy::IntoBytes + zerocopy::Immutable, F> Label for Choice<T, F> {
 use super::ArenaPtr;
 use crate::OwnedCell;
 
-/// A parent, a small kind, the payload index and two marker bits.
-/// Only the parent and markers can change after allocation.
-pub struct Parent<'a, N, K, T = u8, U = ()> {
-    parent: OwnedCell<Option<ArenaPtr<'a, N>>>,
+/// Fixed node metadata. Payload variants carry this in the padding
+/// between their discriminant and their aligned field.
+pub struct NodeInfo<K, T> {
     kind: K,
     tag: T,
-    slots: U,
     markers: OwnedCell<u8>,
 }
 
-impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable, U> Label for Parent<'_, N, K, T, U> {
+impl<K, T> NodeInfo<K, T> {
+    #[inline]
+    pub fn new(kind: K, markers: u8, tag: T) -> Self {
+        Self { kind, tag, markers: OwnedCell::new(markers) }
+    }
+}
+
+impl<K, T> AsRef<Self> for NodeInfo<K, T> {
+    fn as_ref(&self) -> &Self {
+        self
+    }
+}
+
+/// A mutable parent and the fields of the node's concrete variant.
+pub struct Parent<'a, N, K, T = u8, U = NodeInfo<K, T>> {
+    parent: OwnedCell<Option<ArenaPtr<'a, N>>>,
+    slots: U,
+    info: PhantomData<fn() -> (K, T)>,
+}
+
+impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable, U: AsRef<NodeInfo<K, T>>> Label
+    for Parent<'_, N, K, T, U>
+{
     #[inline]
     fn with_tag(self, tag: u8) -> Self {
         assert_eq!(self.tag(), tag, "wrong record variant");
@@ -335,17 +355,16 @@ impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable, U> Label for Parent<'_,
     #[inline]
     fn read(&self) -> (u8, ()) {
         const { assert!(size_of::<T>() == 1) };
-        (self.tag.as_bytes()[0], ())
+        (self.slots.as_ref().tag.as_bytes()[0], ())
     }
 }
 
-impl<'a, N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable, U>
-    Parent<'a, N, K, T, U>
-{
+impl<'a, N: Sync, K: Copy, T: Copy, U: AsRef<NodeInfo<K, T>>> Parent<'a, N, K, T, U> {
     #[inline]
-    pub fn with_slots(kind: K, markers: u8, tag: T, slots: U) -> Self {
-        Self { parent: OwnedCell::new(None), kind, tag, slots, markers: OwnedCell::new(markers) }
+    pub fn with_slots(slots: U) -> Self {
+        Self { parent: OwnedCell::new(None), slots, info: PhantomData }
     }
+
     #[inline]
     pub fn slots(&self) -> &U {
         &self.slots
@@ -353,12 +372,12 @@ impl<'a, N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable, 
 
     #[inline]
     pub fn variant(&self) -> T {
-        self.tag
+        self.slots.as_ref().tag
     }
 
     #[inline]
     pub fn kind(&self) -> K {
-        self.kind
+        self.slots.as_ref().kind
     }
 
     #[inline]
@@ -373,54 +392,20 @@ impl<'a, N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable, 
 
     #[inline]
     pub fn markers(&self) -> u8 {
-        self.markers.get()
+        self.slots.as_ref().markers.get()
     }
 
     #[inline]
     pub fn mark(&self, mask: u8) {
-        self.markers.set(self.markers.get() | mask);
+        let markers = &self.slots.as_ref().markers;
+        markers.set(markers.get() | mask);
     }
 }
 
-impl<N: Sync, K: Copy, T: Copy + zerocopy::IntoBytes + zerocopy::Immutable> Parent<'_, N, K, T> {
+impl<N: Sync, K: Copy, T: Copy> Parent<'_, N, K, T> {
     #[inline]
     pub fn new(kind: K, markers: u8, tag: T) -> Self {
-        Self::with_slots(kind, markers, tag, ())
-    }
-}
-
-/// A dropless node borrows its typed parent state and payload slot.
-/// Overlay builds own their cells directly so their destructors run.
-#[cfg(not(feature = "shared-graph"))]
-pub type NodeParent<'a, N, K, T, U> = &'a Parent<'a, N, K, T, U>;
-#[cfg(feature = "shared-graph")]
-pub type NodeParent<'a, N, K, T, U> = Parent<'a, N, K, T, U>;
-
-#[cfg(not(feature = "shared-graph"))]
-impl<N, K, T: zerocopy::IntoBytes + zerocopy::Immutable, U> Label for &Parent<'_, N, K, T, U> {
-    #[inline]
-    fn with_tag(self, tag: u8) -> Self {
-        assert_eq!(self.tag(), tag, "wrong record variant");
-        self
-    }
-    type Snapshot = ();
-    #[inline]
-    fn read(&self) -> (u8, ()) {
-        (**self).read()
-    }
-}
-
-impl<'a, N, K, T, U> Parent<'a, N, K, T, U> {
-    #[cfg(not(feature = "shared-graph"))]
-    #[inline]
-    pub fn in_node(self, local: &'a RecordArena) -> NodeParent<'a, N, K, T, U> {
-        local.alloc_ref_dropless(self)
-    }
-    #[cfg(feature = "shared-graph")]
-    #[must_use]
-    #[inline]
-    pub fn in_node(self, _local: &'a RecordArena) -> NodeParent<'a, N, K, T, U> {
-        self
+        Self::with_slots(NodeInfo::new(kind, markers, tag))
     }
 }
 

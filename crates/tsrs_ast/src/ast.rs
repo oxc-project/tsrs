@@ -138,12 +138,8 @@ fn node_fields(loc: TextRange, flags: NodeFlags) -> NodeFields {
     NodeFields { flags: OwnedCell::new(flags), id: AtomicU32::new(0), loc: LocationCell::new(loc) }
 }
 
-fn new_header<'db, T: NodePayload<'db>>(
-    local: &'db tsrs_core::arena::RecordArena,
-    kind: Kind,
-    marker: u8,
-) -> NodeHeader<'db> {
-    tsrs_core::ptr::record::Parent::with_slots(kind, marker << 1, T::TAG, T::links()).in_node(local)
+fn new_header<'db, T: NodePayload<'db>>(kind: Kind, marker: u8) -> NodeHeader<'db> {
+    NodeHeader::with_slots(T::links(NodeInfo::new(kind, marker << 1, T::TAG)))
 }
 
 /// Creates a node that no factory makes (flow data), whose data struct is `data`.
@@ -155,7 +151,7 @@ pub(crate) fn new_node<'db, T: NodePayload<'db>>(
     data.allocate(
         db,
         db.local(),
-        new_header::<T>(db.local(), kind, 0),
+        new_header::<T>(kind, 0),
         node_fields(undefined_text_range(), NodeFlags::None),
     )
     .0
@@ -191,12 +187,8 @@ impl<'db> NodeFactory<'db> {
         loc: TextRange,
         flags: NodeFlags,
     ) -> (P<'db, Node<'db>>, &'db T) {
-        let (node, payload) = data.allocate(
-            self.db,
-            self.local,
-            new_header::<T>(self.local, kind, tag),
-            node_fields(loc, flags),
-        );
+        let (node, payload) =
+            data.allocate(self.db, self.local, new_header::<T>(kind, tag), node_fields(loc, flags));
         (self.created(node), payload)
     }
 
@@ -528,8 +520,8 @@ pub struct SyntheticTypeId {
 /// `NodeData`, `as_*()` and the generated accessors read it in place. Data structs without fields (`Token`,
 /// `KeywordTypeNode`, ...) allocate only the header.
 ///
-/// The header is 24 bytes: one word borrows the parent state and typed payload link (`NodeHeader`),
-/// and the id is stored in 32 bits (ordinary ids are 31-bit; the high bit tags ids from a checker's reserved
+/// The 64-bit header stores the parent and typed link inline in 40 bytes. Its 32-bit id holds ordinary
+/// 31-bit ids and uses the high bit for ids from a checker's reserved
 /// 64-bit block range, decoded by `get_node_id`).
 #[repr(transparent)]
 #[derive(ref_cast::RefCast)]
@@ -544,15 +536,18 @@ pub struct NodeFields {
 
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     {
-        assert!(std::mem::size_of::<Node>() == 24);
+        assert!(
+            std::mem::size_of::<Node>() == if cfg!(target_pointer_width = "64") { 40 } else { 32 }
+        );
         // Node allocations must stay off the region's destructor list.
         assert!(!std::mem::needs_drop::<Node>());
         assert!(!std::mem::needs_drop::<NodeList>());
     };
 };
 
+pub(crate) type NodeInfo = tsrs_core::ptr::record::NodeInfo<Kind, NodeDataTag>;
 pub(crate) type NodeHeader<'db> =
-    tsrs_core::ptr::record::NodeParent<'db, Node<'db>, Kind, NodeDataTag, NodeLinks<'db>>;
+    tsrs_core::ptr::record::Parent<'db, Node<'db>, Kind, NodeDataTag, NodeLinks<'db>>;
 type NodeRecord<'db> = tsrs_core::ptr::record::Record<NodeFamily<'db>, NodeFields, NodeHeader<'db>>;
 pub type NodeAlloc<'db, T> =
     tsrs_core::ptr::record::Block<NodeFamily<'db>, NodeFields, NodeHeader<'db>, T>;
@@ -2139,7 +2134,7 @@ impl<'db> NodeFactory<'db> {
         }
         let block = <SourceFile<'db> as NodePayload<'db>>::VARIANT.pack(
             node_fields(undefined_text_range(), NodeFlags::None),
-            new_header::<SourceFile<'db>>(self.local, Kind::SourceFile, 0),
+            new_header::<SourceFile<'db>>(Kind::SourceFile, 0),
             SourceFile {
                 db: self.db,
                 handles: OnceLock::new(),

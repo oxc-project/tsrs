@@ -63,10 +63,7 @@ pub struct Identifier<'db> {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(
-        std::mem::size_of::<NodeAlloc<Identifier>>()
-            == if tsrs_core::COMPRESSED_PTRS { 32 } else { 40 }
-    );
+    assert!(std::mem::size_of::<NodeAlloc<Identifier>>() == 56);
 };
 
 #[cfg(target_pointer_width = "32")]

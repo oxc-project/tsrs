@@ -599,12 +599,15 @@ fn kinds_and_flags() {
         assert!(std::mem::size_of::<Node>() > 24);
     } else {
         assert!(!std::mem::needs_drop::<Node>());
-        assert_eq!(std::mem::size_of::<Node>(), 24);
+        assert_eq!(
+            std::mem::size_of::<Node>(),
+            if cfg!(target_pointer_width = "64") { 40 } else { 32 }
+        );
     }
 }
 
 #[test]
-fn node_header_word_keeps_kind_tag_and_parent() {
+fn node_header_keeps_kind_tag_and_parent() {
     let db = &tsrs_ast::FileStorage::new(8192);
 
     let f = NodeFactory::fresh(db);

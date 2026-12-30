@@ -217,6 +217,113 @@ fn program_emit_returns_the_maps_written_for_javascript_and_declarations() {
     assert_eq!(api_output, file_output);
 }
 
+// Watch can ask for globals after checking only one module. A later
+// query on an idle slot must run, count its checker and keep its owner.
+#[test]
+fn watch_activates_reference_checkers_as_files_are_visited() {
+    if tsrs_core::sharedgraph::COMPILED_IN
+        || tsrs_core::ptr::shared_check::enabled()
+        || !super::isolated::in_child(
+            "program_test::watch_activates_reference_checkers_as_files_are_visited",
+            &[("TSRS_LAZY_DTS", "1"), ("TSRS_CHECKER_ASSIGNMENT", "go")],
+        )
+    {
+        return;
+    }
+
+    let config = tsrs_compiler::ConfigStorage::new();
+    let mut storage = tsrs_compiler::ProgramStorage::new(&config);
+    storage.watch_libraries = tsrs_compiler::WatchLibraries::enabled();
+    let db = &storage;
+    let ctx = Context::default();
+    for no_emit in [true, false] {
+        let json = format!(
+            r#"{{"compilerOptions":{{"noLib":true,"types":[],"noEmit":{no_emit},"checkers":2}},"files":["a.ts","b.ts"]}}"#
+        );
+        let files = [
+            ("/src/tsconfig.json", json.as_str()),
+            ("/src/a.ts", "export const a: string = 1;"),
+            ("/src/b.ts", "export const b: string = 2;"),
+        ];
+        let mut opts = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
+        opts.checker_regions = true;
+        opts.single_threaded = tsrs_core::Tristate::False;
+        let program = new_program(db, &ctx, opts).unwrap();
+        let a = program.get_source_file("/src/a.ts").unwrap();
+        let b = program.get_source_file("/src/b.ts").unwrap();
+        let records = db.checker.local_records();
+        let before = records.used_bytes();
+        let run = |file| {
+            assert!(program.for_each_checker_query(&ctx, &[file], |checker, _, f| {
+                assert_eq!(f, file);
+                let diagnostics = checker.get_diagnostics_exported(&ctx, f);
+                assert_eq!(diagnostics.len(), 1);
+                assert_eq!(diagnostics[0].code(), 2322);
+                assert_eq!(diagnostics[0].file(), Some(f));
+            }));
+        };
+        run(b);
+        let check_globals = || {
+            let globals = program.get_global_diagnostics(&ctx);
+            assert_eq!(globals.len(), 10);
+            assert!(globals.iter().all(|d| d.code() == 2318));
+            globals.len()
+        };
+        let missing = check_globals();
+        let (first, types) =
+            program.with_type_checker(&ctx, Some(b), |c| (c.owner_id(), c.type_count));
+        assert_eq!(program.type_count(), types as usize);
+
+        // Incremental builds request an isolated declaration signature even
+        // under noEmit. The same checker must then supply diagnostics.
+        let output = Mutex::new(Vec::new());
+        let write = |_: &str, text: &str, _: &mut tsrs_compiler::WriteFileData| {
+            output.lock().unwrap().push(text.to_owned());
+            Ok(())
+        };
+        let emit = |emit_only| {
+            let result = program
+                .emit(
+                    &ctx,
+                    &tsrs_compiler::EmitOptions {
+                        target_source_files: Some(vec![b]),
+                        emit_only,
+                        write_file: Some(&write),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert!(!result.emit_skipped);
+            assert_eq!(result.diagnostics, []);
+            std::mem::take(&mut *output.lock().unwrap())
+        };
+        assert_eq!(
+            emit(tsrs_compiler::EmitOnly::EmitOnlyBuilderSignature),
+            ["export declare const b: string;\n"]
+        );
+        assert_eq!(program.with_type_checker(&ctx, Some(b), |c| c.owner_id()), first);
+        let other = program.with_type_checker(&ctx, Some(a), |c| c.owner_id());
+        assert_ne!(first, other);
+        assert!(program.type_count() > types as usize);
+        run(a);
+        assert_eq!(check_globals(), missing);
+        assert_eq!(program.with_type_checker(&ctx, Some(a), |c| c.owner_id()), other);
+        assert_eq!(program.with_type_checker(&ctx, Some(b), |c| c.owner_id()), first);
+        let reports = program.get_semantic_diagnostics_for_incremental(&ctx, &[a, b]);
+        for f in [a, b] {
+            assert_eq!(reports[&f].len(), 1);
+            assert_eq!(reports[&f][0].file(), Some(f));
+            assert_eq!(reports[&f][0].code(), 2322);
+        }
+        assert_eq!(check_globals(), missing);
+        if !no_emit {
+            assert_eq!(emit(tsrs_compiler::EmitOnly::EmitOnlyJs), ["export const b = 2;\n"]);
+            assert_eq!(program.with_type_checker(&ctx, Some(b), |c| c.owner_id()), first);
+        }
+        assert_eq!(records.used_bytes(), before);
+    }
+}
+
 #[test]
 fn parallel_checkers_join_borrowed_work_on_panic() {
     let config_storage = tsrs_compiler::ConfigStorage::new();

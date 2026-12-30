@@ -278,22 +278,9 @@ impl<'db> ToProgramSnapshot<'db, '_> {
                 old_references.clone()
             } else {
                 let checker_references = checker_references.unwrap_or_else(|| {
-                    if !needs_checker_references(file) {
-                        return CheckerReferences {
-                            import_files: Vec::new(),
-                            augmentation_files: Vec::new(),
-                            ambient_module_files: Arc::clone(&empty_ambient_module_files),
-                        };
-                    }
-                    let mut checker =
-                        self.program.get_type_checker_for_file_exclusive(&Context::default(), file);
-                    checker_references_of(
-                        file,
-                        &mut checker,
-                        &ambient_module_files_by_checker,
-                        include_ambient_references,
-                        &empty_ambient_module_files,
-                    )
+                    self.program.with_type_checker(&Context::default(), Some(file), |checker| {
+                        checker_references_of(file, checker, &ambient_module_files_by_checker)
+                    })
                 });
                 referenced_files_of(
                     self.program,
@@ -411,7 +398,7 @@ impl<'db> ToProgramSnapshot<'db, '_> {
                     (0..files.len()).filter(|&i| !keeps_references(files[i])).collect();
                 let looked_up_files: Vec<P<'db, SourceFile<'db>>> =
                     looked_up.iter().map(|&i| files[i]).collect();
-                let batched = self.program.for_each_checker_group(
+                let batched = self.program.for_each_checker_query(
                     &tsrs_compiler::Context::default(),
                     &looked_up_files,
                     |checker, j, file| {
@@ -429,11 +416,8 @@ impl<'db> ToProgramSnapshot<'db, '_> {
                 if !batched {
                     // Create the checker pool before the parallel loop: its lazy initialization runs on the worker pool, and a
                     // worker that steals another file's function while initializing would re-enter the pool's OnceLock.
-                    if let Some(&first) = looked_up_files.first() {
-                        drop(
-                            self.program
-                                .get_type_checker_for_file_exclusive(&Context::default(), first),
-                        );
+                    if let Some(&first) = files.first() {
+                        self.program.with_type_checker(&Context::default(), Some(first), |_| ());
                     }
                 }
                 tsrs_compiler::worker_pool().install(|| {
@@ -706,7 +690,7 @@ fn add_referenced_files_from_symbol<'db>(
 fn add_referenced_files_from_import_literal<'db>(
     file: P<'db, SourceFile<'db>>,
     referenced_files: &mut Vec<P<'db, SourceFile<'db>>>,
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     import_name: P<'db, Node<'db>>,
 ) {
     let symbol = checker.get_symbol_at_location_exported(import_name);
@@ -733,14 +717,14 @@ fn referenced_file_path_from_file_name(program: &CompilerProgram<'_>, file_name:
 }
 
 // The files declaring each checker's ambient modules (in order, as a set, and the set of their paths that every
-// reference set built from the program shares), keyed by the checker's address; the checkers outlive the loop.
+// reference set built from the program shares), keyed by the checker that resolved them.
 type AmbientModuleFiles<'db> = std::sync::Arc<(
     Vec<P<'db, SourceFile<'db>>>,
     rustc_hash::FxHashSet<P<'db, SourceFile<'db>>>,
     std::sync::Arc<Set<Path>>,
 )>;
 type AmbientModuleFilesByChecker<'db> =
-    std::sync::Mutex<rustc_hash::FxHashMap<usize, AmbientModuleFiles<'db>>>;
+    std::sync::Mutex<rustc_hash::FxHashMap<u32, AmbientModuleFiles<'db>>>;
 
 // The part of getReferencedFiles that needs the file's checker: the files declaring the symbols of the file's imports
 // and module augmentations, and the files declaring the checker's ambient modules (the file itself included;
@@ -753,7 +737,7 @@ struct CheckerReferences<'db> {
 
 fn checker_references_of<'db>(
     file: P<'db, SourceFile<'db>>,
-    checker: &mut Checker<'db, 'db>,
+    checker: &mut Checker<'db, '_>,
     ambient_module_files_by_checker: &AmbientModuleFilesByChecker<'db>,
 ) -> CheckerReferences<'db> {
     let mut import_files: Vec<P<'db, SourceFile<'db>>> = Vec::new();
@@ -775,7 +759,7 @@ fn checker_references_of<'db>(
     }
     // From ambient modules. A checker's ambient modules and their declarations are fixed once it is initialized,
     // so their declaring files are collected once per checker and only filtered per file.
-    let key = std::ptr::from_ref::<Checker<'db, 'db>>(&*checker) as usize;
+    let key = checker.owner_id();
     let declaring_files = ambient_module_files_by_checker.lock().unwrap().get(&key).cloned();
     let ambient_module_files = declaring_files.unwrap_or_else(|| {
         let mut declaring_files = Vec::new();

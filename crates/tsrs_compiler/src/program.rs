@@ -2,7 +2,7 @@ use std::fmt::Display;
 use std::io::Write;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::checkerpool::{Checker, CheckerHandle, CheckerPool, Context, DiagnosticPass};
+use crate::checkerpool::{Checker, CheckerHandle, CheckerPass, CheckerPool, Context};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{
@@ -1421,40 +1421,32 @@ impl<'db> Program<'db> {
         true
     }
 
-    /// Runs `cb` for every file of `files` on the program's checker pool, optionally with work stealing and split
-    /// declaration checks, then runs `after_checker` on each active checker thread with the `(index, file)` pairs
-    /// that checker processed before releasing its lock. False when the program has no checker pool of its own.
-    pub fn for_each_checker_group_with_post(
+    pub(crate) fn scoped_watch_checkers(&self) -> bool {
+        self.db.watch_bindings().is_some() && self.checker_regions && !self.checker_recycling
+    }
+
+    /// Run queries in file order on each worker. Only results borrowing the
+    /// program can leave the callback. Returns false for an external pool.
+    pub fn for_each_checker_query(
         &self,
         ctx: &Context,
-        files: &[P<SourceFile>],
-        allow_steal: bool,
-        split_declarations: bool,
-        cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
-        after_checker: impl Fn(&mut Checker, &[(usize, P<SourceFile>)]) + Sync,
+        files: &[P<'db, SourceFile<'db>>],
+        cb: impl Fn(&mut tsrs_checker::PooledChecker<'db, '_>, usize, P<'db, SourceFile<'db>>) + Sync,
     ) -> bool {
+        if !self.scoped_watch_checkers() {
+            return self.for_each_checker_group(ctx, files, cb);
+        }
         let Some(pool) = self.compiler_checker_pool() else {
             return false;
         };
-        pool.for_each_checker_group_do_with_post(
+        pool.for_each_checker_group_do_ex(
             ctx,
             files,
             self.single_threaded(),
-            allow_steal,
-            (allow_steal && split_declarations).then_some(ctx),
+            CheckerPass::Query,
             cb,
-            after_checker,
         );
         true
-    }
-
-    /// tsrs-only: gives `files` fresh checkers. What a checker reports for a file can depend on what it was asked before,
-    /// so one that has printed declarations does not always check a file as a new one does. Nothing may refer to a type,
-    /// symbol or diagnostic of the old checkers.
-    pub fn renew_checkers(&self, files: &[P<SourceFile>]) {
-        if let Some(pool) = self.compiler_checker_pool() {
-            pool.renew_checkers(files);
-        }
     }
 
     // program.go:615
@@ -1653,7 +1645,7 @@ impl<'db> Program<'db> {
         self.collect_checker_diagnostics_from_files_ex(
             ctx,
             source_files,
-            DiagnosticPass::Other,
+            CheckerPass::Other,
             collect,
         )
     }
@@ -1662,7 +1654,7 @@ impl<'db> Program<'db> {
         &self,
         ctx: &Context,
         source_files: &[P<'db, SourceFile<'db>>],
-        pass: DiagnosticPass,
+        pass: CheckerPass,
         collect: &(impl Fn(&Context, &mut Checker<'db, '_>, P<'db, SourceFile<'db>>) -> T + Sync),
     ) -> Vec<T> {
         let diagnostics: Vec<Mutex<T>> =
@@ -3009,21 +3001,16 @@ impl<'db> Program<'db> {
     ) -> Vec<P<'db, Diagnostic<'db>>> {
         let result = match (source_file, self.compiler_checker_pool()) {
             (Some(file), _) => self.get_declaration_diagnostics_for_file(ctx, None, file),
-            (None, Some(pool)) => {
+            (None, Some(_)) => {
                 let last_first: Vec<P<'db, SourceFile<'db>>> =
                     self.files.iter().rev().copied().collect();
                 let count = last_first.len();
                 let diagnostics: Vec<Mutex<Vec<P<'db, Diagnostic<'db>>>>> =
                     self.files.iter().map(|_| Mutex::new(Vec::new())).collect();
-                pool.for_each_checker_group_do(
-                    ctx,
-                    &last_first,
-                    self.single_threaded(),
-                    |c, index, file| {
-                        *diagnostics[count - 1 - index].lock().unwrap() =
-                            self.get_declaration_diagnostics_for_file(ctx, Some(c), file);
-                    },
-                );
+                self.for_each_checker_query(ctx, &last_first, |c, index, file| {
+                    *diagnostics[count - 1 - index].lock().unwrap() =
+                        self.get_declaration_diagnostics_for_file(ctx, Some(c), file);
+                });
                 diagnostics.into_iter().flat_map(|d| d.into_inner().unwrap()).collect()
             }
             (None, None) => {
@@ -3272,7 +3259,7 @@ impl<'db> Program<'db> {
             }
             (false, diagnostics)
         };
-        let pass = if incremental { DiagnosticPass::Incremental } else { DiagnosticPass::Semantic };
+        let pass = if incremental { CheckerPass::Incremental } else { CheckerPass::Semantic };
         let mut results =
             self.collect_checker_diagnostics_from_files_ex(ctx, files, pass, &collect);
         if results.iter().any(|(raw, _)| *raw)

@@ -336,6 +336,39 @@ impl<'db> AffectedFilesHandler<'db, '_> {
         seen_file_names_map
     }
 
+    // A changed const enum can affect the JavaScript of its importers.
+    // SkipAlias returns non-aliases unchanged. Only borrow the checker when
+    // we reach the first alias, preserving the order of resolution.
+    fn exports_const_enum(&self, file: P<'db, SourceFile<'db>>) -> bool {
+        let Some(exports) = file.symbol().and_then(|symbol| symbol.exports()) else {
+            return false;
+        };
+        let mut candidates = exports
+            .entries()
+            .into_iter()
+            .map(|(_, symbol)| symbol)
+            .filter(|symbol| symbol.flags().intersects(SymbolFlags::ConstEnum | SymbolFlags::Alias))
+            .peekable();
+        match candidates.peek() {
+            None => false,
+            Some(first) if first.flags().intersects(SymbolFlags::ConstEnum) => true,
+            Some(_) => self.program.p().with_type_checker(self.ctx, Some(file), |checker| {
+                candidates.any(|exported| {
+                    if exported.flags().intersects(SymbolFlags::ConstEnum) {
+                        return true;
+                    }
+                    let aliased = tsrs_checker::skip_alias(exported, checker);
+                    aliased != exported
+                        && aliased.flags().intersects(SymbolFlags::ConstEnum)
+                        && aliased
+                            .declarations()
+                            .iter()
+                            .any(|&d| ast::get_source_file_of_node(d) == Some(file))
+                })
+            }),
+        }
+    }
+
     // Handles semantic diagnostics and dts emit for affectedFile and files, that are referencing modules that export entities from affected file
     // This is because even though js emit doesnt change, dts emit / type used can change resulting in need for dts emit and js change
     // affectedfileshandler.go:183
@@ -396,40 +429,7 @@ impl<'db> AffectedFilesHandler<'db, '_> {
             });
         }
 
-        let mut invalidate_js_files = false;
-        let mut type_checker = None;
-        // If exported const enum, we need to ensure that js files are emitted as well since the const enum value changed
-        if let Some(symbol) = affected_file.symbol()
-            && let Some(exports) = symbol.exports()
-        {
-            for (_, exported) in exports.entries() {
-                if exported.flags().intersects(SymbolFlags::ConstEnum) {
-                    invalidate_js_files = true;
-                    break;
-                }
-                if type_checker.is_none() {
-                    type_checker = Some(
-                        self.program
-                            .p()
-                            .get_type_checker_for_file_exclusive(self.ctx, affected_file),
-                    );
-                }
-                let aliased = tsrs_checker::skip_alias(exported, type_checker.as_mut().unwrap());
-                if aliased == exported {
-                    continue;
-                }
-                if aliased.flags().intersects(SymbolFlags::ConstEnum)
-                    && aliased
-                        .declarations()
-                        .iter()
-                        .any(|&d| ast::get_source_file_of_node(d) == Some(affected_file))
-                {
-                    invalidate_js_files = true;
-                    break;
-                }
-            }
-        }
-        drop(type_checker);
+        let invalidate_js_files = self.exports_const_enum(affected_file);
 
         // Go through files that reference affected file and handle dts emit and semantic diagnostics for them and their references
         for file_referencing_changed_file in

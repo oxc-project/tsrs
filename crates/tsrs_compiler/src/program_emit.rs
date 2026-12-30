@@ -331,21 +331,16 @@ impl<'db> Program<'db> {
         // Both checker-pool paths visit the files last first (`count - 1 - index` is a position in `source_files`).
         let last_first: Vec<P<'db, SourceFile<'db>>> = source_files.iter().rev().copied().collect();
         let count = source_files.len();
-        if let Some(pool) = self.compiler_checker_pool() {
+        if self.compiler_checker_pool().is_some() {
             // Each group owns its transform and printer until the output is
             // materialized. Only completed results cross worker boundaries.
-            pool.for_each_checker_group_do(
-                ctx,
-                &last_first,
-                self.single_threaded(),
-                |c, index, file| {
-                    if let Some(e) = transform(c, file)
-                        && !ctx.is_canceled()
-                    {
-                        print(e, count - 1 - index);
-                    }
-                },
-            );
+            self.for_each_checker_query(ctx, &last_first, |c, index, file| {
+                if let Some(e) = transform(c, file)
+                    && !ctx.is_canceled()
+                {
+                    print(e, count - 1 - index);
+                }
+            });
         } else {
             let mut order: Vec<usize> = (0..source_files.len()).collect();
             if self.single_threaded() {

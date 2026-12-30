@@ -284,7 +284,7 @@ impl<'db, 'a> EmitFilesHandler<'db, 'a> {
             if to_emit.len() > 1 && !program.single_threaded() {
                 let files: Vec<_> = to_emit.iter().map(|entry| entry.3).collect();
                 let diagnostics = Mutex::new(FxHashMap::default());
-                if program.for_each_checker_group(self.ctx, &files, |checker, index, file| {
+                if program.for_each_checker_query(self.ctx, &files, |checker, index, file| {
                     let result = EmitResult {
                         emit_skipped: true,
                         diagnostics: program

@@ -44,34 +44,37 @@ fn parse_frames(mut bytes: &[u8]) -> Vec<(u8, Value)> {
     frames
 }
 
-/// Lints `source` with no-base-to-string alone and returns the descriptions it reports, in order.
-/// Fails if the process is still running after `limit`. Only for output that fits in a pipe's
-/// buffer: nothing reads it until the process has exited.
 fn no_base_to_string_descriptions(name: &str, source: &str, limit: Duration) -> Vec<String> {
-    let file = std::env::current_dir()
-        .unwrap()
-        .join("target/lint-base-string-cycles")
-        .join(name)
-        .to_string_lossy()
-        .into_owned();
+    rule_descriptions("no-base-to-string", &[(name, source)], limit)
+}
+
+/// Lints the first of `sources` (name and text) with `rule` alone and returns the descriptions it
+/// reports, in order. Fails if the process is still running after `limit`. Only for output that
+/// fits in a pipe's buffer: nothing reads it until the process has exited.
+fn rule_descriptions(rule: &str, sources: &[(&str, &str)], limit: Duration) -> Vec<String> {
+    let directory = std::env::current_dir().unwrap().join("target/lint-cycles").join(rule);
+    let path = |name: &str| directory.join(name).to_string_lossy().into_owned();
+    let name = sources[0].0;
     let payload = protocol::object([
         ("version", Value::Integer(2)),
         (
             "configs",
             Value::Array(vec![protocol::object([
-                ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                ("file_paths", Value::Array(vec![Value::String(path(name))])),
                 (
                     "rules",
-                    Value::Array(vec![protocol::object([(
-                        "name",
-                        Value::String("no-base-to-string".into()),
-                    )])]),
+                    Value::Array(vec![protocol::object([("name", Value::String(rule.into()))])]),
                 ),
             ])]),
         ),
         (
             "source_overrides",
-            Value::Object(std::iter::once((file, Value::String(source.into()))).collect()),
+            Value::Object(
+                sources
+                    .iter()
+                    .map(|(name, source)| (path(name), Value::String((*source).into())))
+                    .collect(),
+            ),
         ),
     ]);
     let mut child = Command::new(env!("CARGO_BIN_EXE_tsrs-lint"))
@@ -3190,6 +3193,35 @@ fn no_unnecessary_condition_matches_regression_records() {
         let (status, frames) = run(&payload, &["-fix-suggestions"]);
         assert_eq!(status, 0, "{label}: {frames:?}");
         assert_eq!(frames, expected, "{label}");
+    }
+}
+
+#[test]
+fn no_unnecessary_qualifier_finishes_on_alias_cycles() {
+    // The report on `N.T` shows that the rule goes on after the cycle.
+    let used = "namespace N { x.y; export type T = 1; export const t: N.T = 1; }";
+    let imported = format!("import {{ x }} from './a'; {used}");
+    let own = format!("export var x = 1; export {{ x }}; {used}");
+    for (case, sources) in [
+        ("an export of itself", vec![("own.ts", own.as_str())]),
+        (
+            "an imported export of itself",
+            vec![("b.ts", imported.as_str()), ("a.ts", "export var x = 1; export { x as x };")],
+        ),
+        (
+            "two files that export each other's variable",
+            vec![
+                ("b.ts", imported.as_str()),
+                ("a.ts", "export var x = 1; export { x } from './c';"),
+                ("c.ts", "export var x = 1; export { x } from './a';"),
+            ],
+        ),
+    ] {
+        assert_eq!(
+            rule_descriptions("no-unnecessary-qualifier", &sources, Duration::from_secs(30)),
+            ["Qualifier is unnecessary since 'T' is in scope."],
+            "{case}"
+        );
     }
 }
 

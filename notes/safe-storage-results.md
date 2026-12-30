@@ -595,3 +595,39 @@ the starting build and from 5.21 to 5.39 billion for the candidate.
 | webpack | 8.93 → 8.92 (-0.13%) | 558.4 → 554.6 (-0.69%) | 229.3 → 228.8 (-0.24%) |
 | mikro-orm | 34.96 → 34.83 (-0.38%) | 1975.2 → 1899.9 (-3.81%) | 730.4 → 725.2 (-0.71%) |
 | drizzle-orm | 5.16 → 5.17 (+0.28%) | 652.7 → 644.0 (-1.34%) | 170.3 → 171.2 (+0.57%) |
+
+### Normal mode after shrinking the type headers
+
+With `TSRS_FAST` unset, I ran the same five projects, release settings
+and interleaving as above. Each build had one warmup and three measured
+runs with one checker, then one warmup and six measured runs with the
+default checker count. The end of a fixture run overlapped the first
+warmup. All 330 outputs and statuses matched within each project and
+checker count.
+
+From `9cb24ea7c20d` to `f79acb0d5`, the median project retired 3.08%
+fewer instructions but needed 32.25% more peak RSS and 8.44% more time.
+With the default checker count on VS Code, cycles per instruction
+increased 11.0% and page reclaims increased 29.7%. These counters
+include kernel activity. They do not isolate a single cause for the
+extra time.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.86 → 69.64 (-3.08%) | 1710.9 → 2607.8 (+52.43%) | 1964.2 → 2196.6 (+11.83%) |
+| xstate-main | 5.56 → 5.31 (-4.34%) | 209.2 → 276.9 (+32.34%) | 179.2 → 189.7 (+5.86%) |
+| webpack | 9.38 → 9.11 (-2.85%) | 344.7 → 437.3 (+26.88%) | 266.7 → 289.3 (+8.44%) |
+| mikro-orm | 55.46 → 52.95 (-4.53%) | 1387.6 → 1702.5 (+22.69%) | 1924.7 → 2064.2 (+7.25%) |
+| drizzle-orm | 5.30 → 5.20 (-1.92%) | 348.7 → 461.2 (+32.25%) | 231.1 → 255.4 (+10.50%) |
+
+The change from `28f35537c` to `f79acb0d5` reduced peak RSS across
+the five projects in both modes. In normal mode it also increased
+instructions on four projects and elapsed time on three.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.55 → 69.64 (-1.29%) | 2652.0 → 2607.8 (-1.67%) | 2142.6 → 2196.6 (+2.52%) |
+| xstate-main | 5.30 → 5.31 (+0.29%) | 281.3 → 276.9 (-1.57%) | 189.9 → 189.7 (-0.08%) |
+| webpack | 9.10 → 9.11 (+0.07%) | 445.6 → 437.3 (-1.86%) | 289.8 → 289.3 (-0.19%) |
+| mikro-orm | 52.17 → 52.95 (+1.49%) | 1778.6 → 1702.5 (-4.28%) | 2042.5 → 2064.2 (+1.06%) |
+| drizzle-orm | 5.19 → 5.20 (+0.26%) | 478.9 → 461.2 (-3.69%) | 251.5 → 255.4 (+1.53%) |

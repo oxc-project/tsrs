@@ -83,6 +83,9 @@ fn watch_skips_walk(name: &str, args: &[&str]) {
     let mut heap = heap_lines(&lines, 1);
     // The watches run once the first build has reported its status.
     ready.recv_timeout(Duration::from_secs(60)).expect("the first build did not finish");
+    // `-b` builds again only if an input is newer than the outputs. Linux takes file times from a clock that ticks every
+    // few milliseconds, so an edit right after the build can get the time of the outputs.
+    std::thread::sleep(Duration::from_millis(100));
     std::fs::write(dir.join("src/index.ts"), "export const value: number = 22;\n").unwrap();
     heap.extend(heap_lines(&lines, 1));
     drop(session);

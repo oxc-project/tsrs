@@ -79,6 +79,12 @@ impl<K: Hash + Eq + Clone, V: Clone + IsZeroValue> ParseCache<K, V> {
         self.entries.lock().unwrap().remove(key);
     }
 
+    // tsrs-only: the values stored so far.
+    pub(crate) fn values(&self) -> Vec<V> {
+        let entries: Vec<_> = self.entries.lock().unwrap().values().cloned().collect();
+        entries.iter().filter_map(|entry| entry.value.lock().unwrap().clone()).collect()
+    }
+
     // parseCache.go:42
     pub(crate) fn reset(&self) {
         self.entries.lock().unwrap().clear();

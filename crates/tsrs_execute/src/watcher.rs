@@ -396,7 +396,7 @@ impl Watcher {
         )
     }
 
-    fn compiler_program(&self) -> &'static Program {
+    pub fn compiler_program(&self) -> &'static Program {
         self.program.expect("built").get_program()
     }
 

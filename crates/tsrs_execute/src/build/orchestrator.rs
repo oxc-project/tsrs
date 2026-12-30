@@ -1176,7 +1176,7 @@ impl Orchestrator {
             self.update_watch();
             self.reconcile(&mut state);
             self.reset_caches();
-            self.free_unreachable_watch_files();
+            self.free_unreachable_watch_data();
         }
         if self.opts.testing.is_none() {
             self.queue_files_changed_since(build_started);
@@ -1348,7 +1348,7 @@ impl Orchestrator {
         self.update_watch();
         self.reconcile(state);
         self.reset_caches();
-        self.free_unreachable_watch_files();
+        self.free_unreachable_watch_data();
     }
 
     // tsrs-only: `--watch`'s signature job (watcher.rs `start_signature_job`) over each task's incremental program,
@@ -1405,9 +1405,10 @@ impl Orchestrator {
         }
     }
 
-    // tsrs-only (watchmem.rs): after a cycle's builds, frees the regions of the parsed files that neither the host's
-    // cache nor a task's program refers to, once the programs the cycle replaced are freed (queued before this).
-    fn free_unreachable_watch_files(&self) {
+    // tsrs-only (watchmem.rs): after a cycle's builds, frees the regions of the parsed files and the reloaded configs
+    // that neither the host's caches nor a task or its program refers to, once the programs the cycle replaced are
+    // freed (queued before this).
+    fn free_unreachable_watch_data(&self) {
         let host = self.host();
         let Some(cache) = &host.watch_source_files else {
             return;
@@ -1415,11 +1416,15 @@ impl Orchestrator {
         let mut live: rustc_hash::FxHashSet<usize> =
             cache.lock().unwrap().values().map(|(f, _, _)| f.addr()).collect();
         let tasks: Vec<P<BuildTask>> = self.tasks.lock().unwrap().values().copied().collect();
+        let mut live_configs: rustc_hash::FxHashSet<usize> =
+            host.resolved_references.values().into_iter().flatten().map(P::addr).collect();
         for task in tasks {
             task.add_live_watch_files(&mut live);
+            task.add_live_watch_configs(&mut live_configs);
         }
         let dead = host.watch_file_regions.take_unreachable(&live);
-        self.freer.run(move || drop(dead));
+        let dead_configs = host.watch_config_regions.take_unreachable(&live_configs);
+        self.freer.run(move || drop((dead, dead_configs)));
     }
 
     // orchestrator.go:515
@@ -1463,10 +1468,17 @@ impl Orchestrator {
             if !self.file_names_may_change(&resolved, changed_paths) {
                 continue;
             }
-            let new_config = P::new(
-                resolved.reload_file_names_of_parsed_command_line(CompilerHost::fs(self.host())),
-            );
+            let new_config =
+                resolved.reload_file_names_of_parsed_command_line(CompilerHost::fs(self.host()));
             if resolved.file_names() != new_config.file_names() {
+                // tsrs-only (Go's GC): a region of its own, as in watcher.rs `reload_config_file_names`; the programs
+                // of other projects may use the config too (`free_unreachable_watch_data`).
+                let region = tsrs_core::arena::Region::new(4 << 10);
+                let new_config = {
+                    let _scope = region.enter();
+                    P::new(new_config)
+                };
+                self.host().watch_config_regions.insert(new_config.addr(), region);
                 self.host().resolved_references.store(path, Some(new_config));
                 *task.resolved.lock().unwrap() = Some(new_config);
                 // The program the task built last has the old file list: its next build, in this cycle or (when the
@@ -1858,7 +1870,20 @@ impl Orchestrator {
 }
 
 // Go's `tsc.Watcher` for the test harness.
-struct OrchestratorWatcher(&'static Orchestrator);
+pub struct OrchestratorWatcher(&'static Orchestrator);
+
+impl OrchestratorWatcher {
+    // tsrs-only: the current config of the project at `config` and the program built last, for tests of what a
+    // reload keeps.
+    pub fn project(
+        &self,
+        config: &str,
+    ) -> (Option<P<tsrs_tsoptions::ParsedCommandLine>>, Option<&'static tsrs_compiler::Program>)
+    {
+        let task = self.0.get_task(&self.0.to_path(config));
+        (task.resolved_opt(), task.watch_program())
+    }
+}
 
 impl tsc::Watcher for OrchestratorWatcher {
     fn do_cycle(&mut self, ctx: &Context) {
@@ -2028,6 +2053,7 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
         watch_source_files: watch.then(|| Mutex::new(FxHashMap::default())),
         watch_writes: Mutex::new(FxHashMap::default()),
         watch_file_regions: crate::watchmem::FileRegions::default(),
+        watch_config_regions: crate::watchmem::FileRegions::default(),
     }));
     let _ = h.orchestrator.set(orchestrator);
     let _ = orchestrator.host.set(h);

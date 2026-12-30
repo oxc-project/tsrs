@@ -635,7 +635,7 @@ impl BuildTask {
     }
 
     // tsrs-only (watch mode): adds the files the task's program, its last full build's processed-file data and the
-    // diagnostics its snapshot keeps refer to (`Orchestrator::free_unreachable_watch_files`).
+    // diagnostics its snapshot keeps refer to (`Orchestrator::free_unreachable_watch_data`).
     pub(crate) fn add_live_watch_files(&self, live: &mut rustc_hash::FxHashSet<usize>) {
         if let Some(program) = *self.watch_program.lock().unwrap() {
             live.extend(program.get_source_files().iter().map(|f| f.addr()));
@@ -648,6 +648,25 @@ impl BuildTask {
         if let Some(program) = program {
             program.for_each_diagnostic_file(&mut |f| {
                 live.insert(f.addr());
+            });
+        }
+    }
+
+    // tsrs-only (watch mode): adds the configs the task and its programs refer to: a program keeps those it was built
+    // with, its own and its references', until the task is built again.
+    pub(crate) fn add_live_watch_configs(&self, live: &mut rustc_hash::FxHashSet<usize>) {
+        live.extend(self.resolved_opt().map(P::addr));
+        let result = self.result.lock().unwrap().as_ref().and_then(|r| r.program);
+        let programs = [
+            self.watch_program(),
+            self.watch_incremental_program().and_then(|p| p.compiler_program()),
+            result.and_then(|p| p.compiler_program()),
+        ];
+        for program in programs.into_iter().flatten() {
+            live.insert(program.command_line().addr());
+            program.range_resolved_project_reference(|_, config, _, _| {
+                live.extend(config.map(P::addr));
+                true
             });
         }
     }

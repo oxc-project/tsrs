@@ -46,9 +46,11 @@ pub struct HostImpl {
     >,
     // tsrs-only, watch mode: how many times the builds wrote each file (`note_watch_write`).
     pub(crate) watch_writes: Mutex<FxHashMap<Path, u64>>,
-    // tsrs-only, watch mode: the regions of those files (watchmem.rs; `Orchestrator::free_unreachable_watch_files`).
+    // tsrs-only, watch mode: the regions of those files (watchmem.rs; `Orchestrator::free_unreachable_watch_data`).
     // A build that frees its programs (`Orchestrator::frees_built_programs`): the regions of the cached `source_files`.
     pub(crate) watch_file_regions: crate::watchmem::FileRegions,
+    // tsrs-only, watch mode: the regions of the reloaded configs (`Orchestrator::check_tasks_for_event_changes`).
+    pub(crate) watch_config_regions: crate::watchmem::FileRegions,
 }
 
 impl HostImpl {

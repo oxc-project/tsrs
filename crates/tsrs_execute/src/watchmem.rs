@@ -66,6 +66,11 @@ impl FileRegions {
         Ok(files)
     }
 
+    /// Adds the region of something else that a session replaces and that programs refer to: a reloaded config.
+    pub(crate) fn insert(&self, addr: usize, region: Region) {
+        self.0.lock().unwrap().insert(addr, region);
+    }
+
     /// Removes the regions of the files that are not in `live` and returns them, to be dropped once nothing that may
     /// still read those files runs (`Freer`).
     pub(crate) fn take_unreachable(&self, live: &FxHashSet<usize>) -> Vec<Region> {

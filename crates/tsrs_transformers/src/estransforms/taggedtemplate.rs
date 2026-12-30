@@ -6,8 +6,8 @@ fn newline_normalizer_replace(text: &str) -> String {
 }
 
 // taggedtemplate.go:15
-struct TaggedTemplateTransformer<'db> {
-    base: Transformer<'db>,
+struct TaggedTemplateTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
     current_source_file: Cell<Option<P<'db, SourceFile<'db>>>>,
 
     tagged_template_string_declarations: RefCell<Vec<P<'db, Node<'db>>>>,
@@ -18,18 +18,18 @@ struct TaggedTemplateTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_tagged_template_lift_restriction_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_tagged_template_lift_restriction_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let tx = Rc::new(TaggedTemplateTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         current_source_file: Cell::new(None),
         tagged_template_string_declarations: RefCell::new(Vec::new()),
     });
     Some(tx.base.new_transformer(&tx, TaggedTemplateTransformer::visit, Rc::clone(&opt.context)))
 }
 
-impl<'db> TaggedTemplateTransformer<'db> {
+impl<'db: 'cx, 'cx> TaggedTemplateTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -38,7 +38,7 @@ impl<'db> TaggedTemplateTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 

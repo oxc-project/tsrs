@@ -33,15 +33,15 @@ pub(crate) fn get_this_property_assignment_key<'db>(
 
 // transform.go:103
 // TODO: Convert to transformers.TransformerFactory signature to allow more automatic composition with other transforms
-pub fn new_declaration_transformer<'db>(
+pub fn new_declaration_transformer<'db: 'cx, 'cx>(
     db: tsrs_ast::Db<'db>,
-    host: Rc<dyn DeclarationEmitHost<'db> + 'db>,
-    resolver: Resolver<'db>,
+    host: Rc<dyn DeclarationEmitHost<'db> + 'cx>,
+    resolver: transformers::ScopedResolver<'db, 'cx>,
     compiler_options: P<'db, CompilerOptions>,
     declaration_file_path: &str,
-) -> Rc<DeclarationTransformer<'db>> {
+) -> Rc<ScopedDeclarationTransformer<'db, 'cx>> {
     let context = resolver.r.emit_context();
-    let state = Rc::new(SymbolTrackerSharedState {
+    let state = Rc::new(ScopedSymbolTrackerSharedState {
         late_marked_statements: RefCell::new(Vec::new()),
         diagnostics: RefCell::new(Vec::new()),
         // Go's zero value has no node and no custom func, so getDiagnostic calls throwDiagnostic.
@@ -54,8 +54,8 @@ pub fn new_declaration_transformer<'db>(
     });
     let tracker = new_symbol_tracker(db, resolver.clone(), Rc::clone(&state));
     // TODO: Use new host GetOutputPathsFor method instead of passing in entrypoint paths (which will also better support bundled emit)
-    let tx = Rc::new(DeclarationTransformer {
-        base: Transformer::default(),
+    let tx = Rc::new(ScopedDeclarationTransformer {
+        base: transformers::ScopedTransformer::default(),
         host,
         compiler_options,
         tracker,
@@ -93,18 +93,21 @@ pub fn new_declaration_transformer<'db>(
     // Visitors are retained by the transformer. Keep only a weak reference
     // in each callback so the tree and its emit host are released together.
     let visitor = |visit: fn(
-        &DeclarationTransformer<'db>,
+        &ScopedDeclarationTransformer<'db, 'cx>,
         P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>>| {
         context.new_node_visitor(transformers::weak_visit(&tx, visit))
     };
-    tx.base.init(transformers::weak_visit(&tx, DeclarationTransformer::visit), Rc::clone(&context));
+    tx.base.init(
+        transformers::weak_visit(&tx, ScopedDeclarationTransformer::visit),
+        Rc::clone(&context),
+    );
     let _ = tx.binding_name_visitor.set(visitor(|tx, n| Some(tx.visit_binding_name(n))));
     let _ = tx.expression_visitor.set(visitor(|tx, n| tx.visit_nested_expression(Some(n))));
     let _ = tx.export_stripping_visitor.set(visitor(|tx, n| Some(tx.strip_export_modifiers(n))));
     let _ = tx
         .this_property_visitor
-        .set(visitor(DeclarationTransformer::visit_this_property_assignments));
+        .set(visitor(ScopedDeclarationTransformer::visit_this_property_assignments));
     let _ = tx
         .cjs_export_assignment_visitor
         .set(visitor(|tx, n| tx.visit_cjs_export_assignments(Some(n))));
@@ -112,7 +115,7 @@ pub fn new_declaration_transformer<'db>(
     tx
 }
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:142
     pub fn get_diagnostics(&self) -> Vec<P<'db, Diagnostic<'db>>> {
         self.state.diagnostics.borrow().clone()
@@ -254,7 +257,7 @@ fn has_internal_annotation<'db>(
     comment.contains("@internal")
 }
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:226
     // functions as both `visitDeclarationStatements` and `transformRoot`, utilitzing SyntaxList nodes
     fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
@@ -309,7 +312,7 @@ pub(crate) fn throw_diagnostic<'db>(
     panic!("Diagnostic emitted without context")
 }
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:280
     fn visit_source_file(&self, node: P<'db, SourceFile<'db>>) -> P<'db, Node<'db>> {
         self.cjs_export_assignment_name.set(None);
@@ -374,7 +377,7 @@ fn flatten_syntax_lists<'db>(nodes: &[P<'db, Node<'db>>]) -> Vec<P<'db, Node<'db
     nodes.iter().flat_map(|n| node_or_syntax_list_children(*n)).collect()
 }
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:327
     fn append_cjs_exports(
         &self,
@@ -474,7 +477,7 @@ pub(crate) fn create_empty_exports<'db>(factory: &NodeFactory<'db>) -> P<'db, No
     )
 }
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:386
     pub(crate) fn transform_and_replace_late_painted_statements(
         &self,
@@ -1096,7 +1099,7 @@ fn is_cjs_require_importable_binding<'db>(elem: P<'db, Node<'db>>) -> bool {
         && property_name.is_none_or(|property_name| !ast::is_dynamic_name(property_name))
 }
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:875
     pub(crate) fn transform_cjs_require_variable_declaration(
         &self,
@@ -1702,7 +1705,7 @@ impl<'db> DeclarationTransformer<'db> {
         if ast::is_primitive_literal_value(unwrap_parenthesized_expression(expression), true) {
             initializer = self.resolver.create_literal_const_value(
                 self.emit_context().parse_node(Some(assignment)).unwrap(),
-                Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
+                Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
             );
         }
         if initializer.is_none() {

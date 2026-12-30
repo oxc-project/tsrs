@@ -4,13 +4,13 @@ use crate::*;
 //   type SupplementalReferencesTransformer (supplementalreferences.go:12)
 
 // supplementalreferences.go:19
-pub fn new_supplemental_references_transformer<'db>(
-    host: Rc<dyn DeclarationEmitHost<'db> + 'db>,
+pub fn new_supplemental_references_transformer<'db: 'cx, 'cx>(
+    host: Rc<dyn DeclarationEmitHost<'db> + 'cx>,
     source_file: P<'db, SourceFile<'db>>,
     declaration_file_path: &str,
     force_declaration_paths: bool,
-) -> SupplementalReferencesTransformer<'db> {
-    SupplementalReferencesTransformer {
+) -> ScopedSupplementalReferencesTransformer<'db, 'cx> {
+    ScopedSupplementalReferencesTransformer {
         host,
         supplemental_files: source_file.supplemental_source_files().to_vec(),
         declaration_file_path: declaration_file_path.to_string(),
@@ -18,7 +18,7 @@ pub fn new_supplemental_references_transformer<'db>(
     }
 }
 
-impl<'db> SupplementalReferencesTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedSupplementalReferencesTransformer<'db, 'cx> {
     // supplementalreferences.go:28
     pub fn transform_source_file(
         &self,

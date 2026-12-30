@@ -1,6 +1,6 @@
 use crate::*;
 
-use super::SuperAccessState;
+use super::ScopedSuperAccessState;
 
 // async.go:13
 type AsyncContextFlags = u32;
@@ -16,17 +16,17 @@ struct LexicalArgumentsInfo<'db> {
 }
 
 // async.go:25
-struct AsyncTransformer<'db> {
-    base: Transformer<'db>,
-    super_access_state: Rc<SuperAccessState<'db>>,
+struct AsyncTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
+    super_access_state: Rc<ScopedSuperAccessState<'db, 'cx>>,
 
     context_flags: Cell<AsyncContextFlags>,
 
     enclosing_function_parameter_names: RefCell<Option<FxHashSet<String>>>,
     lexical_arguments: Cell<LexicalArgumentsInfo<'db>>,
 
-    async_body_visitor: OnceCell<NodeVisitor<'db>>,
-    fallback_node_visitor: OnceCell<NodeVisitor<'db>>,
+    async_body_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    fallback_node_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
 }
 
 // async.go:37
@@ -34,9 +34,11 @@ struct AsyncTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_async_transformer<'db>(opt: &TransformOptions<'db>) -> Option<TransformerHandle<'db>> {
+pub fn new_async_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let tx = Rc::new(AsyncTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         super_access_state: Rc::default(),
         context_flags: Cell::new(0),
         enclosing_function_parameter_names: RefCell::new(None),
@@ -56,7 +58,7 @@ pub fn new_async_transformer<'db>(opt: &TransformOptions<'db>) -> Option<Transfo
     Some(result)
 }
 
-impl<'db> AsyncTransformer<'db> {
+impl<'db: 'cx, 'cx> AsyncTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -65,19 +67,19 @@ impl<'db> AsyncTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
-    fn async_body_visitor(&self) -> NodeVisitor<'db> {
+    fn async_body_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.async_body_visitor.get().unwrap().clone()
     }
 
-    fn fallback_node_visitor(&self) -> NodeVisitor<'db> {
+    fn fallback_node_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.fallback_node_visitor.get().unwrap().clone()
     }
 
-    fn sas(&self) -> &SuperAccessState<'db> {
+    fn sas(&self) -> &ScopedSuperAccessState<'db, 'cx> {
         &self.super_access_state
     }
 
@@ -132,7 +134,7 @@ impl<'db> AsyncTransformer<'db> {
     fn do_with_context(
         &self,
         flags: AsyncContextFlags,
-        cb: fn(&AsyncTransformer<'db>, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>,
+        cb: fn(&AsyncTransformer<'db, 'cx>, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>,
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         let flags_to_set = flags & !self.context_flags.get();

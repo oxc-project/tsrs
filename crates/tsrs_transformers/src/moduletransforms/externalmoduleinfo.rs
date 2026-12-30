@@ -11,10 +11,10 @@ pub struct ExternalModuleInfo<'db> {
     has_export_stars_to_export_values: bool,             // whether this module contains export*
 }
 
-struct ExternalModuleInfoCollector<'db> {
+struct ExternalModuleInfoCollector<'db, 'cx> {
     source_file: P<'db, SourceFile<'db>>,
     emit_context: Rc<EmitContext<'db>>,
-    resolver: ReferenceResolverRef<'db>,
+    resolver: ScopedReferenceResolverRef<'db, 'cx>,
     unique_exports: Set<&'db str>,
     has_export_default: bool,
     output: ExternalModuleInfo<'db>,
@@ -25,7 +25,7 @@ pub fn collect_external_module_info<'db>(
     source_file: P<'db, SourceFile<'db>>,
     _compiler_options: P<'db, CompilerOptions>,
     emit_context: Rc<EmitContext<'db>>,
-    resolver: ReferenceResolverRef<'db>,
+    resolver: ScopedReferenceResolverRef<'db, '_>,
 ) -> ExternalModuleInfo<'db> {
     let c = ExternalModuleInfoCollector {
         source_file,
@@ -38,7 +38,7 @@ pub fn collect_external_module_info<'db>(
     c.collect(source_file.db)
 }
 
-impl<'db> ExternalModuleInfoCollector<'db> {
+impl<'db: 'cx, 'cx> ExternalModuleInfoCollector<'db, 'cx> {
     // externalmoduleinfo.go:46
     fn collect(mut self, db: tsrs_ast::Db<'db>) -> ExternalModuleInfo<'db> {
         let mut has_import_star = false;

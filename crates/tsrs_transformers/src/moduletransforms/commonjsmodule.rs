@@ -8,16 +8,16 @@ use super::*;
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) struct CommonJSModuleTransformer<'db> {
-    pub(crate) base: Transformer<'db>,
-    top_level_visitor: OnceCell<NodeVisitor<'db>>, // visits statements at top level of a module
-    top_level_nested_visitor: OnceCell<NodeVisitor<'db>>, // visits nested statements at top level of a module
-    discarded_value_visitor: OnceCell<NodeVisitor<'db>>, // visits expressions whose values would be discarded at runtime
-    assignment_pattern_visitor: OnceCell<NodeVisitor<'db>>, // visits assignment patterns in a destructuring assignment
+pub(crate) struct CommonJSModuleTransformer<'db, 'cx> {
+    pub(crate) base: ScopedTransformer<'db, 'cx>,
+    top_level_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>, // visits statements at top level of a module
+    top_level_nested_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>, // visits nested statements at top level of a module
+    discarded_value_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>, // visits expressions whose values would be discarded at runtime
+    assignment_pattern_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>, // visits assignment patterns in a destructuring assignment
     pub(crate) compiler_options: P<'db, CompilerOptions>,
-    pub(crate) resolver: ReferenceResolverRef<'db>,
+    pub(crate) resolver: ScopedReferenceResolverRef<'db, 'cx>,
     pub(crate) get_emit_module_format_of_file:
-        Rc<dyn Fn(P<'db, SourceFile<'db>>) -> ModuleKind + 'db>,
+        Rc<dyn Fn(P<'db, SourceFile<'db>>) -> ModuleKind + 'cx>,
     pub(crate) module_kind: ModuleKind,
     pub(crate) language_version: ScriptTarget,
     pub(crate) current_source_file: Cell<Option<P<'db, SourceFile<'db>>>>,
@@ -25,7 +25,7 @@ pub(crate) struct CommonJSModuleTransformer<'db> {
     pub(crate) parent_node: Cell<Option<P<'db, Node<'db>>>>, // used for ancestor tracking via pushNode/popNode to detect expression identifiers
     current_node: Cell<Option<P<'db, Node<'db>>>>, // used for ancestor tracking via pushNode/popNode to detect expression identifiers
     pub(crate) content_mapper_extension_rewrites: Vec<tspath::ExtensionRewrite>,
-    pub(crate) content_mapper_extension_for_file_name: Option<Rc<dyn Fn(&str) -> String + 'db>>,
+    pub(crate) content_mapper_extension_for_file_name: Option<Rc<dyn Fn(&str) -> String + 'cx>>,
     pub(crate) use_case_sensitive_file_names: bool,
 }
 
@@ -34,13 +34,13 @@ pub(crate) struct CommonJSModuleTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_common_js_module_transformer<'db>(
-    opts: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_common_js_module_transformer<'db, 'cx>(
+    opts: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let compiler_options = opts.compiler_options;
     let emit_context = Rc::clone(&opts.context);
     let tx = Rc::new(CommonJSModuleTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         top_level_visitor: OnceCell::new(),
         top_level_nested_visitor: OnceCell::new(),
         discarded_value_visitor: OnceCell::new(),
@@ -76,7 +76,7 @@ pub fn new_common_js_module_transformer<'db>(
     Some(tx.base.new_transformer(&tx, CommonJSModuleTransformer::visit, emit_context))
 }
 
-impl<'db> CommonJSModuleTransformer<'db> {
+impl<'db: 'cx, 'cx> CommonJSModuleTransformer<'db, 'cx> {
     pub(crate) fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -85,23 +85,23 @@ impl<'db> CommonJSModuleTransformer<'db> {
         self.base.factory()
     }
 
-    pub(crate) fn visitor(&self) -> NodeVisitor<'db> {
+    pub(crate) fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
-    fn top_level_visitor(&self) -> NodeVisitor<'db> {
+    fn top_level_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.top_level_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn top_level_nested_visitor(&self) -> NodeVisitor<'db> {
+    pub(crate) fn top_level_nested_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.top_level_nested_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn discarded_value_visitor(&self) -> NodeVisitor<'db> {
+    pub(crate) fn discarded_value_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.discarded_value_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn assignment_pattern_visitor(&self) -> NodeVisitor<'db> {
+    pub(crate) fn assignment_pattern_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.assignment_pattern_visitor.get().unwrap().clone()
     }
 

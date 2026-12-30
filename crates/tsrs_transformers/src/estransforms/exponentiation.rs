@@ -1,11 +1,11 @@
 use crate::*;
 
 // exponentiation.go:8
-struct ExponentiationTransformer<'db> {
-    base: Transformer<'db>,
+struct ExponentiationTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
 }
 
-impl<'db> ExponentiationTransformer<'db> {
+impl<'db: 'cx, 'cx> ExponentiationTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -14,7 +14,7 @@ impl<'db> ExponentiationTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
@@ -140,9 +140,9 @@ impl<'db> ExponentiationTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_exponentiation_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
-    let tx = Rc::new(ExponentiationTransformer { base: Transformer::default() });
+pub fn new_exponentiation_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
+    let tx = Rc::new(ExponentiationTransformer { base: ScopedTransformer::default() });
     Some(tx.base.new_transformer(&tx, ExponentiationTransformer::visit, Rc::clone(&opt.context)))
 }

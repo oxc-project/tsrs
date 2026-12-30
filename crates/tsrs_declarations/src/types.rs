@@ -57,14 +57,22 @@ pub struct ThisPropertyAssignmentKey<'db> {
     pub(crate) is_private: bool,
 }
 
+// The resolver and visitor can borrow a checker for less time than
+// the transformed nodes live. The aliases preserve graph-wide callers.
+pub type DeclarationTransformer<'db> = ScopedDeclarationTransformer<'db, 'db>;
+pub type SymbolTrackerImpl<'db> = ScopedSymbolTrackerImpl<'db, 'db>;
+pub type SymbolTrackerSharedState<'db> = ScopedSymbolTrackerSharedState<'db, 'db>;
+pub type GetIsolatedDeclarationError<'db> = ScopedGetIsolatedDeclarationError<'db, 'db>;
+pub type SupplementalReferencesTransformer<'db> = ScopedSupplementalReferencesTransformer<'db, 'db>;
+
 // transform.go:63
-pub struct DeclarationTransformer<'db> {
-    pub base: Transformer<'db>, // Go embeds transformers.Transformer
-    pub(crate) host: Rc<dyn DeclarationEmitHost<'db> + 'db>,
+pub struct ScopedDeclarationTransformer<'db, 'cx> {
+    pub base: transformers::ScopedTransformer<'db, 'cx>, // Go embeds transformers.Transformer
+    pub(crate) host: Rc<dyn DeclarationEmitHost<'db> + 'cx>,
     pub(crate) compiler_options: P<'db, CompilerOptions>,
-    pub(crate) tracker: Rc<SymbolTrackerImpl<'db>>,
-    pub(crate) state: Rc<SymbolTrackerSharedState<'db>>,
-    pub(crate) resolver: Resolver<'db>,
+    pub(crate) tracker: Rc<ScopedSymbolTrackerImpl<'db, 'cx>>,
+    pub(crate) state: Rc<ScopedSymbolTrackerSharedState<'db, 'cx>>,
+    pub(crate) resolver: transformers::ScopedResolver<'db, 'cx>,
     pub(crate) declaration_file_path: String,
 
     pub(crate) needs_declare: Cell<bool>,
@@ -86,28 +94,28 @@ pub struct DeclarationTransformer<'db> {
     pub(crate) raw_referenced_files: RefCell<Vec<ReferencedFilePair<'db>>>,
     pub(crate) raw_type_reference_directives: RefCell<Vec<P<'db, FileReference>>>,
     pub(crate) raw_lib_reference_directives: RefCell<Vec<P<'db, FileReference>>>,
-    pub(crate) binding_name_visitor: OnceCell<ast::NodeVisitor<'db>>,
-    pub(crate) expression_visitor: OnceCell<ast::NodeVisitor<'db>>,
-    pub(crate) cjs_export_assignment_visitor: OnceCell<ast::NodeVisitor<'db>>,
-    pub(crate) export_stripping_visitor: OnceCell<ast::NodeVisitor<'db>>,
-    pub(crate) this_property_visitor: OnceCell<ast::NodeVisitor<'db>>,
+    pub(crate) binding_name_visitor: OnceCell<ast::ScopedNodeVisitor<'db, 'cx>>,
+    pub(crate) expression_visitor: OnceCell<ast::ScopedNodeVisitor<'db, 'cx>>,
+    pub(crate) cjs_export_assignment_visitor: OnceCell<ast::ScopedNodeVisitor<'db, 'cx>>,
+    pub(crate) export_stripping_visitor: OnceCell<ast::ScopedNodeVisitor<'db, 'cx>>,
+    pub(crate) this_property_visitor: OnceCell<ast::ScopedNodeVisitor<'db, 'cx>>,
 
     pub(crate) cjs_export_assignment: Cell<Option<P<'db, Node<'db>>>>,
     pub(crate) cjs_export_members: RefCell<Vec<P<'db, Node<'db>>>>,
     pub(crate) cjs_export_assignment_name: Cell<Option<P<'db, Node<'db>>>>, // tracks the name node used for `export =` in CJS module.exports assignments
-    pub(crate) declare_stripping_visitor: OnceCell<ast::NodeVisitor<'db>>,
+    pub(crate) declare_stripping_visitor: OnceCell<ast::ScopedNodeVisitor<'db, 'cx>>,
     pub(crate) in_class_expression_declaration: Cell<bool>, // true when serializing members of a class expression kept as a class declaration
     pub(crate) shape_text: Cell<bool>, // tsrs-only: `DeclarationTransformer::emit_shape_text`
 }
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // Go's promoted `Transformer` methods and visitor fields. Visitors are handed out as copies (they are stateless).
 
     pub(crate) fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
 
-    pub(crate) fn visitor(&self) -> ast::NodeVisitor<'db> {
+    pub(crate) fn visitor(&self) -> ast::ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
@@ -124,27 +132,27 @@ impl<'db> DeclarationTransformer<'db> {
         visit(&mut v, node)
     }
 
-    pub(crate) fn binding_name_visitor(&self) -> ast::NodeVisitor<'db> {
+    pub(crate) fn binding_name_visitor(&self) -> ast::ScopedNodeVisitor<'db, 'cx> {
         self.binding_name_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn expression_visitor(&self) -> ast::NodeVisitor<'db> {
+    pub(crate) fn expression_visitor(&self) -> ast::ScopedNodeVisitor<'db, 'cx> {
         self.expression_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn cjs_export_assignment_visitor(&self) -> ast::NodeVisitor<'db> {
+    pub(crate) fn cjs_export_assignment_visitor(&self) -> ast::ScopedNodeVisitor<'db, 'cx> {
         self.cjs_export_assignment_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn export_stripping_visitor(&self) -> ast::NodeVisitor<'db> {
+    pub(crate) fn export_stripping_visitor(&self) -> ast::ScopedNodeVisitor<'db, 'cx> {
         self.export_stripping_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn this_property_visitor(&self) -> ast::NodeVisitor<'db> {
+    pub(crate) fn this_property_visitor(&self) -> ast::ScopedNodeVisitor<'db, 'cx> {
         self.this_property_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn declare_stripping_visitor(&self) -> ast::NodeVisitor<'db> {
+    pub(crate) fn declare_stripping_visitor(&self) -> ast::ScopedNodeVisitor<'db, 'cx> {
         self.declare_stripping_visitor.get().unwrap().clone()
     }
 }
@@ -172,10 +180,10 @@ pub(crate) const DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS: nodebuilder::Inte
         .union(nodebuilder::InternalFlags::RewriteModuleSpecifiers);
 
 // tracker.go:12
-pub struct SymbolTrackerImpl<'db> {
+pub struct ScopedSymbolTrackerImpl<'db, 'cx> {
     pub(crate) db: tsrs_ast::Db<'db>,
-    pub(crate) resolver: Resolver<'db>,
-    pub(crate) state: Rc<SymbolTrackerSharedState<'db>>,
+    pub(crate) resolver: transformers::ScopedResolver<'db, 'cx>,
+    pub(crate) state: Rc<ScopedSymbolTrackerSharedState<'db, 'cx>>,
     pub(crate) fallback_stack: RefCell<Vec<Option<P<'db, Node<'db>>>>>,
 
     // For detecting class expression self-references during member serialization.
@@ -183,16 +191,16 @@ pub struct SymbolTrackerImpl<'db> {
     pub(crate) watched_class_symbol: Cell<Option<P<'db, Symbol<'db>>>>,
     pub(crate) class_symbol_tracked: Cell<bool>,
 
-    pub(crate) get_isolated_declaration_error: GetIsolatedDeclarationError<'db>,
+    pub(crate) get_isolated_declaration_error: ScopedGetIsolatedDeclarationError<'db, 'cx>,
 }
 
 /// Go `func(node *ast.Node) *ast.Diagnostic` built by `createGetIsolatedDeclarationErrors`; it runs inside
 /// node-builder calls (from `ReportInferenceFallback`), so it receives the checker.
-pub type GetIsolatedDeclarationError<'db> =
-    Rc<dyn Fn(&mut Checker<'db, 'db>, P<'db, Node<'db>>) -> P<'db, Diagnostic<'db>> + 'db>;
+pub type ScopedGetIsolatedDeclarationError<'db, 'cx> =
+    Rc<dyn Fn(&mut Checker<'db, 'cx>, P<'db, Node<'db>>) -> P<'db, Diagnostic<'db>> + 'cx>;
 
 // tracker.go:229
-pub struct SymbolTrackerSharedState<'db> {
+pub struct ScopedSymbolTrackerSharedState<'db, 'cx> {
     pub(crate) late_marked_statements: RefCell<Vec<P<'db, Node<'db>>>>,
     pub(crate) diagnostics: RefCell<Vec<P<'db, Diagnostic<'db>>>>,
     pub(crate) diagnostic_context: RefCell<SymbolAccessibilityDiagnosticContext<'db>>,
@@ -200,7 +208,7 @@ pub struct SymbolTrackerSharedState<'db> {
     pub(crate) isolated_declarations: bool,
     pub(crate) strip_internal: bool,
     pub(crate) current_source_file: Cell<Option<P<'db, SourceFile<'db>>>>,
-    pub(crate) resolver: Resolver<'db>,
+    pub(crate) resolver: transformers::ScopedResolver<'db, 'cx>,
 }
 
 // diagnostics.go:10
@@ -231,8 +239,8 @@ pub(crate) struct SymbolAccessibilityDiagnosticContext<'db> {
 // SupplementalReferencesTransformer adds triple-slash path references from a content mapper's
 // canonical declaration output to the declaration files emitted for its supplemental files.
 // This ensures that consumers loading the canonical declaration also include the supplemental types.
-pub struct SupplementalReferencesTransformer<'db> {
-    pub(crate) host: Rc<dyn DeclarationEmitHost<'db> + 'db>,
+pub struct ScopedSupplementalReferencesTransformer<'db, 'cx> {
+    pub(crate) host: Rc<dyn DeclarationEmitHost<'db> + 'cx>,
     pub(crate) supplemental_files: Vec<P<'db, SourceFile<'db>>>,
     pub(crate) declaration_file_path: String,
     pub(crate) force_declaration_paths: bool,
@@ -240,30 +248,34 @@ pub struct SupplementalReferencesTransformer<'db> {
 
 // Go: `*SymbolTrackerImpl` implements `nodebuilder.SymbolTracker` (checker.SymbolTracker); the methods are in
 // tracker.rs.
-impl<'db> SymbolTracker<'db, 'db> for SymbolTrackerImpl<'db> {
+impl<'db: 'cx, 'cx> SymbolTracker<'db, 'cx> for ScopedSymbolTrackerImpl<'db, 'cx> {
     fn track_symbol(
         &self,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
     ) -> bool {
-        SymbolTrackerImpl::track_symbol(self, c, symbol, enclosing_declaration, meaning)
+        ScopedSymbolTrackerImpl::track_symbol(self, c, symbol, enclosing_declaration, meaning)
     }
     fn report_inaccessible_this_error(&self) {
-        SymbolTrackerImpl::report_inaccessible_this_error(self, self.db);
+        ScopedSymbolTrackerImpl::report_inaccessible_this_error(self, self.db);
     }
     fn report_private_in_base_of_class_expression(&self, property_name: &str) {
-        SymbolTrackerImpl::report_private_in_base_of_class_expression(self, self.db, property_name);
+        ScopedSymbolTrackerImpl::report_private_in_base_of_class_expression(
+            self,
+            self.db,
+            property_name,
+        );
     }
     fn report_inaccessible_unique_symbol_error(&self) {
-        SymbolTrackerImpl::report_inaccessible_unique_symbol_error(self, self.db);
+        ScopedSymbolTrackerImpl::report_inaccessible_unique_symbol_error(self, self.db);
     }
     fn report_cyclic_structure_error(&self) {
-        SymbolTrackerImpl::report_cyclic_structure_error(self, self.db);
+        ScopedSymbolTrackerImpl::report_cyclic_structure_error(self, self.db);
     }
     fn report_likely_unsafe_import_required_error(&self, specifier: &str, symbol_name: &str) {
-        SymbolTrackerImpl::report_likely_unsafe_import_required_error(
+        ScopedSymbolTrackerImpl::report_likely_unsafe_import_required_error(
             self,
             self.db,
             specifier,
@@ -271,7 +283,7 @@ impl<'db> SymbolTracker<'db, 'db> for SymbolTrackerImpl<'db> {
         );
     }
     fn report_truncation_error(&self) {
-        SymbolTrackerImpl::report_truncation_error(self, self.db);
+        ScopedSymbolTrackerImpl::report_truncation_error(self, self.db);
     }
     fn report_nonlocal_augmentation(
         &self,
@@ -279,7 +291,7 @@ impl<'db> SymbolTracker<'db, 'db> for SymbolTrackerImpl<'db> {
         parent_symbol: P<'db, Symbol<'db>>,
         augmenting_symbol: P<'db, Symbol<'db>>,
     ) {
-        SymbolTrackerImpl::report_nonlocal_augmentation(
+        ScopedSymbolTrackerImpl::report_nonlocal_augmentation(
             self,
             containing_file,
             parent_symbol,
@@ -287,15 +299,15 @@ impl<'db> SymbolTracker<'db, 'db> for SymbolTrackerImpl<'db> {
         );
     }
     fn report_non_serializable_property(&self, property_name: &str) {
-        SymbolTrackerImpl::report_non_serializable_property(self, self.db, property_name);
+        ScopedSymbolTrackerImpl::report_non_serializable_property(self, self.db, property_name);
     }
-    fn report_inference_fallback(&self, c: &mut Checker<'db, 'db>, node: P<'db, Node<'db>>) {
-        SymbolTrackerImpl::report_inference_fallback(self, c, node);
+    fn report_inference_fallback(&self, c: &mut Checker<'db, 'cx>, node: P<'db, Node<'db>>) {
+        ScopedSymbolTrackerImpl::report_inference_fallback(self, c, node);
     }
     fn push_error_fallback_node(&self, node: Option<P<'db, Node<'db>>>) {
-        SymbolTrackerImpl::push_error_fallback_node(self, node);
+        ScopedSymbolTrackerImpl::push_error_fallback_node(self, node);
     }
     fn pop_error_fallback_node(&self) {
-        SymbolTrackerImpl::pop_error_fallback_node(self);
+        ScopedSymbolTrackerImpl::pop_error_fallback_node(self);
     }
 }

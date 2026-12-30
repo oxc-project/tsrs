@@ -4,7 +4,7 @@ use crate::*;
 //   type SymbolTrackerImpl (tracker.go:12)
 //   type SymbolTrackerSharedState (tracker.go:239)
 
-impl<'db> SymbolTrackerImpl<'db> {
+impl<'db: 'cx, 'cx> ScopedSymbolTrackerImpl<'db, 'cx> {
     // tracker.go:27
     // PopErrorFallbackNode implements checker.SymbolTracker.
     pub(crate) fn pop_error_fallback_node(&self) {
@@ -47,7 +47,7 @@ impl<'db> SymbolTrackerImpl<'db> {
     }
 
     // tracker.go:60
-    fn is_bound_expando(&self, c: &mut Checker<'db, 'db>, node: P<'db, Node<'db>>) -> bool {
+    fn is_bound_expando(&self, c: &mut Checker<'db, 'cx>, node: P<'db, Node<'db>>) -> bool {
         if !(ast::is_expando_property_declaration(node)
             && ast::is_property_access_expression(node.as_binary_expression().left))
         {
@@ -68,7 +68,7 @@ impl<'db> SymbolTrackerImpl<'db> {
     // tracker.go:77
     fn is_child_of_bound_expando(
         &self,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) -> bool {
         ast::find_ancestor_or_quit(node, |n| {
@@ -84,7 +84,7 @@ impl<'db> SymbolTrackerImpl<'db> {
     // ReportInferenceFallback implements checker.SymbolTracker.
     pub(crate) fn report_inference_fallback(
         &self,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) {
         if !self.state.isolated_declarations {
@@ -242,7 +242,7 @@ impl<'db> SymbolTrackerImpl<'db> {
     // TrackSymbol implements checker.SymbolTracker.
     pub(crate) fn track_symbol(
         &self,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, 'cx>,
         symbol: P<'db, Symbol<'db>>,
         enclosing_declaration: Option<P<'db, Node<'db>>>,
         meaning: SymbolFlags,
@@ -259,7 +259,7 @@ impl<'db> SymbolTrackerImpl<'db> {
         }
 
         self.handle_symbol_accessibility_error(
-            c.db,
+            c.db.config,
             &self.resolver.is_symbol_accessible(
                 c,
                 symbol,
@@ -340,11 +340,11 @@ pub fn create_diagnostic_for_node<'db>(
     checker::new_diagnostic_for_node(db, node.into(), Some(message), args)
 }
 
-impl<'db> SymbolTrackerSharedState<'db> {
+impl<'db: 'cx, 'cx> ScopedSymbolTrackerSharedState<'db, 'cx> {
     // Called with the checker already borrowed, including by nested builder calls.
     pub(crate) fn report_expando_function_errors(
         &self,
-        c: &mut Checker<'db, 'db>,
+        c: &mut Checker<'db, 'cx>,
         node: P<'db, Node<'db>>,
     ) {
         if !self.isolated_declarations {
@@ -357,7 +357,7 @@ impl<'db> SymbolTrackerSharedState<'db> {
                 if ast::is_binary_expression(error_target) {
                     error_target = error_target.as_binary_expression().left;
                 }
-                self.add_diagnostic(create_diagnostic_for_node(c.db, error_target, &diagnostics::ASSIGNING_PROPERTIES_TO_FUNCTIONS_WITHOUT_DECLARING_THEM_IS_NOT_SUPPORTED_WITH_ISOLATED_DECLARATIONS_ADD_AN_EXPLICIT_DECLARATION_FOR_THE_PROPERTIES_ASSIGNED_TO_THIS_FUNCTION, &[]));
+                self.add_diagnostic(create_diagnostic_for_node(c.db.config, error_target, &diagnostics::ASSIGNING_PROPERTIES_TO_FUNCTIONS_WITHOUT_DECLARING_THEM_IS_NOT_SUPPORTED_WITH_ISOLATED_DECLARATIONS_ADD_AN_EXPLICIT_DECLARATION_FOR_THE_PROPERTIES_ASSIGNED_TO_THIS_FUNCTION, &[]));
             }
         }
     }
@@ -369,12 +369,12 @@ impl<'db> SymbolTrackerSharedState<'db> {
 }
 
 // tracker.go:255
-pub fn new_symbol_tracker<'db>(
+pub fn new_symbol_tracker<'db: 'cx, 'cx>(
     db: tsrs_ast::Db<'db>,
-    resolver: Resolver<'db>,
-    state: Rc<SymbolTrackerSharedState<'db>>,
-) -> Rc<SymbolTrackerImpl<'db>> {
-    Rc::new(SymbolTrackerImpl {
+    resolver: transformers::ScopedResolver<'db, 'cx>,
+    state: Rc<ScopedSymbolTrackerSharedState<'db, 'cx>>,
+) -> Rc<ScopedSymbolTrackerImpl<'db, 'cx>> {
+    Rc::new(ScopedSymbolTrackerImpl {
         db,
         resolver: resolver.clone(),
         state,

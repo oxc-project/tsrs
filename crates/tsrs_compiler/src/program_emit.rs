@@ -270,9 +270,9 @@ impl<'db> Program<'db> {
                 checker - before.1,
             );
         };
-        // Each emitter owns its context and resolver through printing. The
-        // transformed nodes borrow the file graph, as do any escaped diagnostics.
-        let transform = |c: &mut tsrs_checker::PooledChecker<'db, 'db>,
+        // Keep the checker and resolver inside the transform. Only the context,
+        // file graph and program are needed to print the result.
+        let transform = |c: &mut tsrs_checker::PooledChecker<'db, '_>,
                          source_file: P<'db, SourceFile<'db>>|
          -> Option<Emitter<'db, '_>> {
             if ctx.is_canceled() {
@@ -294,7 +294,7 @@ impl<'db> Program<'db> {
                 },
             );
             let mut e = Emitter {
-                host,
+                program: self,
                 emit_only: options.emit_only,
                 emitter_diagnostics: tsrs_ast::DiagnosticsCollection::default(),
                 paths,
@@ -309,7 +309,7 @@ impl<'db> Program<'db> {
                 pending_declaration: None,
                 emit_context,
             };
-            emit_resolver.checker_slot().lend_for_emit(c, || e.transform());
+            emit_resolver.checker_slot().lend_for_emit(c, || e.transform(&host));
             if let Some(before) = before {
                 report("transform", source_file, before);
             }

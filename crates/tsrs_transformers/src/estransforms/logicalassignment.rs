@@ -1,11 +1,11 @@
 use crate::*;
 
 // logicalassignment.go:8
-struct LogicalAssignmentTransformer<'db> {
-    base: Transformer<'db>,
+struct LogicalAssignmentTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
 }
 
-impl<'db> LogicalAssignmentTransformer<'db> {
+impl<'db: 'cx, 'cx> LogicalAssignmentTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -14,7 +14,7 @@ impl<'db> LogicalAssignmentTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
@@ -118,9 +118,9 @@ impl<'db> LogicalAssignmentTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_logical_assignment_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
-    let tx = Rc::new(LogicalAssignmentTransformer { base: Transformer::default() });
+pub fn new_logical_assignment_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
+    let tx = Rc::new(LogicalAssignmentTransformer { base: ScopedTransformer::default() });
     Some(tx.base.new_transformer(&tx, LogicalAssignmentTransformer::visit, Rc::clone(&opt.context)))
 }

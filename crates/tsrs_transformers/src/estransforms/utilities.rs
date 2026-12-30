@@ -8,6 +8,10 @@
 use super::async_::{assignment_target_contains_super_property, is_update_expression};
 use crate::*;
 
+pub type SuperAccessState<'db> = ScopedSuperAccessState<'db, 'db>;
+
+use tsrs_core::collections::OrderedSet;
+
 // utilities.go:10
 pub(crate) fn convert_class_declaration_to_class_expression<'db>(
     emit_context: &EmitContext<'db>,
@@ -67,7 +71,7 @@ pub(crate) fn create_not_null_condition<'db>(
 // and forawaitTransformer to share the tracking logic.
 // utilities.go:55
 #[derive(Default)]
-pub struct SuperAccessState<'db> {
+pub struct ScopedSuperAccessState<'db, 'cx> {
     factory: OnceCell<printer::NodeFactory<'db>>,
 
     // Keeps track of property names accessed on super (`super.x`) within async functions.
@@ -78,15 +82,15 @@ pub struct SuperAccessState<'db> {
 
     pub(crate) super_binding: Cell<Option<P<'db, Node<'db>>>>,
     pub(crate) super_index_binding: Cell<Option<P<'db, Node<'db>>>>,
-    pub(crate) super_access_visitor: OnceCell<NodeVisitor<'db>>,
+    pub(crate) super_access_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
 }
 
-impl<'db> SuperAccessState<'db> {
+impl<'db: 'cx, 'cx> ScopedSuperAccessState<'db, 'cx> {
     fn factory(&self) -> &printer::NodeFactory<'db> {
         self.factory.get().unwrap()
     }
 
-    fn super_access_visitor(&self) -> NodeVisitor<'db> {
+    fn super_access_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.super_access_visitor.get().unwrap().clone()
     }
 
@@ -165,7 +169,7 @@ impl<'db> SuperAccessState<'db> {
     fn substitute_call_expression_with_super_access(
         &self,
         call: P<'db, Node<'db>>,
-        visitor: &mut NodeVisitor<'db>,
+        visitor: &mut ScopedNodeVisitor<'db, 'cx>,
     ) -> P<'db, Node<'db>> {
         let f = self.factory();
         let expression = call.as_call_expression().expression;

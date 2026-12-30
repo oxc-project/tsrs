@@ -11,29 +11,33 @@ use std::sync::Arc;
 use tsrs_ast::{FileReference, Node, SourceFile};
 use tsrs_core::tspath::Path;
 use tsrs_core::{P, ResolutionMode};
-use tsrs_declarations::{DeclarationEmitHost, Resolver};
+use tsrs_declarations::DeclarationEmitHost;
 use tsrs_module::symlinks::KnownSymlinks;
 use tsrs_module::{ResolvedModule, packagejson};
+use tsrs_transformers::ScopedResolver;
 use tsrs_tsoptions::outputpaths::{self, OutputPaths, OutputPathsHost};
 
 use crate::emitter;
 use crate::program::Program;
 
-pub struct EmitHost<'db> {
+pub struct EmitHost<'db, 'cx> {
     // One file's emitter and transformers share this host. Cached program data borrows the program graph.
     program: Arc<Program<'db>>,
-    emit_resolver: Resolver<'db>,
+    emit_resolver: ScopedResolver<'db, 'cx>,
 }
 
 // emitHost.go:38 (the checker acquisition is the caller's; see above)
-pub fn new_emit_host<'db>(
+pub fn new_emit_host<'db: 'cx, 'cx>(
     program: &Program<'db>,
-    emit_resolver: Rc<tsrs_checker::EmitResolver<'db, 'db>>,
-) -> Rc<EmitHost<'db>> {
-    Rc::new(EmitHost { program: program.to_arc(), emit_resolver: Resolver::new(emit_resolver) })
+    emit_resolver: Rc<tsrs_checker::EmitResolver<'db, 'cx>>,
+) -> Rc<EmitHost<'db, 'cx>> {
+    Rc::new(EmitHost {
+        program: program.to_arc(),
+        emit_resolver: ScopedResolver::new(emit_resolver),
+    })
 }
 
-impl OutputPathsHost for EmitHost<'_> {
+impl OutputPathsHost for EmitHost<'_, '_> {
     fn common_source_directory(&self) -> String {
         OutputPathsHost::common_source_directory(&*self.program)
     }
@@ -55,7 +59,7 @@ impl OutputPathsHost for EmitHost<'_> {
     }
 }
 
-impl<'db> tsrs_modulespecifiers::ModuleSpecifierGenerationHost<'db> for EmitHost<'db> {
+impl<'db> tsrs_modulespecifiers::ModuleSpecifierGenerationHost<'db> for EmitHost<'db, '_> {
     fn get_symlink_cache(&self) -> &KnownSymlinks {
         tsrs_modulespecifiers::ModuleSpecifierGenerationHost::get_symlink_cache(&*self.program)
     }
@@ -149,7 +153,7 @@ impl<'db> tsrs_modulespecifiers::ModuleSpecifierGenerationHost<'db> for EmitHost
     }
 }
 
-impl<'db> DeclarationEmitHost<'db> for EmitHost<'db> {
+impl<'db> DeclarationEmitHost<'db> for EmitHost<'db, '_> {
     // emitHost.go:103
     fn get_source_file_from_reference(
         &self,
@@ -184,7 +188,9 @@ impl<'db> DeclarationEmitHost<'db> for EmitHost<'db> {
     }
 }
 
-impl<'db> tsrs_transformers::EmitHost<'db> for EmitHost<'db> {
+impl<'db: 'cx, 'cx> tsrs_transformers::EmitHost<'db, ScopedResolver<'db, 'cx>>
+    for EmitHost<'db, 'cx>
+{
     // emitHost.go:113
     fn options(&self) -> P<'db, tsrs_core::CompilerOptions> {
         self.program.options()
@@ -234,7 +240,7 @@ impl<'db> tsrs_transformers::EmitHost<'db> for EmitHost<'db> {
     }
 
     // emitHost.go:134
-    fn get_emit_resolver(&self) -> Resolver<'db> {
+    fn get_emit_resolver(&self) -> ScopedResolver<'db, 'cx> {
         self.emit_resolver.clone()
     }
 

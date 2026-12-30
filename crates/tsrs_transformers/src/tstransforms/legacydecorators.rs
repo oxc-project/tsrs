@@ -1,9 +1,9 @@
 use crate::*;
 
-struct LegacyDecoratorsTransformer<'db> {
-    base: Transformer<'db>,
+struct LegacyDecoratorsTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
     language_version: ScriptTarget,
-    reference_resolver: ReferenceResolverRef<'db>,
+    reference_resolver: ScopedReferenceResolverRef<'db, 'cx>,
 
     /*
      * A map that keeps track of aliases created for classes with decorators to avoid issues
@@ -18,11 +18,11 @@ struct LegacyDecoratorsTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_legacy_decorators_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_legacy_decorators_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let tx = Rc::new(LegacyDecoratorsTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         language_version: opt.compiler_options.get_emit_script_target(),
         reference_resolver: opt.resolver.clone(),
         class_aliases: RefCell::new(None),
@@ -31,7 +31,7 @@ pub fn new_legacy_decorators_transformer<'db>(
     Some(tx.base.new_transformer(&tx, LegacyDecoratorsTransformer::visit, Rc::clone(&opt.context)))
 }
 
-impl<'db> LegacyDecoratorsTransformer<'db> {
+impl<'db: 'cx, 'cx> LegacyDecoratorsTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -40,7 +40,7 @@ impl<'db> LegacyDecoratorsTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
@@ -141,7 +141,7 @@ fn elide_modifiers<'db>(
     Some(replacement)
 }
 
-impl<'db> LegacyDecoratorsTransformer<'db> {
+impl<'db: 'cx, 'cx> LegacyDecoratorsTransformer<'db, 'cx> {
     // legacydecorators.go:118
     fn finish_class_element(
         &self,
@@ -608,7 +608,7 @@ impl<'db> LegacyDecoratorsTransformer<'db> {
     fn has_internal_static_reference(&self, node: P<'db, Node<'db>>) -> bool {
         fn is_or_contains_static_self_reference<'db>(
             db: tsrs_ast::Db<'db>,
-            tx: &LegacyDecoratorsTransformer<'db>,
+            tx: &LegacyDecoratorsTransformer<'db, '_>,
             class_node: Option<P<'db, Node<'db>>>,
             n: P<'db, Node<'db>>,
         ) -> bool {
@@ -952,7 +952,7 @@ pub(crate) fn get_decorators_of_parameters<'db>(
     decorators
 }
 
-impl<'db> LegacyDecoratorsTransformer<'db> {
+impl<'db: 'cx, 'cx> LegacyDecoratorsTransformer<'db, 'cx> {
     // legacydecorators.go:793
     fn transform_decorators_of_class_elements(
         &self,
@@ -1039,7 +1039,7 @@ fn get_decorated_class_elements<'db>(
     members
 }
 
-impl<'db> LegacyDecoratorsTransformer<'db> {
+impl<'db: 'cx, 'cx> LegacyDecoratorsTransformer<'db, 'cx> {
     // legacydecorators.go:870
     /*
      * Generates expressions used to apply decorators to either the static or instance members

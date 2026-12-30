@@ -1,10 +1,10 @@
 use crate::*;
 use tsrs_checker::LiteralValue;
 
-struct ConstEnumInliningTransformer<'db> {
-    base: Transformer<'db>,
+struct ConstEnumInliningTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
     compiler_options: P<'db, CompilerOptions>,
-    emit_resolver: Option<Resolver<'db>>,
+    emit_resolver: Option<ScopedResolver<'db, 'cx>>,
 }
 
 // constenum.go:22
@@ -12,9 +12,9 @@ struct ConstEnumInliningTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_const_enum_inlining_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_const_enum_inlining_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let compiler_options = opt.compiler_options;
     let emit_context = Rc::clone(&opt.context);
     assert!(
@@ -22,14 +22,14 @@ pub fn new_const_enum_inlining_transformer<'db>(
         "const enums are not inlined under isolated modules"
     );
     let tx = Rc::new(ConstEnumInliningTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         compiler_options,
         emit_resolver: opt.emit_resolver.clone(),
     });
     Some(tx.base.new_transformer(&tx, ConstEnumInliningTransformer::visit, emit_context))
 }
 
-impl<'db> ConstEnumInliningTransformer<'db> {
+impl<'db: 'cx, 'cx> ConstEnumInliningTransformer<'db, 'cx> {
     // constenum.go:32
     fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let emit_context = self.base.emit_context();

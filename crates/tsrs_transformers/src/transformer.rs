@@ -2,14 +2,16 @@
 
 use crate::*;
 
+pub type TransformerHandle<'db> = ScopedTransformerHandle<'db, 'db>;
+
 /// An entry visitor owns its concrete transform. The recursive visitors
 /// stored inside that transform hold weak callbacks, so dropping the entry
 /// releases the transform and its auxiliary visitors together.
-pub struct TransformerHandle<'db> {
-    entry: ast::NodeVisitor<'db>,
+pub struct ScopedTransformerHandle<'db, 'v> {
+    entry: ast::ScopedNodeVisitor<'db, 'v>,
 }
 
-impl<'db> TransformerHandle<'db> {
+impl<'db: 'v, 'v> ScopedTransformerHandle<'db, 'v> {
     pub fn transform_source_file(&self, file: P<'db, SourceFile<'db>>) -> P<'db, SourceFile<'db>> {
         self.entry.clone().visit_source_file(file.as_node()).as_source_file_p()
     }
@@ -56,16 +58,16 @@ impl<'db: 'v, 'v> ScopedTransformer<'db, 'v> {
     }
 }
 
-impl<'db> ScopedTransformer<'db, 'db> {
-    pub fn new_transformer<T: 'db>(
+impl<'db: 'v, 'v> ScopedTransformer<'db, 'v> {
+    pub fn new_transformer<T: 'v>(
         &self,
         owner: &Rc<T>,
         visit: fn(&T, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>,
         emit_context: Rc<EmitContext<'db>>,
-    ) -> TransformerHandle<'db> {
+    ) -> ScopedTransformerHandle<'db, 'v> {
         self.init(weak_visit(owner, visit), emit_context);
         let owner = Rc::clone(owner);
-        TransformerHandle {
+        ScopedTransformerHandle {
             entry: self
                 .emit_context
                 .get()

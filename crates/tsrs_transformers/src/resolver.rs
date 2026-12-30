@@ -1,5 +1,7 @@
 use crate::*;
 
+pub type ReferenceResolverRef<'db> = ScopedReferenceResolverRef<'db, 'db>;
+
 pub type Resolver<'db> = ScopedResolver<'db, 'db>;
 
 /// Go `printer.EmitResolver` as the declaration transformer sees it: the checker's `*EmitResolver` behind the
@@ -417,12 +419,12 @@ impl<'db: 'cx, 'cx> ScopedResolver<'db, 'cx> {
 /// Go `binder.ReferenceResolver` as `getScriptTransformers` picks it: the emit resolver (which embeds the
 /// interface), or a plain binder `ReferenceResolver` without hooks.
 #[derive(Clone)]
-pub enum ReferenceResolverRef<'db> {
-    Emit(Resolver<'db>),
+pub enum ScopedReferenceResolverRef<'db, 'cx> {
+    Emit(ScopedResolver<'db, 'cx>),
     Plain(Rc<tsrs_binder::ReferenceResolver<'db, ()>>),
 }
 
-impl<'db> ReferenceResolverRef<'db> {
+impl<'db: 'cx, 'cx> ScopedReferenceResolverRef<'db, 'cx> {
     pub(crate) fn get_referenced_export_container(
         &self,
         db: tsrs_ast::Db<'db>,
@@ -430,8 +432,10 @@ impl<'db> ReferenceResolverRef<'db> {
         prefix_locals: bool,
     ) -> Option<P<'db, Node<'db>>> {
         match self {
-            ReferenceResolverRef::Emit(r) => r.get_referenced_export_container(node, prefix_locals),
-            ReferenceResolverRef::Plain(r) => {
+            ScopedReferenceResolverRef::Emit(r) => {
+                r.get_referenced_export_container(node, prefix_locals)
+            }
+            ScopedReferenceResolverRef::Plain(r) => {
                 r.get_referenced_export_container(db, &mut (), node, prefix_locals)
             }
         }
@@ -443,8 +447,8 @@ impl<'db> ReferenceResolverRef<'db> {
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         match self {
-            ReferenceResolverRef::Emit(r) => r.get_referenced_import_declaration(node),
-            ReferenceResolverRef::Plain(r) => {
+            ScopedReferenceResolverRef::Emit(r) => r.get_referenced_import_declaration(node),
+            ScopedReferenceResolverRef::Plain(r) => {
                 r.get_referenced_import_declaration(db, &mut (), node)
             }
         }
@@ -456,8 +460,10 @@ impl<'db> ReferenceResolverRef<'db> {
         node: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
         match self {
-            ReferenceResolverRef::Emit(r) => r.get_referenced_value_declaration(node),
-            ReferenceResolverRef::Plain(r) => r.get_referenced_value_declaration(db, &mut (), node),
+            ScopedReferenceResolverRef::Emit(r) => r.get_referenced_value_declaration(node),
+            ScopedReferenceResolverRef::Plain(r) => {
+                r.get_referenced_value_declaration(db, &mut (), node)
+            }
         }
     }
 
@@ -467,8 +473,8 @@ impl<'db> ReferenceResolverRef<'db> {
         node: P<'db, Node<'db>>,
     ) -> Vec<P<'db, Node<'db>>> {
         match self {
-            ReferenceResolverRef::Emit(r) => r.get_referenced_value_declarations(node),
-            ReferenceResolverRef::Plain(r) => {
+            ScopedReferenceResolverRef::Emit(r) => r.get_referenced_value_declarations(node),
+            ScopedReferenceResolverRef::Plain(r) => {
                 r.get_referenced_value_declarations(db, &mut (), node)
             }
         }

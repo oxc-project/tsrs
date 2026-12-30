@@ -1,6 +1,6 @@
 use super::*;
 
-impl<'db> CommonJSModuleTransformer<'db> {
+impl<'db: 'cx, 'cx> CommonJSModuleTransformer<'db, 'cx> {
     // Appends the down-level representation of an export to a statement list, returning the statement list.
     // commonjsmodule.go:560
     pub(crate) fn append_export_statement(

@@ -10,7 +10,7 @@ pub fn needs_scope_marker<'db>(result: P<'db, Node<'db>>) -> bool {
 
 // util.go:13
 pub fn can_have_literal_initializer<'db>(
-    resolver: &Resolver<'db>,
+    resolver: &transformers::ScopedResolver<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> bool {
     match node.kind() {
@@ -63,7 +63,7 @@ pub fn can_reuse_modifier_nodes<'db>(nodes: &[P<'db, Node<'db>>]) -> bool {
 // util.go:61
 pub fn is_declaration_and_not_visible<'db>(
     emit_context: &EmitContext<'db>,
-    resolver: &Resolver<'db>,
+    resolver: &transformers::ScopedResolver<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> bool {
     let node = emit_context.parse_node(Some(node)).unwrap();
@@ -83,7 +83,10 @@ pub fn is_declaration_and_not_visible<'db>(
 }
 
 // util.go:87
-pub fn get_binding_name_visible<'db>(resolver: &Resolver<'db>, elem: P<'db, Node<'db>>) -> bool {
+pub fn get_binding_name_visible<'db>(
+    resolver: &transformers::ScopedResolver<'db, '_>,
+    elem: P<'db, Node<'db>>,
+) -> bool {
     if ast::is_omitted_expression(elem) {
         return false;
     }
@@ -148,7 +151,7 @@ pub fn unwrap_parenthesized_expression<'db>(o: P<'db, Node<'db>>) -> P<'db, Node
 
 // util.go:149
 pub fn is_private_method_type_parameter<'db>(
-    resolver: &Resolver<'db>,
+    resolver: &transformers::ScopedResolver<'db, '_>,
     node: P<'db, Node<'db>>,
 ) -> bool {
     let parent = node.parent().unwrap();

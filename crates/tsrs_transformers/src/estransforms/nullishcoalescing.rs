@@ -1,11 +1,11 @@
 use super::*;
 
 // nullishcoalescing.go:8
-struct NullishCoalescingTransformer<'db> {
-    base: Transformer<'db>,
+struct NullishCoalescingTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
 }
 
-impl<'db> NullishCoalescingTransformer<'db> {
+impl<'db: 'cx, 'cx> NullishCoalescingTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -14,7 +14,7 @@ impl<'db> NullishCoalescingTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
@@ -60,9 +60,9 @@ impl<'db> NullishCoalescingTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_nullish_coalescing_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
-    let tx = Rc::new(NullishCoalescingTransformer { base: Transformer::default() });
+pub fn new_nullish_coalescing_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
+    let tx = Rc::new(NullishCoalescingTransformer { base: ScopedTransformer::default() });
     Some(tx.base.new_transformer(&tx, NullishCoalescingTransformer::visit, Rc::clone(&opt.context)))
 }

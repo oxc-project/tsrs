@@ -1,6 +1,6 @@
 use super::*;
 
-impl<'db> CommonJSModuleTransformer<'db> {
+impl<'db: 'cx, 'cx> CommonJSModuleTransformer<'db, 'cx> {
     // commonjsmodule.go:1340
     pub(crate) fn visit_for_statement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let n = node.as_for_statement();

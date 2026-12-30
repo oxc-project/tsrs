@@ -9,7 +9,7 @@ fn optimistic<'db>() -> printer::AutoGenerateOptions<'db> {
     }
 }
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:1350
     pub(crate) fn transform_common_js_export(
         &self,
@@ -338,7 +338,7 @@ pub fn is_common_js_alias_export<'db>(node: P<'db, Node<'db>>) -> bool {
     false
 }
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:1581
     // transformClassExpressionToDeclaration converts a class expression into a class declaration
     // for use in CJS export declarations (e.g., exports.K = class K {} or module.exports = class Thing {}).
@@ -512,7 +512,7 @@ impl<'db> DeclarationTransformer<'db> {
                     self.enclosing_declaration.get(),
                     js_flags,
                     DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-                    Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
+                    Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
                 );
                 if res.is_some() {
                     return res;
@@ -543,7 +543,7 @@ impl<'db> DeclarationTransformer<'db> {
                 self.enclosing_declaration.get(),
                 flags,
                 DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-                Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
+                Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
             )
         } else if ast::is_function_like(node) {
             self.resolver.create_return_type_of_signature_declaration(
@@ -551,7 +551,7 @@ impl<'db> DeclarationTransformer<'db> {
                 self.enclosing_declaration.get(),
                 flags,
                 DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-                Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
+                Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
             )
         } else {
             panic!("Unhandled node kind in ensureType: {:?}", node.kind());
@@ -906,7 +906,7 @@ impl<'db> DeclarationTransformer<'db> {
             self.enclosing_declaration.get(),
             DECLARATION_EMIT_NODE_BUILDER_FLAGS,
             DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-            Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
+            Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
         );
 
         let mut member_nodes = Vec::with_capacity(members.nodes().len());
@@ -987,7 +987,7 @@ impl<'db> DeclarationTransformer<'db> {
                             Some(input),
                             DECLARATION_EMIT_NODE_BUILDER_FLAGS,
                             DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-                            Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
+                            Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
                         ),
                         None,
                     );
@@ -1166,7 +1166,7 @@ pub fn is_class_extending_null<'db>(node: Option<P<'db, Node<'db>>>) -> bool {
     expr.kind() == Kind::NullKeyword
 }
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:2178
     // collectThisPropertyAssignments finds `this.x = expr` assignments in constructors, methods, and static blocks
     // of JS classes and synthesizes PropertyDeclaration nodes for each unique property name.

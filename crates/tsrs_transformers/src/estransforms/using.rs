@@ -1,8 +1,8 @@
 use super::*;
 
 // using.go:11
-struct UsingDeclarationTransformer<'db> {
-    base: Transformer<'db>,
+struct UsingDeclarationTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
 
     export_bindings: RefCell<Option<FxHashMap<&'db str, P<'db, Node<'db>>>>>,
     export_binding_names: RefCell<Vec<&'db str>>,
@@ -16,11 +16,11 @@ struct UsingDeclarationTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_using_declaration_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_using_declaration_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let tx = Rc::new(UsingDeclarationTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         export_bindings: RefCell::new(None),
         export_binding_names: RefCell::new(Vec::new()),
         export_vars: RefCell::new(Vec::new()),
@@ -38,7 +38,7 @@ enum UsingKind {
     Async,
 }
 
-impl<'db> UsingDeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> UsingDeclarationTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -47,7 +47,7 @@ impl<'db> UsingDeclarationTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 

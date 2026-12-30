@@ -1,12 +1,12 @@
 use super::*;
 
 // impliedmodule.go:10
-struct ImpliedModuleTransformer<'db> {
-    base: Transformer<'db>,
-    opts: TransformOptions<'db>,
-    get_emit_module_format_of_file: Rc<dyn Fn(P<'db, SourceFile<'db>>) -> ModuleKind + 'db>,
-    cjs_transformer: OnceCell<TransformerHandle<'db>>,
-    esm_transformer: OnceCell<TransformerHandle<'db>>,
+struct ImpliedModuleTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
+    opts: ScopedTransformOptions<'db, 'cx>,
+    get_emit_module_format_of_file: Rc<dyn Fn(P<'db, SourceFile<'db>>) -> ModuleKind + 'cx>,
+    cjs_transformer: OnceCell<ScopedTransformerHandle<'db, 'cx>>,
+    esm_transformer: OnceCell<ScopedTransformerHandle<'db, 'cx>>,
 }
 
 // impliedmodule.go:19
@@ -14,11 +14,11 @@ struct ImpliedModuleTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_implied_module_transformer<'db>(
-    opts: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_implied_module_transformer<'db, 'cx>(
+    opts: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let tx = Rc::new(ImpliedModuleTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         opts: opts.clone(),
         get_emit_module_format_of_file: Rc::clone(&opts.get_emit_module_format_of_file),
         cjs_transformer: OnceCell::new(),
@@ -27,7 +27,7 @@ pub fn new_implied_module_transformer<'db>(
     Some(tx.base.new_transformer(&tx, |tx, n| Some(tx.visit(n)), Rc::clone(&opts.context)))
 }
 
-impl<'db> ImpliedModuleTransformer<'db> {
+impl<'db: 'cx, 'cx> ImpliedModuleTransformer<'db, 'cx> {
     // impliedmodule.go:24
     fn visit(&self, mut node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if node.kind() == Kind::SourceFile {

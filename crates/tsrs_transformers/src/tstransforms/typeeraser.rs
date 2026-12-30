@@ -1,7 +1,7 @@
 use super::*;
 
-struct TypeEraserTransformer<'db> {
-    base: Transformer<'db>,
+struct TypeEraserTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
     compiler_options: P<'db, CompilerOptions>,
     parent_node: Cell<Option<P<'db, Node<'db>>>>,
     current_node: Cell<Option<P<'db, Node<'db>>>>,
@@ -12,13 +12,13 @@ struct TypeEraserTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_type_eraser_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_type_eraser_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let compiler_options = opt.compiler_options;
     let emit_context = Rc::clone(&opt.context);
     let tx = Rc::new(TypeEraserTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         compiler_options,
         parent_node: Cell::new(None),
         current_node: Cell::new(None),
@@ -26,7 +26,7 @@ pub fn new_type_eraser_transformer<'db>(
     Some(tx.base.new_transformer(&tx, TypeEraserTransformer::visit, emit_context))
 }
 
-impl<'db> TypeEraserTransformer<'db> {
+impl<'db: 'cx, 'cx> TypeEraserTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -35,7 +35,7 @@ impl<'db> TypeEraserTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 

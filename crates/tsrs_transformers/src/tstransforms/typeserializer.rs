@@ -6,8 +6,8 @@
 use crate::*;
 use tsrs_checker::TypeReferenceSerializationKind;
 
-pub(crate) struct MetadataSerializer<'db> {
-    resolver: Resolver<'db>,
+pub(crate) struct MetadataSerializer<'db, 'cx> {
+    resolver: ScopedResolver<'db, 'cx>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
     ec: Rc<EmitContext<'db>>,
@@ -22,12 +22,12 @@ pub struct MetadataSerializerContext<'db> {
 }
 
 // typeserializer.go:26
-pub(crate) fn new_metadata_serializer<'db>(
-    resolver: Resolver<'db>,
+pub(crate) fn new_metadata_serializer<'db, 'cx>(
+    resolver: ScopedResolver<'db, 'cx>,
     ec: Rc<EmitContext<'db>>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
-) -> MetadataSerializer<'db> {
+) -> MetadataSerializer<'db, 'cx> {
     MetadataSerializer {
         resolver,
         language_version,
@@ -37,7 +37,7 @@ pub(crate) fn new_metadata_serializer<'db>(
     }
 }
 
-impl<'db> MetadataSerializer<'db> {
+impl<'db: 'cx, 'cx> MetadataSerializer<'db, 'cx> {
     // typeserializer.go:30
     fn set_context(&self, ctx: MetadataSerializerContext<'db>) {
         self.c.set(ctx);
@@ -129,7 +129,7 @@ fn get_accessor_type_node<'db>(
     None
 }
 
-impl<'db> MetadataSerializer<'db> {
+impl<'db: 'cx, 'cx> MetadataSerializer<'db, 'cx> {
     // typeserializer.go:93
     /*
      * Serializes the type of a node for use with decorator type metadata.
@@ -224,7 +224,7 @@ fn get_parameters_of_decorated_declaration<'db>(
     node.parameter_list()
 }
 
-impl<'db> MetadataSerializer<'db> {
+impl<'db: 'cx, 'cx> MetadataSerializer<'db, 'cx> {
     // typeserializer.go:151
     /*
      * Serializes the return type of a node for use with decorator type metadata.

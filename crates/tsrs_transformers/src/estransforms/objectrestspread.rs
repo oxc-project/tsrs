@@ -1,8 +1,8 @@
 use crate::*;
 
 // objectrestspread.go:10
-struct ObjectRestSpreadTransformer<'db> {
-    base: Transformer<'db>,
+struct ObjectRestSpreadTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
     compiler_options: P<'db, CompilerOptions>,
 
     in_exported_variable_statement: Cell<bool>,
@@ -11,7 +11,7 @@ struct ObjectRestSpreadTransformer<'db> {
     parameters_with_preceding_object_rest_or_spread: RefCell<Option<FxHashSet<P<'db, Node<'db>>>>>,
 }
 
-impl<'db> ObjectRestSpreadTransformer<'db> {
+impl<'db: 'cx, 'cx> ObjectRestSpreadTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -20,7 +20,7 @@ impl<'db> ObjectRestSpreadTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
@@ -741,11 +741,11 @@ impl<'db> ObjectRestSpreadTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_object_rest_spread_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_object_rest_spread_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let tx = Rc::new(ObjectRestSpreadTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         compiler_options: opt.compiler_options,
         in_exported_variable_statement: Cell::new(false),
         expression_result_is_unused: Cell::new(false),

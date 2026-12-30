@@ -1,11 +1,11 @@
 use super::*;
 
 // optionalchain.go:10
-struct OptionalChainTransformer<'db> {
-    base: Transformer<'db>,
+struct OptionalChainTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
 }
 
-impl<'db> OptionalChainTransformer<'db> {
+impl<'db: 'cx, 'cx> OptionalChainTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -14,7 +14,7 @@ impl<'db> OptionalChainTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
@@ -220,7 +220,7 @@ fn is_call_chain<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_call_expression(node) && node.flags().intersects(NodeFlags::OptionalChain)
 }
 
-impl<'db> OptionalChainTransformer<'db> {
+impl<'db: 'cx, 'cx> OptionalChainTransformer<'db, 'cx> {
     // optionalchain.go:150
     fn visit_optional_expression(
         &self,
@@ -362,9 +362,9 @@ impl<'db> OptionalChainTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_optional_chain_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
-    let tx = Rc::new(OptionalChainTransformer { base: Transformer::default() });
+pub fn new_optional_chain_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
+    let tx = Rc::new(OptionalChainTransformer { base: ScopedTransformer::default() });
     Some(tx.base.new_transformer(&tx, OptionalChainTransformer::visit, Rc::clone(&opt.context)))
 }

@@ -9,8 +9,8 @@ use tsrs_core::TextPos;
 type DeclarationsOfName<'db> = Option<Rc<RefCell<FxHashMap<&'db str, P<'db, Node<'db>>>>>>;
 
 // Transforms TypeScript-specific runtime syntax into JavaScript-compatible syntax.
-struct RuntimeSyntaxTransformer<'db> {
-    base: Transformer<'db>,
+struct RuntimeSyntaxTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
     compiler_options: P<'db, CompilerOptions>,
     parent_node: Cell<Option<P<'db, Node<'db>>>>,
     current_node: Cell<Option<P<'db, Node<'db>>>>,
@@ -19,8 +19,8 @@ struct RuntimeSyntaxTransformer<'db> {
     current_scope_first_declarations_of_name: RefCell<DeclarationsOfName<'db>>,
     current_enum: Cell<Option<P<'db, Node<'db>>>>,
     current_namespace: Cell<Option<P<'db, Node<'db>>>>,
-    resolver: ReferenceResolverRef<'db>,
-    emit_resolver: Option<Resolver<'db>>,
+    resolver: ScopedReferenceResolverRef<'db, 'cx>,
+    emit_resolver: Option<ScopedResolver<'db, 'cx>>,
 }
 
 // runtimesyntax.go:31
@@ -28,13 +28,13 @@ struct RuntimeSyntaxTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_runtime_syntax_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_runtime_syntax_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let compiler_options = opt.compiler_options;
     let emit_context = Rc::clone(&opt.context);
     let tx = Rc::new(RuntimeSyntaxTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         compiler_options,
         parent_node: Cell::new(None),
         current_node: Cell::new(None),
@@ -49,7 +49,7 @@ pub fn new_runtime_syntax_transformer<'db>(
     Some(tx.base.new_transformer(&tx, RuntimeSyntaxTransformer::visit, emit_context))
 }
 
-impl<'db> RuntimeSyntaxTransformer<'db> {
+impl<'db: 'cx, 'cx> RuntimeSyntaxTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -58,7 +58,7 @@ impl<'db> RuntimeSyntaxTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 

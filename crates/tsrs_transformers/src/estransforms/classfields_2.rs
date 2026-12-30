@@ -4,7 +4,7 @@
 use super::*;
 use printer::PrivateIdentifierKind;
 
-impl<'db> ClassFieldsTransformer<'db> {
+impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
     // classfields.go:1889
     pub(crate) fn visit_class_declaration(
         &self,
@@ -2187,7 +2187,7 @@ pub fn create_private_instance_method_initializer<'db>(
     factory.new_method_call(weak_set_name, factory.new_identifier("add"), vec![receiver])
 }
 
-impl<'db> ClassFieldsTransformer<'db> {
+impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
     // classfields.go:3391
     fn is_reserved_private_name(&self, node: P<'db, Node<'db>>) -> bool {
         !(ast::is_private_identifier(node)
@@ -2202,7 +2202,7 @@ pub fn is_static_property_declaration_or_class_static_block<'db>(node: P<'db, No
         || (ast::is_property_declaration(node) && ast::has_static_modifier(node))
 }
 
-impl<'db> ClassFieldsTransformer<'db> {
+impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
     // classfields.go:3400
     fn get_properties(
         node: P<'db, Node<'db>>,
@@ -2290,7 +2290,7 @@ pub fn create_member_access_for_property_name<'db>(
     expression
 }
 
-impl<'db> ClassFieldsTransformer<'db> {
+impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
     // classfields.go:3457
     // Returns (thisArg, target).
     pub(crate) fn create_call_binding(
@@ -2337,7 +2337,7 @@ pub fn should_be_captured_in_temp_variable<'db>(node: P<'db, Node<'db>>) -> bool
     )
 }
 
-impl<'db> ClassFieldsTransformer<'db> {
+impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
     // classfields.go:3493
     pub(crate) fn create_accessor_property_get_redirector(
         &self,

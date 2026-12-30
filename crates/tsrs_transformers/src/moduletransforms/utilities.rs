@@ -94,7 +94,7 @@ pub fn get_external_module_name_literal<'db>(
     import_node: P<'db, Node<'db>>, /*ImportDeclaration | ExportDeclaration | ImportEqualsDeclaration | ImportCall*/
     source_file: Option<P<'db, SourceFile<'db>>>,
     host: Option<()>, /*EmitHost*/
-    resolver: Option<Resolver<'db>>,
+    resolver: Option<ScopedResolver<'db, '_>>,
     compiler_options: &CompilerOptions,
 ) -> Option<P<'db, Node<'db>>> {
     let module_name = ast::get_external_module_name(import_node);
@@ -146,7 +146,7 @@ pub fn try_get_module_name_from_declaration<'db>(
     declaration: P<'db, Node<'db>>, /*ImportEqualsDeclaration | ImportDeclaration | ExportDeclaration | ImportCall*/
     host: Option<()>,               /*EmitHost*/
     factory: &printer::NodeFactory<'db>,
-    resolver: Option<Resolver<'db>>,
+    resolver: Option<ScopedResolver<'db, '_>>,
     compiler_options: &CompilerOptions,
 ) -> Option<P<'db, Node<'db>>> {
     let resolver = resolver?;

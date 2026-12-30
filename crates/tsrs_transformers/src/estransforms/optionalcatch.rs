@@ -1,16 +1,16 @@
 use crate::*;
 
 // optionalcatch.go:8
-struct OptionalCatchTransformer<'db> {
-    base: Transformer<'db>,
+struct OptionalCatchTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
 }
 
-impl<'db> OptionalCatchTransformer<'db> {
+impl<'db: 'cx, 'cx> OptionalCatchTransformer<'db, 'cx> {
     fn factory(&self) -> &printer::NodeFactory<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
@@ -45,9 +45,9 @@ impl<'db> OptionalCatchTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_optional_catch_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
-    let tx = Rc::new(OptionalCatchTransformer { base: Transformer::default() });
+pub fn new_optional_catch_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
+    let tx = Rc::new(OptionalCatchTransformer { base: ScopedTransformer::default() });
     Some(tx.base.new_transformer(&tx, OptionalCatchTransformer::visit, Rc::clone(&opt.context)))
 }

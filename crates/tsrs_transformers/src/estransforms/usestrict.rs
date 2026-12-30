@@ -5,11 +5,11 @@ use crate::*;
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_use_strict_transformer<'db>(
-    opts: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_use_strict_transformer<'db, 'cx>(
+    opts: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let tx = Rc::new(UseStrictTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         compiler_options: opts.compiler_options,
         get_emit_module_format_of_file: Rc::clone(&opts.get_emit_module_format_of_file),
     });
@@ -17,13 +17,13 @@ pub fn new_use_strict_transformer<'db>(
 }
 
 // usestrict.go:17
-struct UseStrictTransformer<'db> {
-    base: Transformer<'db>,
+struct UseStrictTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
     compiler_options: P<'db, CompilerOptions>,
-    get_emit_module_format_of_file: Rc<dyn Fn(P<'db, SourceFile<'db>>) -> ModuleKind + 'db>,
+    get_emit_module_format_of_file: Rc<dyn Fn(P<'db, SourceFile<'db>>) -> ModuleKind + 'cx>,
 }
 
-impl<'db> UseStrictTransformer<'db> {
+impl<'db: 'cx, 'cx> UseStrictTransformer<'db, 'cx> {
     // usestrict.go:23
     fn visit(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if node.kind() != Kind::SourceFile {

@@ -7,12 +7,12 @@ use super::typeserializer::{
 
 const USE_NEW_TYPE_METADATA_FORMAT: bool = false;
 
-struct MetadataTransformer<'db> {
-    base: Transformer<'db>,
+struct MetadataTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
     legacy_decorators: bool,
-    resolver: Resolver<'db>,
+    resolver: ScopedResolver<'db, 'cx>,
 
-    serializer: OnceCell<MetadataSerializer<'db>>,
+    serializer: OnceCell<MetadataSerializer<'db, 'cx>>,
     language_version: ScriptTarget,
     strict_null_checks: bool,
     parent: Cell<Option<P<'db, Node<'db>>>>,
@@ -24,11 +24,11 @@ struct MetadataTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_metadata_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_metadata_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let tx = Rc::new(MetadataTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         legacy_decorators: opt.compiler_options.experimental_decorators.is_true(),
         resolver: opt.emit_resolver.clone().unwrap(),
         serializer: OnceCell::new(),
@@ -42,7 +42,7 @@ pub fn new_metadata_transformer<'db>(
     Some(tx.base.new_transformer(&tx, |tx, n| Some(tx.visit(n)), Rc::clone(&opt.context)))
 }
 
-impl<'db> MetadataTransformer<'db> {
+impl<'db: 'cx, 'cx> MetadataTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -51,11 +51,11 @@ impl<'db> MetadataTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
-    fn serializer(&self) -> &MetadataSerializer<'db> {
+    fn serializer(&self) -> &MetadataSerializer<'db, 'cx> {
         self.serializer.get_or_init(|| {
             new_metadata_serializer(
                 self.resolver.clone(),

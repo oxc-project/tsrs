@@ -122,8 +122,8 @@ fn is_source_file_not_json<'db>(file: P<'db, SourceFile<'db>>) -> bool {
 }
 
 // emitter.go:566. Runs inside the caller's `CheckerSlot::lend_for_emit` (the host's resolver borrows the checker from it).
-pub fn get_declaration_diagnostics<'db>(
-    host: std::rc::Rc<crate::emithost::EmitHost<'db>>,
+pub fn get_declaration_diagnostics<'db: 'cx, 'cx>(
+    host: std::rc::Rc<crate::emithost::EmitHost<'db, 'cx>>,
     program: &Program<'db>,
     file: P<'db, SourceFile<'db>>,
 ) -> Vec<P<'db, tsrs_ast::Diagnostic<'db>>> {
@@ -169,13 +169,14 @@ mod emit {
         SourceMapGenerator,
     };
     use tsrs_transformers::{
-        EmitHost as _, ReferenceResolverRef, TransformOptions, TransformerHandle, estransforms,
-        inliners, jsxtransforms, moduletransforms, tstransforms,
+        EmitHost as _, ScopedReferenceResolverRef, ScopedTransformOptions, ScopedTransformerHandle,
+        estransforms, inliners, jsxtransforms, moduletransforms, tstransforms,
     };
     use tsrs_tsoptions::outputpaths::{self, OutputPaths};
 
     use crate::checkerpool::Context;
     use crate::emithost::EmitHost;
+    use crate::program::Program;
     use crate::program_emit::{
         EmitPhase, EmitResult, EmitTimes, SourceMapEmitResult, WriteFile, WriteFileData,
     };
@@ -196,7 +197,8 @@ mod emit {
 
     // emitter.go:33
     pub struct Emitter<'db, 'a> {
-        pub(crate) host: Rc<EmitHost<'db>>,
+        // Only the transform phase borrows the checker. Print from the program and the completed trees.
+        pub(crate) program: &'a Program<'db>,
         pub(crate) emit_only: EmitOnly,
         pub(crate) emitter_diagnostics: DiagnosticsCollection<'db>,
         pub(crate) paths: OutputPaths,
@@ -238,17 +240,18 @@ mod emit {
         // emitter.go:49
         // transform runs the JS and declaration transformers for the file, the part of emit that uses the checker.
         // print prints and writes what transform produced.
-        pub(crate) fn transform(&mut self) {
-            tsrs_ast::with_subtree_facts_cache(|| self.transform_worker());
+        pub(crate) fn transform(&mut self, host: &Rc<EmitHost<'db, '_>>) {
+            tsrs_ast::with_subtree_facts_cache(|| self.transform_worker(host));
         }
 
-        fn transform_worker(&mut self) {
+        fn transform_worker(&mut self, host: &Rc<EmitHost<'db, '_>>) {
             let js_file_path = self.paths.js_file_path().to_string();
             let source_map_file_path = self.paths.source_map_file_path().to_string();
-            self.emit_js_file(Some(self.source_file), &js_file_path, &source_map_file_path);
+            self.emit_js_file(host, Some(self.source_file), &js_file_path, &source_map_file_path);
             let declaration_file_path = self.paths.declaration_file_path().to_string();
             let declaration_map_path = self.paths.declaration_map_path().to_string();
             self.emit_declaration_file(
+                host,
                 Some(self.source_file),
                 &declaration_file_path,
                 &declaration_map_path,
@@ -290,7 +293,7 @@ mod emit {
                 print_handlers,
                 Some(pending.emit_context),
             );
-            let options = self.host.options();
+            let options = self.program.options();
             let map_options = pending.map_options.as_ref().unwrap_or(&options);
             self.print_source_file(
                 &pending.file_path,
@@ -307,6 +310,7 @@ mod emit {
         // `run_declaration_transformers` in the same order.
         fn run_declaration_transformers(
             &self,
+            host: &Rc<EmitHost<'db, '_>>,
             source_file: P<'db, SourceFile<'db>>,
             declaration_file_path: &str,
         ) -> (P<'db, SourceFile<'db>>, Vec<P<'db, Diagnostic<'db>>>) {
@@ -323,16 +327,16 @@ mod emit {
             // getDeclarationTransformers (emitter.go:62)
             let declaration = tsrs_declarations::new_declaration_transformer(
                 source_file.db,
-                Rc::<EmitHost<'db>>::clone(&self.host),
-                self.host.get_emit_resolver(),
-                options,
+                Rc::<EmitHost<'db, '_>>::clone(host),
+                host.get_emit_resolver(),
+                self.program.options(),
                 declaration_file_path,
             );
             if self.shape_text {
                 declaration.emit_shape_text();
             }
             let supplemental = tsrs_declarations::new_supplemental_references_transformer(
-                Rc::<EmitHost<'db>>::clone(&self.host),
+                Rc::<EmitHost<'db, '_>>::clone(host),
                 source_file,
                 declaration_file_path,
                 force_dts_emit,
@@ -351,10 +355,10 @@ mod emit {
         // emitter.go:71
         fn run_script_transformers(
             &self,
+            host: &Rc<EmitHost<'db, '_>>,
             emit_context: Rc<EmitContext<'db>>,
             mut source_file: P<'db, SourceFile<'db>>,
         ) -> P<'db, SourceFile<'db>> {
-            let host = &self.host;
             self.times.time(EmitPhase::ScriptTransform, || {
                 source_file = get_script_transformers(emit_context, host, source_file)
                     .into_iter()
@@ -370,11 +374,12 @@ mod emit {
         // emitter.go:192
         fn emit_js_file(
             &mut self,
+            host: &Rc<EmitHost<'db, '_>>,
             source_file: Option<P<'db, SourceFile<'db>>>,
             js_file_path: &str,
             source_map_file_path: &str,
         ) {
-            let options = self.host.options();
+            let options = self.program.options();
 
             let Some(source_file) = source_file else {
                 return;
@@ -386,7 +391,7 @@ mod emit {
             }
 
             if !self.force_emit
-                && (options.no_emit == Tristate::True || self.host.is_emit_blocked(js_file_path))
+                && (options.no_emit == Tristate::True || self.program.is_emit_blocked(js_file_path))
             {
                 self.emit_result.emit_skipped = true;
                 return;
@@ -394,7 +399,8 @@ mod emit {
 
             let emit_context = Rc::clone(&self.emit_context);
 
-            let source_file = self.run_script_transformers(Rc::clone(&emit_context), source_file);
+            let source_file =
+                self.run_script_transformers(host, Rc::clone(&emit_context), source_file);
 
             let printer_options = PrinterOptions {
                 remove_comments: options.remove_comments.is_true(),
@@ -424,11 +430,12 @@ mod emit {
         // emitter.go:239
         fn emit_declaration_file(
             &mut self,
+            host: &Rc<EmitHost<'db, '_>>,
             source_file: Option<P<'db, SourceFile<'db>>>,
             declaration_file_path: &str,
             declaration_map_path: &str,
         ) {
-            let options = self.host.options();
+            let options = self.program.options();
 
             let Some(source_file) = source_file else {
                 return;
@@ -442,7 +449,7 @@ mod emit {
 
             let emit_context = Rc::clone(&self.emit_context);
             let (source_file, diags) =
-                self.run_declaration_transformers(source_file, declaration_file_path);
+                self.run_declaration_transformers(host, source_file, declaration_file_path);
 
             for &elem in &diags {
                 // Add declaration transform diagnostics to emit diagnostics
@@ -452,7 +459,7 @@ mod emit {
             if !self.force_emit
                 && self.emit_only != EmitOnly::EmitOnlyBuilderSignature
                 && (options.no_emit == Tristate::True
-                    || self.host.is_emit_blocked(declaration_file_path))
+                    || self.program.is_emit_blocked(declaration_file_path))
             {
                 self.emit_result.emit_skipped = true;
                 return;
@@ -488,7 +495,6 @@ mod emit {
                 .filter(|_| emit_declaration_map)
                 .map(|_| -> Box<dyn printer::MapSourcePosition + 'db> {
                     Box::new(DeclarationMapSource {
-                        _host: Rc::clone(&self.host),
                         source_file: content_mapped_source,
                         line_map: tsrs_core::compute_ecma_line_starts(
                             content_mapped_source.original_text(),
@@ -528,7 +534,7 @@ mod emit {
             writer: &mut (dyn EmitTextWriter<'db> + 'db),
         ) {
             // !!! sourceMapGenerator
-            let options = self.host.options();
+            let options = self.program.options();
             let mut source_map_generator: Option<SourceMapGenerator> = None;
             if should_emit_source_maps {
                 source_map_generator = Some(tsrs_sourcemap::new_generator(
@@ -536,8 +542,8 @@ mod emit {
                     &get_source_root(map_options),
                     &self.get_source_map_directory(map_options, js_file_path, Some(source_file)),
                     ComparePathsOptions {
-                        use_case_sensitive_file_names: self.host.use_case_sensitive_file_names(),
-                        current_directory: self.host.get_current_directory().to_string(),
+                        use_case_sensitive_file_names: self.program.use_case_sensitive_file_names(),
+                        current_directory: self.program.get_current_directory().to_string(),
                     },
                 ));
             }
@@ -659,7 +665,7 @@ mod emit {
                 if let Some(write_file) = self.write_file {
                     return write_file(file_name, text, data);
                 }
-                self.host.write_file(file_name, text)
+                self.program.host().fs().write_file(file_name, text)
             })
         }
 
@@ -673,10 +679,10 @@ mod emit {
             let map_root = tspath::normalize_slashes(map_root);
             let mut source_map_dir = if tspath::get_root_length(&map_root) == 0 {
                 // Go: relativeBase.ResolveDirectory(mapRoot)
-                tspath::resolve_file(&self.host.common_source_directory(), &map_root)
+                tspath::resolve_file(self.program.common_source_directory(), &map_root)
             } else {
                 // Go: ToRootedDirectoryPath(mapRoot, currentDirectory)
-                tspath::to_rooted_path(&map_root, self.host.get_current_directory())
+                tspath::to_rooted_path(&map_root, self.program.get_current_directory())
             };
             if let Some(source_file) = source_file {
                 // For modules or multiple emit files the mapRoot will have directory structure like the sources
@@ -685,9 +691,9 @@ mod emit {
                     tspath::get_directory_path(&outputpaths::get_source_file_path_in_new_dir(
                         source_file.file_name(),
                         &source_map_dir,
-                        self.host.get_current_directory(),
-                        &self.host.common_source_directory(),
-                        self.host.use_case_sensitive_file_names(),
+                        self.program.get_current_directory(),
+                        self.program.common_source_directory(),
+                        self.program.use_case_sensitive_file_names(),
                     ));
             }
             source_map_dir
@@ -701,7 +707,7 @@ mod emit {
             source_file: Option<P<'db, SourceFile<'db>>>,
         ) -> String {
             if !map_options.source_root.is_empty() {
-                return self.host.common_source_directory();
+                return self.program.common_source_directory().to_string();
             }
             if !map_options.map_root.is_empty() {
                 return self.get_map_root_directory(&map_options.map_root, source_file);
@@ -737,9 +743,9 @@ mod emit {
                         /*isAbsolutePathAnUrl*/ true,
                         &ComparePathsOptions {
                             use_case_sensitive_file_names: self
-                                .host
+                                .program
                                 .use_case_sensitive_file_names(),
-                            current_directory: self.host.get_current_directory().to_string(),
+                            current_directory: self.program.get_current_directory().to_string(),
                         },
                     ));
                 }
@@ -752,9 +758,7 @@ mod emit {
     // emitter.go:295
     // Go `declarationMapSource`: the original (content-mapped) source a declaration map points at.
     struct DeclarationMapSource<'db> {
-        // Retain the program and its content-mapped input for the lifetime
-        // of the mapper. The line table drops with the printer.
-        _host: Rc<EmitHost<'db>>,
+        // The file graph owns the original text and span map.
         source_file: P<'db, SourceFile<'db>>,
         line_map: Vec<u32>,
     }
@@ -789,7 +793,9 @@ mod emit {
     }
 
     // emitter.go:93
-    fn get_module_transformer<'db>(opts: &TransformOptions<'db>) -> Option<TransformerHandle<'db>> {
+    fn get_module_transformer<'db: 'cx, 'cx>(
+        opts: &ScopedTransformOptions<'db, 'cx>,
+    ) -> Option<ScopedTransformerHandle<'db, 'cx>> {
         match opts.compiler_options.get_emit_module_kind() {
             ModuleKind::PRESERVE => {
                 // `ESModuleTransformer` contains logic for preserving CJS input syntax in `--module preserve`
@@ -809,12 +815,12 @@ mod emit {
     }
 
     // emitter.go:116
-    pub fn get_script_transformers<'db>(
+    pub fn get_script_transformers<'db: 'cx, 'cx>(
         emit_context: Rc<EmitContext<'db>>,
-        host: &Rc<EmitHost<'db>>,
+        host: &Rc<EmitHost<'db, 'cx>>,
         source_file: P<'db, SourceFile<'db>>,
-    ) -> Vec<TransformerHandle<'db>> {
-        let mut tx: Vec<TransformerHandle<'db>> = Vec::new();
+    ) -> Vec<ScopedTransformerHandle<'db, 'cx>> {
+        let mut tx: Vec<ScopedTransformerHandle<'db, 'cx>> = Vec::new();
         let options = host.options();
 
         // JS files don't use reference calculations as they don't do import elision, no need to calculate it
@@ -830,9 +836,9 @@ mod emit {
             || !options.get_isolated_modules()
             || options.emit_decorator_metadata.is_true()
         {
-            ReferenceResolverRef::Emit(emit_resolver.clone())
+            ScopedReferenceResolverRef::Emit(emit_resolver.clone())
         } else {
-            ReferenceResolverRef::Plain(Rc::new(tsrs_binder::new_reference_resolver(
+            ScopedReferenceResolverRef::Plain(Rc::new(tsrs_binder::new_reference_resolver(
                 options,
                 tsrs_binder::ReferenceResolverHooks::<()>::default(),
             )))
@@ -840,7 +846,7 @@ mod emit {
 
         let module_host = Rc::clone(host);
         let extension_host = Rc::clone(host);
-        let opts = TransformOptions {
+        let opts = ScopedTransformOptions {
             context: emit_context,
             compiler_options: options,
             resolver: reference_resolver,

@@ -78,32 +78,32 @@ pub(crate) struct ClassInfo<'db> {
 }
 
 // esdecorator.go:100
-pub(crate) struct EsDecoratorTransformer<'db> {
-    pub(crate) base: Transformer<'db>,
+pub(crate) struct EsDecoratorTransformer<'db, 'cx> {
+    pub(crate) base: ScopedTransformer<'db, 'cx>,
     scopes: RefCell<Vec<LexicalEntry<'db>>>,
     pub(crate) class_this: Cell<Option<P<'db, Node<'db>>>>,
     pub(crate) class_super: Cell<Option<P<'db, Node<'db>>>>,
     pub(crate) pending_expressions: RefCell<Option<Vec<P<'db, Node<'db>>>>>,
     outer_this: Cell<Option<P<'db, Node<'db>>>>,
     should_transform_private_static_elements_in_file: Cell<bool>,
-    outer_this_visitor: OnceCell<NodeVisitor<'db>>,
-    pub(crate) discarded_visitor: OnceCell<NodeVisitor<'db>>,
-    pub(crate) modifier_visitor: OnceCell<NodeVisitor<'db>>,
-    export_stripping_modifier_visitor: OnceCell<NodeVisitor<'db>>,
-    class_element_visitor: OnceCell<NodeVisitor<'db>>,
-    non_constructor_class_element_visitor: OnceCell<NodeVisitor<'db>>,
-    constructor_class_element_visitor: OnceCell<NodeVisitor<'db>>,
-    pub(crate) array_assignment_visitor: OnceCell<NodeVisitor<'db>>,
-    pub(crate) object_assignment_visitor: OnceCell<NodeVisitor<'db>>,
-    pub(crate) static_only_modifier_visitor: OnceCell<NodeVisitor<'db>>,
-    pub(crate) async_only_modifier_visitor: OnceCell<NodeVisitor<'db>>,
-    pub(crate) accessor_stripping_modifier_visitor: OnceCell<NodeVisitor<'db>>,
+    outer_this_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    pub(crate) discarded_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    pub(crate) modifier_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    export_stripping_modifier_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    class_element_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    non_constructor_class_element_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    constructor_class_element_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    pub(crate) array_assignment_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    pub(crate) object_assignment_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    pub(crate) static_only_modifier_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    pub(crate) async_only_modifier_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    pub(crate) accessor_stripping_modifier_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
 }
 
 // esdecorator.go:124
-pub(crate) fn new_es_decorator_transformer<'db>(
-    opts: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub(crate) fn new_es_decorator_transformer<'db, 'cx>(
+    opts: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     // When experimentalDecorators is set, the legacy decorator transformer handles all
     // decorators. When targeting ESNext with useDefineForClassFields, there's nothing to
     // transform. In either case every node would be returned unchanged, so skip entirely.
@@ -114,7 +114,7 @@ pub(crate) fn new_es_decorator_transformer<'db>(
         return None;
     }
     let tx = Rc::new(EsDecoratorTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         scopes: RefCell::new(Vec::new()),
         class_this: Cell::new(None),
         class_super: Cell::new(None),
@@ -137,10 +137,10 @@ pub(crate) fn new_es_decorator_transformer<'db>(
     let result =
         tx.base.new_transformer(&tx, EsDecoratorTransformer::visit, Rc::clone(&opts.context));
     let ec = tx.base.emit_context();
-    let mk =
-        |f: fn(&EsDecoratorTransformer<'db>, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>| {
-            ec.new_node_visitor(weak_visit(&tx, f))
-        };
+    let mk = |f: fn(
+        &EsDecoratorTransformer<'db, 'cx>,
+        P<'db, Node<'db>>,
+    ) -> Option<P<'db, Node<'db>>>| { ec.new_node_visitor(weak_visit(&tx, f)) };
     let _ = tx.outer_this_visitor.set(mk(EsDecoratorTransformer::outer_this_visit));
     let _ = tx.discarded_visitor.set(mk(EsDecoratorTransformer::discarded_value_visit));
     let _ = tx.modifier_visitor.set(mk(EsDecoratorTransformer::modifier_visitor_visit));
@@ -160,24 +160,24 @@ pub(crate) fn new_es_decorator_transformer<'db>(
         .object_assignment_visitor
         .set(mk(EsDecoratorTransformer::visit_object_assignment_element));
     let _ = tx.static_only_modifier_visitor.set(ec.new_node_visitor(Rc::new(
-        |_: &mut NodeVisitor<'db>, node: P<'db, Node<'db>>| {
+        |_: &mut ScopedNodeVisitor<'db, 'cx>, node: P<'db, Node<'db>>| {
             if node.kind() == Kind::StaticKeyword { Some(node) } else { None }
         },
     )));
     let _ = tx.async_only_modifier_visitor.set(ec.new_node_visitor(Rc::new(
-        |_: &mut NodeVisitor<'db>, node: P<'db, Node<'db>>| {
+        |_: &mut ScopedNodeVisitor<'db, 'cx>, node: P<'db, Node<'db>>| {
             if node.kind() == Kind::AsyncKeyword { Some(node) } else { None }
         },
     )));
     let _ = tx.accessor_stripping_modifier_visitor.set(ec.new_node_visitor(Rc::new(
-        |_: &mut NodeVisitor<'db>, node: P<'db, Node<'db>>| {
+        |_: &mut ScopedNodeVisitor<'db, 'cx>, node: P<'db, Node<'db>>| {
             if node.kind() == Kind::AccessorKeyword { None } else { Some(node) }
         },
     )));
     Some(result)
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // The name of a class element is evaluated outside its class. Go
     // follows three links to recover the enclosing element in that case.
     fn active_scope<'a>(scopes: &'a [LexicalEntry<'db>]) -> Option<&'a LexicalEntry<'db>> {
@@ -345,7 +345,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:304
     fn visit(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         if node.kind() == Kind::SourceFile {
@@ -516,7 +516,7 @@ fn get_helper_variable_name<'db>(ec: &EmitContext<'db>, node: P<'db, Node<'db>>)
     format!("_{declaration_name}")
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:464
     pub(crate) fn create_helper_variable(
         &self,
@@ -550,7 +550,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:483
     fn create_class_info(&self, node: P<'db, Node<'db>>) -> Rc<ClassInfo<'db>> {
         let f = self.base.factory();
@@ -687,7 +687,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:577
     fn transform_class_like(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let f = self.base.factory();
@@ -1189,7 +1189,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:993
     // Generates let declarations for member decorator info variables, filtered by static/non-static.
     fn emit_member_info_declarations(
@@ -1238,7 +1238,7 @@ pub(crate) fn is_decorated_class_like<'db>(node: P<'db, Node<'db>>) -> bool {
         || ast::child_is_decorated(false, node, None)
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:1019
     fn visit_class_declaration(&self, node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let f = self.base.factory();
@@ -1405,7 +1405,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:1138
     fn transform_constructor_body_worker(
         &self,

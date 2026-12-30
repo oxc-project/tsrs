@@ -1,13 +1,13 @@
 use super::*;
 
-struct ESModuleTransformer<'db> {
-    base: Transformer<'db>,
+struct ESModuleTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
     compiler_options: P<'db, CompilerOptions>,
-    get_emit_module_format_of_file: Rc<dyn Fn(P<'db, SourceFile<'db>>) -> ModuleKind + 'db>,
+    get_emit_module_format_of_file: Rc<dyn Fn(P<'db, SourceFile<'db>>) -> ModuleKind + 'cx>,
     current_source_file: Cell<Option<P<'db, SourceFile<'db>>>>,
     import_require_statements: RefCell<Option<ImportRequireStatements<'db>>>,
     content_mapper_extension_rewrites: Vec<tspath::ExtensionRewrite>,
-    content_mapper_extension_for_file_name: Option<Rc<dyn Fn(&str) -> String + 'db>>,
+    content_mapper_extension_for_file_name: Option<Rc<dyn Fn(&str) -> String + 'cx>>,
     use_case_sensitive_file_names: bool,
 }
 
@@ -22,12 +22,12 @@ struct ImportRequireStatements<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_es_module_transformer<'db>(
-    opts: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_es_module_transformer<'db, 'cx>(
+    opts: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let compiler_options = opts.compiler_options;
     let tx = Rc::new(ESModuleTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         compiler_options,
         get_emit_module_format_of_file: Rc::clone(&opts.get_emit_module_format_of_file),
         current_source_file: Cell::new(None),
@@ -39,7 +39,7 @@ pub fn new_es_module_transformer<'db>(
     Some(tx.base.new_transformer(&tx, ESModuleTransformer::visit, Rc::clone(&opts.context)))
 }
 
-impl<'db> ESModuleTransformer<'db> {
+impl<'db: 'cx, 'cx> ESModuleTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -48,7 +48,7 @@ impl<'db> ESModuleTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 

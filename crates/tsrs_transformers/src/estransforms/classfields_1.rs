@@ -93,10 +93,10 @@ pub(crate) struct ClassLexicalEnv<'db> {
 }
 
 // classfields.go:88
-pub(crate) struct ClassFieldsTransformer<'db> {
-    base: Transformer<'db>,
+pub(crate) struct ClassFieldsTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
     pub(crate) compiler_options: P<'db, CompilerOptions>,
-    resolver: ReferenceResolverRef<'db>,
+    resolver: ScopedReferenceResolverRef<'db, 'cx>,
 
     // Computed configuration flags
     pub(crate) should_transform_initializers_using_set: Cell<bool>,
@@ -131,22 +131,22 @@ pub(crate) struct ClassFieldsTransformer<'db> {
     current_node: Cell<Option<P<'db, Node<'db>>>>,
 
     // Visitors
-    modifier_visitor: OnceCell<NodeVisitor<'db>>,
-    discarded_value_visitor: OnceCell<NodeVisitor<'db>>,
-    heritage_clause_visitor: OnceCell<NodeVisitor<'db>>,
-    assignment_target_visitor: OnceCell<NodeVisitor<'db>>,
-    class_element_visitor: OnceCell<NodeVisitor<'db>>,
-    accessor_field_result_visitor: OnceCell<NodeVisitor<'db>>,
-    array_assignment_element_visitor: OnceCell<NodeVisitor<'db>>,
-    object_assignment_element_visitor: OnceCell<NodeVisitor<'db>>,
-    substitution_visitor: OnceCell<NodeVisitor<'db>>,
+    modifier_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    discarded_value_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    heritage_clause_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    assignment_target_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    class_element_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    accessor_field_result_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    array_assignment_element_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    object_assignment_element_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    substitution_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
     // Go `isAnonymousClassNeedingAssignedName` (a pre-bound method value) is a closure built at each call site.
 }
 
 // classfields.go:140
-pub(crate) fn new_class_fields_transformer<'db>(
-    opts: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub(crate) fn new_class_fields_transformer<'db, 'cx>(
+    opts: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let language_version = opts.compiler_options.get_emit_script_target();
     let use_define_for_class_fields = opts.compiler_options.get_use_define_for_class_fields();
 
@@ -158,7 +158,7 @@ pub(crate) fn new_class_fields_transformer<'db>(
     }
 
     let tx = Rc::new(ClassFieldsTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         compiler_options: opts.compiler_options,
         resolver: opts.resolver.clone(),
         should_transform_initializers_using_set: Cell::new(false),
@@ -258,7 +258,7 @@ pub(crate) fn new_class_fields_transformer<'db>(
     Some(result)
 }
 
-impl<'db> ClassFieldsTransformer<'db> {
+impl<'db: 'cx, 'cx> ClassFieldsTransformer<'db, 'cx> {
     pub(crate) fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -267,43 +267,43 @@ impl<'db> ClassFieldsTransformer<'db> {
         self.base.factory()
     }
 
-    pub(crate) fn visitor(&self) -> NodeVisitor<'db> {
+    pub(crate) fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
-    pub(crate) fn modifier_visitor(&self) -> NodeVisitor<'db> {
+    pub(crate) fn modifier_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.modifier_visitor.get().unwrap().clone()
     }
 
-    fn discarded_value_visitor(&self) -> NodeVisitor<'db> {
+    fn discarded_value_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.discarded_value_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn heritage_clause_visitor(&self) -> NodeVisitor<'db> {
+    pub(crate) fn heritage_clause_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.heritage_clause_visitor.get().unwrap().clone()
     }
 
-    fn assignment_target_visitor(&self) -> NodeVisitor<'db> {
+    fn assignment_target_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.assignment_target_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn class_element_visitor(&self) -> NodeVisitor<'db> {
+    pub(crate) fn class_element_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.class_element_visitor.get().unwrap().clone()
     }
 
-    fn accessor_field_result_visitor(&self) -> NodeVisitor<'db> {
+    fn accessor_field_result_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.accessor_field_result_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn array_assignment_element_visitor(&self) -> NodeVisitor<'db> {
+    pub(crate) fn array_assignment_element_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.array_assignment_element_visitor.get().unwrap().clone()
     }
 
-    pub(crate) fn object_assignment_element_visitor(&self) -> NodeVisitor<'db> {
+    pub(crate) fn object_assignment_element_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.object_assignment_element_visitor.get().unwrap().clone()
     }
 
-    fn substitution_visitor(&self) -> NodeVisitor<'db> {
+    fn substitution_visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.substitution_visitor.get().unwrap().clone()
     }
 
@@ -1545,7 +1545,7 @@ impl<'db> ClassFieldsTransformer<'db> {
     fn visit_property_access_expression_for_substitution(
         &self,
         node: P<'db, Node<'db>>,
-        mut visitor: NodeVisitor<'db>,
+        mut visitor: ScopedNodeVisitor<'db, 'cx>,
     ) -> P<'db, Node<'db>> {
         let pa = node.as_property_access_expression();
         let expression = visitor.visit_node(Some(pa.expression)).unwrap();
@@ -2418,7 +2418,7 @@ impl<'db> ClassFieldsTransformer<'db> {
     ) -> bool {
         fn check<'db>(
             db: tsrs_ast::Db<'db>,
-            tx: &ClassFieldsTransformer<'db>,
+            tx: &ClassFieldsTransformer<'db, '_>,
             class_original: Option<P<'db, Node<'db>>>,
             class_name: Option<P<'db, Node<'db>>>,
             n: P<'db, Node<'db>>,

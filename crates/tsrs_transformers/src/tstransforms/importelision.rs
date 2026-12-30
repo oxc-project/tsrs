@@ -1,10 +1,10 @@
 use super::*;
 
-struct ImportElisionTransformer<'db> {
-    base: Transformer<'db>,
+struct ImportElisionTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
     compiler_options: P<'db, CompilerOptions>,
     current_source_file: Cell<Option<P<'db, SourceFile<'db>>>>,
-    emit_resolver: Option<Resolver<'db>>,
+    emit_resolver: Option<ScopedResolver<'db, 'cx>>,
 }
 
 // importelision.go:17
@@ -12,9 +12,9 @@ struct ImportElisionTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_import_elision_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub fn new_import_elision_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let compiler_options = opt.compiler_options;
     let emit_context = Rc::clone(&opt.context);
     assert!(
@@ -22,7 +22,7 @@ pub fn new_import_elision_transformer<'db>(
         "ImportElisionTransformer should not be used with VerbatimModuleSyntax"
     );
     let tx = Rc::new(ImportElisionTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         compiler_options,
         current_source_file: Cell::new(None),
         emit_resolver: opt.emit_resolver.clone(),
@@ -30,7 +30,7 @@ pub fn new_import_elision_transformer<'db>(
     Some(tx.base.new_transformer(&tx, ImportElisionTransformer::visit, emit_context))
 }
 
-impl<'db> ImportElisionTransformer<'db> {
+impl<'db: 'cx, 'cx> ImportElisionTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }

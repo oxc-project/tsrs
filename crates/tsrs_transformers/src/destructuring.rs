@@ -19,7 +19,7 @@ pub(crate) type CreateAssignmentCallback<'db, 'a> =
 // destructuring.go:27
 pub(crate) fn flatten_destructuring_assignment<'db>(
     db: tsrs_ast::Db<'db>,
-    tx: &Transformer<'db>,
+    tx: &ScopedTransformer<'db, '_>,
     node: P<'db, Node<'db>>, // VariableDeclaration | DestructuringAssignment
     needs_value: bool,
     level: FlattenLevel,
@@ -52,7 +52,7 @@ struct PendingDecl<'db> {
 // destructuring.go:56
 pub(crate) fn flatten_destructuring_binding<'db>(
     db: tsrs_ast::Db<'db>,
-    tx: &Transformer<'db>,
+    tx: &ScopedTransformer<'db, '_>,
     node: P<'db, Node<'db>>, // VariableDeclaration | ParameterDeclaration | BindingElement
     rval: Option<P<'db, Node<'db>>>,
     level: FlattenLevel,
@@ -71,8 +71,8 @@ pub(crate) fn flatten_destructuring_binding<'db>(
 
 // flattener encapsulates the state and logic for flattening destructuring patterns.
 // It is equivalent to TypeScript's FlattenContext in destructuring.ts.
-struct Flattener<'db, 'a> {
-    tx: &'a Transformer<'db>,
+struct Flattener<'db, 'cx, 'a> {
+    tx: &'a ScopedTransformer<'db, 'cx>,
     level: FlattenLevel,
 
     create_assignment_callback: Option<CreateAssignmentCallback<'db, 'a>>,
@@ -85,22 +85,25 @@ struct Flattener<'db, 'a> {
 
     // Mode callbacks (set by FlattenDestructuringAssignment or FlattenDestructuringBinding)
     emit_binding_or_assignment: fn(
-        &mut Flattener<'db, 'a>,
+        &mut Flattener<'db, 'cx, 'a>,
         P<'db, Node<'db>>,
         P<'db, Node<'db>>,
         TextRange,
         Option<P<'db, Node<'db>>>,
     ),
     create_array_binding_or_assignment_pattern:
-        fn(&mut Flattener<'db, 'a>, Vec<P<'db, Node<'db>>>) -> P<'db, Node<'db>>,
+        fn(&mut Flattener<'db, 'cx, 'a>, Vec<P<'db, Node<'db>>>) -> P<'db, Node<'db>>,
     create_object_binding_or_assignment_pattern:
-        fn(&mut Flattener<'db, 'a>, Vec<P<'db, Node<'db>>>) -> P<'db, Node<'db>>,
+        fn(&mut Flattener<'db, 'cx, 'a>, Vec<P<'db, Node<'db>>>) -> P<'db, Node<'db>>,
     create_array_binding_or_assignment_element:
-        fn(&mut Flattener<'db, 'a>, P<'db, Node<'db>>) -> P<'db, Node<'db>>,
+        fn(&mut Flattener<'db, 'cx, 'a>, P<'db, Node<'db>>) -> P<'db, Node<'db>>,
 }
 
 // destructuring.go:97
-fn new_flattener<'db, 's>(tx: &'s Transformer<'db>, level: FlattenLevel) -> Flattener<'db, 's> {
+fn new_flattener<'db, 'cx, 's>(
+    tx: &'s ScopedTransformer<'db, 'cx>,
+    level: FlattenLevel,
+) -> Flattener<'db, 'cx, 's> {
     Flattener {
         tx,
         level,
@@ -122,7 +125,7 @@ struct RestIdElemPair<'db> {
     element: P<'db, Node<'db>>,
 }
 
-impl<'db> Flattener<'db, '_> {
+impl<'db: 'cx, 'cx> Flattener<'db, 'cx, '_> {
     fn factory(&self) -> &printer::NodeFactory<'db> {
         self.tx.factory()
     }

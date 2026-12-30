@@ -1,6 +1,6 @@
 use crate::*;
 
-use super::SuperAccessState;
+use super::ScopedSuperAccessState;
 use super::async_::is_simple_parameter_list;
 
 // Facts we track as we traverse the tree
@@ -43,16 +43,16 @@ const FOR_AWAIT_HIERARCHY_FACTS_ITERATION_STATEMENT_EXCLUDES: ForAwaitHierarchyF
     FOR_AWAIT_HIERARCHY_FACTS_NONE;
 
 // forawait.go:43
-struct ForawaitTransformer<'db> {
-    base: Transformer<'db>,
-    super_access_state: Rc<SuperAccessState<'db>>,
+struct ForawaitTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
+    super_access_state: Rc<ScopedSuperAccessState<'db, 'cx>>,
 
     enclosing_function_flags: Cell<FunctionFlags>,
     for_await_hierarchy_facts: Cell<ForAwaitHierarchyFacts>,
     exported_variable_statement: Cell<bool>,
 
-    fallback_node_visitor: OnceCell<NodeVisitor<'db>>,
-    no_async_modifier_visitor: OnceCell<NodeVisitor<'db>>,
+    fallback_node_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
+    no_async_modifier_visitor: OnceCell<ScopedNodeVisitor<'db, 'cx>>,
 }
 
 // forawait.go:56
@@ -64,11 +64,11 @@ struct ForawaitTransformer<'db> {
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
 )]
-pub(crate) fn newforawait_transformer<'db>(
-    opt: &TransformOptions<'db>,
-) -> Option<TransformerHandle<'db>> {
+pub(crate) fn newforawait_transformer<'db, 'cx>(
+    opt: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let tx = Rc::new(ForawaitTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         super_access_state: Rc::default(),
         enclosing_function_flags: Cell::new(FunctionFlags::Normal),
         for_await_hierarchy_facts: Cell::new(FOR_AWAIT_HIERARCHY_FACTS_NONE),
@@ -82,7 +82,7 @@ pub(crate) fn newforawait_transformer<'db>(
         tx.emit_context().new_node_visitor(weak_visit(&tx, ForawaitTransformer::visit_fallback)),
     );
     let _ = tx.no_async_modifier_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
-        |_: &mut NodeVisitor<'db>, node: P<'db, Node<'db>>| {
+        |_: &mut ScopedNodeVisitor<'db, 'cx>, node: P<'db, Node<'db>>| {
             if node.kind() == Kind::AsyncKeyword {
                 return None;
             }
@@ -92,7 +92,7 @@ pub(crate) fn newforawait_transformer<'db>(
     Some(result)
 }
 
-impl<'db> ForawaitTransformer<'db> {
+impl<'db: 'cx, 'cx> ForawaitTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -101,11 +101,11 @@ impl<'db> ForawaitTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
-    fn sas(&self) -> &SuperAccessState<'db> {
+    fn sas(&self) -> &ScopedSuperAccessState<'db, 'cx> {
         &self.super_access_state
     }
 
@@ -158,7 +158,7 @@ impl<'db> ForawaitTransformer<'db> {
     // forawait.go:95
     fn do_with_hierarchy_facts(
         &self,
-        cb: fn(&ForawaitTransformer<'db>, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>,
+        cb: fn(&ForawaitTransformer<'db, 'cx>, P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>>,
         node: P<'db, Node<'db>>,
         exclude_facts: ForAwaitHierarchyFacts,
         include_facts: ForAwaitHierarchyFacts,

@@ -1,6 +1,6 @@
 use crate::*;
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:2328
     pub(crate) fn ensure_modifiers(
         &self,
@@ -90,7 +90,7 @@ impl<'db> DeclarationTransformer<'db> {
                 self.enclosing_declaration.get(),
                 DECLARATION_EMIT_NODE_BUILDER_FLAGS,
                 DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
-                Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
+                Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
             )
         {
             type_parameters =
@@ -167,7 +167,7 @@ impl<'db> DeclarationTransformer<'db> {
             }
             return self.resolver.create_literal_const_value(
                 self.emit_context().parse_node(Some(node)).unwrap(),
-                Rc::<SymbolTrackerImpl<'db>>::clone(&self.tracker),
+                Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
             );
         }
         None
@@ -476,7 +476,7 @@ pub fn is_not_declare_modifier<'db>(mod_: P<'db, Node<'db>>) -> bool {
     mod_.kind() != Kind::DeclareKeyword
 }
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:2672
     pub(crate) fn strip_declare_modifiers(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let mods = node.modifiers();
@@ -962,7 +962,7 @@ pub fn extract_expando_host_params<'db>(
     }
 }
 
-impl<'db> DeclarationTransformer<'db> {
+impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:2994
     fn try_get_property_name(&self, node: P<'db, Node<'db>>) -> String {
         if ast::is_element_access_expression(node) {

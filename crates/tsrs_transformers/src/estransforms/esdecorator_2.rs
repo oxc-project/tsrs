@@ -15,19 +15,19 @@ pub struct PartialResult<'db> {
 }
 
 // esdecorator.go:1242
-pub type CreateDescriptorFunc<'db> = fn(
-    &EsDecoratorTransformer<'db>,
+pub type CreateDescriptorFunc<'db, 'cx> = fn(
+    &EsDecoratorTransformer<'db, 'cx>,
     P<'db, Node<'db>>,
     Option<P<'db, ModifierList<'db>>>,
 ) -> P<'db, Node<'db>>;
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:1244
     fn partial_transform_class_element(
         &self,
         member: P<'db, Node<'db>>,
         ci: Option<Rc<ClassInfo<'db>>>,
-        create_descriptor: Option<CreateDescriptorFunc<'db>>,
+        create_descriptor: Option<CreateDescriptorFunc<'db, 'cx>>,
     ) -> PartialResult<'db> {
         let f = self.base.factory();
         let ec = self.base.emit_context();
@@ -277,7 +277,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:1465
     #[expect(
         clippy::unnecessary_wraps,
@@ -480,7 +480,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:1574
     pub(crate) fn visit_property_declaration(
         &self,
@@ -506,7 +506,7 @@ impl<'db> EsDecoratorTransformer<'db> {
         //                 future, and how. For now, these should be elided by the `ts` transform.
         assert!(!ast::has_syntactic_modifier(node, ModifierFlags::Ambient), "Not yet implemented.");
 
-        let create_descriptor: Option<CreateDescriptorFunc<'db>> =
+        let create_descriptor: Option<CreateDescriptorFunc<'db, 'cx>> =
             if ast::has_accessor_modifier(node) {
                 Some(EsDecoratorTransformer::create_accessor_property_descriptor_object)
             } else {
@@ -674,7 +674,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:1731
     pub(crate) fn visit_call_expression(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let call = node.as_call_expression();
@@ -844,7 +844,7 @@ pub fn can_ignore_empty_string_literal_in_assigned_name<'db>(
         && !ast::class_or_constructor_parameter_is_decorated(false, inner_expression)
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:1893
     pub(crate) fn visit_for_statement(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         let fs = node.as_for_statement();
@@ -871,7 +871,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:1909
     pub(crate) fn visit_binary_expression(
         &self,
@@ -1124,7 +1124,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:2134
     fn visit_destructuring_assignment_target(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         if ast::is_object_literal_expression(node) || ast::is_array_literal_expression(node) {
@@ -1312,7 +1312,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:2289
     pub(crate) fn visit_export_assignment(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
         // 16.2.3.7 RS: Evaluation (see esdecorator.go)
@@ -1515,7 +1515,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:2462
     // Creates a "value", "get", or "set" method for a pseudo-PropertyDescriptor object created for
     // a private element.
@@ -1700,7 +1700,7 @@ impl<'db> EsDecoratorTransformer<'db> {
     }
 }
 
-impl<'db> EsDecoratorTransformer<'db> {
+impl<'db: 'cx, 'cx> EsDecoratorTransformer<'db, 'cx> {
     // esdecorator.go:2585
     // Creates a MethodDeclaration that forwards its invocation to a PropertyDescriptor object.
     // (Go builds a GetAccessorDeclaration here; kept as is.)

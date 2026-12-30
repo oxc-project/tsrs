@@ -3,10 +3,10 @@ use tsrs_core::collections::OrderedMap;
 use tsrs_core::stringutil;
 use tsrs_core::{JsxEmit, LanguageVariant};
 
-struct JSXTransformer<'db> {
-    base: Transformer<'db>,
+struct JSXTransformer<'db, 'cx> {
+    base: ScopedTransformer<'db, 'cx>,
     compiler_options: P<'db, CompilerOptions>,
-    emit_resolver: Resolver<'db>,
+    emit_resolver: ScopedResolver<'db, 'cx>,
 
     import_specifier: RefCell<String>,
     filename_declaration: Cell<Option<P<'db, Node<'db>>>>,
@@ -22,11 +22,13 @@ struct JSXTransformer<'db> {
     clippy::unnecessary_wraps,
     reason = "Transformer factories share an optional result so disabled transforms can return None."
 )]
-pub fn new_jsx_transformer<'db>(opts: &TransformOptions<'db>) -> Option<TransformerHandle<'db>> {
+pub fn new_jsx_transformer<'db, 'cx>(
+    opts: &ScopedTransformOptions<'db, 'cx>,
+) -> Option<ScopedTransformerHandle<'db, 'cx>> {
     let compiler_options = opts.compiler_options;
     let emit_context = Rc::clone(&opts.context);
     let tx = Rc::new(JSXTransformer {
-        base: Transformer::default(),
+        base: ScopedTransformer::default(),
         compiler_options,
         emit_resolver: opts.emit_resolver.clone().unwrap(),
         import_specifier: RefCell::new(String::new()),
@@ -38,7 +40,7 @@ pub fn new_jsx_transformer<'db>(opts: &TransformOptions<'db>) -> Option<Transfor
     Some(tx.base.new_transformer(&tx, |tx, n| tx.visit(Some(n)), emit_context))
 }
 
-impl<'db> JSXTransformer<'db> {
+impl<'db: 'cx, 'cx> JSXTransformer<'db, 'cx> {
     fn emit_context(&self) -> Rc<EmitContext<'db>> {
         self.base.emit_context()
     }
@@ -47,7 +49,7 @@ impl<'db> JSXTransformer<'db> {
         self.base.factory()
     }
 
-    fn visitor(&self) -> NodeVisitor<'db> {
+    fn visitor(&self) -> ScopedNodeVisitor<'db, 'cx> {
         self.base.visitor()
     }
 
@@ -216,7 +218,7 @@ fn has_key_after_props_spread<'db>(node: P<'db, Node<'db>>) -> bool {
     false
 }
 
-impl<'db> JSXTransformer<'db> {
+impl<'db: 'cx, 'cx> JSXTransformer<'db, 'cx> {
     // jsx.go:157
     fn should_use_create_element(&self, node: P<'db, Node<'db>>) -> bool {
         self.import_specifier.borrow().is_empty() || has_key_after_props_spread(node)
@@ -244,7 +246,7 @@ fn insert_statement_after_prologue<'db, T: Copy>(
     to.insert(statement_idx, statement);
 }
 
-impl<'db> JSXTransformer<'db> {
+impl<'db: 'cx, 'cx> JSXTransformer<'db, 'cx> {
     // jsx.go:175
     fn is_any_prologue_directive(&self, node: P<'db, Node<'db>>) -> bool {
         ast::is_prologue_directive(node)
@@ -260,7 +262,7 @@ impl<'db> JSXTransformer<'db> {
         insert_statement_after_prologue(
             to,
             statement,
-            |tx: &JSXTransformer<'db>, n| tx.is_any_prologue_directive(n),
+            |tx: &JSXTransformer<'db, 'cx>, n| tx.is_any_prologue_directive(n),
             self,
         );
     }
@@ -288,7 +290,7 @@ fn get_sorted_specifiers<'db>(m: &FxHashMap<String, P<'db, Node<'db>>>) -> Vec<P
     res
 }
 
-impl<'db> JSXTransformer<'db> {
+impl<'db: 'cx, 'cx> JSXTransformer<'db, 'cx> {
     // jsx.go:197
     fn visit_source_file(&self, file: P<'db, SourceFile<'db>>) -> P<'db, Node<'db>> {
         if file.is_declaration_file() {
@@ -735,7 +737,7 @@ fn has_proto<'db>(obj: P<'db, Node<'db>>) -> bool {
     })
 }
 
-impl<'db> JSXTransformer<'db> {
+impl<'db: 'cx, 'cx> JSXTransformer<'db, 'cx> {
     // jsx.go:490
     fn transform_jsx_spread_attributes_to_props(
         &self,
@@ -1222,7 +1224,7 @@ fn fixup_whitespace_and_decode_entities(text: &str) -> String {
     acc
 }
 
-impl<'db> JSXTransformer<'db> {
+impl<'db: 'cx, 'cx> JSXTransformer<'db, 'cx> {
     // jsx.go:852
     fn visit_jsx_expression(&self, expression: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         let e = self.visit(expression.as_jsx_expression().expression);

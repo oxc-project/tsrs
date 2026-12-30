@@ -9,7 +9,7 @@ struct PendingTopLevelVariables<'db> {
     modifiers: Option<P<'db, ModifierList<'db>>>,
 }
 
-impl<'db> CommonJSModuleTransformer<'db> {
+impl<'db: 'cx, 'cx> CommonJSModuleTransformer<'db, 'cx> {
     // commonjsmodule.go:986
     pub(crate) fn visit_top_level_variable_statement(
         &self,

@@ -5,15 +5,14 @@ of that is work another checker has already finished. Can a checker take a finis
 instead, so that the output stays byte-identical? Which results can be taken, how does a checker know at runtime,
 what has to be copied, what happens to type ids, what does it cost, and what would a full version take?
 
-Implementation: `crates/tsrs_checker/src/sharedresults.rs`. On in one-shot `--fast` compilations unless
-`TSRS_SHARED_RESULTS=0`, off elsewhere unless `TSRS_SHARED_RESULTS=1|shadow`, and off under Go-compatible history
-whatever the variable says (docs/DEBUGGING.md, section 6.1). The trace in section 1 came from a measurement
-build that is not in the tree.
+Implementation: `crates/tsrs_checker/src/sharedresults.rs`. Off unless `TSRS_SHARED_RESULTS=1|shadow`, and off under
+Go-compatible history whatever the variable says. The trace in section 1 came from a measurement build that is not in
+the tree.
 
-**Verdict: a narrow version works on the two target projects and changed no output anywhere it was run, but it is
-not exact by construction. Fast mode already accepts output that depends on checker history (docs/USAGE.md, side
-effects), so it is on by default in one-shot `--fast` compilations (section 6.1), and stays off in watch mode,
-`--build`, the language server, the API and the linter, where it has not been tested.**
+**Verdict: a narrow version makes the two target projects faster, but it can hide errors, so it is off by default. It
+is not exact by construction. No project's output changed, so it was on in one-shot `--fast` compilations for a while
+(section 6.1), until [#1481](https://github.com/oxc-project/tsrs/issues/1481) showed that a mistake three levels deep in
+nested types can go unreported (section 6.3).**
 
 - It shares one category: the type of a module-level `const`/`let`/`var` without a type annotation, when the
   computation read no state older than itself and the type is made only of intrinsic and literal types, references
@@ -26,11 +25,11 @@ effects), so it is on by default in one-shot `--fast` compilations (section 6.1)
   shadow mode. Shadow mode compared every import it could make (7,512 per t3code-server run, 9,974 per opencode-core
   run on the prototype's branch) with the local result: all the same type.
 - Why it is not exact by construction: importing skips the computation's other effects in the importing checker
-  (intermediate types, the types of the declarations it went through, cache entries), which are then created later
-  or never. Type ids reach the output in two places (section 4), so a creation order that no sequential checker could
-  have had can in principle change a union's order or a recursion cutoff. Nothing in the gates hit that; nothing
-  rules it out either. The fast preset already accepts the milder version of this (fewer types created, in the same
-  order); this goes further.
+  (intermediate types, the types of the declarations it went through, cache entries), which are then created later or
+  never. Type ids reach the output in two places (section 4), so a creation order that no sequential checker could
+  have had can change a union's order or a recursion cutoff. Nothing in the gates hit that, but the cutoff does lose
+  errors in other programs (section 6.3). The fast preset already accepts the milder version of this (fewer types
+  created, in the same order); this goes further.
 - Cost when off: one byte compare per variable-type computation and per call resolution, about +0.02% single-threaded
   instructions on the catalog in default mode (noise ±0.01%); wall and CPU pairs show no difference. Cost when on, on
   the projects it does not help: wall within noise, about +0.08% single-threaded instructions.
@@ -112,7 +111,7 @@ plus its intermediates, in its own order. So after an import:
 The fast preset already accepts (2) when nothing is created out of order (the instantiation skips in docs/USAGE.md
 create fewer types; every type that is still created keeps its relative order). (1)
 and the later creation of visited declarations' types are new: the importer's history is no longer one that a
-sequential checker could have had. The gates show no output change; they cannot show there is none.
+sequential checker could have had. The gates showed no output change, but there is one (section 6.3).
 
 The prototype does not renumber. What renumbering would have to reproduce: the importer's sequence of new ids is
 the publisher's creation sequence for this computation, minus the types that already exist in the importer. A full
@@ -166,10 +165,10 @@ the three configs that print timings (NativeScript core spec and lib, zod bench)
 shadow panic. The 22 catalog projects: the same output with sharing on and in shadow mode. `tsrs_determinism
 conformance` with `TSRS_SHARED_RESULTS=shadow`: 38 runs, none failed.
 
-### 6.1 On by default in one-shot `--fast` compilations
+### 6.1 Measurements for on by default in one-shot `--fast` compilations
 
-The CLI turns sharing on before a one-shot `--fast` compilation, batch or incremental, creates its program
-(`Checker::enable_shared_results_by_default`). Measured against main (3b58c21e5) on m8g.4xlarge:
+Until #1481 the CLI turned sharing on before a one-shot `--fast` compilation, batch or incremental, created its program.
+Section 6.3 says why it no longer does. Measured then against main (3b58c21e5) on m8g.4xlarge:
 
 - 22 catalog projects, `--fast`, 6 alternating rounds, sharing on against `TSRS_SHARED_RESULTS=0` on the same binary:
   t3code-server 1.126 s to 0.874 s (0.774), opencode-core 1.577 s to 1.314 s (0.832); the other 20 between 0.988 and
@@ -211,6 +210,57 @@ under `@ts-expect-error` can itself report TS2578, so that directive still needs
 This does not change the order in which one checker visits its files. When a single checker
 visits a caller and a declaration in reverse program order, a lazy query can still report too
 early or too late, even with sharing disabled.
+
+### 6.3 Off by default since #1481
+
+Section 4 said a creation order that no sequential checker could have had might change a recursion cutoff. It does, in
+code without circular types. In
+[shared-results-nested-iterables](../testdata/regressions/shared-results-nested-iterables) a
+`MapIterator<Set<string[]>[]>` is passed as an `Iterable<Iterable<Iterable<T>>>` with another `T`. Relating them goes
+through the `next` methods of three iterators. Computing the exported value creates the middle one first, so their ids
+do not rise and `is_deeply_nested_type` lets the comparison finish, which reports the error. A checker that imports
+the value's type creates all three on the way down, in rising order. The cutoff counts three and takes the types as
+related.
+
+How often, with mistakes put into the 22 catalog projects and each file with an error checked by a checker that imports
+all it can:
+
+- 34,306 mistakes in the projects' own code (wrong arguments, changed types, missing properties): no error lost or
+  added. Another 5,922 in the files where sharing makes the cutoff fire on other types: none.
+- New code that passes collections nested three deep to a parameter or variable with another element type: 82 errors
+  lost in 77 of 880 programs, all of this shape. Without sharing, 396 of the 880 programs print other errors when the
+  files are checked in another order, as TypeScript's own cutoff allows; an error counts as lost only if every one of
+  more than 20 such orders reports it.
+- It is not only a race. In 2 of 3 such programs run with plain `--fast` on Graviton 4, the error was missing in 60 of
+  60 runs with 8 CPUs and in 60 of 60 with 16, and in none with 2 or 4.
+
+It is not limited to iterables. In
+[shared-results-nested-records](../testdata/regressions/shared-results-nested-records) a `Company` whose offices,
+teams and members are each a `Record<string, …>` of the next is assigned to a type with a different leaf. TypeScript
+reports it in every file order, also when nothing compared the inner types before; a checker that imported `total`
+does not.
+
+Tried to keep sharing without losing errors:
+
+- Not sharing a result whose computation went through a generic type: as slow as no sharing.
+- Recording when each type was created and using those ages in the importer: lost and invented errors remained, and the
+  two projects got 8 to 16% slower.
+- Checking a file again on a fresh checker after a cutoff: twice as slow on opencode-core.
+- Cutting a comparison off only if it recurs, and going on where it moved into a type argument: finds most of these
+  errors, but no such rule can be complete. It takes a finite type that recurses by declaration, such as a depth counter
+  or a tuple peeled with `infer`, for an endless one. It needs a limit on the extra work, and wide finite types exceed
+  that. It also gave a false TS2589 in a valid program and made some endless comparisons many times slower.
+- The same rule for the limit of two in type inference: webpack got an error that tsgo does not report, and 5 of
+  TypeScript's tests changed.
+
+Sharing off, `--fast` wall time (median of 5 alternating runs on one m8g.8xlarge limited to that many CPUs):
+
+| | 16 CPUs | 8 CPUs | 4 CPUs |
+| --- | --- | --- | --- |
+| t3code-server | 0.80 s to 1.03 s | 1.03 s to 1.11 s | 1.67 s to 1.75 s |
+| opencode-core | 1.19 s to 1.49 s | 1.09 s to 1.22 s | 1.50 s to 1.54 s |
+
+The other 20 catalog projects do not depend on it (section 6.1).
 
 ## 7. What blocks the rest
 
@@ -262,6 +312,5 @@ time: each checker owns all its types, so the read path costs nothing for checke
 
 ## 9. Reproduce
 
-`tsrs -p <config> --fast` shares, `TSRS_SHARED_RESULTS=0` turns it off, `TSRS_SHARED_RESULTS=1` turns it on outside a
-one-shot `--fast` compilation, `TSRS_SHARED_RESULTS=shadow` checks every import against a local computation, and
-`TSRS_SHARED_RESULTS_STATS=1` prints the totals of section 7.
+`TSRS_SHARED_RESULTS=1 tsrs -p <config> --fast` shares, `TSRS_SHARED_RESULTS=shadow` checks every import against a
+local computation, and `TSRS_SHARED_RESULTS_STATS=1` prints the totals of section 7.

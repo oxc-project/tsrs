@@ -23,7 +23,7 @@ fn tsrs(args: &[&str]) -> String {
             cmd.env_remove(name);
         }
     }
-    let out = cmd.output().unwrap();
+    let out = cmd.env("TSRS_SHARED_RESULTS", "1").output().unwrap();
     assert_eq!(out.status.code(), Some(2), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
     String::from_utf8(out.stdout).unwrap()
 }

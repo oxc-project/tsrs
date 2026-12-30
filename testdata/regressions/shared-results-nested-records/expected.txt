@@ -1,0 +1,15 @@
+main.ts(4,56): error TS2322: Type 'Company' is not assignable to type 'CompanyRow'.
+  Types of property 'offices' are incompatible.
+    Type 'Record<string, Office>' is not assignable to type 'Record<string, OfficeRow>'.
+      'string' index signatures are incompatible.
+        Type 'Office' is not assignable to type 'OfficeRow'.
+          Types of property 'teams' are incompatible.
+            Type 'Record<string, Team>' is not assignable to type 'Record<string, TeamRow>'.
+              'string' index signatures are incompatible.
+                Type 'Team' is not assignable to type 'TeamRow'.
+                  Types of property 'members' are incompatible.
+                    Type 'Record<string, Member>' is not assignable to type 'Record<string, MemberRow>'.
+                      'string' index signatures are incompatible.
+                        Type 'Member' is not assignable to type 'MemberRow'.
+                          Types of property 'badges' are incompatible.
+                            Type 'string[]' is not assignable to type 'string'.

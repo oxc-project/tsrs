@@ -1,0 +1,16 @@
+main.ts(3,38): error TS2345: Argument of type 'MapIterator<Set<string[]>[]>' is not assignable to parameter of type 'Iterable<Iterable<Iterable<string>>>'.
+  The types returned by '[Symbol.iterator]().next(...)' are incompatible between these types.
+    Type 'IteratorResult<Set<string[]>[], undefined>' is not assignable to type 'IteratorResult<Iterable<Iterable<string>>, any>'.
+      Type 'IteratorYieldResult<Set<string[]>[]>' is not assignable to type 'IteratorResult<Iterable<Iterable<string>>, any>'.
+        Type 'IteratorYieldResult<Set<string[]>[]>' is not assignable to type 'IteratorYieldResult<Iterable<Iterable<string>>>'.
+          Type 'Set<string[]>[]' is not assignable to type 'Iterable<Iterable<string>>'.
+            The types returned by '[Symbol.iterator]().next(...)' are incompatible between these types.
+              Type 'IteratorResult<Set<string[]>, undefined>' is not assignable to type 'IteratorResult<Iterable<string>, any>'.
+                Type 'IteratorYieldResult<Set<string[]>>' is not assignable to type 'IteratorResult<Iterable<string>, any>'.
+                  Type 'IteratorYieldResult<Set<string[]>>' is not assignable to type 'IteratorYieldResult<Iterable<string>>'.
+                    Type 'Set<string[]>' is not assignable to type 'Iterable<string>'.
+                      The types returned by '[Symbol.iterator]().next(...)' are incompatible between these types.
+                        Type 'IteratorResult<string[], undefined>' is not assignable to type 'IteratorResult<string, any>'.
+                          Type 'IteratorYieldResult<string[]>' is not assignable to type 'IteratorResult<string, any>'.
+                            Type 'IteratorYieldResult<string[]>' is not assignable to type 'IteratorYieldResult<string>'.
+                              Type 'string[]' is not assignable to type 'string'.

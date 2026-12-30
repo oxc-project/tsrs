@@ -47,7 +47,6 @@ preserves this upstream behavior; see the [known cases](../notes/open-history-de
 | Additional checker caches | Indexed-access cache off (the union-front and inference-walk caches are on in both modes: they skip only work that creates and instantiates nothing); an exact `keyof` cache that keeps the instantiation counts; key-property search, contextual-type lookups and const type-parameter checks instantiate as tsgo does | That cache on, plus steady-state caches for `keyof` over mapped/union types, remapped-type generic checks and verified top-level alias instantiations during member resolution; skips the instantiations of subtype reduction's key-property search, of a repeated contextual-type lookup, of the const type-parameter check of a contextual type without type variables and of union members a distributive conditional type's literal tag rules out, which can leave a statement under the TS2589 limit where tsgo reports it |
 | Union traversal | Check members in Go's order | When a union pairs an indexed access with a conditional type, try the conditional first if the check can stop on failure. This can avoid recursive instantiations and change whether TS2589 fires. Checks that report errors, match union members by position or use `--checkerAssignment go` keep Go's order. |
 | Return-type inference | Go's walk, run to the end | A walk from a call's contextual type to a declared return type that names none of the call's type parameters can infer nothing; it stops after 100,000 steps and the call reports TS2589. tsgo runs it to the end, which took 10.2M steps and 6.6 s on one call in elysia. A call that needs more steps gets this TS2589 even where tsgo stays under its own limits ([`TSRS_DEAD_RETURN_INFERENCE`](DEBUGGING.md#return-type-inference-that-cannot-add-a-candidate-tsrs_dead_return_inference)) |
-| Shared results | Off | One-shot compilations with more than one checker (not watch mode or `--build`): a checker builds an unannotated top-level variable's type from another checker's finished result instead of computing it again ([`TSRS_SHARED_RESULTS`](DEBUGGING.md#shared-declaration-results-between-checkers-tsrs_shared_results)) |
 | Type members | The reference's member layouts: class, interface and tuple members are instantiated on first use | The same, plus lazy `keyof` mapped-type members and shortcuts for conditional/inference mappers and tuple literal indexes |
 | Declaration parsing | Eager | Lazy `.d.ts` member parsing in batch/incremental compilation and non-watch builds when declaration checking is skipped |
 | Finished leaf files | Freed on eligible one-shot `--noEmit` runs, including cold and warm incremental checks | Freed on eligible non-incremental one-shot `--noEmit` runs |
@@ -75,11 +74,11 @@ with declaration output. See the
   [compatibility table](COMPATIBILITY.md#what-it-does-and-doesnt-do).
 - Fast mode reduces memory use through lazy type members and lazy declaration parsing. Additional checker threads
   and caches can offset those savings; the overall speed and peak-memory impact depends on the workload.
-- In one-shot compilations, whether a checker computes a shared declaration's type or reuses another checker's
-  result depends on which got there first, so the order in which types are created varies between runs. Type ids only
-  break ties in a union's printed member order and in the recursion cutoff for deeply nested types; in principle a run
-  could print such a union in another order or report a diagnostic at that cutoff differently. No tested project has
-  shown it ([notes](../notes/design-shared-results.md)). `TSRS_SHARED_RESULTS=0` turns sharing off.
+- `TSRS_SHARED_RESULTS=1` lets `--fast` checkers reuse each other's finished types, in every mode that runs them. It is
+  off by default because it can hide an error: a mistake three levels deep in nested types, such as
+  `Record<string, Record<string, Record<string, T>>>`, can go unreported, on some programs in every run
+  ([notes](../notes/design-shared-results.md#63-off-by-default-since-1481)). It saves 2 of the 22 benchmark projects
+  about 20% of their time at 16 checkers, and the others nothing.
 - Type, symbol and instantiation counters reflect different work. Work stealing can make counters vary between
   runs even when diagnostics match.
 - Changing checker history or lazy-member settings rejects incompatible `.tsbuildinfo` caches. Switching the

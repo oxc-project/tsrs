@@ -350,14 +350,14 @@ impl<'db> Worker<'db> {
         })
     }
 
-    fn visit(&mut self, f: impl for<'cx> FnOnce(&mut Checker<'db, 'cx>)) {
+    fn visit(&mut self, f: impl for<'cx> FnOnce(&mut PooledChecker<'db, 'cx>)) {
         match self {
             Self::Retained(slot) => {
                 let _scope = slot.enter();
                 let _overlay = crate::sharedgraph::enter_checker(slot);
-                f(slot);
+                f(&mut slot.checker);
             }
-            Self::Scoped(local) => local.with(|checker| f(checker)),
+            Self::Scoped(local) => local.with(f),
             Self::Finished => {}
         }
     }
@@ -2211,16 +2211,19 @@ pub fn queues_next(
     }
 }
 
-impl<'db> CheckerPool<'db> for CheckerPoolImpl<'db> {
-    fn with_checker(
+impl<'db> CheckerPoolImpl<'db> {
+    /// Lend the owner slot to a query without exposing its private type graph.
+    /// The checker slot also supports temporarily lending the checker to a resolver.
+    pub(crate) fn with_pooled_checker<R>(
         &self,
-        _ctx: &Context,
         file: Option<P<'db, SourceFile<'db>>>,
-        run: &mut dyn for<'cx> FnMut(&mut Checker<'db, 'cx>),
-    ) {
+        query: impl for<'cx> FnOnce(&mut PooledChecker<'db, 'cx>) -> R,
+    ) -> R {
         let state = self.create_checkers();
         let slot = file.map_or_else(|| &state.checkers[0], |file| self.file_slot(file));
         let mut worker = slot.lock().unwrap();
+        let mut result = None;
+        let run = |c: &mut PooledChecker<'db, '_>| result = Some(query(c));
         if matches!(*worker, Worker::Finished) {
             let program = self.program.upgrade().expect("checker pool outlived program");
             worker.run_batch(&program, state, false, |c| {
@@ -2230,6 +2233,18 @@ impl<'db> CheckerPool<'db> for CheckerPoolImpl<'db> {
         } else {
             worker.visit(run);
         }
+        result.expect("checker pool did not run query")
+    }
+}
+
+impl<'db> CheckerPool<'db> for CheckerPoolImpl<'db> {
+    fn with_checker(
+        &self,
+        _ctx: &Context,
+        file: Option<P<'db, SourceFile<'db>>>,
+        run: &mut dyn for<'cx> FnMut(&mut Checker<'db, 'cx>),
+    ) {
+        self.with_pooled_checker(file, |c| run(c));
     }
 
     fn get_checker(

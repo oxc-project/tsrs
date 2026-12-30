@@ -3047,7 +3047,7 @@ impl<'db> Program<'db> {
     pub fn get_declaration_diagnostics_with_checker(
         &self,
         ctx: &Context,
-        c: &mut tsrs_checker::PooledChecker<'db, 'db>,
+        c: &mut tsrs_checker::PooledChecker<'db, '_>,
         source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<P<'db, Diagnostic<'db>>> {
         filter_and_sort_diagnostics(&self.get_declaration_diagnostics_for_file(
@@ -3062,7 +3062,7 @@ impl<'db> Program<'db> {
     fn get_declaration_diagnostics_for_file(
         &self,
         ctx: &Context,
-        c: Option<&mut tsrs_checker::PooledChecker<'db, 'db>>,
+        c: Option<&mut tsrs_checker::PooledChecker<'db, '_>>,
         source_file: P<'db, SourceFile<'db>>,
     ) -> Vec<P<'db, Diagnostic<'db>>> {
         crate::fileregions::assert_not_freed(self, source_file);
@@ -3074,22 +3074,19 @@ impl<'db> Program<'db> {
             return cached.clone();
         }
 
-        let mut guard;
-        let c = if let Some(c) = c {
-            c
-        } else {
-            guard = self.get_type_checker_for_file(ctx, source_file);
-            guard.pooled()
-        };
-        // The resolver owns its visitors. Only diagnostics that borrow the file graph
-        // cross the transform boundary and enter the program cache.
-        let diagnostics = {
+        // Only diagnostics borrowing the file graph enter the program cache.
+        let resolve = |c: &mut tsrs_checker::PooledChecker<'db, '_>| {
             let emit_context = tsrs_printer::new_emit_context(self.db);
             let emit_resolver = c.new_emit_resolver(emit_context);
             let host = crate::emithost::new_emit_host(self, std::rc::Rc::clone(&emit_resolver));
             emit_resolver.checker_slot().lend_for_emit(c, || {
                 crate::emitter::get_declaration_diagnostics(host, self, source_file)
             })
+        };
+        let diagnostics = match (c, self.compiler_checker_pool()) {
+            (Some(c), _) => resolve(c),
+            (None, Some(pool)) => pool.with_pooled_checker(Some(source_file), resolve),
+            (None, None) => resolve(self.get_type_checker_for_file(ctx, source_file).pooled()),
         };
         self.declaration_diagnostic_cache
             .lock()

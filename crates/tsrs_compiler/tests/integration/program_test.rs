@@ -530,6 +530,62 @@ fn external_checker_returns_once_on_unwind() {
     assert!(pool.idle.lock().unwrap().is_empty());
 }
 
+// Declaration diagnostics exported by an anonymous class can outlive the
+// semantic checker. Reading the cache must leave a retired worker idle.
+#[test]
+fn declaration_diagnostic_survives_its_private_checker() {
+    if tsrs_core::sharedgraph::COMPILED_IN {
+        return;
+    }
+    let config = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":[],"noEmit":true},"files":["b.ts","c.ts"]}"#,
+        ),
+        ("/src/b.ts", "export const b = class { private x = 1 }"),
+        ("/src/c.ts", "export const c = class { private x = 1 }"),
+    ];
+    let ctx = Context::default();
+    let mut opts = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
+    opts.checker_regions = true;
+    opts.single_threaded = tsrs_core::Tristate::True;
+    let program = new_program(db, &ctx, opts).unwrap();
+    let b = program.get_source_file("/src/b.ts").unwrap();
+    let records = db.checker.local_records();
+    let before = records.used_bytes();
+
+    let original = program.with_type_checker(&ctx, Some(b), |c| c.owner_id());
+    let diagnostics = program.get_declaration_diagnostics(&ctx, Some(b));
+    assert_eq!(program.with_type_checker(&ctx, Some(b), |c| c.owner_id()), original);
+    let c = program.get_source_file("/src/c.ts").unwrap();
+    let _ = program.get_semantic_diagnostics_for_incremental(&ctx, &[b, c]);
+
+    // A cache miss on a retired slot uses a temporary checker. The
+    // diagnostic can be read again without acquiring another checker.
+    let late = program.get_declaration_diagnostics(&ctx, Some(c));
+    assert_eq!(late.len(), 1);
+    assert_eq!(late[0].file(), Some(c));
+    assert_eq!(late[0].code(), 4094);
+    let total = program.type_count();
+    let (cancelled, cancel) = ctx.with_cancel();
+    cancel.call();
+    let cached = program.get_declaration_diagnostics(&cancelled, Some(b));
+    assert_eq!(program.get_declaration_diagnostics(&cancelled, Some(c)), late);
+    assert_eq!(cached, diagnostics);
+    assert_eq!(cached.len(), 1);
+    assert_eq!(cached[0].file(), Some(b));
+    assert_eq!(cached[0].pos(), Some(13));
+    assert_eq!(cached[0].code(), 4094);
+    assert_eq!(program.type_count(), total);
+    assert_eq!(records.used_bytes(), before);
+    drop(program);
+    assert_eq!(diagnostics[0].code(), 4094);
+    assert_eq!(diagnostics[0].file().unwrap().text(), files[1].1);
+    assert_eq!(late[0].file().unwrap().text(), files[2].1);
+}
+
 #[test]
 fn builtin_pool_owns_its_checker_regions() {
     let config_storage = tsrs_compiler::ConfigStorage::new();

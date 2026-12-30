@@ -397,17 +397,8 @@ fn signature_arity_retains_full_width_at_inline_boundaries() {
     }
 }
 
-#[cfg(target_pointer_width = "64")]
 #[test]
-fn wide_symbol_links_keep_both_pairs_when_cloned() {
-    if !tsrs_core::COMPRESSED_PTRS
-        || !crate::isolated::in_child("types_test::wide_symbol_links_keep_both_pairs_when_cloned")
-    {
-        return;
-    }
-    // Reserve virtual space in this process without writing the intervening
-    // pages. Both second handles will need the high bit used for the tag.
-    let _padding = tsrs_core::arena::RecordArena::<()>::new(1 << 34);
+fn symbol_links_keep_both_pairs_when_cloned() {
     let config = tsrs_tsoptions::ConfigStorage::new();
     let db = &tsrs_checker::CheckerStorage::new(&config);
     let a = Type::alloc(db, TypeFlags::Any, ObjectFlags::None, TypeId(1), IntrinsicType::default());

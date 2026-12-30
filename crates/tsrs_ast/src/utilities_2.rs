@@ -978,6 +978,12 @@ pub fn is_break_or_continue_statement(node: P<Node>) -> bool {
 //
 // Go passes the ancestor stack as a slice (append/reslice); here each entry links to the previous one, so a push
 // copies nothing.
+//
+// Deliberate difference: Go's `append` can overwrite entries that a caller still uses, because the slices share an
+// array. In `declare namespace M1 { namespace M2 { interface y {} export { M3, y }; } namespace M3 {} }`, looking up
+// `M3` replaces `M2` on the stack, so Go doesn't find `y` and takes `M1` for instantiated (no TS2708 when it is used
+// as a value), but not with `export { y, M3 }`. tsrs finds `y` in both orders, like TypeScript 6. Reported as
+// https://github.com/microsoft/TypeScript/issues/66115.
 #[derive(Clone, Copy)]
 struct Ancestors<'a> {
     parent: P<Node>,

@@ -595,13 +595,16 @@ impl Pool {
 static POOL: Pool = Pool::new();
 
 /// Global allocator wrapper that routes `>= 4 KiB` allocations to the shared huge-page pool once `enable` ran.
+///
+/// Its functions stay out of line: inlined, the size check and both calls behind it land at every place that allocates
+/// (0.6 MiB of code), and the default mode, which never uses the pool, takes 1.2% longer.
 pub struct FastThpAlloc;
 
 // SAFETY: Every allocation returned is suitably aligned for `layout` (the pool serves alignments up to 4 KiB with
 // 4 KiB-aligned blocks), disjoint from live blocks, and freed by the matching `dealloc` (identified by the range check
 // against the pool's reservation). Layouts below `POOL_MIN` and blocks outside the pool go to `MiMalloc`.
 unsafe impl GlobalAlloc for FastThpAlloc {
-    #[inline]
+    #[inline(never)]
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if layout.size() >= POOL_MIN {
             // SAFETY: caller upholds `GlobalAlloc::alloc` contract.
@@ -611,7 +614,7 @@ unsafe impl GlobalAlloc for FastThpAlloc {
         unsafe { mimalloc_safe::MiMalloc.alloc(layout) }
     }
 
-    #[inline]
+    #[inline(never)]
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         if layout.size() >= POOL_MIN {
             // SAFETY: caller upholds `GlobalAlloc::alloc_zeroed` contract.
@@ -621,7 +624,7 @@ unsafe impl GlobalAlloc for FastThpAlloc {
         unsafe { mimalloc_safe::MiMalloc.alloc_zeroed(layout) }
     }
 
-    #[inline]
+    #[inline(never)]
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         if layout.size() >= POOL_MIN {
             // SAFETY: caller upholds `GlobalAlloc::dealloc` contract.
@@ -632,7 +635,7 @@ unsafe impl GlobalAlloc for FastThpAlloc {
         unsafe { mimalloc_safe::MiMalloc.dealloc(ptr, layout) }
     }
 
-    #[inline]
+    #[inline(never)]
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if (layout.size() | new_size) >= POOL_MIN {
             // SAFETY: caller upholds `GlobalAlloc::realloc` contract.

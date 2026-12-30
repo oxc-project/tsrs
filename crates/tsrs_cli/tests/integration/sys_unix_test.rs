@@ -427,8 +427,9 @@ fn spawn(
 }
 
 fn signal(child: &Child, sig: i32) {
-    // SAFETY: kill only sends a signal to the child process.
-    assert_eq!(unsafe { libc::kill(child.id() as i32, sig) }, 0);
+    use nix::sys::signal::{Signal, kill};
+    use nix::unistd::Pid;
+    kill(Pid::from_raw(child.id() as i32), Signal::try_from(sig).unwrap()).unwrap();
 }
 
 fn wait_for_output(child: &mut Child, output: &Path, expected: &str) {

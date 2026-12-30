@@ -23,7 +23,11 @@ tsrs_scanner.workspace = true
 rustc-hash.workspace = true
 bitflags.workspace = true
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+libproc.workspace = true
+
 [dev-dependencies]
+alloc_counter.workspace = true
 tsrs_vfs.workspace = true
 mimalloc-safe.workspace = true
 

@@ -30,6 +30,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "250f629c0161ad8107cf89319e990051fae62832fd343083bea452d93e2205fd"
 
 [[package]]
+name = "alloc_counter"
+version = "0.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3a8c3a0a472b3a556e269be64dc65a5c013ba85e940d089367eb8c88f3fdfda9"
+dependencies = [
+ "pin-utils",
+]
+
+[[package]]
 name = "arrayvec"
 version = "0.7.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -877,6 +886,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
+name = "pin-utils"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8b870d8c151b6f2fb93e84a13146138f05d02ed11c7e7c54f8826aaaf7c9f184"
+
+[[package]]
 name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1525,6 +1540,7 @@ name = "tsrs_cli"
 version = "7.1.1"
 dependencies = [
  "libc",
+ "libproc",
  "mimalloc-safe",
  "nix",
  "rustix",
@@ -1573,7 +1589,7 @@ dependencies = [
 name = "tsrs_contentmapper"
 version = "7.1.1"
 dependencies = [
- "libc",
+ "nix",
  "rustc-hash",
  "tsrs_ast",
  "tsrs_core",
@@ -1881,7 +1897,9 @@ dependencies = [
 name = "tsrs_parser"
 version = "7.1.1"
 dependencies = [
+ "alloc_counter",
  "bitflags",
+ "libproc",
  "mimalloc-safe",
  "rustc-hash",
  "tsrs_ast",

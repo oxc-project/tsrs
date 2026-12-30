@@ -247,23 +247,17 @@ fn test_spawned_process_gets_the_startup_signal_mask() {
     use std::io::Read as _;
 
     // As the command line does, for this thread: block SIGTERM, recording that the process blocked it.
-    // SAFETY: sigemptyset, sigaddset and pthread_sigmask take local values and change only this thread's mask.
-    let old = unsafe {
-        let mut set: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&raw mut set);
-        libc::sigaddset(&raw mut set, libc::SIGTERM);
-        let mut old: libc::sigset_t = std::mem::zeroed();
-        libc::pthread_sigmask(libc::SIG_BLOCK, &raw const set, &raw mut old);
-        old
-    };
-    tsrs_core::sigmask::blocked_by_process(&[libc::SIGTERM]);
+    use nix::sys::signal::{SigSet, SigmaskHow, Signal};
+    let mut set = SigSet::empty();
+    set.add(Signal::SIGTERM);
+    let old = set.thread_swap_mask(SigmaskHow::SIG_BLOCK).unwrap();
+    tsrs_core::sigmask::blocked_by_process(&[Signal::SIGTERM as i32]);
     let command: Vec<String> =
         ["sh", "-c", "kill -TERM $$; echo survived"].map(str::to_string).to_vec();
     let mut rwc = spawn_process(&command, "", None).unwrap();
     let mut out = String::new();
     rwc.reader.read_to_string(&mut out).unwrap();
     let _ = rwc.closer.close();
-    // SAFETY: restores this thread's mask from a value pthread_sigmask filled in.
-    unsafe { libc::pthread_sigmask(libc::SIG_SETMASK, &raw const old, std::ptr::null_mut()) };
+    old.thread_set_mask().unwrap();
     assert_eq!(out, "", "the child ran with SIGTERM blocked");
 }

@@ -355,14 +355,8 @@ fn a_metadata_change_reports_what_a_fresh_build_does() {
 
 // The process's interrupt wakeups so far (what Activity Monitor's "Idle Wake Ups" counts).
 fn wakeups(pid: u32) -> u64 {
-    let mut info = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
-    // SAFETY: `info` is a rusage_info_v4, the struct RUSAGE_INFO_V4 fills.
-    let r = unsafe {
-        libc::proc_pid_rusage(pid as i32, libc::RUSAGE_INFO_V4, info.as_mut_ptr().cast())
-    };
-    assert_eq!(r, 0, "proc_pid_rusage");
-    // SAFETY: filled above.
-    unsafe { info.assume_init() }.ri_interrupt_wkups
+    use libproc::pid_rusage::{RUsageInfoV4, pidrusage};
+    pidrusage::<RUsageInfoV4>(pid as i32).expect("proc_pid_rusage").ri_interrupt_wkups
 }
 
 #[test]
@@ -422,6 +416,19 @@ fn a_new_directory_beside_the_project(args: &[&str]) {
 
 #[test]
 fn a_watch_that_cannot_watch_says_so() {
+    const LOW_LIMIT: &str = "TSRS_WATCH_LOW_LIMIT";
+    if std::env::var_os(LOW_LIMIT).is_some() {
+        use rustix::process::{Resource, Rlimit, setrlimit};
+        use std::os::unix::process::CommandExt as _;
+        setrlimit(Resource::Nofile, Rlimit { current: Some(64), maximum: Some(64) }).unwrap();
+        let err = Command::new(env!("CARGO_BIN_EXE_tsrs"))
+            .args(["--watch", "-p", ".", "--pretty", "false"])
+            .env_remove(LOW_LIMIT)
+            .env("TSRS_WATCH_BACKEND", "kqueue")
+            .exec();
+        panic!("watch exec failed: {err}");
+    }
+
     let _shared = shared();
     // The kqueue fallback with a descriptor limit it cannot raise: the watch error and the build's report are printed
     // (they were held in the output buffer for good).
@@ -429,22 +436,13 @@ fn a_watch_that_cannot_watch_says_so() {
     files.extend((0..200).map(|i| (format!("src/f{i}.ts"), format!("export const f{i} = {i};\n"))));
     let files: Vec<(&str, &str)> = files.iter().map(|(p, c)| (p.as_str(), c.as_str())).collect();
     let dir = project("nofds", &files);
-    let mut command = Command::new(env!("CARGO_BIN_EXE_tsrs"));
+    // Set the hard limit in a fresh process and exec the CLI in its place.
+    let mut command = Command::new(std::env::current_exe().unwrap());
     command
-        .args(["--watch", "-p", ".", "--pretty", "false"])
+        .args(["--exact", "watch_macos::a_watch_that_cannot_watch_says_so", "--nocapture"])
+        .env(LOW_LIMIT, "1")
         .current_dir(&dir)
-        .env("TSRS_WATCH_BACKEND", "kqueue")
         .stdout(Stdio::piped());
-    // SAFETY: setrlimit is async-signal-safe; the closure touches nothing else.
-    unsafe {
-        std::os::unix::process::CommandExt::pre_exec(&mut command, || {
-            let lim = libc::rlimit { rlim_cur: 64, rlim_max: 64 };
-            if libc::setrlimit(libc::RLIMIT_NOFILE, &raw const lim) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
-    }
     let mut child = command.spawn().unwrap();
     let stdout = child.stdout.take().unwrap();
     let (tx, rx) = channel();

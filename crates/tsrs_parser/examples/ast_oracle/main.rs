@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 // Rust side of the AST oracle; mirror of tools/oracle/ast/main.go (see there for the format).
 //
 //   ast_oracle dump FILE [FLAGS]   print the AST dump of FILE
@@ -10,30 +12,9 @@
 // Same allocator as the tsrs binary, so `bench` measures what tsrs does; `bench` also reports the number of heap
 // allocations (arena chunks are included only in plain-ptrs builds; with compressed pointers they are mapped from the
 // reservation).
-struct CountingAlloc;
-
-static HEAP_ALLOCS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-// SAFETY: every operation delegates unchanged to MiMalloc; the atomic counter neither allocates nor alters its pointer/layout contracts.
-unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
-    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-        HEAP_ALLOCS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        // SAFETY: the caller's `GlobalAlloc` contract for `layout` is passed through unchanged.
-        unsafe { mimalloc_safe::MiMalloc.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, p: *mut u8, layout: std::alloc::Layout) {
-        // SAFETY: the caller's `GlobalAlloc` contract for `p` and `layout` is passed through unchanged.
-        unsafe { mimalloc_safe::MiMalloc.dealloc(p, layout) }
-    }
-    unsafe fn realloc(&self, p: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
-        HEAP_ALLOCS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        // SAFETY: the caller's `GlobalAlloc` contract for all arguments is passed through unchanged.
-        unsafe { mimalloc_safe::MiMalloc.realloc(p, layout, new_size) }
-    }
-}
-
 #[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
+static GLOBAL: alloc_counter::AllocCounter<mimalloc_safe::MiMalloc> =
+    alloc_counter::AllocCounter(mimalloc_safe::MiMalloc);
 
 tsrs_core::install_mimalloc_heap_policy!();
 
@@ -425,24 +406,27 @@ fn run() {
             }
             for _ in 0..rounds {
                 let (start_instructions, start_cycles) = process_counters();
-                let start_allocs = HEAP_ALLOCS.load(std::sync::atomic::Ordering::Relaxed);
-                let start = std::time::Instant::now();
-                let mut nodes = 0usize;
-                for (path, text, opts) in &inputs {
-                    let db = &tsrs_ast::FileStorage::new(65536);
-                    let f = tsrs_parser::parse_source_file(
-                        db,
-                        opts.clone(),
-                        text,
-                        tsrs_core::ensure_script_kind_from_file_name(path),
-                    );
-                    nodes += f.node_count.get();
-                }
-                let el = start.elapsed().as_secs_f64();
+                // The parser runs on this thread. Count both fresh allocations and resizes.
+                let ((allocations, reallocations, _), (nodes, el)) =
+                    alloc_counter::count_alloc(|| {
+                        let start = std::time::Instant::now();
+                        let mut nodes = 0usize;
+                        for (path, text, opts) in &inputs {
+                            let db = &tsrs_ast::FileStorage::new(65536);
+                            let f = tsrs_parser::parse_source_file(
+                                db,
+                                opts.clone(),
+                                text,
+                                tsrs_core::ensure_script_kind_from_file_name(path),
+                            );
+                            nodes += f.node_count.get();
+                        }
+                        (nodes, start.elapsed().as_secs_f64())
+                    });
                 let (end_instructions, end_cycles) = process_counters();
                 let (instructions, cycles) =
                     (end_instructions - start_instructions, end_cycles - start_cycles);
-                let allocs = HEAP_ALLOCS.load(std::sync::atomic::Ordering::Relaxed) - start_allocs;
+                let allocs = allocations + reallocations;
                 println!(
                     "rust: {} files, {:.1} MB, {} nodes, {:.3} s, {:.1} MB/s, {:.3} G instructions, {:.3} G cycles, {} heap allocations",
                     inputs.len(),
@@ -464,14 +448,9 @@ fn run() {
 /// elsewhere).
 #[cfg(target_os = "macos")]
 fn process_counters() -> (u64, u64) {
-    unsafe extern "C" {
-        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
-    }
-    // struct rusage_info_v4 is 41 u64 words after the 16-byte uuid; ri_instructions and ri_cycles are words 31, 32.
-    let mut buf = [0u64; 64];
-    // SAFETY: the buffer is larger than struct rusage_info_v4 (flavor 4).
-    let rc = unsafe { proc_pid_rusage(std::process::id() as i32, 4, buf.as_mut_ptr()) };
-    if rc == 0 { (buf[31], buf[32]) } else { (0, 0) }
+    use libproc::pid_rusage::{RUsageInfoV4, pidrusage};
+    pidrusage::<RUsageInfoV4>(std::process::id() as i32)
+        .map_or((0, 0), |info| (info.ri_instructions, info.ri_cycles))
 }
 
 #[cfg(not(target_os = "macos"))]

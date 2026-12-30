@@ -20,14 +20,8 @@ fn temp_dir(name: &str, files: usize) -> std::path::PathBuf {
 }
 
 fn set_limit(soft: u64, hard: u64) {
-    let lim = libc::rlimit { rlim_cur: soft, rlim_max: hard };
-    assert_eq!(
-        // SAFETY: `lim` is a valid rlimit.
-        unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raw const lim) },
-        0,
-        "{}",
-        std::io::Error::last_os_error()
-    );
+    use rustix::process::{Resource, Rlimit, setrlimit};
+    setrlimit(Resource::Nofile, Rlimit { current: Some(soft), maximum: Some(hard) }).unwrap();
 }
 
 type Seen = Arc<Mutex<Vec<(Instant, Vec<String>, String)>>>;

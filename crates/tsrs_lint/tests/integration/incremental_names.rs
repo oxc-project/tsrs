@@ -1246,6 +1246,42 @@ fn a_path_that_ends_a_comment_is_followed() {
     is_seen_in(&project, "src/uses.ts", "src/a*/c.ts", c, ASYNC);
 }
 
+/// A module specifier that is not a string parses, and the declaration text keeps it.
+#[test]
+fn a_module_specifier_that_is_not_a_string_is_followed_as_a_whole() {
+    let statements = [
+        "export type X = import(true).Foo;",
+        "export type X = typeof import(-1);",
+        "import x = require(true);\nexport { x };",
+        "export import x = require({});",
+        "import { x } from true;\nexport { x };",
+        "export { x } from null;",
+        "export * from true;",
+    ];
+    let c = "export interface C { run(): void }\n";
+    for (i, statement) in statements.into_iter().enumerate() {
+        for (kind, comment) in [("error", ""), ("expected", "// @ts-expect-error\n")] {
+            let project = Project::new(
+                &format!("not-a-string-{i}-{kind}"),
+                &["no-floating-promises"],
+                &[
+                    (
+                        "src/b.ts",
+                        &format!(
+                            "import type {{ C }} from './c';\nexport declare const c: C;\n{comment}{statement}\n"
+                        ),
+                    ),
+                    ("src/c.ts", c),
+                    ("src/uses.ts", "import { c } from './b';\nc.run();\n"),
+                ],
+            );
+            is_seen_in(&project, "src/uses.ts", "src/c.ts", c, ASYNC);
+            let errors = project.lint().on("src/b.ts");
+            assert_eq!(errors.is_empty(), !comment.is_empty(), "{statement}: {errors:?}");
+        }
+    }
+}
+
 /// `src/a.ts` imports the interface of `src/c.ts`, which `src/b.ts` has under another name, too.
 #[test]
 fn an_augmentation_goes_through_the_aliases_in_a_namespace() {

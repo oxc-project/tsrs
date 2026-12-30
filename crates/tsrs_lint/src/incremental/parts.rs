@@ -434,7 +434,7 @@ impl Drafts<'_> {
     /// mark.
     fn add_unmarked_modules(&self, node: P<Node>, draft: &mut Draft) -> Option<()> {
         if ast::is_external_module_reference(node) {
-            let specifier = node.expression()?.text();
+            let specifier = specifier_text(node.expression()?)?;
             let target = self.targets.get(specifier)?;
             draft.text.extend(["\0", specifier, "=", &self.name_of_target(target)]);
             draft.shown.extend(target.module.map(|module| (module, Lead::Any)));
@@ -443,7 +443,8 @@ impl Drafts<'_> {
             let import = node.as_import_type_node();
             let argument = import.argument();
             let specifier = ast::is_literal_type_node(argument)
-                .then(|| argument.as_literal_type_node().literal.text());
+                .then(|| argument.as_literal_type_node().literal)
+                .and_then(specifier_text);
             if let Some((specifier, target)) =
                 specifier.and_then(|specifier| self.targets.get_key_value(specifier))
             {
@@ -472,7 +473,7 @@ impl Drafts<'_> {
     fn add_import(&mut self, statement: P<Node>) -> Option<()> {
         let import = statement.as_import_declaration();
         let Some(clause) = import.import_clause() else { return Some(()) };
-        let specifier = import.module_specifier().text();
+        let specifier = specifier_text(import.module_specifier())?;
         let target = *self.targets.get(specifier)?;
         let module = target.module;
         let attributes = import.attributes().and_then(|node| self.text_of(node));
@@ -512,7 +513,10 @@ impl Drafts<'_> {
         let export = statement.as_export_declaration();
         let attributes = export.attributes().and_then(|node| self.text_of(node));
         let target = match export.module_specifier() {
-            Some(specifier) => Some((specifier.text(), *self.targets.get(specifier.text())?)),
+            Some(specifier) => {
+                let specifier = specifier_text(specifier)?;
+                Some((specifier, *self.targets.get(specifier)?))
+            }
             None => None,
         };
         let module = target.and_then(|(_, target)| target.module);
@@ -563,6 +567,11 @@ pub(super) fn stands_for_all_names(program: &Program, module: P<SourceFile>, nam
         && (ModuleKind::NODE16..=ModuleKind::NODE_NEXT).contains(&kind)
         && program.get_source_file_meta_data(module.path()).implied_node_format
             != ModuleKind::ES_NEXT
+}
+
+/// `None` if the specifier is not a string: any expression parses as one.
+fn specifier_text(specifier: P<Node>) -> Option<&'static str> {
+    ast::is_string_literal_like(specifier).then(|| specifier.text())
 }
 
 /// Where `node` is in its text, with the comments before it.

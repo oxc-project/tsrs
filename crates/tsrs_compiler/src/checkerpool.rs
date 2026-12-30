@@ -1178,18 +1178,14 @@ impl CheckerPoolImpl {
                 state.touched[fi].load(std::sync::atomic::Ordering::Relaxed)
             })
         };
-        // Positions from `files.len()` on are the queued pieces of split files (`piece_items`).
         let split = match split_ctx {
             Some(_) if steal && splitcheck::split_config().enabled => {
-                plan_splits(self.program, files, &mut positions, &active, file_weight, touched)
+                plan_splits(self.program, files, &positions, &active, file_weight, touched)
             }
             _ => SplitPlan::default(),
         };
-        let weight = |i: u32| match split.item_weight(files.len(), i) {
-            Some(w) => w,
-            None => file_weight(i),
-        };
-        // Per queue: how many positions at its front thieves leave to the owner (the deep files).
+        let weight = file_weight;
+        // Per queue: how many positions at its front thieves leave to the owner (split files and deep files).
         let mut pinned = vec![0usize; n];
         if steal {
             // Each owner starts with the files that could be the pass's tail (heavy_files_first).
@@ -1220,6 +1216,19 @@ impl CheckerPoolImpl {
                         })
                         .count();
                     *p = deep;
+                    p.extend(rest);
+                }
+            }
+            if !split.files.is_empty() {
+                // Before those, its split declaration files, pinned so that no thief takes one whole. A deep file can be
+                // one of them.
+                for (p, pinned) in positions.iter_mut().zip(&mut pinned) {
+                    let is_split = |i: u32| split.split_of.contains_key(&i);
+                    let deep = p[..*pinned].iter().filter(|&&i| !is_split(i)).count();
+                    let (splits, rest): (Vec<u32>, Vec<u32>) =
+                        p.iter().partition(|&&i| is_split(i));
+                    *pinned = splits.len() + deep;
+                    *p = splits;
                     p.extend(rest);
                 }
             }
@@ -1254,7 +1263,7 @@ impl CheckerPoolImpl {
         // TSRS_FILE_TIMES: the queue each position starts in, and the pass's start.
         let mut queue_of: Vec<u32> = Vec::new();
         if file_times {
-            queue_of = vec![0; files.len() + split.piece_items.len()];
+            queue_of = vec![0; files.len()];
             for (q, p) in positions.iter().enumerate() {
                 for &i in p {
                     queue_of[i as usize] = q as u32;
@@ -1297,32 +1306,45 @@ impl CheckerPoolImpl {
             crate::sharedgraph::enter_checker(&guard);
             let recycle = allow_steal && state.recycle;
             let (mut slot, mut last_victim) = (usize::MAX, usize::MAX);
-            while let Some((i, from_other)) = queues_next(
-                &queues,
-                checker_idx,
-                steal,
-                max_thieves,
-                &mut slot,
-                sticky.then_some(&mut last_victim),
-            ) {
-                if ctx.is_canceled() {
-                    break;
-                }
-                if let Some(&(s, k, _)) = i.checked_sub(files.len()).map(|p| &split.piece_items[p])
-                {
-                    let piece_start = file_times.then(std::time::Instant::now);
-                    let cpu_start = if file_times { thread_cpu_seconds() } else { 0.0 };
-                    split.files[s].run_queued_piece(&mut guard, split_ctx.unwrap(), k);
-                    if let Some(piece_start) = piece_start {
-                        record_time(
-                            split.files[s].file,
-                            checker_idx,
-                            i as u32,
-                            piece_start,
-                            cpu_start,
-                        );
+            // With split files a checker first empties its own queue, then helps with their pieces, then steals files.
+            let mut help_first = !split.files.is_empty();
+            loop {
+                let next = queues_next(
+                    &queues,
+                    checker_idx,
+                    steal && !help_first,
+                    max_thieves,
+                    &mut slot,
+                    sticky.then_some(&mut last_victim),
+                );
+                let Some((i, from_other)) = next else {
+                    if !help_first || ctx.is_canceled() {
+                        break;
+                    }
+                    help_first = false;
+                    // Each checker starts at another file, so that several split files get helpers at once.
+                    let count = split.files.len();
+                    for s in (0..count).map(|step| (checker_idx + step) % count) {
+                        if split.files[s].owner == checker_idx {
+                            continue;
+                        }
+                        let help_start = file_times.then(std::time::Instant::now);
+                        let cpu_start = if file_times { thread_cpu_seconds() } else { 0.0 };
+                        let helped = split.files[s].help(&mut guard, split_ctx.unwrap());
+                        if let Some(help_start) = help_start.filter(|_| helped > 0) {
+                            record_time(
+                                split.files[s].file,
+                                checker_idx,
+                                split.pos_of[s],
+                                help_start,
+                                cpu_start,
+                            );
+                        }
                     }
                     continue;
+                };
+                if ctx.is_canceled() {
+                    break;
                 }
                 let file = files[i];
                 if from_other {
@@ -1546,37 +1568,24 @@ pub fn heavy_files_first(positions: &mut Vec<u32>, threshold: u64, weight: impl 
     *positions = heavy;
 }
 
-// The split files of one pass (splitcheck.rs) and their queued pieces.
+// The split declaration files of one pass (splitcheck.rs).
 #[derive(Default)]
 struct SplitPlan {
     files: Vec<splitcheck::SplitFile>,
     // Position in `files` of each split file's own item -> index in `files` above.
     split_of: FxHashMap<u32, usize>,
-    // The weight of each split file's own item: its first piece.
-    owner_weights: Vec<u64>,
-    // (split file, piece, weight) of each queued piece; queue position `files.len() + j` is piece item `j`.
-    piece_items: Vec<(usize, usize, u64)>,
+    // Position in `files` of each split file, for `TSRS_FILE_TIMES`.
+    pos_of: Vec<u32>,
 }
 
-impl SplitPlan {
-    fn item_weight(&self, file_count: usize, i: u32) -> Option<u64> {
-        if let Some(j) = (i as usize).checked_sub(file_count) {
-            return Some(self.piece_items[j].2);
-        }
-        self.split_of.get(&i).map(|&s| self.owner_weights[s])
-    }
-}
-
-// Chooses the declaration files to check in pieces and queues each piece at another checker. A checked declaration
-// file that weighs at least `min_share_percent` of an average checker's share is cut into pieces of about 1/divisor of
-// a share (with `force:<k>`, every checked declaration file into k pieces); a file that would be one piece is not
-// split, nor is a file its checker has done work on (`touched`, pin_touched). Each queued piece goes to the active
-// checker, other than the file's owner, with the least work in heavy items so far, so the pieces start at once on
-// different checkers.
+// Chooses the declaration files to check in pieces: checked ones with at least `SPLIT_FILE_NODES` nodes that are a
+// large part of a checker's share (`is_split_share` below), cut into pieces of about `SPLIT_PART_NODES` nodes. With
+// `force:<k>`, every checked declaration file is cut into up to k pieces. A file that would be one piece is not split,
+// nor is a file its checker has done work on (`touched`, pin_touched).
 fn plan_splits(
     program: &Program,
     files: &[P<SourceFile>],
-    positions: &mut [Vec<u32>],
+    positions: &[Vec<u32>],
     active: &[usize],
     weight: impl Fn(u32) -> u64,
     touched: impl Fn(u32) -> bool,
@@ -1586,80 +1595,53 @@ fn plan_splits(
     if active.len() < 2 {
         return plan;
     }
-    let total: u64 = positions.iter().flatten().map(|&i| weight(i)).sum();
-    let share = total / active.len() as u64;
-    let piece_size = (share / config.divisor).max(1);
-    let mut owners: Vec<usize> = Vec::new();
+    let total_nodes: u64 = positions
+        .iter()
+        .flatten()
+        .filter(|&&i| weight(i) > 0)
+        .map(|&i| files[i as usize].node_count.get() as u64)
+        .sum();
+    let node_share = total_nodes / active.len() as u64;
+    let share = positions.iter().flatten().map(|&i| weight(i)).sum::<u64>() / active.len() as u64;
+    // A generated declaration file costs more than its weight (the MCP file: 4x), so it is judged by its share of the
+    // checked nodes. A default library file's cost is about its weight (lib.dom.d.ts: 2.7% of webpack's weight, 3% of
+    // its CPU), so it is judged by weight and split only when it is most of a share
+    // (`splitcheck::LIB_MIN_SHARE_PERCENT`): with pieces queued at other checkers from the start, splitting it on
+    // webpack at 16 checkers, where it is half a share, cost 3-4% of wall time (pieces re-touch the library types); at
+    // 32 checkers it is about a whole share, and not splitting it made it the tail (README bench 92c3149 against
+    // afb54cb: +13% wall on webpack, +21% on next-packages-next).
+    let is_split_share = |file: P<SourceFile>, i: u32| {
+        if program.is_source_file_default_library(file.path()) {
+            let percent = config.min_share_percent.max(splitcheck::LIB_MIN_SHARE_PERCENT);
+            weight(i) * 100 >= share * percent
+        } else {
+            (file.node_count.get() as u64) * 100 >= node_share * config.min_share_percent
+        }
+    };
     for &owner in active {
         for &i in &positions[owner] {
-            let (file, w) = (files[i as usize], weight(i));
-            // A default library file's cost is about its weight (lib.dom.d.ts: 2.7% of webpack's weight, 3% of its
-            // CPU), unlike a generated declaration file's (the MCP file: 4x), so it is split only when it is most of a
-            // share (`splitcheck::LIB_MIN_SHARE_PERCENT`): at 16 checkers on webpack lib.dom.d.ts is half a share and
-            // splitting it cost 3-4% of wall time (pieces re-touch the library types); at 32 checkers on webpack and
-            // next-packages-next it is about a whole share, and not splitting it made it the tail (README bench
-            // 92c3149 against afb54cb: +13% and +21% wall).
-            let min_share = if program.is_source_file_default_library(file.path()) {
-                config.min_share_percent.max(splitcheck::LIB_MIN_SHARE_PERCENT)
-            } else {
-                config.min_share_percent
-            };
+            let file = files[i as usize];
             if !file.is_declaration_file()
-                || w == 0
-                || (config.force.is_none() && w * 100 < share * min_share)
+                || weight(i) == 0
                 || touched(i)
+                || (config.force.is_none()
+                    && ((file.node_count.get() as u64) < splitcheck::SPLIT_FILE_NODES
+                        || !is_split_share(file, i)))
             {
                 continue;
             }
-            let count = config.force.unwrap_or(w.div_ceil(piece_size) as usize).min(active.len());
-            let pieces = splitcheck::statement_pieces(file, count);
+            let (pieces, large) = match config.force {
+                Some(k) => (splitcheck::statement_pieces(file, k), 0),
+                None => splitcheck::statement_pieces_by_nodes(file, config.part_nodes),
+            };
             if pieces.is_empty() {
                 continue;
             }
-            let lengths: Vec<u64> = pieces
-                .iter()
-                .map(|r| {
-                    file.statements.nodes()[r.clone()]
-                        .iter()
-                        .map(|s| u64::from(s.loc().len().unwrap_or(0).max(1)))
-                        .sum()
-                })
-                .collect();
-            let length: u64 = lengths.iter().sum();
-            let piece_weights: Vec<u64> =
-                lengths.iter().map(|&l| (w * l / length.max(1)).max(1)).collect();
             let s = plan.files.len();
-            let split_file = splitcheck::SplitFile::new(file, pieces, config.shadow);
-            plan.piece_items
-                .extend(split_file.queued_pieces().into_iter().map(|k| (s, k, piece_weights[k])));
-            plan.owner_weights.push(piece_weights[0]);
             plan.split_of.insert(i, s);
-            plan.files.push(split_file);
-            owners.push(owner);
+            plan.pos_of.push(i);
+            plan.files.push(splitcheck::SplitFile::new(file, owner, pieces, large, config.shadow));
         }
-    }
-    if plan.files.is_empty() {
-        return plan;
-    }
-    let threshold = total / (active.len() as u64 * heavy_share_divisor());
-    let item_weight =
-        |i: u32| plan.split_of.get(&i).map_or_else(|| weight(i), |&s| plan.owner_weights[s]);
-    let mut load: Vec<u64> = positions
-        .iter()
-        .map(|p| p.iter().map(|&i| item_weight(i)).filter(|&w| w > threshold).sum())
-        .collect();
-    let mut order: Vec<usize> = (0..plan.piece_items.len()).collect();
-    order.sort_by_key(|&j| std::cmp::Reverse(plan.piece_items[j].2));
-    for j in order {
-        let (s, _, w) = plan.piece_items[j];
-        let target = active
-            .iter()
-            .copied()
-            .filter(|&c| c != owners[s])
-            .min_by_key(|&c| (load[c], c))
-            .unwrap();
-        load[target] += w;
-        positions[target].push((files.len() + j) as u32);
     }
     plan
 }

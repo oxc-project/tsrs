@@ -556,23 +556,24 @@ testdata/regressions/lazy-dts-members holds the cases where a lazy list could di
 
 ## Checking a heavy declaration file on several checkers: `TSRS_SPLIT_FILES`
 
-In the type-check pass with stealing (`--fast` with more than one checker), a checked declaration file that
-weighs at least 40% of an average checker's share (80% for default library files) is cut into contiguous
-statement ranges of about 1/8 of a share
-(`crates/tsrs_compiler/src/splitcheck.rs`, notes/perf-next-heavy-files.md). The checker that owns the file checks the
-first range; each other range is a queue item at the front of another checker's queue, which checks only those
-statements (`Checker::check_source_file_piece`) and hands its diagnostics for the file to the owner. The owner adds
-them to its collection, which deduplicates and sorts, and then runs the file-level steps as usual. A file is split only
-if all its top-level statements are declarations (`TS1036` is reported on the first executable statement of a block
-only, so two ranges would each report one). It is off with a named assignment (`--checkerAssignment`, `go`,
-`random:<seed>`), single-threaded, and in every other pass (declaration diagnostics, emit, incremental, the language
-server).
+In the type-check pass with stealing (`--fast` with more than one checker), a checked declaration file with at least
+16,000 nodes and at least 40% of an average checker's checked nodes is cut into contiguous statement ranges of about
+1,000 nodes, unusually large statements first. A default library file is judged by scheduling weight instead and needs
+80% of an average checker's share (`crates/tsrs_compiler/src/splitcheck.rs`, notes/perf-next-heavy-files.md). The checker
+that owns the file starts with it and checks ranges from the front. Every other checker first empties its own queue,
+then takes the next large range while there are any, then ranges from the back, all but the last one, and only then
+steals whole files. It checks only those statements (`Checker::check_source_file_piece`) and hands its diagnostics for
+the file to the owner. The owner adds them to its collection, which deduplicates and sorts, and then runs the
+file-level steps as usual. A file is split only if all its top-level statements are declarations (`TS1036` is reported
+on the first executable statement of a block only, so two ranges would each report one). It is off with a named
+assignment (`--checkerAssignment`, `go`, `random:<seed>`), single-threaded, and in every other pass (declaration
+diagnostics, emit, incremental, the language server).
 
 | variable | values | effect |
 | --- | --- | --- |
-| `TSRS_SPLIT_FILES` | a comma list of: unset (on), `0`/`off`, `shadow`, `force:<k>`, `stats`, `stats:<file>` | `shadow`: the owner also checks the other checkers' ranges itself, reports the file as one checker finds it, and panics if the split would have reported anything else (a diagnostic another checker found that it did not, or one it found in another checker's range that no other checker did). `force:<k>`: split every checked declaration file with at least two statements into up to k ranges, whatever its weight (the test mode). `stats`: one line per pass on stderr (files split, ranges, ranges run by another checker); `stats:<file>` appends it to a file (the test harnesses keep stderr) |
-| `TSRS_SPLIT_MIN_SHARE` | percent, default `40` | which files are split (weight relative to an average checker's share) |
-| `TSRS_SPLIT_PIECE_DIVISOR` | default `8` | range size: 1/n of an average checker's share |
+| `TSRS_SPLIT_FILES` | a comma list of: unset (on), `0`/`off`, `shadow`, `force:<k>`, `stats`, `stats:<file>` | `shadow`: the owner also checks the other checkers' ranges itself, reports the file as one checker finds it, and panics if the split would have reported anything else (a diagnostic another checker found that it did not, or one it found in another checker's range that no other checker did). `force:<k>`: split every checked declaration file with at least two statements into up to k ranges, whatever its size (the test mode). `stats`: one line per pass on stderr (files split, ranges, ranges run by another checker, large ones among them); `stats:<file>` appends it to a file (the test harnesses keep stderr) |
+| `TSRS_SPLIT_MIN_SHARE` | percent, default `40` | which files are split (checked nodes relative to an average checker's share; default library files need at least 80% by weight whatever it says) |
+| `TSRS_SPLIT_PART_NODES` | default `1000` | range size in nodes |
 
 After a change to what checking a declaration statement reads or writes outside the statement, run the conformance
 suite in fast mode with forced splits and compare its lists with an unsplit run:

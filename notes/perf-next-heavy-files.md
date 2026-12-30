@@ -182,11 +182,37 @@ splitting lib.dom.d.ts on webpack at 16 checkers, where it is half a share, cost
 webpack and next-packages-next it is about a whole share and is still split. Other declaration files keep the 40%
 threshold above.
 
+Status (2026-12-30): ranges are no longer queued at other checkers up front. The file's checker works through ranges of
+about 1,000 nodes from the front, and a checker that emptied its own queue takes the next large range, then ranges from
+the back, before it steals whole files. A file is split by its share of the checked nodes, not of the weight: at 8
+checkers the MCP file is 75% of a share by nodes but 38% by weight, so one checker checked it whole and finished 160 ms
+after the other seven. Default library files keep the 80% rule by weight: by nodes lib.dom.d.ts would be 81% of a share
+on webpack at 16 checkers, and be split in the very case the rule is for.
+
+Large ranges first matters: the MCP file's 44 ranges include four of 92, 39, 35 and 30 ms. While helpers took only
+from the back, the owner ran those alone, and next-packages-next at 16 checkers took 7% longer than with the queued
+ranges.
+
+Measured on a 16-core Linux arm64 machine with `--fast`, as a ratio to the version with queued ranges (medians of 7
+alternating pairs, the 20 bench projects):
+
+| | 8 checkers | 16 checkers |
+| --- | --- | --- |
+| next-packages-next: wall time | 0.742 (509 ms before) | 1.011 (262 ms before) |
+| next-packages-next: instructions, peak RSS | 1.012, 1.018 | 0.994, 1.010 |
+| the other 19: wall time | 0.980 to 1.012 | 0.977 to 1.028 |
+| geometric mean: wall time, instructions, peak RSS | 0.983, 1.001, 1.002 | 1.001, 1.001, 1.002 |
+
+At 16 checkers the queued ranges already split the MCP file, and the result is the same within the noise: 0.964 in a run
+of 25 pairs, where the old version against itself gave 1.020. Only next-packages-next, next-root and webpack have a file
+that is split at 8 to 32 checkers, and none has one at 4. Single-threaded and default-mode instructions are unchanged
+(0.9999 and 0.9999). 32 checkers were not measured again: the machine has 16 cores, so the 32-checker numbers in section
+5 are of the queued ranges.
+
 ## 7. Not done
 
-- The split is static: which files and how many ranges come from the static weight, which misjudges declaration files
-  both ways (the MCP file costs four times its weight, lib.dom.d.ts about its weight). Stealing statement ranges from a
-  file in progress, the way files are stolen now, would need no threshold; it is more machinery than one file needs.
+- Which files to split is still decided before the pass, from node counts (default library files: weights), which only
+  roughly predict the cost.
 - Source files are never split: their statements share flow, unreachable-code and unused-identifier state, and later
   passes (declaration emit) expect the file's checker to have checked all of it.
 - The work itself: 3,026 structural relations of Zod classes to `ZodTypeAny`. A shortcut would have to decide those

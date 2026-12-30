@@ -23,8 +23,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::fsevents_darwin_ffi::{
-    FsEventStream, FsEventsCallbackPayload, StreamCallback, StreamStartError,
-    create_and_start_stream, fs_events_get_current_event_id, new_stream_callback,
+    FsEventStream, StreamCallback, StreamStartError, create_and_start_stream,
+    fs_events_get_current_event_id, new_stream_callback,
 };
 use crate::pathcompare::ComparisonPath;
 use crate::watcher::{
@@ -300,7 +300,11 @@ fn start_fs_events_streams(
     }));
     paths.sort();
 
-    if let Ok(stream) = start_stream(&paths, watches) {
+    // Limit requests before starting a stream. The SDK reports start failures
+    // but cannot recover a null stream from an oversized creation request.
+    if paths.len() <= FSEVENTS_PATHS_PER_STREAM
+        && let Ok(stream) = start_stream(&paths, watches)
+    {
         return Ok(stream.into_iter().collect());
     }
 
@@ -468,7 +472,10 @@ impl WriteBatch {
 
 // fsevents_darwin.go:467
 // fsEventsCallback processes a batch of FSEvents (on the stream's serial dispatch queue thread).
-pub(crate) fn fs_events_callback(cb: &StreamCallback, payload: &FsEventsCallbackPayload<'_>) {
+pub(crate) fn fs_events_callback(
+    cb: &StreamCallback,
+    events: impl Iterator<Item = (u32, u64, String)>,
+) {
     let watches = &cb.watches;
     let mut touched: Vec<Arc<DirWatch>> = Vec::new();
     let mut touched_set: FxHashSet<DwKey> = FxHashSet::default();
@@ -479,7 +486,7 @@ pub(crate) fn fs_events_callback(cb: &StreamCallback, payload: &FsEventsCallback
     };
 
     let mut writes = WriteBatch::default();
-    for (flag, event_id, path) in payload.events() {
+    for (flag, event_id, path) in events {
         if path.is_empty() {
             continue;
         }

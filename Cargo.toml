@@ -70,13 +70,12 @@ dreamer_platform = { package = "dreamer-platform", version = "0.28.2" }
 filedescriptor = "0.8.3"
 flate2 = "1"
 crumbkit-signal = "0.10.0"
+cardinal-sdk = "0.1.0"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
 libc = "0.2"
 libproc = "0.15.0"
 nix = { version = "0.31.3", features = ["event"] }
 objc2 = "0.6.5"
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFString"] }
-objc2-core-services = { version = "0.3.2", default-features = false, features = ["std", "FSEvents", "dispatch2"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSLocale", "objc2-core-foundation"] }
 regex = "1"
 # use-libc-auxv: by default rustix reads the auxiliary vector from the kernel, which panics without PR_GET_AUXV and /proc,

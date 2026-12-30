@@ -12,9 +12,3 @@ crates/tsrs_core/src/reserve.rs	commit	block	core-allocator	the caller exclusive
 crates/tsrs_core/src/reserve.rs	decommit	block	core-allocator	only unused whole pages in the reservation are discarded.	keep	discard pages without replacing the allocation used by compressed handles
 crates/tsrs_core/src/reserve.rs	decommit	block	core-allocator	there are no live objects or users of this range.	keep	prevent access to inactive pages until the reservation hands them out again
 crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	this request creates a fresh inaccessible mapping. No fixed	keep	A private anonymous reservation preserves sparse Linux commitments and is published only at the planned address.
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	FsEventStream::drop	block	boundary	the stream was started and has a single owner. Stop	keep	CoreServices event stream ABI
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	create_and_start_stream	block	boundary	CoreServices copies ctx and receives a CFArray of CFStrings.	keep	CoreServices event stream ABI
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	create_and_start_stream	block	boundary	this is a freshly created stream and the queue is live.	keep	CoreServices event stream ABI
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	fs_events_callback_c	block	boundary	setup or the stream retains the Arc until delivery stops and	keep	CoreServices event stream ABI
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	fs_events_callback_c	extern	boundary	borrows the CoreServices batch for synchronous delivery	keep	CoreServices event stream ABI
-crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	fs_events_get_current_event_id	block	boundary	no arguments or preconditions.	keep	CoreServices event stream ABI

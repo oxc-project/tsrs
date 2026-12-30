@@ -32,10 +32,9 @@ rustix = { workspace = true, features = ["pipe", "process"] }
 filedescriptor.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+cardinal-sdk.workspace = true
 dispatch2.workspace = true
 objc2.workspace = true
-objc2-core-foundation.workspace = true
-objc2-core-services.workspace = true
 objc2-foundation.workspace = true
 sysctl.workspace = true
 whichdisk.workspace = true

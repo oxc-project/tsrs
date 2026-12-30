@@ -199,6 +199,12 @@ must work for any `'cx`. An active worker keeps its checker. A retired
 worker creates one for the query. The program caches only diagnostics
 that borrow the file graph, so cache hits can skip the pool.
 
+Type-aware lint rules use `for_each_checker_query`. Create the active
+rules inside the file callback so their saved types borrow that worker.
+Use `ScopedRuleContext<'db, 'cx, '_>` when a listener needs the checker.
+Only the completed reports leave the callback. The public `Rule` and
+`RuleContext` types still default to `Checker<'db, 'db>`.
+
 Keep the emit host inside the transform. The printer borrows the program
 and receives completed syntax and the emit context. For a declaration
 map, `DeclarationMapSource` holds the original file and line offsets.

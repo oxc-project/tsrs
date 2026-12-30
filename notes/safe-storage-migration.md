@@ -1,5 +1,60 @@
 # Safe storage migration
 
+## Checker lifetime in type-aware lint rules
+
+A lint session owns its file graph across rule visits. A rule can keep
+types between listeners on a single visit. The built-in registry now
+creates those listeners inside `for_each_checker_query`. The checker
+lends its private storage to the visit. A report contains owned data,
+so returning it keeps no borrow of the checker. The default checker
+parameter of `Rule` and `RuleContext` preserves the interface for callers
+whose checker lives as long as their program.
+
+The rule suite passed 8,829 cases with 26 upstream skips. A separate
+comparison against the previous TSRS driver covered one project,
+rules alone, rules with semantic diagnostics and declaration settings.
+Both one checker and the default count produced matching reports.
+
+## Returning unused pages to the reservation
+
+The retirement queue takes ownership of a slab's reservation chunk
+or borrows a disposal after the last destructor has run. It combines
+neighbouring ranges before handing whole pages to the reservation.
+The queue is the only module that can construct the page batch. This
+puts the unsafe operating system calls in the reservation and lets
+the queue forbid unsafe code. The [inventory](unsafe-audit.md) counts
+17 remaining core sites. The core integration suite passed 257 cases
+on macOS with compression, 245 with plain pointers and 259 on Linux
+in an x86-64 VM.
+
+## Tuple flags, link directories and relation tables
+
+These experiments used the borrowed graphs in `6b373c292` as a control.
+Four release builds ran in rotating order with full symbols and no
+stripping on the M3 Max. After a warmup for each mode, each project
+ran twice with one checker for instructions and four times with the
+default count for peak RSS and elapsed time. The table gives the median
+change across the ten catalog projects, with the number that decreased
+in parentheses. Output, diagnostics and exit status agreed in all
+960 runs including warmups.
+
+| Experiment | Instructions | Peak RSS | Elapsed |
+| --- | ---: | ---: | ---: |
+| Memoize tuple targets | +0.13% (2) | −0.10% (8) | −1.72% (8) |
+| Also set the target at reference creation | +0.12% (1) | −0.05% (5) | −0.93% (9) |
+| Allocate slot indices at the first gap | +0.07% (4) | −0.22% (8) | −0.99% (7) |
+| Also store each directory entry inline | +0.11% (4) | +1.17% (1) | −1.54% (8) |
+| Use a hash table entry for relation updates | −0.02% (6) | −0.06% (6) | +0.45% (4) |
+| Store relation keys and results in open-addressed slots | +0.09% (2) | −0.15% (8) | +1.25% (2) |
+
+None of these changes landed. The tuple variants retired more
+instructions on eight and nine projects respectively. Allocating
+indices lazily saved 3.47% peak RSS on Drizzle, but added 1.49%
+instructions on Supabase Studio. Inline groups raised peak RSS on
+nine projects. Using the entry API increased elapsed time on Supabase
+Studio by 3.02%. The open-addressed table added instructions and
+elapsed time on eight projects each.
+
 ## Keeping semantic records with a build worker
 
 A watch session or project builder can keep file storage across programs.

@@ -88,6 +88,11 @@ impl RefSet {
         self.len() == 0
     }
 
+    #[expect(
+        clippy::inline_always,
+        reason = "Asked for every file of the old snapshot: as a call, a leaf edit took 1.2% more instructions"
+    )]
+    #[inline(always)]
     pub fn has(&self, path: &Path) -> bool {
         match &self.0 {
             Repr::Computed { own, shared, skip } => {

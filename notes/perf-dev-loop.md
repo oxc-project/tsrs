@@ -67,9 +67,10 @@ parsed the 11k files they reach one dependency level per round (0.2 s of mostly 
 ## Changes (in order of measured size)
 
 1. **`get_referenced_by` without inverting the map** (`referencemap.rs`). The first query groups the files by
-   their (shared) reference set; the first 256 queries test each distinct set for the path; only then is the
-   inverted map built, from the same snapshot, keyed to set indices instead of per-file path copies. A leaf edit
-   asks twice. Leaf check 1.25 -> 0.02 s.
+   their (shared) reference set; the first queries test each distinct set for the path; only once those scans
+   have cost about as much as building it (256 queries at first, until #1609) is the inverted map built, from the
+   same snapshot, keyed to set indices instead of per-file path copies. A leaf edit asks twice. Leaf check
+   1.25 -> 0.02 s.
 2. **Read the tsbuildinfo while the program is built** (`execute.rs`). The read only needs the config and the
    file system; it runs on its own thread (`--singleThreaded` keeps Go's order). The read takes longer when it
    shares the CPU (0.30 -> 0.45 s) but it is off the critical path: program construction takes 0.6 s.

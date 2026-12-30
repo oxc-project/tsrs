@@ -2591,7 +2591,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             ),
             type_id: t.id,
         };
-        if let Some(index_type) = self.cached_types.get(&key).copied() {
+        if let Some(index_type) = self.cached_types.get(key) {
             return index_type;
         }
         let index_type = self.new_index_type(t, index_flags & IndexFlags::StringsOnly);

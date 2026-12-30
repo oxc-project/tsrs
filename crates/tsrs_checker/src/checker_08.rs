@@ -1347,8 +1347,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             && !self.is_error_type(t)
         {
             let key = CachedTypeKey { kind: CachedTypeKind::DefaultOnlyType, type_id: t.id };
-            if let Some(cached) = self.cached_types.get(&key) {
-                return Some(*cached);
+            if let Some(cached) = self.cached_types.get(key) {
+                return Some(cached);
             }
             let result = self.create_default_property_wrapper_for_module(
                 symbol,
@@ -1371,8 +1371,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> P<'cx, Type<'db, 'cx>> {
         if !self.is_error_type(t) {
             let key = CachedTypeKey { kind: CachedTypeKind::SyntheticType, type_id: t.id };
-            if let Some(cached) = self.cached_types.get(&key) {
-                return *cached;
+            if let Some(cached) = self.cached_types.get(key) {
+                return cached;
             }
             let file =
                 original_symbol.declarations().iter().copied().find(|d| ast::is_source_file(*d));

@@ -263,3 +263,79 @@ status for each project and checker count.
 | webpack | 9.17 → 9.14 (-0.32%) | 603.2 → 594.3 (-1.47%) | 164.8 → 161.8 (-1.80%) |
 | mikro-orm | 35.84 → 35.54 (-0.84%) | 2143.8 → 2103.4 (-1.88%) | 707.8 → 713.0 (+0.72%) |
 | drizzle-orm | 5.31 → 5.30 (-0.11%) | 713.2 → 726.6 (+1.88%) | 270.4 → 264.8 (-2.06%) |
+
+## Full fast-mode catalog after shrinking the checker records
+
+The checker keeps a separate cache for each type query, so an entry
+only needs a type ID and its result. A flow reachability entry holds a
+node address and one result bit in the same word. This is only an
+identity key. Lookups never convert that integer into a reference.
+Private workers read the bump's remaining capacity when accounting for a
+chunk, avoiding a second cursor update on every allocation.
+
+These measurements include the changes above through union and
+intersection tails. The comparison used the same machine, release
+settings, inputs and flags as the fast-mode runs above, with compilation
+stopped. Each project ran once to warm up, then four times per build and
+checker count. The order rotated so every build ran once in each position.
+All 880 invocations of the four builds matched on output and exit status
+within each project and checker count.
+
+Relative to `9cb24ea7c20d`, the median project retired 2.72% fewer
+instructions with one checker. With the default checker count,
+median peak RSS increased by 35.29% and elapsed time increased by 7.82%.
+Every project used more memory and took longer than the original.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.59 → 69.11 (-2.10%) | 1881.8 → 2928.1 (+55.60%) | 861.2 → 971.4 (+12.80%) |
+| xstate-main | 5.38 → 5.20 (-3.30%) | 223.3 → 307.0 (+37.49%) | 117.0 → 125.6 (+7.36%) |
+| webpack | 9.17 → 8.96 (-2.31%) | 441.0 → 584.0 (+32.42%) | 147.0 → 168.9 (+14.96%) |
+| mui-docs | 33.30 → 32.08 (-3.67%) | 1417.2 → 1673.1 (+18.06%) | 1020.5 → 1078.3 (+5.66%) |
+| Compiler | 1.50 → 1.45 (-3.31%) | 73.7 → 95.6 (+29.71%) | 61.4 → 63.0 (+2.65%) |
+| Compiler-Unions | 2.53 → 2.34 (-7.43%) | 78.5 → 102.5 (+30.68%) | 89.6 → 92.9 (+3.71%) |
+| cal-diy | 27.24 → 26.33 (-3.32%) | 1552.4 → 2072.2 (+33.49%) | 638.8 → 691.7 (+8.28%) |
+| formbricks-web | 35.95 → 35.07 (-2.45%) | 1712.1 → 2309.5 (+34.89%) | 710.4 → 789.3 (+11.12%) |
+| supabase-studio | 40.45 → 36.46 (-9.87%) | 1419.6 → 1926.3 (+35.69%) | 783.5 → 857.3 (+9.42%) |
+| t3code-server | 30.23 → 29.50 (-2.44%) | 1422.0 → 2073.0 (+45.78%) | 645.9 → 743.6 (+15.13%) |
+| mikro-orm | 36.86 → 34.79 (-5.61%) | 1449.5 → 2049.8 (+41.41%) | 590.4 → 646.0 (+9.43%) |
+| next-packages-next | 15.20 → 14.62 (-3.81%) | 576.3 → 755.7 (+31.12%) | 228.4 → 254.2 (+11.29%) |
+| next-root | 16.81 → 16.52 (-1.75%) | 438.5 → 613.3 (+39.86%) | 391.8 → 405.2 (+3.41%) |
+| storybook | 8.62 → 8.54 (-0.94%) | 424.7 → 549.6 (+29.40%) | 167.8 → 180.1 (+7.29%) |
+| nuxt | 8.82 → 8.55 (-3.02%) | 422.5 → 551.2 (+30.46%) | 268.2 → 272.7 (+1.70%) |
+| playwright | 6.52 → 6.33 (-2.89%) | 395.1 → 537.8 (+36.11%) | 201.8 → 222.5 (+10.29%) |
+| drizzle-orm | 5.32 → 5.19 (-2.55%) | 472.5 → 706.4 (+49.49%) | 214.2 → 257.5 (+20.23%) |
+| typeorm | 6.83 → 6.71 (-1.84%) | 227.1 → 300.9 (+32.50%) | 170.4 → 180.6 (+6.00%) |
+| date-fns | 4.21 → 4.16 (-1.18%) | 169.1 → 222.7 (+31.70%) | 122.4 → 129.8 (+5.98%) |
+| opencode-core | 21.95 → 21.51 (-2.03%) | 1597.3 → 2306.9 (+44.42%) | 844.2 → 898.7 (+6.46%) |
+| lobehub | 154.34 → 152.14 (-1.43%) | 5737.6 → 8082.1 (+40.86%) | 4387.0 → 4697.2 (+7.07%) |
+| sentry | 72.93 → 69.67 (-4.47%) | 1914.6 → 2789.6 (+45.70%) | 1113.7 → 1208.2 (+8.48%) |
+
+Against `b82fb6522`, the safe build with direct payload borrows, all
+22 projects improved on instructions and peak RSS. Elapsed time improved
+on 17. The median changes were −2.00%, −2.54% and −1.62%, respectively.
+
+| Project | Instructions | Peak RSS | Elapsed |
+| --- | ---: | ---: | ---: |
+| vscode | -1.99% | -2.14% | -1.44% |
+| xstate-main | -1.73% | -2.65% | -0.52% |
+| webpack | -2.28% | -3.81% | -0.31% |
+| mui-docs | -3.14% | -3.80% | -2.33% |
+| Compiler | -1.79% | -2.06% | -1.73% |
+| Compiler-Unions | -2.25% | -2.10% | -1.27% |
+| cal-diy | -2.19% | -3.74% | -4.42% |
+| formbricks-web | -2.03% | -2.45% | -1.99% |
+| supabase-studio | -1.47% | -3.25% | +0.63% |
+| t3code-server | -2.62% | -4.37% | -4.20% |
+| mikro-orm | -2.88% | -2.86% | -5.60% |
+| next-packages-next | -2.00% | -5.03% | -1.67% |
+| next-root | -1.49% | -2.23% | -1.31% |
+| storybook | -1.84% | -2.63% | -1.57% |
+| nuxt | -1.49% | -1.97% | +2.13% |
+| playwright | -2.15% | -1.33% | -17.60% |
+| drizzle-orm | -4.11% | -1.44% | +3.09% |
+| typeorm | -1.32% | -2.33% | +1.03% |
+| date-fns | -0.79% | -1.60% | +0.30% |
+| opencode-core | -0.79% | -4.40% | -3.48% |
+| lobehub | -1.34% | -3.42% | -4.65% |
+| sentry | -2.39% | -2.37% | -3.59% |

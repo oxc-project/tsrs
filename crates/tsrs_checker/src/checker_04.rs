@@ -2974,7 +2974,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return t;
         }
         let key = CachedTypeKey { kind: CachedTypeKind::ArrayLiteralType, type_id: t.id };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        if let Some(cached) = self.cached_types.get(key) {
             return cached;
         }
         let literal_type = self.clone_type_reference(t);

@@ -223,3 +223,38 @@ impl<'db: 'cx, 'cx> StringLiteralTypes<'db, 'cx> {
         self.table.insert_unique(hash, t, |&t| Self::hash(Self::value_of(t)));
     }
 }
+
+// Partition by operation. This leaves one full-width type ID beside
+// each result and avoids hashing the same operation tag on every probe.
+const CACHE_KINDS: usize = CachedTypeKind::SimplifiedConditionalTypeForWriting as usize + 1;
+
+#[derive(Clone, Default)]
+pub(crate) struct TypeCaches<'db, 'cx>(
+    Box<[PackedMap<TypeId, P<'cx, Type<'db, 'cx>>>; CACHE_KINDS]>,
+);
+
+impl PackedKey for TypeId {
+    #[inline]
+    fn packed_hash(&self) -> u64 {
+        u64::from(self.0).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+    }
+}
+
+impl<'db: 'cx, 'cx> TypeCaches<'db, 'cx> {
+    #[inline]
+    pub(crate) fn get(&self, key: CachedTypeKey) -> Option<P<'cx, Type<'db, 'cx>>> {
+        self.0[key.kind as usize].get(&key.type_id)
+    }
+    #[inline]
+    pub(crate) fn insert(&mut self, key: CachedTypeKey, value: P<'cx, Type<'db, 'cx>>) {
+        self.0[key.kind as usize].insert(key.type_id, value);
+    }
+    pub(crate) fn remove(&mut self, key: CachedTypeKey) {
+        let table = &mut self.0[key.kind as usize].table;
+        if let Ok(entry) =
+            table.find_entry(key.type_id.packed_hash(), |slot| ({ slot.key }) == key.type_id)
+        {
+            entry.remove();
+        }
+    }
+}

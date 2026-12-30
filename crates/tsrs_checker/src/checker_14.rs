@@ -179,7 +179,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             ),
             type_id: t.id,
         };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        if let Some(cached) = self.cached_types.get(key) {
             return if_else(cached == self.circular_constraint_type, t, cached);
         }
         self.cached_types.insert(key, t);
@@ -332,7 +332,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             ),
             type_id: t.id,
         };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        if let Some(cached) = self.cached_types.get(key) {
             return cached;
         }
         let result = self.get_simplified_conditional_type_worker(t, writing);
@@ -607,12 +607,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             // has no single base, and this is asked of both sides of every relation between references).
             if !object_flags.intersects(ObjectFlags::IdenticalBaseTypeExists) {
                 debug_assert!(
-                    !self.cached_types.contains_key(&key),
+                    self.cached_types.get(key).is_none(),
                     "a cached equivalent base type without IdenticalBaseTypeExists"
                 );
                 return None;
             }
-            return self.cached_types.get(&key).copied();
+            return self.cached_types.get(key);
         }
         t.set_object_flags(object_flags | ObjectFlags::IdenticalBaseTypeCalculated);
         let target = t.object_target().unwrap();
@@ -724,7 +724,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return t;
         }
         let key = CachedTypeKey { kind: CachedTypeKind::RegularObjectLiteral, type_id: t.id };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        if let Some(cached) = self.cached_types.get(key) {
             return cached;
         }
         let resolved = self.resolve_structured_type_members(&t);
@@ -1855,7 +1855,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return None;
         }
         let key = CachedTypeKey { kind: CachedTypeKind::PromisedTypeOfPromise, type_id: t.id };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        if let Some(cached) = self.cached_types.get(key) {
             return Some(cached);
         }
         let global_promise_type = self.get_global_promise_type();

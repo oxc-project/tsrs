@@ -333,14 +333,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             // likely doesn't need to exist.
             let root = d.root.unwrap();
             if root.is_distributive
-                && self
-                    .cached_types
-                    .get(&CachedTypeKey {
-                        kind: CachedTypeKind::RestrictiveInstantiation,
-                        type_id: t.id,
-                    })
-                    .copied()
-                    != Some(t)
+                && self.cached_types.get(CachedTypeKey {
+                    kind: CachedTypeKind::RestrictiveInstantiation,
+                    type_id: t.id,
+                }) != Some(t)
             {
                 let check_type = d.check_type.unwrap();
                 let mut constraint = Some(self.get_simplified_type(check_type, false /*writing*/));
@@ -2108,9 +2104,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> P<'cx, Type<'db, 'cx>> {
         if t.object_flags().intersects(ObjectFlags::RequiresWidening) {
             if context.is_none()
-                && let Some(&cached) = self
+                && let Some(cached) = self
                     .cached_types
-                    .get(&CachedTypeKey { kind: CachedTypeKind::Widened, type_id: t.id })
+                    .get(CachedTypeKey { kind: CachedTypeKind::Widened, type_id: t.id })
             {
                 return cached;
             }

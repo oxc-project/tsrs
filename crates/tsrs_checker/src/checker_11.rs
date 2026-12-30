@@ -664,7 +664,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         let key = CachedTypeKey { kind: CachedTypeKind::ApparentType, type_id: this_argument.id };
 
-        if let Some(result) = self.cached_types.get(&key).copied() {
+        if let Some(result) = self.cached_types.get(key) {
             result
         } else {
             let result = self.get_type_with_this_argument(
@@ -4337,7 +4337,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         let key =
             CachedTypeKey { kind: CachedTypeKind::NonDistributedConditionalType, type_id: t.id };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        if let Some(cached) = self.cached_types.get(key) {
             return cached;
         }
         let result = self.instantiate_type(

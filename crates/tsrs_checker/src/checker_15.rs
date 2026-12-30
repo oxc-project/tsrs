@@ -634,7 +634,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             CachedTypeKind::DecoratorContext
         };
         let key = CachedTypeKey { kind, type_id: name_type.id };
-        if let Some(&override_type) = self.cached_types.get(&key) {
+        if let Some(override_type) = self.cached_types.get(key) {
             return override_type;
         }
         let members = SymbolTable::new(self.db.config);
@@ -2190,7 +2190,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         // If we've already cached an awaited type, return a possible `Awaited<T>` for it.
         let key = CachedTypeKey { kind: CachedTypeKind::AwaitedType, type_id: t.id };
-        if let Some(&awaited_type) = self.cached_types.get(&key) {
+        if let Some(awaited_type) = self.cached_types.get(key) {
             return Some(awaited_type);
         }
         // For a union, get a union of the awaited types of each constituent.
@@ -2214,7 +2214,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     self.cached_types.insert(key, mapped);
                 }
                 None => {
-                    self.cached_types.remove(&key);
+                    self.cached_types.remove(key);
                 }
             }
             return mapped;

@@ -1775,7 +1775,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return t;
         }
         let key = CachedTypeKey { kind: CachedTypeKind::PermissiveInstantiation, type_id: t.id };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        if let Some(cached) = self.cached_types.get(key) {
             return cached;
         }
         let result = self.instantiate_type(t, Some(self.permissive_mapper));
@@ -1792,7 +1792,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return t;
         }
         let key = CachedTypeKey { kind: CachedTypeKind::RestrictiveInstantiation, type_id: t.id };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        if let Some(cached) = self.cached_types.get(key) {
             return cached;
         }
         let result = self.instantiate_type(t, Some(self.restrictive_mapper));
@@ -1821,7 +1821,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return t;
         }
         let key = CachedTypeKey { kind: CachedTypeKind::RestrictiveTypeParameter, type_id: t.id };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        if let Some(cached) = self.cached_types.get(key) {
             return cached;
         }
         let result = self.new_type_parameter(t.symbol());
@@ -3565,7 +3565,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         let key = CachedTypeKey { kind: CachedTypeKind::LiteralUnionBaseType, type_id: t.id };
-        if let Some(&cached) = self.cached_types.get(&key) {
+        if let Some(cached) = self.cached_types.get(key) {
             return cached;
         }
         let result = self.map_type(t, |c, t| Some(c.get_base_type_of_literal_type(t))).unwrap();

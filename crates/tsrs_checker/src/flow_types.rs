@@ -68,3 +68,39 @@ pub(crate) static TYPEOF_NE_FACTS: LazyLock<FxHashMap<&'static str, TypeFacts>> 
     });
 
 pub(crate) const NON_DOTTED_NAME_CACHE_KEY: CacheHashKey = CacheHashKey::hash_string_128("?");
+
+// A shared flow node has one cached bit. Keep it in the low bit of the
+// identity key. The graph retains the node until every cache is gone.
+#[derive(Default)]
+pub(crate) struct Reachability<'db> {
+    entries: hashbrown::HashTable<usize>,
+    nodes: std::marker::PhantomData<P<'db, FlowNode<'db>>>,
+}
+
+impl<'db> Reachability<'db> {
+    #[inline]
+    fn hash(key: usize) -> u64 {
+        use std::hash::BuildHasher;
+        rustc_hash::FxBuildHasher.hash_one(key & !1)
+    }
+    #[inline]
+    pub(crate) fn get(&self, node: P<'db, FlowNode<'db>>) -> Option<bool> {
+        let key = node.addr();
+        self.entries.find(Self::hash(key), |&v| v & !1 == key).map(|&v| v & 1 != 0)
+    }
+    #[inline]
+    pub(crate) fn insert(&mut self, node: P<'db, FlowNode<'db>>, reachable: bool) {
+        const {
+            assert!(align_of::<FlowNode>() >= 2);
+        }
+        let key = node.addr();
+        let value = key | usize::from(reachable);
+        // A recursive walk can have inserted the key since the first probe.
+        match self.entries.entry(Self::hash(key), |&v| v & !1 == key, |&v| Self::hash(v)) {
+            hashbrown::hash_table::Entry::Occupied(mut slot) => *slot.get_mut() = value,
+            hashbrown::hash_table::Entry::Vacant(slot) => {
+                slot.insert(value);
+            }
+        }
+    }
+}

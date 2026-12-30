@@ -371,7 +371,6 @@ impl Arena {
         let address = std::ptr::from_mut(value).addr();
         debug_assert_eq!(self.bump.allocated_bytes(), self.chunks.0.get());
         debug_assert!(address >= self.start.get() && address + layout.size() <= self.end.get());
-        self.ptr.set(address);
         self.observe(address, layout.size());
         value
     }
@@ -382,6 +381,9 @@ impl Arena {
         layout: Layout,
         reserve: impl Fn(&'a bumpalo::Bump) -> Result<&'a mut T, bumpalo::AllocErr>,
     ) -> &'a mut T {
+        // The bump already tracks the cursor for each allocation. Snapshot
+        // it just before a refill while the old chunk is still current.
+        let previous = self.current();
         let available = (self.chunks.0.get() / 3).clamp(64 * 1024, 2 * SLAB_SIZE);
         let limit =
             available.max(layout.size().saturating_add(layout.align()).saturating_add(PAGE));
@@ -391,15 +393,13 @@ impl Arena {
             self.bump.set_allocation_limit(None);
             reserve(&self.bump).expect("arena allocation failed")
         });
+        self.retired.borrow_mut().push(previous);
         self.private_chunk(std::ptr::from_mut(value).addr());
         value
     }
 
     #[cold]
     fn private_chunk(&self, cursor: usize) {
-        if self.start.get() != 0 {
-            self.retired.borrow_mut().push((self.start.get(), self.end.get(), self.ptr.get()));
-        }
         // The remaining capacity is below the most recent allocation.
         // These bounds are only for usage counters and ownership queries.
         let start = cursor - self.bump.chunk_capacity();
@@ -407,7 +407,6 @@ impl Arena {
         self.chunks.grow(size);
         self.bump.set_allocation_limit(Some(self.chunks.0.get()));
         self.start.set(start);
-        self.ptr.set(cursor);
         self.end.set(start + size);
         self.publish(start, size);
     }
@@ -418,7 +417,10 @@ impl Arena {
         self.bump.allocated_bytes() != 0
     }
     fn current(&self) -> (usize, usize, usize) {
-        (self.start.get(), self.end.get(), self.ptr.get())
+        let start = self.start.get();
+        let cursor =
+            if self.downward() { start + self.bump.chunk_capacity() } else { self.ptr.get() };
+        (start, self.end.get(), cursor)
     }
     fn used(&self, (start, end, cursor): (usize, usize, usize)) -> (usize, usize) {
         if self.downward() { (cursor, end - cursor) } else { (start, cursor - start) }

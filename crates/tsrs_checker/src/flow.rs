@@ -2896,7 +2896,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> P<'cx, Type<'db, 'cx>> {
         let key =
             CachedTypeKey { kind: CachedTypeKind::EvolvingArrayType, type_id: element_type.id };
-        let result = self.cached_types.get(&key).copied();
+        let result = self.cached_types.get(key);
         if let Some(result) = result {
             result
         } else {
@@ -4738,7 +4738,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                             return reachable;
                         }
                     } else {
-                        if let Some(&reachable) = self.flow_node_reachable.get(&flow) {
+                        if let Some(reachable) = self.flow_node_reachable.get(flow) {
                             return reachable;
                         }
                         let reachable = self.is_reachable_flow_node_worker(

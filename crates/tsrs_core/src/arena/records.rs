@@ -197,6 +197,11 @@ impl<'owner> Storage<'owner> {
             struct Identity<T>(T, u8);
             let slot = self.slots(1)[0].write(Identity(value, 0));
             init(&mut slot.0)
+        } else if let Self::Private(local) = self {
+            let slot = local.private_alloc(std::alloc::Layout::new::<T>(), |b| {
+                b.try_alloc(MaybeUninit::uninit())
+            });
+            init(slot.write(value))
         } else {
             init(self.slots(1)[0].write(value))
         }

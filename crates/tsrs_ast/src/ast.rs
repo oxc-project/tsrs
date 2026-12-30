@@ -181,9 +181,10 @@ impl<'db> NodeFactory<'db> {
         loc: TextRange,
         flags: NodeFlags,
     ) -> (P<'db, Node<'db>>, &'db T) {
-        let (node, payload) =
-            data.allocate(self.db, self.local, kind, tag << 1, node_fields(loc, flags));
-        if encode_range(loc) == WIDE {
+        let fields = node_fields(loc, flags);
+        let wide = fields.loc.get() == WIDE;
+        let (node, payload) = data.allocate(self.db, self.local, kind, tag << 1, fields);
+        if wide {
             node.set_long_location(self.db, loc);
         }
         (self.created(node), payload)
@@ -678,14 +679,18 @@ impl<'db> Node<'db> {
     #[inline]
     pub fn loc(&self) -> TextRange {
         let bits = self.loc.get();
-        match bits {
-            SYNTHETIC => TextRange::synthetic(),
-            WIDE => self.long_location(),
-            _ => {
-                let pos = bits & OFFSET_MASK;
-                TextRange::new(pos, pos + (bits >> OFFSET_BITS))
-            }
+        if bits >= SYNTHETIC {
+            return self.extended_location(bits);
         }
+        let pos = bits & OFFSET_MASK;
+        TextRange::new(pos, pos + (bits >> OFFSET_BITS))
+    }
+    #[cold]
+    fn extended_location(&self, bits: u32) -> TextRange {
+        if bits == SYNTHETIC {
+            return TextRange::synthetic();
+        }
+        self.long_location()
     }
     #[cold]
     fn long_location(&self) -> TextRange {

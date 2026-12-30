@@ -8,6 +8,7 @@ use std::ops::Range;
 use tsrs_ast::Kind;
 use tsrs_core::alloc_str;
 use tsrs_core::arena::Region;
+use tsrs_core::tspath;
 use tsrs_scanner::Scanner;
 
 /// A comment of the printer that has to be read: it depends on where the project is, or on the rest of the text.
@@ -22,8 +23,9 @@ impl Mark<'_> {
     fn new(comment: &str) -> Option<Mark<'_>> {
         let comment = comment.strip_prefix("/*")?.strip_suffix("*/")?;
         if let Some(mark) = comment.strip_prefix("module:") {
-            let (name, file) = mark.split_once(':').unwrap_or_default();
-            return Some(Mark::Module { name, file });
+            let (name, file) = mark.split_once(':')?;
+            // The printer writes an absolute path. A comment of the source can look the same otherwise.
+            return tspath::path_is_absolute(file).then_some(Mark::Module { name, file });
         }
         comment.strip_prefix('#')?.parse().ok().map(Mark::Type)
     }
@@ -87,7 +89,7 @@ impl<'a> Printed<'a> {
     pub(super) fn has_code(&self, code: &str) -> bool {
         self.text.match_indices(code).any(|(at, _)| {
             let next = self.not_code.partition_point(|range| range.end <= at);
-            self.not_code.get(next).is_none_or(|range| at <= range.start)
+            self.not_code.get(next).is_none_or(|range| at < range.start)
         })
     }
 }

@@ -1188,6 +1188,64 @@ fn text_that_looks_like_a_comment_of_the_printer_is_compared() {
     is_seen_in(&project, "src/uses.ts", "src/c.ts", c, ("/*#1*/", "/*#2*/"));
 }
 
+/// The declaration text keeps a comment of the source in a parameter list, a union and a list of type parameters.
+#[test]
+fn a_comment_of_the_source_is_not_one_of_the_printer() {
+    // (the comment, the number of files that an edit no other file can see lints again)
+    let comments = [
+        ("/*module:foo:bar*/", 1),
+        ("/*module:C:src/c.ts*/", 1),
+        ("/*module::rel*/", 1),
+        ("/*module:foo*/", 1),
+        // This can be the start of one of the printer.
+        ("/*module:x:/no/such/file.ts*/", 3),
+    ];
+    for (i, (comment, linted)) in comments.into_iter().enumerate() {
+        let b = format!(
+            "import type {{ C }} from './c';\nconst hidden = 1;\nexport function make({comment} x: number): C {{ return null!; }}\nexport type Union = string | {comment} C;\nexport type Same<{comment} T> = T;\n"
+        );
+        let c = "export interface C { run(): void }\n";
+        let project = Project::new(
+            &format!("comment-{i}"),
+            &["no-floating-promises"],
+            &[
+                ("src/b.ts", &b),
+                ("src/c.ts", c),
+                ("src/make.ts", "import { make } from './b';\nmake(1).run();\n"),
+                (
+                    "src/union.ts",
+                    "import type { Same, Union } from './b';\nexport const run = (it: Same<Union>) => { if (typeof it !== 'string') it.run(); };\n",
+                ),
+            ],
+        );
+        is_seen_in(&project, "src/make.ts", "src/c.ts", c, ASYNC);
+        is_seen_in(&project, "src/union.ts", "src/c.ts", c, ASYNC);
+        project.write("src/b.ts", &b.replace("hidden = 1", "hidden = 2"));
+        assert_eq!(project.lint().linted, Some(linted), "{comment}");
+    }
+}
+
+/// The path of `src/a*/c.ts` ends the comment of the printer that names it.
+#[cfg(not(windows))]
+#[test]
+fn a_path_that_ends_a_comment_is_followed() {
+    let c = "export interface C { run(): void }\n";
+    let project = Project::new(
+        "end-of-comment",
+        &["no-floating-promises"],
+        &[
+            ("src/a*/c.ts", c),
+            (
+                "src/make.ts",
+                "import type { C } from './a*/c';\nexport declare function make(): C;\n",
+            ),
+            ("src/b.ts", "import { make } from './make';\nexport const b = make();\n"),
+            ("src/uses.ts", "import { b } from './b';\nb.run();\n"),
+        ],
+    );
+    is_seen_in(&project, "src/uses.ts", "src/a*/c.ts", c, ASYNC);
+}
+
 /// `src/a.ts` imports the interface of `src/c.ts`, which `src/b.ts` has under another name, too.
 #[test]
 fn an_augmentation_goes_through_the_aliases_in_a_namespace() {

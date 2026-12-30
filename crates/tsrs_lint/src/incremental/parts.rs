@@ -442,16 +442,19 @@ impl Drafts<'_> {
         if ast::is_import_type_node(node) {
             let import = node.as_import_type_node();
             let argument = import.argument();
-            let marks = self.printed.marks_in(&range_of(argument)?);
-            if !marks.iter().any(|(_, mark)| matches!(mark, Mark::Module { .. })) {
-                if !ast::is_literal_type_node(argument) {
-                    return None;
-                }
-                let specifier = argument.as_literal_type_node().literal.text();
-                let target = self.targets.get(specifier)?;
+            let specifier = ast::is_literal_type_node(argument)
+                .then(|| argument.as_literal_type_node().literal.text());
+            if let Some((specifier, target)) =
+                specifier.and_then(|specifier| self.targets.get_key_value(specifier))
+            {
                 let lead = lead_to_export(self.program, target.module, qualifier_name(import));
                 draft.text.extend(["\0", specifier, "=", &self.name_of_target(target)]);
                 draft.shown.extend(target.module.map(|module| (module, lead)));
+            } else {
+                let marks = self.printed.marks_in(&range_of(argument)?);
+                if !marks.iter().any(|(_, mark)| matches!(mark, Mark::Module { .. })) {
+                    return None;
+                }
             }
         }
         let mut is_known = true;

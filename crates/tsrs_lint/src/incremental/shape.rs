@@ -99,7 +99,9 @@ pub(super) fn shapes(
 
 /// `name` relative to the tsconfig's directory, so that a signature holds in another checkout.
 pub(super) fn relative_name(program: &Program, root: &str, name: &str) -> String {
-    if name.is_empty() || name.starts_with("bundled:") {
+    if name.starts_with("bundled:")
+        || tspath::path_is_absolute(root) != tspath::path_is_absolute(name)
+    {
         return name.to_owned();
     }
     tspath::get_relative_path_from_directory(
@@ -154,12 +156,14 @@ fn shape(
         let mut end = 0;
         for (range, mark) in printed.marks_in(&(0..declarations.len())) {
             let &Mark::Module { name, file } = mark else { continue };
+            let Some(module) = program.get_source_file(file) else {
+                // A `*/` in the path ends the comment of the printer too early.
+                has_unknown_module = true;
+                continue;
+            };
             text.push_str(&declarations[end..range.start]);
             write_module_mark(&mut text, name, &relative_name(program, root, file));
-            match program.get_source_file(file) {
-                Some(file) => shown.extend([file]),
-                None => has_unknown_module = true,
-            }
+            shown.insert(module);
             end = range.end;
         }
         text.push_str(&declarations[end..]);

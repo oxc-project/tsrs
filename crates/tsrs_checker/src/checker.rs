@@ -327,7 +327,7 @@ bitflags! {
 // 1.43M contexts on the private monorepo single, so the four fields that fewer than 4% of them set (return mappers, inferred type
 // parameters, intra-expression sites) live in a tail allocated on the first non-default write (`InferenceContextRare`,
 // read through accessors that return the zero value when it is absent), and `inferences` packs with `flags`:
-// 64 bytes instead of 128 (40 with compressed pointers, where `inferences` is a one-word `crate::storage::ListCell`).
+// 64 bytes on a 64-bit target.
 
 #[derive(Default)]
 pub struct InferenceContext<'db, 'cx> {
@@ -345,9 +345,7 @@ pub struct InferenceContext<'db, 'cx> {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(
-    std::mem::size_of::<InferenceContext>() == if tsrs_core::COMPRESSED_PTRS { 40 } else { 64 }
-);
+const _: () = assert!(std::mem::size_of::<InferenceContext>() == 64);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<InferenceContext>() == 40);
 
@@ -803,9 +801,7 @@ impl<'db: 'cx, 'cx> InferenceInfo<'db, 'cx> {
 #[cfg(target_pointer_width = "64")]
 // Four pointer-sized fields plus eight bytes of priority, arity and flags.
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(
-        std::mem::size_of::<InferenceInfo>() == if tsrs_core::COMPRESSED_PTRS { 24 } else { 40 }
-    );
+    assert!(std::mem::size_of::<InferenceInfo>() == 40);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {

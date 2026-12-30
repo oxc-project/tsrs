@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use bitflags::bitflags;
-use tsrs_core::{OwnedCell, P, PKey};
+use tsrs_core::{OwnedCell, P};
 
 use crate::ast::{Node, new_node};
 use crate::kind::Kind;
@@ -94,70 +94,14 @@ impl std::ops::Deref for FlowNode<'_> {
     }
 }
 
-trait FlowLayout<'db> {
-    type Links: FlowLinks<'db>;
-}
-
-impl<'db> FlowLayout<'db> for u32 {
-    type Links = DirectLinks<'db>;
-}
-
-impl<'db> FlowLayout<'db> for usize {
-    type Links = PlainLinks<'db>;
-}
-
-type Links<'db> = <PKey as FlowLayout<'db>>::Links;
-
-trait FlowLinks<'db>: Sized {
-    fn new(flags: FlowFlags, antecedent: Option<P<'db, FlowNode<'db>>>) -> Self;
-    fn header(&self) -> &FlowNodeFlags;
-    fn antecedent(&self) -> Option<P<'db, FlowNode<'db>>>;
-    fn antecedents(&self) -> Option<P<'db, FlowList<'db>>>;
-    fn set_antecedents(&self, list: Option<P<'db, FlowList<'db>>>);
-}
-
-struct DirectLinks<'db> {
-    header: FlowNodeFlags,
-    antecedent: Option<P<'db, FlowNode<'db>>>,
-    antecedents: OwnedCell<Option<P<'db, FlowList<'db>>>>,
-}
-
-impl<'db> FlowLinks<'db> for DirectLinks<'db> {
-    #[inline]
-    fn new(flags: FlowFlags, antecedent: Option<P<'db, FlowNode<'db>>>) -> Self {
-        let header = FlowNodeFlags { flags: OwnedCell::new(flags) };
-        Self { header, antecedent, antecedents: OwnedCell::new(None) }
-    }
-
-    #[inline]
-    fn header(&self) -> &FlowNodeFlags {
-        &self.header
-    }
-
-    #[inline]
-    fn antecedent(&self) -> Option<P<'db, FlowNode<'db>>> {
-        self.antecedent
-    }
-
-    #[inline]
-    fn antecedents(&self) -> Option<P<'db, FlowList<'db>>> {
-        self.antecedents.get()
-    }
-
-    #[inline]
-    fn set_antecedents(&self, list: Option<P<'db, FlowList<'db>>>) {
-        self.antecedents.set(list);
-    }
-}
-
-// In the plain layout a label and a single predecessor share one word.
+// A label and a single predecessor share one word.
 #[repr(u8)]
-enum PlainLinks<'db> {
+enum Links<'db> {
     Single(FlowNodeFlags, Option<P<'db, FlowNode<'db>>>),
     Label(FlowNodeFlags, OwnedCell<Option<P<'db, FlowList<'db>>>>),
 }
 
-impl<'db> FlowLinks<'db> for PlainLinks<'db> {
+impl<'db> Links<'db> {
     #[inline]
     fn new(flags: FlowFlags, antecedent: Option<P<'db, FlowNode<'db>>>) -> Self {
         let header = FlowNodeFlags { flags: OwnedCell::new(flags) };
@@ -202,7 +146,7 @@ impl<'db> FlowLinks<'db> for PlainLinks<'db> {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<FlowNode>() == if tsrs_core::COMPRESSED_PTRS { 16 } else { 24 });
+    assert!(std::mem::size_of::<FlowNode>() == 24);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {

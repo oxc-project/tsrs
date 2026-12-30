@@ -102,8 +102,7 @@ struct LinkSlot<T> {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () =
-    assert!(size_of::<LinkSlot<P<()>>>() == if tsrs_core::COMPRESSED_PTRS { 8 } else { 12 });
+const _: () = assert!(size_of::<LinkSlot<P<()>>>() == 12);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(size_of::<LinkSlot<P<()>>>() == 8);
 
@@ -175,9 +174,7 @@ impl<'db, K, V: Default> LinkStore<'db, K, V> {
 
 /// Go `symbolReferenceLinks` (`core.LinkStore[*ast.Symbol, SymbolReferenceLinks]`).
 ///
-/// The record has one field, `referenceKinds`, a 4-byte `SymbolFlags`, kept in the slot next to the key (8
-/// bytes with compressed pointers, the size of `LinkStore`'s key-and-index slot) instead of in an 8-byte
-/// arena slot of its own: -6.5 MB on vscode at one checker (notes/mem-dense-link-tables.md).
+/// The four bytes of reference flags live beside the symbol key in the table.
 ///
 /// No stable address: the flags move when the table grows, so the store hands out no reference. Go's callers
 /// never keep the record: `symbolReferenced` ORs meanings into it and the unused-locals checks read it, each
@@ -208,9 +205,7 @@ pub struct ReferenceKindsSlot<'db> {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(
-    std::mem::size_of::<ReferenceKindsSlot>() == if tsrs_core::COMPRESSED_PTRS { 8 } else { 16 }
-);
+const _: () = assert!(std::mem::size_of::<ReferenceKindsSlot>() == 16);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<ReferenceKindsSlot>() == 8);
 

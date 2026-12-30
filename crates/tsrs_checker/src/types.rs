@@ -345,9 +345,7 @@ const _: () = {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<ValueSymbolLinks>() == 24);
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(
-    std::mem::size_of::<ValueSymbolLinksTail>() == if tsrs_core::COMPRESSED_PTRS { 32 } else { 48 }
-);
+const _: () = assert!(std::mem::size_of::<ValueSymbolLinksTail>() == 48);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<ValueSymbolLinks>() == 12);
 #[cfg(target_pointer_width = "32")]
@@ -2245,8 +2243,7 @@ pub enum LiteralValue<'db> {
     BigInt(jsnum::PseudoBigInt<'db>),
 }
 
-// A four-byte regular link fits between the literal's tag and its
-// eight-byte value. The fresh link is written through the checker overlay.
+// The regular link lives with its literal. The fresh link is written through the checker overlay.
 type RegularLink<'db, 'cx> = tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>;
 
 #[repr(u8)]
@@ -2272,7 +2269,7 @@ pub struct LiteralType<'db, 'cx> {
 }
 
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(!tsrs_core::COMPRESSED_PTRS || std::mem::size_of::<LiteralType>() == 24);
+    assert!(size_of::<LiteralType>() == if usize::BITS == 32 { 24 } else { 32 });
 };
 
 impl<'db: 'cx, 'cx> LiteralType<'db, 'cx> {
@@ -2401,10 +2398,7 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
 };
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(
-        std::mem::size_of::<StructuredMembers>()
-            == if tsrs_core::COMPRESSED_PTRS { 16 } else { 24 }
-    );
+    assert!(std::mem::size_of::<StructuredMembers>() == 24);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
@@ -2890,7 +2884,7 @@ pub struct LazyState<'db, 'cx> {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<LazyState>() == if tsrs_core::COMPRESSED_PTRS { 24 } else { 32 });
+    assert!(std::mem::size_of::<LazyState>() == 32);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
@@ -4004,7 +3998,7 @@ pub struct Signature<'db, 'cx> {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<Signature>() == if tsrs_core::COMPRESSED_PTRS { 40 } else { 64 });
+    assert!(std::mem::size_of::<Signature>() == 64);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
@@ -4024,9 +4018,7 @@ pub struct SignatureRare<'db, 'cx> {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(
-        std::mem::size_of::<SignatureRare>() == if tsrs_core::COMPRESSED_PTRS { 32 } else { 48 }
-    );
+    assert!(std::mem::size_of::<SignatureRare>() == 48);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {

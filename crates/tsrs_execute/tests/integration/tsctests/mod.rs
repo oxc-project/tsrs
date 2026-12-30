@@ -607,8 +607,7 @@ fn tsctests() {
     let next = std::sync::atomic::AtomicUsize::new(0);
     let jobs = std::env::var("TSCTESTS_JOBS").ok().and_then(|j| j.parse().ok()).unwrap_or(8);
     let exe = std::env::current_exe().unwrap();
-    // Each scenario runs in a process of its own: thread arenas are never freed, so the 772 scenarios in one process
-    // run out of the compressed-pointer address range, and an abort or stack overflow ends only its own scenario.
+    // Give each scenario its own process to bound memory use and isolate crashes.
     std::thread::scope(|scope| {
         for _ in 0..jobs {
             scope.spawn(|| {

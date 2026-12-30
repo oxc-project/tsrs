@@ -21,8 +21,7 @@ pub enum TypeMapperKind {
 /// a distinct arena object so active-mapper comparisons see stable identity.
 pub struct TypeMapper<'db, 'cx>(MapperValue<'db, 'cx>);
 
-// Each variant carries the escape marker next to its discriminant. With compressed handles
-// that leaves room for two handles or one handle and a ThinSlice within the 16-byte mapper.
+// Each variant carries the escape marker next to its discriminant.
 #[repr(u8)]
 enum MapperValue<'db, 'cx> {
     Simple {

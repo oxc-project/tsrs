@@ -730,7 +730,7 @@ impl Default for SymbolMap<'_> {
 }
 
 const _: () = {
-    const COMPACT: bool = tsrs_core::COMPRESSED_PTRS || usize::BITS == 32;
+    const COMPACT: bool = usize::BITS == 32;
     assert!(size_of::<SymbolMap>() == if COMPACT { 16 } else { 24 });
     assert!(size_of::<SymbolTable>() == size_of::<SymbolMap>() + size_of::<usize>());
 };
@@ -744,10 +744,8 @@ struct SymbolMapEntry<'db> {
     metadata: u32,
 }
 
-const _: () = assert!(
-    std::mem::size_of::<SymbolMapEntry>()
-        == if tsrs_core::COMPRESSED_PTRS || usize::BITS == 32 { 8 } else { 12 }
-);
+const _: () =
+    assert!(std::mem::size_of::<SymbolMapEntry>() == if usize::BITS == 32 { 8 } else { 12 });
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct KeyPrint(u32);

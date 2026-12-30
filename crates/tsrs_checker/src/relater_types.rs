@@ -288,7 +288,7 @@ impl<'db: 'cx, 'cx> From<RecursionId<'db, 'cx>> for RecursionTarget<'db, 'cx> {
     }
 }
 
-const _: () = assert!(!tsrs_core::COMPRESSED_PTRS || std::mem::size_of::<RecursionTarget>() == 8);
+const _: () = assert!(size_of::<RecursionTarget>() == 2 * size_of::<usize>());
 
 pub struct RelaterStackEntry<'db, 'cx> {
     pub(crate) t: P<'cx, Type<'db, 'cx>>,

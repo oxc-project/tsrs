@@ -4,7 +4,7 @@
 //
 // On Unix, signal-hook wakes a listener through a pipe. Only the listener needs to unblock signals inherited
 // blocked from the shell. The command and its children keep the startup signal mask.
-// On Windows a console control handler takes the events, as Go's runtime does. Ctrl+C and Ctrl+Break are SIGINT.
+// On Windows a console control handler receives events as in Go. Ctrl+C and Ctrl+Break are SIGINT.
 // Closing the console, logging off and shutting down are SIGTERM. The process exits with status 1 after cleanup
 // (osutil signal_other.go).
 
@@ -37,7 +37,6 @@ fn lock() -> std::sync::MutexGuard<'static, State> {
 /// Go `notifySignals(signals, syscall.SIGINT, syscall.SIGTERM)`: starts catching SIGINT and SIGTERM.
 ///
 /// Install the handlers before starting the command. An exec resets caught signals to their default actions.
-#[cfg_attr(windows, expect(unsafe_code, reason = "registers a Windows console handler"))]
 pub fn notify_interrupts() {
     #[cfg(unix)]
     {
@@ -74,40 +73,40 @@ pub fn notify_interrupts() {
     }
     #[cfg(windows)]
     {
-        use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+        use tokio::signal::windows::{ctrl_break, ctrl_c, ctrl_close, ctrl_logoff, ctrl_shutdown};
 
-        // SAFETY: `console_ctrl_handler` has the signature Windows calls and stays valid for the process.
-        unsafe { SetConsoleCtrlHandler(Some(console_ctrl_handler), 1) };
+        // Register synchronously, before the command starts. A process without
+        // a console cannot receive console control events.
+        let (Ok(mut interrupt), Ok(mut brk), Ok(mut close), Ok(mut logoff), Ok(mut shutdown)) =
+            (ctrl_c(), ctrl_break(), ctrl_close(), ctrl_logoff(), ctrl_shutdown())
+        else {
+            return;
+        };
+        std::thread::Builder::new()
+            .name("signals".to_string())
+            .spawn(move || {
+                // Tokio parks the native handler for close, logoff and shutdown
+                // so Windows lets the command run its cleanup before exit.
+                let runtime =
+                    tokio::runtime::Builder::new_current_thread().build().expect("signal runtime");
+                runtime.block_on(async {
+                    loop {
+                        let signal = tokio::select! {
+                            Some(()) = interrupt.recv() => libc::SIGINT,
+                            Some(()) = brk.recv() => libc::SIGINT,
+                            Some(()) = close.recv() => libc::SIGTERM,
+                            Some(()) = logoff.recv() => libc::SIGTERM,
+                            Some(()) = shutdown.recv() => libc::SIGTERM,
+                            else => return,
+                        };
+                        if !received(signal) {
+                            return;
+                        }
+                    }
+                });
+            })
+            .expect("failed to spawn the signal thread");
     }
-}
-
-/// Go runtime `ctrlHandler` (`os_windows.go`): runs on a thread Windows starts for the console event.
-#[cfg(windows)]
-#[expect(
-    clippy::infinite_loop,
-    reason = "Windows ends the process once the handler returns from a close, logoff or shutdown event"
-)]
-extern "system" fn console_ctrl_handler(ctrl_type: u32) -> windows_sys::core::BOOL {
-    use windows_sys::Win32::System::Console::{
-        CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
-    };
-
-    let signal = match ctrl_type {
-        CTRL_C_EVENT | CTRL_BREAK_EVENT => libc::SIGINT,
-        CTRL_CLOSE_EVENT | CTRL_LOGOFF_EVENT | CTRL_SHUTDOWN_EVENT => libc::SIGTERM,
-        _ => return 0,
-    };
-    // Once the command finished (Go's signal.Stop) the next handler, the default one, ends the process.
-    if !received(signal) {
-        return 0;
-    }
-    if signal == libc::SIGTERM {
-        // Windows ends the process when this returns; wait for the command's cleanup to end it instead.
-        loop {
-            std::thread::park();
-        }
-    }
-    1
 }
 
 /// Go's `sigsend`: hands the signal to the main thread, unless the command already finished (`signal.Stop`).

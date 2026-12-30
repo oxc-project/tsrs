@@ -64,6 +64,7 @@ unicode-id-start = "=1.1.2"
 # Pin Unicode 17 behavior; unicode-normalization is the development-only parity oracle.
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 unicode-normalization = "=0.1.25"
+dreamer_platform = { package = "dreamer-platform", version = "0.28.2" }
 filedescriptor = "0.8.3"
 flate2 = "1"
 crumbkit-signal = "0.10.0"
@@ -82,6 +83,7 @@ rustix = { version = "1.1.5", features = ["event", "fs", "param", "process", "th
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "macros", "signal"] }
 signal-hook = { version = "0.4.7", default-features = false }
 similar = "3"
 sysctl = "0.7.1"
@@ -98,7 +100,6 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
-    "Win32_System_Console",
     "Win32_System_IO",
     "Win32_System_Pipes",
     "Win32_System_Threading",

@@ -31,11 +31,14 @@ libc.workspace = true
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 libproc.workspace = true
 
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+dreamer_platform.workspace = true
+
 [dev-dependencies]
 tsrs_incremental.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows-sys.workspace = true
+tokio.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 crumbkit-signal.workspace = true

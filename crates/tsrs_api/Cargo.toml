@@ -40,6 +40,9 @@ tsrs_api_codec = { workspace = true, features = ["insertion"] }
 # Session/transport adapters and re-entrancy context shared by the CLI and LSP server.
 tsrs_api_transport.workspace = true
 
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
+dreamer_platform.workspace = true
+
 [dev-dependencies]
 serde_json.workspace = true
 tsrs_contentmappertest.workspace = true

@@ -4,18 +4,10 @@ use tsrs_cli::api::*;
 #[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 use tsrs_core::json::{self, Value};
 
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-unsafe extern "C" {
-    fn malloc_trim(pad: usize) -> i32;
-}
-
 #[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
 fn rss_kib() -> u64 {
     #[cfg(target_os = "linux")]
-    // SAFETY: glibc `malloc_trim` has no preconditions.
-    unsafe {
-        malloc_trim(0);
-    }
+    dreamer_platform::release_free_memory();
     let bytes = tsrs_core::memsplit::resident_bytes();
     assert_ne!(bytes, 0, "failed to read the process resident size");
     bytes / 1024

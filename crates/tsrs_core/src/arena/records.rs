@@ -55,6 +55,7 @@ struct Initialized<T> {
 
 impl<T: Send> Initialized<T> {
     #[inline]
+    #[expect(unsafe_code, reason = "run the stored destructor for an initialized slot")]
     fn register(self, arena: &Arena, batch: bool) {
         if !std::mem::needs_drop::<T>() || !arena.track_drops {
             return;
@@ -100,6 +101,7 @@ impl<'owner> Storage<'owner> {
 
     // Reserve fresh storage without publishing any element or drop token.
     #[inline]
+    #[expect(unsafe_code, reason = "borrow fresh aligned slots for initialization")]
     fn with_slots<T: 'owner, R>(
         self,
         count: Option<usize>,

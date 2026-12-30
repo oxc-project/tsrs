@@ -127,6 +127,7 @@ impl<S: Family, H, L: Label> Record<S, H, L> {
 
     /// Read the variant and any link stored alongside it in the same snapshot.
     #[inline]
+    #[expect(unsafe_code, reason = "project the checked payload from its containing allocation")]
     pub fn try_payload_with_label<D>(&self, path: Variant<S, D>) -> (Option<&D>, L::Snapshot) {
         let (tag, snapshot) = self.label.read();
         if tag != path.tag {

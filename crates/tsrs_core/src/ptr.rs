@@ -248,6 +248,10 @@ impl<'owner, T: ?Sized> ArenaPtr<'owner, T> {
 
     /// Recover the original shared borrow. It cannot outlive the allocation's owner.
     #[inline]
+    #[expect(
+        unsafe_code,
+        reason = "restore a published borrow from its offset within the reservation"
+    )]
     pub fn into_ref(self) -> &'owner T
     where
         T: Sized,
@@ -504,7 +508,8 @@ impl<'a> PackedText<'a> {
     #[inline]
     #[expect(
         clippy::disallowed_methods,
-        reason = "from_utf8 here: +5% instructions, one checker (notes/lint-paydown-compiler.md)"
+        unsafe_code,
+        reason = "PackedText only stores UTF-8 from str. Rechecking costs 5% more instructions (notes/lint-paydown-compiler.md)."
     )]
     pub fn as_str(&self) -> &'a str {
         // SAFETY: only slices borrowed from str enter this wrapper. Its
@@ -676,6 +681,7 @@ impl<'a, T, E: Copy> PackedSlice<'a, T, E> {
     }
 
     #[inline]
+    #[expect(unsafe_code, reason = "restore a slice from its packed pointer and length")]
     pub fn try_get(&self) -> Result<&'a [T], E> {
         let pointer = self.pointer();
         let w = pointer.addr();
@@ -688,6 +694,7 @@ impl<'a, T, E: Copy> PackedSlice<'a, T, E> {
     }
 
     #[cold]
+    #[expect(unsafe_code, reason = "read an overflow descriptor kept alive by the slice owner")]
     fn get_long(&self) -> Result<&'a [T], E> {
         // SAFETY: built by `new_long` from a descriptor of this exact type.
         // The storage owner keeps it live through the slice borrow.

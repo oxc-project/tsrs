@@ -22,6 +22,10 @@ impl<'owner, A, B> Published<'owner> for PointerPair<'owner, A, B> {}
 impl<'owner, T> Published<'owner> for HeaderLink<'owner, T> {}
 
 #[inline]
+#[expect(
+    unsafe_code,
+    reason = "recover the typed borrow published in the matching pointer storage"
+)]
 fn read_published<'owner, T>(
     _: &PointerStorage<impl Published<'owner>, impl Sized>,
     ptr: NonNull<T>,

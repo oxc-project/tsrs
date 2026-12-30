@@ -2075,6 +2075,7 @@ impl Disposal<'_> {
 }
 
 impl Drop for Disposal<'_> {
+    #[expect(unsafe_code, reason = "poison the released ranges after their destructors finish")]
     fn drop(&mut self) {
         // Normally the queue is exhausted. During unwinding, resume
         // at the first entry that has not started its destructor.

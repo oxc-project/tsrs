@@ -168,6 +168,7 @@ fn reserve() -> *mut u8 {
 }
 
 #[cfg(all(unix, not(miri)))]
+#[expect(unsafe_code, reason = "map and check the fixed address reservation")]
 fn reserve() -> *mut u8 {
     let flags = libc::MAP_PRIVATE | libc::MAP_ANON;
     // FreeBSD and DragonFly have no MAP_NORESERVE. Reserve inaccessible
@@ -200,6 +201,7 @@ fn reserve() -> *mut u8 {
 }
 
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "enable writes and clear reused pages within the reservation")]
 fn commit(p: *mut u8, len: usize, huge: bool, reused: usize) {
     #[cfg(not(miri))]
     {
@@ -249,6 +251,7 @@ enum Release {
 }
 
 #[cfg(unix)]
+#[expect(unsafe_code, reason = "discard and protect unused pages of the reservation")]
 fn decommit(p: *mut u8, len: usize, release: Release) {
     // Do not replace any part of the original allocation. A later chunk
     // can span multiple coalesced releases, and every compressed handle

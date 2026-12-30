@@ -1,12 +1,9 @@
 #![deny(unsafe_code)]
 
 pub mod allocator;
-#[expect(unsafe_code, reason = "owns raw slabs and runs typed destructors")]
 pub mod arena;
-#[expect(unsafe_code, reason = "implements checked projections and compressed arena borrows")]
 pub mod ptr;
 #[cfg(compressed_ptrs)]
-#[expect(unsafe_code, reason = "manages the virtual address reservation with OS calls")]
 pub mod reserve;
 pub mod scoped;
 /// Whether `P<T>` is a 32-bit handle (`cfg(compressed_ptrs)`, see build.rs) rather than a reference.

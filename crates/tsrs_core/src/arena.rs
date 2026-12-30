@@ -28,7 +28,7 @@ pub(crate) mod origins;
 #[cfg(not(compressed_ptrs))]
 mod plain;
 #[cfg(compressed_ptrs)]
-use crate::reserve::{Chunk, alloc_chunk};
+use crate::reserve::{Backing as Chunk, alloc_backing as alloc_chunk};
 #[cfg(not(compressed_ptrs))]
 use plain::{Chunk, alloc_chunk};
 pub type Db<'db> = &'db GraphArena;
@@ -2075,26 +2075,12 @@ impl Disposal<'_> {
 }
 
 impl Drop for Disposal<'_> {
-    #[expect(unsafe_code, reason = "poison the released ranges after their destructors finish")]
     fn drop(&mut self) {
         // Normally the queue is exhausted. During unwinding, resume
         // at the first entry that has not started its destructor.
         self.drop_records();
         if poison_mode() {
-            // Keep the backing storage mapped even if poisoning unwinds.
-            let retained = std::mem::ManuallyDrop::new(std::mem::take(&mut self.slabs));
-            let ranges = self.arena.used_ranges();
-            assert_eq!(ranges.len(), retained.len());
-            for ((start, len), slab) in ranges.into_iter().zip(retained.iter()) {
-                // Recover the writable pointer from the allocation owner.
-                let base = slab.base();
-                let offset = start.wrapping_sub(base.addr());
-                assert!(offset <= slab.size && len <= slab.size - offset);
-                // SAFETY: the used part of a chunk of this region; nothing may use it any more.
-                unsafe {
-                    std::ptr::write_bytes(base.wrapping_add(offset), POISON, len);
-                };
-            }
+            self.poison_released();
         } else if self.retire {
             // Relaxed: Arc orders each store before the final slab destructor.
             for slab in &self.slabs {
@@ -2148,7 +2134,7 @@ pub mod retired {
 
     /// The last slab reference has gone. Consume the reservation owner
     /// without returning its address to the free list.
-    pub(super) fn retire_slab(chunk: crate::reserve::Chunk) {
+    pub(super) fn retire_slab(chunk: crate::reserve::Backing) {
         let size = chunk.size();
         retire(chunk.into_permanent().addr(), size);
     }

@@ -167,31 +167,21 @@ fn reserve() -> *mut u8 {
     p
 }
 
-#[cfg(all(unix, not(miri)))]
-#[expect(unsafe_code, reason = "map and check the fixed address reservation")]
+#[cfg(all(target_os = "linux", not(miri)))]
+#[expect(unsafe_code, reason = "Linux sparse chunks need MAP_NORESERVE at a fixed hint")]
 fn reserve() -> *mut u8 {
-    let flags = libc::MAP_PRIVATE | libc::MAP_ANON;
-    // FreeBSD and DragonFly have no MAP_NORESERVE. Reserve inaccessible
-    // anonymous pages there and commit ranges with mprotect as usual.
-    #[cfg(not(any(target_os = "freebsd", target_os = "dragonfly")))]
-    let flags = flags | libc::MAP_NORESERVE;
-    // SAFETY: a fresh anonymous mapping with no access at a hint; nothing else refers to it.
-    let p = unsafe {
-        libc::mmap(
-            std::ptr::without_provenance_mut(RESERVE_MAP_ADDR),
-            RESERVE_MAP_LEN,
-            libc::PROT_NONE,
-            flags,
-            -1,
-            0,
-        )
-    };
-    if p == libc::MAP_FAILED {
-        fail("could not reserve the arena address range");
-    }
-    if p.addr() != RESERVE_MAP_ADDR {
-        // SAFETY: the mapping just made, unused.
-        unsafe { libc::munmap(p, RESERVE_MAP_LEN) };
+    use rustix::mm::{MapFlags, ProtFlags, mmap_anonymous};
+    // Without NORESERVE Linux can charge untouched pages against the
+    // commit limit when mprotect enables writes to a large sparse chunk.
+    let flags = MapFlags::PRIVATE | MapFlags::NORESERVE;
+    let hint = std::ptr::without_provenance_mut(BASE_ADDR);
+    // SAFETY: this request creates a fresh inaccessible mapping. No fixed
+    // flag is set, so the hint can never replace an existing allocation.
+    let p = unsafe { mmap_anonymous(hint, RESERVE, ProtFlags::empty(), flags) }.unwrap_or_else(
+        |error| fail(&format!("could not reserve the arena at {BASE_ADDR:#x}: {error}")),
+    );
+    if p.addr() != BASE_ADDR {
+        // fail aborts the process, releasing the unused mapping.
         fail(&format!(
             "the arena address range at {RESERVE_MAP_ADDR:#x} is taken (the system placed it at {:#x})",
             p.addr()
@@ -200,9 +190,32 @@ fn reserve() -> *mut u8 {
     p.cast()
 }
 
+#[cfg(all(unix, not(target_os = "linux"), not(miri)))]
+fn reserve() -> *mut u8 {
+    // The fixed address is part of every handle. alloc_at rejects occupied
+    // ranges and never replaces a mapping. Protect the entire reservation
+    // until a chunk owner commits its own pages.
+    let address = std::ptr::without_provenance::<u8>(BASE_ADDR);
+    let mapping =
+        region::alloc_at(address, RESERVE, region::Protection::NONE).unwrap_or_else(|error| {
+            fail(&format!("could not reserve the arena at {BASE_ADDR:#x}: {error}"))
+        });
+    // Transfer the sole allocation to the process. Subranges are recycled
+    // in place, so the original mapping lives as long as MAPPING.
+    let (ptr, len) = mapping.into_raw_parts::<u8>();
+    assert_eq!((ptr.addr(), len), (BASE_ADDR, RESERVE));
+    ptr
+}
+
 #[cfg(unix)]
-#[expect(unsafe_code, reason = "enable writes and clear reused pages within the reservation")]
-fn commit(p: *mut u8, len: usize, huge: bool, reused: usize) {
+#[cfg_attr(
+    not(miri),
+    expect(unsafe_code, reason = "enable writes and advise pages within the reservation")
+)]
+fn commit(chunk: Backing, huge: bool, reused: usize) -> Backing {
+    #[cfg(not(miri))]
+    let p = chunk.as_ptr();
+    let len = chunk.size();
     #[cfg(not(miri))]
     {
         // Advise the pages before changing protection so the kernel can join adjacent huge ranges.
@@ -235,12 +248,14 @@ fn commit(p: *mut u8, len: usize, huge: bool, reused: usize) {
         unsafe {
             libc::madvise(p.cast(), reused, libc::MADV_FREE_REUSE);
             if libc::madvise(p.cast(), reused, libc::MADV_ZERO) == 0 {
-                return;
+                return chunk;
             }
         }
-        // SAFETY: these pages are writable and no prior allocations survive.
-        unsafe { p.write_bytes(0, reused) };
+        let mut chunk = chunk;
+        chunk.clear_prefix(reused);
+        return chunk;
     }
+    chunk
 }
 
 #[cfg(unix)]
@@ -345,14 +360,28 @@ impl Chunks {
 /// Both fields count granules. The first granule stays inaccessible.
 /// Keeping the owner in a slab or its cache costs one word.
 #[must_use = "dropping the chunk releases its address range"]
-pub struct Chunk {
+pub struct Chunk(Backing);
+
+impl Chunk {
+    pub fn size(&self) -> usize {
+        self.0.size()
+    }
+
+    pub fn as_ptr(&self) -> *mut u8 {
+        self.0.as_ptr()
+    }
+}
+
+/// Once the arena takes this owner, its pages may contain typed
+/// records with uninitialized padding. Only Chunk exposes bytes.
+pub(crate) struct Backing {
     first: NonZeroU32,
     count: u32,
 }
 
 const _: () = assert!(RESERVE / GRANULE <= u32::MAX as usize);
 
-impl Chunk {
+impl Backing {
     fn offset(&self) -> usize {
         self.first.get() as usize * GRANULE
     }
@@ -374,7 +403,7 @@ impl Chunk {
     }
 }
 
-impl Drop for Chunk {
+impl Drop for Backing {
     fn drop(&mut self) {
         decommit(self.as_ptr(), self.size(), Release::Recycle);
         CHUNKS
@@ -387,6 +416,10 @@ impl Drop for Chunk {
 /// Allocate at least `size` zero-filled bytes. The start and size are
 /// multiples of `GRANULE`, or `HUGE_CHUNK` for huge pages.
 pub fn alloc_chunk(size: usize, huge: bool) -> Chunk {
+    Chunk(alloc_backing(size, huge))
+}
+
+pub(crate) fn alloc_backing(size: usize, huge: bool) -> Backing {
     let align = if huge { HUGE_CHUNK } else { GRANULE };
     let size = size.checked_next_multiple_of(align).expect("arena chunk size overflow");
     let mut c = CHUNKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -403,12 +436,11 @@ pub fn alloc_chunk(size: usize, huge: bool) -> Chunk {
         exhausted(live);
     };
     drop(c);
-    let chunk = Chunk {
+    let chunk = Backing {
         first: NonZeroU32::new((off / GRANULE) as u32).expect("the first granule is reserved"),
         count: (size / GRANULE) as u32,
     };
-    commit(chunk.as_ptr(), size, huge, peak.saturating_sub(off).min(size));
-    chunk
+    commit(chunk, huge, peak.saturating_sub(off).min(size))
 }
 
 #[cfg(unix)]

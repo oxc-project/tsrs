@@ -44,6 +44,12 @@ num-traits.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc.workspace = true
 
+[target.'cfg(all(target_os = "linux", target_pointer_width = "64"))'.dependencies]
+rustix = { workspace = true, features = ["mm"] }
+
+[target.'cfg(all(unix, not(target_os = "linux"), target_pointer_width = "64"))'.dependencies]
+region.workspace = true
+
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 rustix = { workspace = true, features = ["param", "thread"] }

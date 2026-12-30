@@ -1,9 +1,8 @@
 # Every unsafe site and lifetime escape (tools/lint/source.mjs --update; notes/unsafe-audit.md).
 # file	item	kind	class	safety	verdict	note. --update keeps class, verdict and note of a row whose key
 # (file, item, kind, safety) still exists; a new site gets a class from its crate and verdict `unknown`.
-crates/tsrs_core/src/arena.rs	Disposal::drop	block	core-allocator	the used part of a chunk of this region; nothing may use it any more.	keep	Only used ranges are poisoned, after the last destructor and with all slabs retained.
 crates/tsrs_core/src/arena/records.rs	Initialized::register	block	core-allocator	each entry owns one initialized T until disposal.	keep	A consumed entry owns the original allocation and its matching destructor until teardown.
-crates/tsrs_core/src/arena/records.rs	Storage::with_slots	block	core-allocator	the selected layout covers len aligned elements of T	keep	one fresh aligned allocation borrowed exclusively for the writer, with its original pointer retained for destruction
+crates/tsrs_core/src/arena/records.rs	Writable::into_slice	block	core-allocator	the private constructors select aligned, writable slots	keep	An exclusive owner supplies the initialized byte range of a fresh chunk or the uninitialized slots of a fresh allocation or released region.
 crates/tsrs_core/src/memsplit.rs	resident	block	boundary	mincore only reads the page tables of the range and writes one byte per page into `vec`.	keep	libc call with plain-data arguments
 crates/tsrs_core/src/ptr.rs	ArenaPtr::into_ref	block	core-allocator	every handle borrows a published arena allocation.	keep	a typed allocation keeps the mapping live and follows its one-time publication
 crates/tsrs_core/src/ptr/plain.rs	read_published	block	core-allocator	the private decoders below read only pointers published from	keep	Only the private atomic decoders supply pointers. Each invariant cell stores the matching typed reference or tagged alternative for the lifetime of its owner.
@@ -11,11 +10,9 @@ crates/tsrs_core/src/ptr/record.rs	Record::try_payload_with_label	block	core-all
 crates/tsrs_core/src/reserve.rs	commit	block	core-allocator	`p .. p + len` lies inside the reservation and is not in use.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/reserve.rs	commit	block	core-allocator	`p .. p + len` lies inside the reservation. Advice only: it fails on kernels without THP and does	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
 crates/tsrs_core/src/reserve.rs	commit	block	core-allocator	the caller exclusively holds this committed prefix.	keep	Apple VM reuse and zeroing apply only to whole pages exclusively owned by the new chunk
-crates/tsrs_core/src/reserve.rs	commit	block	core-allocator	these pages are writable and no prior allocations survive.	keep	explicit zero-fill for recycled pages when the kernel cannot guarantee it
 crates/tsrs_core/src/reserve.rs	decommit	block	core-allocator	only unused whole pages in the reservation are discarded.	keep	discard pages without replacing the allocation used by compressed handles
 crates/tsrs_core/src/reserve.rs	decommit	block	core-allocator	there are no live objects or users of this range.	keep	prevent access to inactive pages until the reservation hands them out again
-crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	a fresh anonymous mapping with no access at a hint; nothing else refers to it.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
-crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	the mapping just made, unused.	keep	arena, region and handle internals with stated invariants; Miri covers only the arena tests today (#379)
+crates/tsrs_core/src/reserve.rs	reserve	block	core-allocator	this request creates a fresh inaccessible mapping. No fixed	keep	A private anonymous reservation preserves sparse Linux commitments and is published only at the planned address.
 crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	FsEventStream::drop	block	boundary	the stream was started and has a single owner. Stop	keep	CoreServices event stream ABI
 crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	create_and_start_stream	block	boundary	CoreServices copies ctx and receives a CFArray of CFStrings.	keep	CoreServices event stream ABI
 crates/tsrs_fswatch/src/fsevents_darwin_ffi.rs	create_and_start_stream	block	boundary	this is a freshly created stream and the queue is live.	keep	CoreServices event stream ABI

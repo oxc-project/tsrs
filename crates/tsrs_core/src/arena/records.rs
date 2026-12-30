@@ -5,8 +5,79 @@
 
 use super::{Allocation, Arena, Storage, p_layout};
 use std::alloc::Layout;
+use std::marker::PhantomData;
 use std::mem::MaybeUninit;
 use std::sync::atomic::AtomicPtr;
+
+// An exclusive range derived from the owner, never from caller-supplied
+// addresses. Recycled and newly allocated slots have MaybeUninit elements.
+// Only a fresh, zero-filled Chunk can supply initialized bytes.
+struct Writable<'a, T> {
+    first: *mut T,
+    len: usize,
+    owner: PhantomData<&'a mut [T]>,
+}
+
+impl<'a, T> Writable<'a, T> {
+    #[inline]
+    #[expect(unsafe_code, reason = "borrow the aligned range held by its exclusive owner")]
+    fn into_slice(self) -> &'a mut [T] {
+        // SAFETY: the private constructors select aligned, writable slots
+        // in one live allocation. They bind the unique borrow to the owner
+        // and use MaybeUninit for every range that can have unwritten bytes.
+        unsafe { std::slice::from_raw_parts_mut(self.first, self.len) }
+    }
+}
+
+#[cfg(compressed_ptrs)]
+impl crate::reserve::Chunk {
+    /// A fresh chunk is entirely initialized. Arena backing storage
+    /// has a separate type and cannot be observed through this method.
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "the returned slice must borrow the unique chunk owner exclusively"
+    )]
+    pub fn as_mut_slice(&mut self) -> &mut [u8] {
+        Writable { first: self.as_ptr(), len: self.size(), owner: PhantomData }.into_slice()
+    }
+}
+
+#[cfg(all(compressed_ptrs, any(miri, not(target_os = "linux"))))]
+impl crate::reserve::Backing {
+    #[expect(
+        clippy::needless_pass_by_ref_mut,
+        reason = "the clear requires exclusive access to the committed pages"
+    )]
+    pub(crate) fn clear_prefix(&mut self, len: usize) {
+        assert!(len <= self.size());
+        let bytes =
+            Writable::<MaybeUninit<u8>> { first: self.as_ptr().cast(), len, owner: PhantomData };
+        bytes.into_slice().fill(MaybeUninit::new(0));
+    }
+}
+
+impl super::Disposal<'_> {
+    pub(super) fn poison_released(&mut self) {
+        // drop_records consumed every entry before releasing these ranges.
+        // Keep all slabs mapped, even if poisoning unwinds. Other regions
+        // may still own disjoint ranges in a shared slab.
+        assert_eq!(self.pending.size_hint().1, Some(0));
+        let retained = std::mem::ManuallyDrop::new(std::mem::take(&mut self.slabs));
+        let ranges = self.arena.used_ranges();
+        assert_eq!(ranges.len(), retained.len());
+        for ((start, len), slab) in ranges.into_iter().zip(retained.iter()) {
+            let base = slab.base();
+            let offset = start.wrapping_sub(base.addr());
+            assert!(offset <= slab.size && len <= slab.size - offset);
+            let bytes = Writable::<MaybeUninit<u8>> {
+                first: base.wrapping_add(offset).cast(),
+                len,
+                owner: PhantomData,
+            };
+            bytes.into_slice().fill(MaybeUninit::new(super::POISON));
+        }
+    }
+}
 
 /// The only way to create an entry is to consume an initialized allocation.
 /// The function consumes the entire entry, including its pointer.
@@ -101,7 +172,6 @@ impl<'owner> Storage<'owner> {
 
     // Reserve fresh storage without publishing any element or drop token.
     #[inline]
-    #[expect(unsafe_code, reason = "borrow fresh aligned slots for initialization")]
     fn with_slots<T: 'owner, R>(
         self,
         count: Option<usize>,
@@ -113,11 +183,10 @@ impl<'owner> Storage<'owner> {
                 Some(len) => (Layout::array::<T>(len).expect("arena slice layout"), len),
             };
             let first = arena.alloc_value::<T>(layout);
-            // SAFETY: the selected layout covers len aligned elements of T
-            // in a fresh allocation. Only this writer has access until it
-            // finishes. The owner keeps the storage live after publication.
-            let slots = unsafe { std::slice::from_raw_parts_mut(first.cast(), len) };
-            use_slots(arena, first, slots)
+            // The layout covers len aligned elements. The writer holds
+            // the entire allocation exclusively until publication.
+            let slots = Writable { first: first.cast(), len, owner: PhantomData };
+            use_slots(arena, first, slots.into_slice())
         })
     }
 

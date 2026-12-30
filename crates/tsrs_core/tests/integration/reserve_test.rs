@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::collections::BTreeMap;
 
 use tsrs_core::reserve::*;
@@ -54,23 +56,19 @@ fn aligned_takes_leave_the_skipped_range_free() {
 
 #[test]
 fn chunks_are_committed_and_zeroed() {
-    let p = alloc_chunk(1, false);
+    let mut p = alloc_chunk(1, false);
     assert_eq!(p.size(), GRANULE);
     assert!(p.as_ptr().addr() - base().addr() >= GRANULE);
-    // SAFETY: fresh, committed.
-    unsafe {
-        assert_eq!(*p.as_ptr().add(GRANULE - 1), 0);
-        p.as_ptr().write(7);
-    }
+    assert_eq!(p.as_mut_slice()[GRANULE - 1], 0);
+    p.as_mut_slice()[0] = 7;
+    assert_eq!(p.as_mut_slice()[0], 7);
     drop(p);
-    let h = alloc_chunk(1, true);
+    let mut h = alloc_chunk(1, true);
     assert_eq!(h.size(), HUGE_CHUNK);
     assert_eq!((h.as_ptr().addr() - base().addr()) % HUGE_CHUNK, 0);
-    // SAFETY: fresh, committed.
-    unsafe {
-        assert_eq!(*h.as_ptr().add(HUGE_CHUNK - 1), 0);
-        h.as_ptr().write(7);
-    }
+    assert_eq!(h.as_mut_slice()[HUGE_CHUNK - 1], 0);
+    h.as_mut_slice()[0] = 7;
+    assert_eq!(h.as_mut_slice()[0], 7);
 }
 
 #[test]
@@ -210,16 +208,14 @@ fn a_recycled_prefix_and_fresh_tail_are_both_zero_filled() {
     ) {
         return;
     }
-    let old = alloc_chunk(2 * GRANULE, false);
+    let mut old = alloc_chunk(2 * GRANULE, false);
     let start = old.as_ptr().addr();
-    // SAFETY: the test exclusively owns each committed chunk until its release.
-    unsafe {
-        old.as_ptr().write_bytes(0x5a, 2 * GRANULE);
-        drop(old);
-        let next = alloc_chunk(3 * GRANULE, false);
-        assert_eq!(next.as_ptr().addr(), start);
-        assert!(std::slice::from_raw_parts(next.as_ptr(), next.size()).iter().all(|&b| b == 0));
-    }
+    old.as_mut_slice().fill(0x5a);
+    drop(old);
+    let mut next = alloc_chunk(3 * GRANULE, false);
+    assert_eq!(next.as_ptr().addr(), start);
+    assert_eq!(next.as_mut_slice().len(), 3 * GRANULE);
+    assert!(next.as_mut_slice().iter().all(|&b| b == 0));
 }
 
 #[test]

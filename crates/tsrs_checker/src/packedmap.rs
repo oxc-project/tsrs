@@ -1,10 +1,9 @@
 //! Hash maps of small `Copy` keys and values whose slots are packed to 4-byte alignment (notes/mem-checker-heap.md).
 //!
-//! The checker's caches keyed by a `CacheHashKey` (Go's 128-bit `xxh3` key) store a 16-byte key and a 4-byte type
-//! handle; as a `(K, V)` tuple in an `FxHashMap` that slot is padded to 24 bytes. `PackedMap` stores the same pair in
-//! 20 bytes, and hashes a `CacheHashKey` by its own low word (it is already a hash) instead of running Fx over both
-//! words. Same contents, same lookups; only the table's layout differs. Nothing iterates these maps in an order
-//! that reaches output (`values` is for counts and tests).
+//! A `CacheHashKey` already contains a mixed low word. Hash by that
+//! word and compare both words for equality. A slot with a type handle
+//! takes 24 bytes on a 64-bit host and 20 bytes on a 32-bit host.
+//! No output depends on iteration order.
 
 use crate::*;
 

@@ -538,10 +538,9 @@ pub struct SplitIdStore<'db, K: IdKey<'db>, S> {
     ordinary_store: S,
 }
 
-/// Values in the table itself (`InlineIdStore`). Its one user, `symbol_node_links`, holds a 4-byte symbol handle per
-/// node.
+/// Inline values for `symbol_node_links`, one native symbol handle per node.
 pub type NodeLinkStore<'db, V> = SplitIdStore<'db, Node<'db>, InlineIdStore<V>>;
-/// As `NodeLinkStore`, for symbols. Its one user, `merged_symbols`, holds a 4-byte symbol handle per symbol.
+/// Inline values for `merged_symbols`, one native symbol handle per symbol.
 pub type SymbolLinkStore<'db, V> = SplitIdStore<'db, Symbol<'db>, InlineIdStore<V>>;
 /// Symbol values indexed by id in first-access order.
 pub type SymbolArenaLinkStore<'db, V> = SplitIdStore<'db, Symbol<'db>, IdLinkStore<V>>;

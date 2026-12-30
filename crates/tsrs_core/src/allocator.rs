@@ -2,14 +2,14 @@
 
 #![forbid(unsafe_code)]
 
-/// Restores transparent huge pages for the arena after mimalloc's startup constructor disables them.
+/// Restores the kernel's transparent huge page policy after mimalloc disables it process-wide.
 /// Call at the start of each mimalloc binary's `main`, before spawning worker threads.
 #[cfg(all(target_os = "linux", not(miri)))]
 pub fn init_mimalloc() {
-    // mimalloc's `no_thp` feature sets `allow_thp = 0`, which disables THP for the whole process in
-    // `_mi_prim_mem_init`. Keep that allocator option to avoid huge-page amplification on its heap, but
-    // restore THP for the arena's `MADV_HUGEPAGE` chunks (notes/mem-no-thp.md). An explicit environment
-    // override keeps mimalloc's choice.
+    // The no_thp feature disables transparent huge pages process-wide at
+    // startup. Clear that restriction without changing mimalloc's own
+    // option. The typed arenas use the global allocator and make no
+    // separate page requests. Keep explicit environment overrides.
     if std::env::var_os("MIMALLOC_ALLOW_THP").is_some() {
         return;
     }
@@ -17,13 +17,16 @@ pub fn init_mimalloc() {
     let _ = rustix::thread::disable_transparent_huge_pages(false);
 }
 
-/// Restarts a lint run once with `MIMALLOC_ALLOW_THP=1` so that mimalloc's heap gets transparent huge pages too.
+/// Restarts a lint run once with `MIMALLOC_ALLOW_THP=1` to let mimalloc request transparent huge pages.
 ///
-/// mimalloc reads its options in a constructor that runs before `main`, so the heap policy for `Arena 0` can only
-/// change by executing this binary again with the variable set; the process keeps its id, arguments and standard
-/// streams. A lint run keeps what it allocates until it exits, so huge pages from byte 0 pay more than they cost.
-/// Does nothing when `MIMALLOC_ALLOW_THP` is already set, or with `TSRS_LINT_HUGE_PAGES=0` or
-/// `TSRS_HUGE_HEAP_PAGES=0`. If the exec fails, the run continues on a 4 KiB-page heap.
+/// mimalloc reads its options in a constructor that runs before `main`, so the heap policy can only change by executing
+/// this binary again with the variable set; the process keeps its id, arguments and standard streams. A lint run keeps
+/// what it allocates until it exits, so the per-thread huge-page waste of notes/mem-no-thp.md costs it less than the
+/// page faults it saves. Does nothing when `MIMALLOC_ALLOW_THP` is already set, which also stops the restarted process
+/// from restarting again, or with `TSRS_LINT_HUGE_PAGES=0`. If the exec fails, the run keeps its original heap policy.
+///
+/// Call right after `init_mimalloc`, which clears the THP-disable flag that the exec would otherwise carry over, and
+/// before reading standard input or spawning threads.
 #[cfg(all(target_os = "linux", not(miri)))]
 pub fn restart_lint_with_huge_heap_pages() {
     use std::os::unix::process::CommandExt;

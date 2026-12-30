@@ -88,8 +88,9 @@ func newSubprocessClient(t *testing.T, serverOpts lsp.ServerOptions, onServerReq
 	}()
 	conn, err := lspListener.Accept()
 	if err != nil {
+		status := worker.exitStatus()
 		output, _ := os.ReadFile(worker.stderr.Name())
-		t.Fatalf("connect Rust LSP worker: %v\n%s", err, output)
+		t.Fatalf("connect Rust LSP worker: %v (%s after %d earlier cases)\n%s", err, status, worker.used, output)
 	}
 	lspConn := conn.(*net.UnixConn)
 	t.Cleanup(func() { lspConn.Close() })
@@ -145,16 +146,19 @@ func newSubprocessClient(t *testing.T, serverOpts lsp.ServerOptions, onServerReq
 			}
 			// The worker has finished the server; wake the local socket reader as well.
 			cancel()
-			if err := <-routerDone; closeErr == nil {
-				closeErr = err
+			// A router error cancels ctx, which kills the worker: closeErr is then only the resulting EOF.
+			if err := <-routerDone; err != nil {
+				closeErr = errors.Join(err, closeErr)
 			}
 			if err := <-bridgeDone; closeErr == nil && err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) && !errors.Is(err, context.Canceled) {
 				closeErr = err
 			}
 			if closeErr != nil {
+				// A worker killed by a signal prints nothing, so its exit status is the only evidence.
+				status := worker.exitStatus()
 				output, _ := os.ReadFile(worker.stderr.Name())
 				worker.close(true)
-				closeErr = fmt.Errorf("Rust LSP worker: %w\n%s", closeErr, output)
+				closeErr = fmt.Errorf("Rust LSP worker: %w (%s after %d earlier cases)\n%s", closeErr, status, worker.used, output)
 			} else {
 				closeErr = worker.release()
 			}

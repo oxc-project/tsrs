@@ -348,9 +348,11 @@ names are immutable. The owner stores an `&'db str` for the name.
 All mutation of the link and declaration storage goes through the symbol methods.
 
 The insertion-ordered `SymbolTable` keeps two entries inline and searches linearly through 16
-entries. Larger tables own a vector and a hash index. Each entry keeps a typed symbol handle
-and a fingerprint. A name proxy preserves a key that differs from its symbol's name. Lookups
-check the full key on a fingerprint hit. A snapshot copies live entries and rebuilds an oversized
+entries. Larger tables own a vector and a hash index. A name proxy preserves a key that differs
+from its symbol's name. On 64-bit targets, the immutable name fingerprint and proxy bit fit
+beside the symbol's check flags. On 32-bit targets, they sit beside the handle in the table.
+Both layouts use eight bytes per vector entry. Lookups check the full key on a fingerprint
+hit. A snapshot copies live entries and rebuilds an oversized
 index. The table uses `FrozenCell` to check exclusive writes and concurrent reads.
 The binder uses `declare_if_absent` when it can initialize a first declaration in place.
 The slot allocator runs under the table's write guard and must not reenter the table.

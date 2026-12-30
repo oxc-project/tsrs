@@ -353,6 +353,7 @@ fn full_key_collision_keeps_both_symbol_slots_after_growth() {
     let db = &tsrs_ast::FileStorage::new(8192);
     let first = Symbol::new(db, SymbolFlags::Property, a);
     let second = Symbol::new(db, SymbolFlags::Property, b);
+    let instance = Symbol::new_shared_data(db, second);
     let alias = Symbol::new(db, SymbolFlags::Property, "different");
     let table = SymbolTable::new(db);
     table.set(db, a, first);
@@ -369,6 +370,10 @@ fn full_key_collision_keeps_both_symbol_slots_after_growth() {
         assert_eq!(table.index_of_hashed(HashedName::new(&query)), Some(1));
         table.set(db, b, second);
         assert_eq!(table.lookup(b), Some(second));
+        table.set(db, b, instance);
+        instance.set_check_flags(CheckFlags::Readonly);
+        assert_eq!(table.lookup_entry(&query), Some((b, instance)));
+        assert_eq!(table.lookup(a), Some(first));
         assert_eq!(table.len(), len);
         table.set(db, b, alias);
     }

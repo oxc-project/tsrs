@@ -443,3 +443,40 @@ this follow-up.
 | Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
 | --- | ---: | ---: | ---: |
 | xstate-main | 5.21 → 5.21 (+0.11%) | 305.7 → 302.5 (-1.04%) | 173.0 → 178.5 (+3.16%) |
+
+### Symbol table entries
+
+The [earlier fingerprint experiment](safe-storage-migration.md#keeping-the-index-hash-with-the-symbol)
+fit the hash alongside a four-byte handle. A borrowed symbol handle
+now occupies eight bytes on native 64-bit targets. Moving the fingerprint
+out of the vector retains the previous capacity for filtering lookups.
+
+On 64-bit targets the symbol header had an unused four-byte word next
+to the check flags. Each symbol now stores its immutable name fingerprint
+there. This also covers a name proxy, the private symbol used to store a
+target under a different name. On 32-bit targets the fingerprint stays
+in the entry. The vector element dropped from twelve to eight bytes on
+64-bit targets and stayed at eight bytes on 32-bit targets. An equal
+fingerprint still requires a text comparison.
+
+This change was first measured on its own against the same direct-header
+build. These are the other two binaries in the 200-invocation repeat
+above. The reduction in single-checker instructions and default-checker
+peak RSS held for each project. VS Code took longer.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 68.43 → 68.29 (-0.20%) | 2933.4 → 2898.4 (-1.19%) | 963.9 → 984.4 (+2.14%) |
+| xstate-main | 5.20 → 5.19 (-0.19%) | 308.6 → 305.4 (-1.04%) | 127.1 → 126.9 (-0.16%) |
+| webpack | 8.95 → 8.93 (-0.21%) | 579.1 → 571.6 (-1.29%) | 158.3 → 152.4 (-3.74%) |
+| mikro-orm | 34.71 → 34.67 (-0.13%) | 2044.4 → 2024.8 (-0.96%) | 630.5 → 624.4 (-0.97%) |
+| drizzle-orm | 5.17 → 5.16 (-0.18%) | 688.7 → 677.0 (-1.71%) | 168.4 → 162.2 (-3.70%) |
+
+The follow-up with twelve single-checker and eight default-checker
+measurements per build also showed a small reduction in instructions
+and memory on XState. The two measurements differed substantially in
+elapsed time.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| xstate-main | 5.21 → 5.20 (-0.11%) | 305.7 → 304.7 (-0.32%) | 173.0 → 155.2 (-10.30%) |

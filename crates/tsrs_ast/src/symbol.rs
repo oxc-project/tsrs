@@ -61,6 +61,10 @@ pub type SymbolWithData<'db> = Attached<Symbol<'db>, SymbolData<'db>>;
 struct SymbolOrigin<'db> {
     source: tsrs_core::SharedCell<Option<P<'db, SymbolWithData<'db>>>>,
     checks: OwnedCell<u32>,
+    // A symbol's name cannot change. The hash and the private name-proxy
+    // bit occupy the spare word next to the check flags on 64-bit hosts.
+    #[cfg(target_pointer_width = "64")]
+    key: u32,
 }
 impl<'db> SymbolOrigin<'db> {
     #[inline]
@@ -140,14 +144,15 @@ impl<'db> Symbol<'db> {
             "check flags overlap the symbol layout tags"
         );
         let checks = check_flags.bits();
+        let key = KeyPrint::of(hash_name(name)).0;
         let data = SymbolData::new(name);
         let s = if let Some(batches) = batches {
-            let block = batches.owners.alloc(Self::owner_block(flags, data, checks), || {
+            let block = batches.owners.alloc(Self::owner_block(flags, data, checks, key), || {
                 crate::storage::symbols(db).split().0
             });
             Self::publish(block)
         } else {
-            Symbol::alloc(db.into(), flags, data, checks)
+            Symbol::alloc(db.into(), flags, data, checks, key)
         };
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
@@ -164,14 +169,24 @@ impl<'db> Symbol<'db> {
         parent: Option<P<'db, Symbol<'db>>>,
         declaration: &'db P<'db, Node<'db>>,
     ) -> P<'db, Symbol<'db>> {
-        let writer = writer.into();
+        Self::declared(writer.into(), flags, HashedName::new(name), parent, declaration)
+    }
+
+    fn declared(
+        writer: crate::FileWriter<'db>,
+        flags: SymbolFlags,
+        key: HashedName<'db>,
+        parent: Option<P<'db, Symbol<'db>>>,
+        declaration: &'db P<'db, Node<'db>>,
+    ) -> P<'db, Symbol<'db>> {
+        let name = key.name;
         let data = SymbolData {
             declarations: OwnedCell::new(PointerSlice::single(declaration)),
             name,
             target: OwnedCell::new(Target::Direct(parent)),
         };
         let tags = if flags.intersects(SymbolFlags::Value) { TAG_VALUE_FIRST } else { 0 };
-        let s = Symbol::alloc(writer, flags, data, tags);
+        let s = Symbol::alloc(writer, flags, data, tags, KeyPrint::of(key.hash).0);
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
         }
@@ -198,17 +213,27 @@ impl<'db> Symbol<'db> {
                 ..SymbolData::new(name)
             },
             0,
+            hash_name(name) | SymbolMapEntry::PROXY,
         )
     }
 
     #[inline]
-    fn owner_block(flags: SymbolFlags, data: SymbolData<'db>, checks: u32) -> SymbolWithData<'db> {
+    fn owner_block(
+        flags: SymbolFlags,
+        data: SymbolData<'db>,
+        checks: u32,
+        key: u32,
+    ) -> SymbolWithData<'db> {
+        #[cfg(target_pointer_width = "32")]
+        let _ = key;
         Attached {
             header: Symbol {
                 fields: SymbolFields { flags: OwnedCell::new(flags), id: AtomicU32::new(0) },
                 origin: SymbolOrigin {
                     source: tsrs_core::SharedCell::default(),
                     checks: OwnedCell::new(checks),
+                    #[cfg(target_pointer_width = "64")]
+                    key,
                 },
             },
             data,
@@ -222,8 +247,9 @@ impl<'db> Symbol<'db> {
         flags: SymbolFlags,
         data: SymbolData<'db>,
         checks: u32,
+        key: u32,
     ) -> P<'db, Symbol<'db>> {
-        let block = Self::owner_block(flags, data, checks);
+        let block = Self::owner_block(flags, data, checks, key);
         let allocation = tsrs_core::shared_graph!(
             crate::storage::symbols(writer.db).split().0.alloc(block),
             writer.local.alloc_dropless(block)
@@ -319,6 +345,8 @@ impl<'db> Symbol<'db> {
             origin: SymbolOrigin {
                 source: tsrs_core::SharedCell::new(Some(data)),
                 checks: OwnedCell::new(SHARED_DATA | flags.bits()),
+                #[cfg(target_pointer_width = "64")]
+                key: source.origin.key,
             },
         };
         let writer = || crate::storage::symbols(db).split().1;
@@ -699,17 +727,16 @@ const _: () = {
     assert!(size_of::<SymbolTable>() == size_of::<SymbolMap>() + size_of::<usize>());
 };
 
-/// Keep the symbol handle typed through every lookup. The fingerprint lets
-/// misses skip reading the symbol. A proxy carries the key for a renamed entry.
+/// A proxy is also a symbol with an immutable name. Only a 32-bit host
+/// needs a separate fingerprint in the table.
 #[derive(Clone, Copy)]
-#[repr(C, packed(4))]
 struct SymbolMapEntry<'db> {
     stored: P<'db, Symbol<'db>>,
+    #[cfg(target_pointer_width = "32")]
     metadata: u32,
 }
 
-const _: () =
-    assert!(std::mem::size_of::<SymbolMapEntry>() == if usize::BITS == 32 { 8 } else { 12 });
+const _: () = assert!(size_of::<SymbolMapEntry>() == 8);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct KeyPrint(u32);
@@ -737,9 +764,34 @@ impl<'db> SymbolMapEntry<'db> {
         symbol: P<'db, Symbol<'db>>,
         print: KeyPrint,
     ) -> SymbolMapEntry<'db> {
-        let mut e = SymbolMapEntry { stored: symbol, metadata: print.0 };
-        e.set_symbol(db, key, symbol);
-        e
+        if same_text(symbol.name(), key) {
+            Self::from_parts(symbol, print.0)
+        } else {
+            Self::from_parts(Symbol::new_name_proxy(db, key, symbol), print.0 | Self::PROXY)
+        }
+    }
+
+    #[inline]
+    fn from_parts(stored: P<'db, Symbol<'db>>, metadata: u32) -> Self {
+        #[cfg(target_pointer_width = "64")]
+        debug_assert_eq!(stored.origin.key, metadata);
+        Self {
+            stored,
+            #[cfg(target_pointer_width = "32")]
+            metadata,
+        }
+    }
+
+    #[inline]
+    fn metadata(self) -> u32 {
+        #[cfg(target_pointer_width = "64")]
+        {
+            self.stored.origin.key
+        }
+        #[cfg(target_pointer_width = "32")]
+        {
+            self.metadata
+        }
     }
 
     #[cold]
@@ -749,7 +801,7 @@ impl<'db> SymbolMapEntry<'db> {
 
     #[inline]
     fn handle(self) -> EntryHandle<'db> {
-        EntryHandle { stored: self.stored, tag: (self.metadata >> 24) as u8 }
+        EntryHandle { stored: self.stored, tag: (self.metadata() >> 24) as u8 }
     }
 
     #[inline]
@@ -760,18 +812,12 @@ impl<'db> SymbolMapEntry<'db> {
 
     #[inline]
     fn set_symbol(&mut self, db: crate::Db<'db>, key: &'db str, symbol: P<'db, Symbol<'db>>) {
-        if same_text(symbol.name(), key) {
-            self.stored = symbol;
-            self.metadata &= !Self::PROXY;
-        } else {
-            self.stored = Symbol::new_name_proxy(db, key, symbol);
-            self.metadata |= Self::PROXY;
-        }
+        *self = Self::new(db, key, symbol, self.print());
     }
 
     #[inline]
     fn print(self) -> KeyPrint {
-        KeyPrint(self.metadata & !Self::PROXY)
+        KeyPrint(self.metadata() & !Self::PROXY)
     }
 }
 
@@ -800,9 +846,16 @@ impl<'db> EntryHandle<'db> {
     }
 
     fn full(self) -> SymbolMapEntry<'db> {
-        let print = KeyPrint::of(hash_name(self.key()));
-        let proxy = ((self.tag as u32) << 24) & SymbolMapEntry::PROXY;
-        SymbolMapEntry { stored: self.stored, metadata: print.0 | proxy }
+        #[cfg(target_pointer_width = "64")]
+        {
+            SymbolMapEntry { stored: self.stored }
+        }
+        #[cfg(target_pointer_width = "32")]
+        {
+            let print = KeyPrint::of(hash_name(self.key()));
+            let proxy = ((self.tag as u32) << 24) & SymbolMapEntry::PROXY;
+            SymbolMapEntry::from_parts(self.stored, print.0 | proxy)
+        }
     }
 }
 
@@ -1458,7 +1511,7 @@ impl<'db> LayoutMembers<'db> {
         }
         let symbol = create();
         assert!(same_text(symbol.name(), name));
-        self.0.push(SymbolMapEntry { stored: symbol, metadata: KeyPrint::of(hash).0 }, hash);
+        self.0.push(SymbolMapEntry::from_parts(symbol, KeyPrint::of(hash).0), hash);
         None
     }
 
@@ -1471,11 +1524,14 @@ impl<'db> LayoutMembers<'db> {
     #[inline]
     pub fn insert(&mut self, symbol: P<'db, Symbol<'db>>) -> bool {
         let name = symbol.name();
+        #[cfg(target_pointer_width = "64")]
+        let hash = symbol.origin.key;
+        #[cfg(target_pointer_width = "32")]
         let hash = hash_name(name);
         if self.0.find(name, hash).is_some() {
             return false;
         }
-        let entry = SymbolMapEntry { stored: symbol, metadata: KeyPrint::of(hash).0 };
+        let entry = SymbolMapEntry::from_parts(symbol, KeyPrint::of(hash).0);
         self.0.push(entry, hash);
         true
     }
@@ -1584,8 +1640,14 @@ impl<'db> SymbolTable<'db> {
             return Err(entry.symbol());
         }
         // The new symbol's own name is the key, so it never needs a proxy.
-        let symbol = Symbol::new_declared(writer, flags, name, parent, allocate_slot());
-        map.push(SymbolMapEntry { stored: symbol, metadata: KeyPrint::of(hash).0 }, hash);
+        let symbol = Symbol::declared(
+            writer.into(),
+            flags,
+            HashedName { name, hash },
+            parent,
+            allocate_slot(),
+        );
+        map.push(SymbolMapEntry::from_parts(symbol, KeyPrint::of(hash).0), hash);
         Ok(symbol)
     }
 

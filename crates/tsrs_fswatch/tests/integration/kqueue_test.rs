@@ -28,8 +28,11 @@ fn open_fd() -> OwnedFd {
 }
 
 fn is_open(fd: i32) -> bool {
-    // SAFETY: F_GETFD only queries the descriptor; the isolated child owns every descriptor tested here.
-    unsafe { libc::fcntl(fd, libc::F_GETFD) >= 0 }
+    match fstat_identity(fd) {
+        Ok(_) => true,
+        Err(error) if error.raw_os_error() == Some(libc::EBADF) => false,
+        Err(error) => panic!("cannot check descriptor {fd}: {error}"),
+    }
 }
 
 fn insert_watch(backend: &KqueueBackend, watch: &Arc<DirWatch>, map_id: EntriesID) -> i32 {
@@ -221,13 +224,14 @@ fn open_kqueue_test_file(path: &str) -> Result<std::fs::File, String> {
 
 // (device, inode) of an open descriptor (Go `unix.Fstat`).
 fn fstat_identity(fd: i32) -> Result<(u64, u64), std::io::Error> {
-    // SAFETY: zeroed `stat` is a valid out-parameter.
-    let mut st: libc::stat = unsafe { std::mem::zeroed() };
-    // SAFETY: `st` is a live, writable `stat` out-parameter; fstat only queries the descriptor.
-    if unsafe { libc::fstat(fd, &raw mut st) } != 0 {
-        return Err(std::io::Error::last_os_error());
-    }
-    Ok((st.st_dev as u64, st.st_ino as u64))
+    // The backend may already have closed this number. Duplicate it before
+    // borrowing it so the probe never takes ownership of a watched file.
+    let owned = filedescriptor::FileDescriptor::dup(&fd).map_err(|error| match error {
+        filedescriptor::Error::Dup { source, .. } => source,
+        other => std::io::Error::other(other),
+    })?;
+    let stat = rustix::fs::fstat(owned)?;
+    Ok((stat.st_dev as u64, stat.st_ino as u64))
 }
 
 // kqueue_test.go:33

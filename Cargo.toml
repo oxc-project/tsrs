@@ -64,6 +64,7 @@ unicode-id-start = "=1.1.2"
 # Pin Unicode 17 behavior; unicode-normalization is the development-only parity oracle.
 icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
 unicode-normalization = "=0.1.25"
+filedescriptor = "0.8.3"
 flate2 = "1"
 dispatch2 = { version = "0.3.1", default-features = false, features = ["std"] }
 interprocess = "2.4.11"

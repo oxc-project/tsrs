@@ -1630,14 +1630,13 @@ impl Checker {
                 let m1 = new_type.as_conditional_type().mapper.get();
                 // The new root's mapper sends each of its outer type parameters through `m1` and then `new_mapper`
                 // (`combineTypeMappers(m1, newMapper)`, mapped inline so no composite mapper is made). When `m1` is
-                // none and `new_mapper` is a simple or array mapper, `new_mapper` itself is that mapper on every
-                // type the root's types can reference: `outer_type_parameters` keeps every type parameter in scope
-                // that is possibly referenced, so the two can only differ on type parameters the root never
-                // instantiates. A root with an alias is only reached here with a mapper (through its alias
-                // reference), so the alias type arguments are instantiated through the same mapper either way.
+                // none and `new_mapper` maps nothing but outer type parameters of the new root, `new_mapper` itself
+                // is that mapper. One that also maps an `infer` type parameter is not: an alias that refers to itself
+                // with its own type parameters (`Loop<T>` inside `Loop`) gets back to the conditional type that
+                // declares the `infer`, whose extends type must not see the previous round's inference
+                // (testdata/regressions/conditional-tail-loop-infer).
                 let mut type_argument_list: Option<&'static [P<Type>]> = None;
-                let new_root_mapper = if m1.is_none()
-                    && matches!(new_mapper.kind(), TypeMapperKind::Simple | TypeMapperKind::Array)
+                let new_root_mapper = if m1.is_none() && new_mapper.maps_only(outer_type_parameters)
                 {
                     new_mapper
                 } else if let [tp] = *outer_type_parameters {

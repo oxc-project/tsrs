@@ -429,6 +429,19 @@ impl TypeMapper {
         }
     }
 
+    /// Whether this is a simple or array mapper whose sources are all in `type_parameters`. It then maps every type
+    /// as `new_type_mapper(type_parameters, <their images under it>)` does.
+    pub(crate) fn maps_only(&self, type_parameters: &[P<Type>]) -> bool {
+        match self.data() {
+            TypeMapperData::Simple { source, .. } => type_parameters.contains(&source),
+            TypeMapperData::Array { sources, .. } => {
+                sources.len() <= type_parameters.len()
+                    && sources.iter().all(|source| type_parameters.contains(source))
+            }
+            _ => false,
+        }
+    }
+
     pub fn kind(&self) -> TypeMapperKind {
         match self.data() {
             TypeMapperData::Simple { .. } => TypeMapperKind::Simple,

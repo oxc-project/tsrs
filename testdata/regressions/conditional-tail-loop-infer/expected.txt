@@ -1,0 +1,7 @@
+a.ts(4,24): error TS2589: Type instantiation is excessively deep and possibly infinite.
+a.ts(7,23): error TS2589: Type instantiation is excessively deep and possibly infinite.
+a.ts(13,21): error TS2589: Type instantiation is excessively deep and possibly infinite.
+a.ts(18,27): error TS2589: Type instantiation is excessively deep and possibly infinite.
+a.ts(23,19): error TS2589: Type instantiation is excessively deep and possibly infinite.
+a.ts(27,21): error TS2589: Type instantiation is excessively deep and possibly infinite.
+a.ts(33,14): error TS2322: Type 'number' is not assignable to type '["stopped at", "y", ["x"], "x"]'.

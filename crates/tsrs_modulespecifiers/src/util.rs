@@ -5,7 +5,6 @@
 
 use crate::*;
 use tsrs_ast::*;
-use tsrs_core::tspath;
 use tsrs_core::*;
 
 // Non-function declarations in util.go (hand-ported in types.rs):

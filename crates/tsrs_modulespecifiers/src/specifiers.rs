@@ -2,8 +2,6 @@ use crate::*;
 use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
-use tsrs_core::stringutil;
-use tsrs_core::tspath;
 use tsrs_core::*;
 use tsrs_module::packagejson::{self, JSONData, JSONValueType};
 use tsrs_tsoptions::outputpaths;

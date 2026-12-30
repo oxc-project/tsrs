@@ -1,12 +1,10 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::fmt::Display;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_binder as binder;
 use tsrs_core::{TextRange, stringutil, tspath};
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 use tsrs_scanner as scanner;
 
 impl Checker {

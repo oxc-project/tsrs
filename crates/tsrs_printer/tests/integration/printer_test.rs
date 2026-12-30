@@ -11,8 +11,6 @@ use tsrs_printer::printer_1::*;
 use tsrs_printer::singlelinestringwriter::*;
 use tsrs_printer::textwriter::*;
 
-use tsrs_ast::NodeFactory;
-
 fn parse_type_script(text: &str, jsx: bool) -> P<SourceFile> {
     let file_name = if jsx { "/main.tsx" } else { "/main.ts" };
     tsrs_parser::parse_source_file(

@@ -1,5 +1,4 @@
 use crate::*;
-use tsrs_core::TextRange;
 
 // objectrestspread.go:10
 struct ObjectRestSpreadTransformer {

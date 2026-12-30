@@ -1,11 +1,9 @@
 // `run()` end to end on native targets, over the in-memory `host::test_host`.
 
-use std::io::Write;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::MutexGuard;
 
 use tsrs_ast::Diagnostic;
 use tsrs_core::P;
-use tsrs_execute::tsc::System;
 
 use super::*;
 

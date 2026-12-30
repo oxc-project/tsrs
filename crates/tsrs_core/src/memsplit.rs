@@ -397,8 +397,7 @@ mod linux {
 ///
 /// Re-read at most every 5 ms; callers between two checked files share the value.
 pub fn process_memory() -> usize {
-    use std::sync::OnceLock;
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicU64;
     static START: OnceLock<std::time::Instant> = OnceLock::new();
     static LAST_NS: AtomicU64 = AtomicU64::new(0);
     static VALUE: AtomicUsize = AtomicUsize::new(0);

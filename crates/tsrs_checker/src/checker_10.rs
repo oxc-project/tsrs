@@ -1,11 +1,9 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // checker.go:19608
 pub(crate) fn get_base_type_node_of_class(t: P<Type>) -> Option<P<Node>> {

@@ -3,7 +3,6 @@ use std::fmt::Display;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in relater.go:2580-end (not generated; port by hand in this file):
 //   type Relater (relater.go:2580) -- in relater_types.rs

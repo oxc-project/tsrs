@@ -2,7 +2,7 @@
 // constructors, private-name environments, destructuring targets and the free helpers). Part 1 is classfields_1.rs.
 
 use super::*;
-use printer::{EmitFlags, PrivateIdentifierKind};
+use printer::PrivateIdentifierKind;
 
 impl ClassFieldsTransformer {
     // classfields.go:1889

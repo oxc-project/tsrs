@@ -1,7 +1,4 @@
 use crate::*;
-use printer::{EmitFlags, GeneratedIdentifierFlags};
-use tsrs_core::TextRange;
-use tsrs_core::collections::OrderedSet;
 
 use super::SuperAccessState;
 use super::async_::is_simple_parameter_list;

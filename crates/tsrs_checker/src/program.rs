@@ -1,6 +1,5 @@
 use tsrs_core::tspath::Path;
-use tsrs_core::{CompilerOptions, ModuleKind, ResolutionMode};
-use tsrs_module::{ModeAwareCache, ResolvedModule};
+use tsrs_module::ModeAwareCache;
 
 use crate::*;
 

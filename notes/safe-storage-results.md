@@ -1002,3 +1002,61 @@ for sparse groups brought the combined change against `7f9c81b15` to
 −2.40% peak RSS, +2.12% instructions and +4.19% elapsed time. Both
 combinations were slower on all five projects than `7f9c81b15`.
 I left them out of this change.
+
+### Reusing slots after enumerating members
+
+When enumeration fills every slot, each index also identifies the same
+symbol in the resulting property list. Subsequent reads can use that list
+and a subsequent write can build a fresh writable array. Only the frame that
+installed the writable array can return it to this checker's pool. Partial
+lists, replacement layouts and the shared graph keep their storage.
+
+The comparison state for an inference context fits beside its flags.
+A four-argument conditional mapper keeps its last target in the mapper
+itself. Both records save eight bytes on 64-bit hosts. The same build
+reads short identifier lengths from their tags and avoids checking the
+local symbol cache twice on a miss.
+
+I compared this build against `8339a3968` in fast mode using the same
+release settings, counters and pinned projects as above. Two interleaved
+runs had one warmup per project and mode, three single-checker measurements
+and respectively four and six default-checker measurements per build.
+Compiler output and exit status matched within each project and checker
+count in all 180 and 330 invocations.
+
+The first comparison had a median change of +0.13% in instructions,
+−0.82% in peak RSS and less than 0.01% in wall time. MikroORM took
+6.24% longer in that run. The repeat below measured −0.22% instructions,
+−0.34% peak RSS and +0.10% wall time. Median RSS was lower on all five
+projects in both comparisons. The VS Code and Webpack memory differences
+in the repeat are small enough to be noise. Webpack took longer in both
+runs.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 69.57 → 69.41 (-0.23%) | 2623.7 → 2623.4 (-0.01%) | 951.4 → 984.4 (+3.48%) |
+| xstate-main | 5.31 → 5.32 (+0.10%) | 278.7 → 277.8 (-0.34%) | 126.8 → 125.7 (-0.88%) |
+| webpack | 9.12 → 9.10 (-0.22%) | 515.5 → 515.1 (-0.08%) | 153.3 → 156.2 (+1.93%) |
+| mikro-orm | 35.88 → 35.60 (-0.77%) | 1751.8 → 1731.1 (-1.18%) | 619.8 → 620.4 (+0.10%) |
+| drizzle-orm | 5.26 → 5.27 (+0.06%) | 599.2 → 581.7 (-2.92%) | 164.1 → 162.1 (-1.26%) |
+
+Against the original compiler at `9cb24ea7c20d` in the repeat, median
+instructions were 1.09% lower. Peak RSS was still 23.97% higher and
+elapsed time was 12.43% higher.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.25 → 69.41 (-1.19%) | 1889.5 → 2623.4 (+38.84%) | 856.9 → 984.4 (+14.88%) |
+| xstate-main | 5.37 → 5.32 (-1.09%) | 224.1 → 277.8 (+23.97%) | 118.9 → 125.7 (+5.68%) |
+| webpack | 9.15 → 9.10 (-0.55%) | 440.7 → 515.1 (+16.89%) | 137.4 → 156.2 (+13.71%) |
+| mikro-orm | 36.82 → 35.60 (-3.29%) | 1448.8 → 1731.1 (+19.49%) | 559.0 → 620.4 (+10.99%) |
+| drizzle-orm | 5.24 → 5.27 (+0.56%) | 468.9 → 581.7 (+24.06%) | 144.2 → 162.1 (+12.43%) |
+
+A separate four-build comparison used the same configuration and four
+default-checker measurements. Moving IDs out of a 24-byte node header
+and encoding common flag combinations reduced peak RSS by 1.68% but
+increased instructions by 3.64% compared with `8339a3968`. Keeping
+IDs in the payloads of calls and element and property accesses changed
+those numbers to −2.26% and +3.66%. All 180 outputs and statuses agreed.
+Both layouts cost more instructions on every project, so neither is in
+this change.

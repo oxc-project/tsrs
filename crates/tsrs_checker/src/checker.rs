@@ -327,7 +327,10 @@ bitflags! {
 // 1.43M contexts on the private monorepo single, so the four fields that fewer than 4% of them set (return mappers, inferred type
 // parameters, intra-expression sites) live in a tail allocated on the first non-default write (`InferenceContextRare`,
 // read through accessors that return the zero value when it is absent), and `inferences` packs with `flags`:
-// 64 bytes on a 64-bit target.
+// 56 bytes on a 64-bit target. The comparison state fits with the flags.
+
+type ComparisonSource<'db, 'cx> =
+    tsrs_core::ptr::PointerChoice<'cx, Relater<'db, 'cx>, TypeComparer<'db, 'cx>>;
 
 #[derive(Default)]
 #[repr(align(8))]
@@ -335,7 +338,8 @@ pub struct InferenceContext<'db, 'cx> {
     pub inferences: ListCell<'cx, P<'cx, InferenceInfo<'db, 'cx>>>, // Inferences made for each type parameter
     pub(crate) flags: tsrs_core::SharedCell<InferenceFlags>,        // Inference flags
     pub(crate) signature: tsrs_core::SharedCell<Option<P<'cx, Signature<'db, 'cx>>>>, // Generic signature for which inferences are made (if any)
-    pub(crate) compare_types: Option<TypeComparison<'db, 'cx>>, // Type comparer function
+    comparison: tsrs_core::SharedCell<ComparisonSource<'db, 'cx>>,
+    comparison_state: u8,
     // Mapper that fixes inferences / that doesn't: created on first use with `TSRS_LAZY_INFERENCE_MAPPERS` (`mapper()`,
     // `non_fixing_mapper()`), see notes/mem-round3.md.
     mapper: tsrs_core::SharedCell<Option<P<'cx, TypeMapper<'db, 'cx>>>>,
@@ -346,7 +350,7 @@ pub struct InferenceContext<'db, 'cx> {
 }
 
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(std::mem::size_of::<InferenceContext>() == 64);
+const _: () = assert!(std::mem::size_of::<InferenceContext>() == 56);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<InferenceContext>() == 32);
 
@@ -367,18 +371,36 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
         flags: InferenceFlags,
         compare_types: TypeComparison<'db, 'cx>,
     ) -> InferenceContext<'db, 'cx> {
+        let (comparison, comparison_state) = match compare_types {
+            TypeComparison::Related(r, state) => (ComparisonSource::First(Some(r)), state),
+            TypeComparison::Assignable => (ComparisonSource::Second(None), 0),
+            TypeComparison::External(callback) => (ComparisonSource::Second(Some(callback)), 0),
+        };
         InferenceContext {
             inferences: ListCell::new(&db.data, inferences),
             signature: tsrs_core::SharedCell::new(signature),
             flags: tsrs_core::SharedCell::new(flags),
-            compare_types: Some(compare_types),
+            comparison: tsrs_core::SharedCell::new(comparison),
+            comparison_state,
             ..Default::default()
+        }
+    }
+
+    #[inline]
+    pub(crate) fn comparison(&self) -> Option<TypeComparison<'db, 'cx>> {
+        match self.comparison.get() {
+            ComparisonSource::First(None) => None,
+            ComparisonSource::First(Some(r)) => {
+                Some(TypeComparison::Related(r, self.comparison_state))
+            }
+            ComparisonSource::Second(None) => Some(TypeComparison::Assignable),
+            ComparisonSource::Second(Some(cb)) => Some(TypeComparison::External(cb)),
         }
     }
 
     /// Caller-supplied comparison, independent of this context's region.
     pub fn external_comparer(&self) -> Option<TypeComparer<'db, 'cx>> {
-        match self.compare_types? {
+        match self.comparison()? {
             TypeComparison::External(callback) => Some(*callback.get()),
             _ => None,
         }
@@ -394,7 +416,7 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
         if let Some(callback) = self.external_comparer() {
             TypeComparison::External(P::new(&db.data, callback))
         } else {
-            self.compare_types.expect("initialized comparison")
+            self.comparison().expect("initialized comparison")
         }
     }
 
@@ -572,7 +594,7 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
         let db = pool.db;
         if n.escaped()
             || tsrs_core::sharedgraph::frozen(&*n)
-            || !matches!(n.compare_types, Some(TypeComparison::Assignable))
+            || !matches!(n.comparison(), Some(TypeComparison::Assignable))
         {
             return;
         }

@@ -2010,23 +2010,22 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     #[inline(never)]
     fn get_resolved_symbol_worker(&mut self, node: P<'db, Node<'db>>) -> P<'db, Symbol<'db>> {
         let links = self.symbol_node_links.ensure(node);
-        if self.symbol_node_links[links].resolved_symbol.get().is_none() {
-            let mut symbol: Option<P<'db, Symbol<'db>>> = None;
-            if !ast::node_is_missing(node) {
-                symbol = self.resolve_name_lazy(
-                    Some(node),
-                    node.text(),
-                    SymbolFlags::Value | SymbolFlags::ExportValue,
-                    Some(tsrs_binder::NameNotFoundMessage::ForName(node)),
-                    !ast::is_write_only_access(node),
-                    false, /*excludeGlobals*/
-                );
-            }
-            self.symbol_node_links[links]
-                .resolved_symbol
-                .set(Some(symbol.unwrap_or(self.unknown_symbol)));
+        // The caller already checked this checker-local cache. Ensuring the
+        // slot cannot run another resolution.
+        let mut symbol = None;
+        if !ast::node_is_missing(node) {
+            symbol = self.resolve_name_lazy(
+                Some(node),
+                node.text(),
+                SymbolFlags::Value | SymbolFlags::ExportValue,
+                Some(tsrs_binder::NameNotFoundMessage::ForName(node)),
+                !ast::is_write_only_access(node),
+                false, /*excludeGlobals*/
+            );
         }
-        self.symbol_node_links[links].resolved_symbol.get().unwrap()
+        let resolved = symbol.unwrap_or(self.unknown_symbol);
+        self.symbol_node_links[links].resolved_symbol.set(Some(resolved));
+        resolved
     }
 
     // checker.go:14138

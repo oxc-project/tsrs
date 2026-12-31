@@ -3066,7 +3066,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         mut target: P<'db, Node<'db>>,
     ) -> bool {
         loop {
-            match target.kind() {
+            let target_kind = target.kind();
+            match target_kind {
                 Kind::ParenthesizedExpression => {
                     target = target.as_parenthesized_expression().expression();
                     continue;
@@ -3081,14 +3082,15 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 _ => {}
             }
             match source.kind() {
-                Kind::Identifier => match target.kind() {
+                Kind::Identifier => match target_kind {
                     Kind::Identifier => {
                         let source_ident = source.as_identifier();
-                        if source_ident.text_len() == 4 && ast::is_this_in_type_query(source) {
+                        let source_len = source_ident.text_len();
+                        if source_len == 4 && ast::is_this_in_type_query(source) {
                             return false;
                         }
                         let target_ident = target.as_identifier();
-                        if source_ident.text_len() != target_ident.text_len()
+                        if source_len != target_ident.text_len()
                             || source_ident.text() != target_ident.text()
                         {
                             let source_sym = self.get_resolved_symbol(source);
@@ -3101,7 +3103,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                             == self.get_resolved_symbol(target);
                     }
                     Kind::VariableDeclaration | Kind::BindingElement => {
-                        let name = if target.kind() == Kind::VariableDeclaration {
+                        let name = if target_kind == Kind::VariableDeclaration {
                             Some(target.as_variable_declaration().name)
                         } else {
                             target.as_binding_element().name
@@ -3126,8 +3128,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     _ => return false,
                 },
                 Kind::PropertyAccessExpression => {
-                    if target.kind() != Kind::PropertyAccessExpression {
-                        if target.kind() == Kind::ElementAccessExpression {
+                    if target_kind != Kind::PropertyAccessExpression {
+                        if target_kind == Kind::ElementAccessExpression {
                             return self.is_matching_reference_slow(source, target);
                         }
                         return false;
@@ -3148,8 +3150,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     source = source_pa.expression;
                     target = target_pa.expression;
                 }
-                Kind::ThisKeyword => return target.kind() == Kind::ThisKeyword,
-                Kind::SuperKeyword => return target.kind() == Kind::SuperKeyword,
+                Kind::ThisKeyword => return target_kind == Kind::ThisKeyword,
+                Kind::SuperKeyword => return target_kind == Kind::SuperKeyword,
                 _ => return self.is_matching_reference_slow(source, target),
             }
         }

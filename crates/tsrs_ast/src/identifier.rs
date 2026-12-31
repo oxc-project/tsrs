@@ -116,7 +116,6 @@ trait IdentifierText<'db>: Sized {
     fn stored(db: crate::Db<'db>, text: &'db str) -> Self;
     fn source(db: crate::Db<'db>, file: Text<'db>, text: &'db str) -> (Self, u8);
     fn read(&self, node: &Node<'db>) -> &'db str;
-    fn len(&self, node: &Node<'db>) -> usize;
 }
 
 impl<'db> IdentifierText<'db> for Text<'db> {
@@ -143,12 +142,6 @@ impl<'db> IdentifierText<'db> for Text<'db> {
         }
         let end = node.end().expect_source("source identifiers have source positions") as usize;
         &text[end - tag as usize..end]
-    }
-
-    #[inline]
-    fn len(&self, node: &Node<'db>) -> usize {
-        let tag = node.identifier_text_tag();
-        if tag == STORED || tag == STORED_FIXED { self.text.len() } else { tag as usize }
     }
 }
 
@@ -186,7 +179,12 @@ impl<'db, 'a> IdentifierRef<'db, 'a> {
 
     #[inline]
     pub fn text_len(self) -> usize {
-        IdentifierText::len(&self.data().source(), self.0)
+        let tag = self.0.identifier_text_tag();
+        if tag == STORED || tag == STORED_FIXED {
+            self.data().source().text.len()
+        } else {
+            tag as usize
+        }
     }
 
     #[inline]

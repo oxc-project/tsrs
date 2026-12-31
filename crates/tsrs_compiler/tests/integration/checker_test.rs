@@ -699,3 +699,60 @@ fn literal_values_keep_short_and_long_text_after_interning() {
         }
     }
 }
+
+#[test]
+fn enumerated_member_slots_keep_each_instantiation_independent() {
+    if !super::isolated::in_child(
+        "checker_test::enumerated_member_slots_keep_each_instantiation_independent",
+        &[("TSRS_LAZY_MEMBERS", "1")],
+    ) {
+        return;
+    }
+    let config = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config);
+    let program = checker_program(
+        db,
+        "interface Many<T> {
+            a: T; b: T; c: T; d: T; e: T; f: T; g: T; h: T;
+            i: T; j: T; k: T; l: T; m: T; n: T; o: T; p: T;
+         }
+         declare const left: Many<string>;
+         declare const right: Many<number>;
+         interface Inherits<T> extends Many<T> {}
+         declare const viaBase: Inherits<boolean>;",
+    );
+    program.bind_source_files();
+    let file = program.get_source_file("/src/a.ts").unwrap();
+    let annotation = |i: usize| {
+        file.statements().nodes()[i]
+            .as_variable_statement()
+            .declaration_list
+            .as_variable_declaration_list()
+            .declarations
+            .nodes()[0]
+            .type_node()
+            .unwrap()
+    };
+    let mut checker = tsrs_checker::new_checker(&db.checker, program.checker_host());
+    let left = checker.get_type_from_type_node(annotation(1));
+    let right = checker.get_type_from_type_node(annotation(2));
+    let inherited = checker.get_type_from_type_node(annotation(4));
+    let last = checker.get_property_of_type(left, "p").unwrap();
+    let first = checker.get_properties_of_type(left);
+    assert_eq!(first.len(), 16);
+    assert_eq!(first[15], last);
+    let second = checker.get_properties_of_type(right);
+    let third = checker.get_properties_of_type(inherited);
+    assert_eq!(second.len(), 16);
+    assert_eq!(third.len(), 16);
+    for (index, &symbol) in first.iter().enumerate() {
+        let name = symbol.name();
+        assert_eq!(second[index].name(), name);
+        assert_eq!(third[index].name(), name);
+        assert_ne!(symbol, second[index]);
+        assert_ne!(symbol, third[index]);
+        assert_eq!(checker.get_property_of_type(left, name), Some(symbol));
+        assert_eq!(checker.get_property_of_type(right, name), Some(second[index]));
+        assert_eq!(checker.get_property_of_type(inherited, name), Some(third[index]));
+    }
+}

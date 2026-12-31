@@ -142,11 +142,17 @@ checker_records! {
 pub struct MapperPool<'db, 'cx> {
     pub(crate) db: CheckerDb<'db, 'cx>,
     pub(crate) mappers: [RefCell<Vec<P<'cx, TypeMapper<'db, 'cx>>>>; 4],
+    pub(crate) member_arrays: RefCell<Vec<Vec<P<'cx, &'cx [types::MemberSlot<'db>]>>>>,
     pub(crate) inference: RefCell<Vec<Vec<P<'cx, InferenceContext<'db, 'cx>>>>>,
 }
 impl<'db: 'cx, 'cx> MapperPool<'db, 'cx> {
     pub fn new(db: CheckerDb<'db, 'cx>) -> Self {
-        Self { db, mappers: Default::default(), inference: RefCell::default() }
+        Self {
+            db,
+            member_arrays: RefCell::default(),
+            mappers: Default::default(),
+            inference: RefCell::default(),
+        }
     }
 }
 

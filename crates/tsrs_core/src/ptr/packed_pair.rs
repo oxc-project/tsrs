@@ -553,3 +553,80 @@ impl<'a, A, B, C> crate::frozen::SharedValue for PointerTriple<'a, A, B, C> {
         self.pack().store_into(cell);
     }
 }
+
+/// One of four arena records. Two low tag bits require four-byte alignment.
+pub enum PointerQuad<'a, A, B, C, D> {
+    First(Option<P<'a, A>>),
+    Second(P<'a, B>),
+    Third(P<'a, C>),
+    Fourth(P<'a, D>),
+}
+impl<A, B, C, D> Copy for PointerQuad<'_, A, B, C, D> {}
+impl<A, B, C, D> Clone for PointerQuad<'_, A, B, C, D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<A, B, C, D> Default for PointerQuad<'_, A, B, C, D> {
+    fn default() -> Self {
+        Self::First(None)
+    }
+}
+
+#[derive(enum_ptr::EnumPtr)]
+#[enum_ptr(copy)]
+#[repr(C, usize)]
+pub enum Quad<'a, A, B, C, D> {
+    Primary(Option<&'a A>),
+    Secondary(&'a B),
+    Third(&'a C),
+    Fourth(&'a D),
+}
+impl<A, B, C, D> Copy for Quad<'_, A, B, C, D> {}
+impl<A, B, C, D> Clone for Quad<'_, A, B, C, D> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+type QuadBits<'a, A, B, C, D> = enum_ptr::Compact<Quad<'a, A, B, C, D>>;
+
+impl<'a, A, B, C, D> PointerQuad<'a, A, B, C, D> {
+    #[inline]
+    fn pack(self) -> QuadBits<'a, A, B, C, D> {
+        match self {
+            Self::First(p) => Quad::Primary(p.map(P::into_ref)),
+            Self::Second(p) => Quad::Secondary(p.into_ref()),
+            Self::Third(p) => Quad::Third(p.into_ref()),
+            Self::Fourth(p) => Quad::Fourth(p.into_ref()),
+        }
+        .into()
+    }
+    #[inline]
+    fn unpack(bits: QuadBits<'a, A, B, C, D>) -> Self {
+        match bits.extract() {
+            Quad::Primary(p) => Self::First(p.map(super::ArenaPtr)),
+            Quad::Secondary(p) => Self::Second(super::ArenaPtr(p)),
+            Quad::Fourth(p) => Self::Fourth(super::ArenaPtr(p)),
+            Quad::Third(p) => Self::Third(super::ArenaPtr(p)),
+        }
+    }
+}
+impl<'a, A, B, C, D> crate::frozen::SharedValue for PointerQuad<'a, A, B, C, D> {
+    type Storage = <QuadBits<'a, A, B, C, D> as crate::frozen::SharedValue>::Storage;
+    #[inline]
+    fn store_new(self) -> Self::Storage {
+        self.pack().store_new()
+    }
+    #[inline]
+    fn load_from(cell: &Self::Storage) -> Self {
+        Self::unpack(QuadBits::load_from(cell))
+    }
+    #[inline]
+    fn swap_into(self, cell: &Self::Storage) -> Self {
+        Self::unpack(self.pack().swap_into(cell))
+    }
+    #[inline]
+    fn store_into(self, cell: &Self::Storage) {
+        self.pack().store_into(cell);
+    }
+}

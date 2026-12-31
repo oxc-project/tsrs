@@ -2804,7 +2804,14 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             if lazy.layout.members.is_empty() {
                 return &[];
             }
-            let slots = lazy.get_slots(self.db);
+
+            // Only the frame installing the array can retire it. A recursive
+            // enumeration must leave every slot in place for its caller.
+            let count = lazy.layout.members.len();
+            let temporary = !tsrs_core::sharedgraph::COMPILED_IN
+                && (8..=2048).contains(&count)
+                && matches!(lazy.slots.get(), MemberCache::First(None) | MemberCache::Second(_));
+            let slots = lazy.get_slots(self.db, temporary.then_some(&self.pool));
             for (index, slot) in slots.iter().enumerate() {
                 if slot.get().is_some() {
                     continue;
@@ -2819,6 +2826,19 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let properties =
                 <MemberSlot<'db> as crate::storage::CheckerRecord<'db, 'cx>>::writer(self.db)
                     .collect_links(slots);
+
+            if temporary && properties.len() == count {
+                // All indices still match the final, immutable property list.
+                // Any later change materializes a separate writable array.
+                let MemberCache::First(Some(array)) = lazy.slots.get() else { unreachable!() };
+                debug_assert!(std::ptr::eq(*array, slots));
+                lazy.slots.set(MemberCache::Fourth(P::new(&self.db.data, properties)));
+                let mut arrays = self.pool.member_arrays.borrow_mut();
+                if arrays.len() <= count {
+                    arrays.resize_with(count + 1, Vec::new);
+                }
+                arrays[count].push(array);
+            }
             data.set_properties(self.db, Some(properties));
             return properties;
         }
@@ -3072,11 +3092,12 @@ pub(crate) struct SparseMemberSlots<'db> {
     symbols: [MemberSlot<'db>; 3],
 }
 
-type MemberCache<'db, 'cx> = tsrs_core::ptr::PointerTriple<
+type MemberCache<'db, 'cx> = tsrs_core::ptr::PointerQuad<
     'cx,
     &'cx [MemberSlot<'db>],
     SparseMemberSlots<'db>,
     MemberSlot<'db>,
+    &'cx [P<'db, Symbol<'db>>],
 >;
 
 impl<'db> SparseMemberSlots<'db> {
@@ -3152,6 +3173,7 @@ impl<'db: 'cx, 'cx> LazyState<'db, 'cx> {
             MemberCache::First(slots) => slots?.into_ref()[index].get(),
             MemberCache::Second(hits) => hits.lookup(index),
             MemberCache::Third(slot) => slot.into_ref().get(),
+            MemberCache::Fourth(list) => Some(list[index]),
         }
     }
 
@@ -3170,18 +3192,34 @@ impl<'db: 'cx, 'cx> LazyState<'db, 'cx> {
                 self.slots.set(MemberCache::Second(hits));
             }
             MemberCache::Second(hits) if hits.insert(index, member) => {}
-            _ => self.get_slots(db)[index].set(member),
+            MemberCache::Fourth(list) if Some(list[index]) == member => {}
+            _ => self.get_slots(db, None)[index].set(member),
         }
     }
 
     /// Enumeration installs the permanent array before resolving any
     /// missing member. A recursive lookup can fill it in place.
-    fn get_slots(&self, db: crate::CheckerDb<'db, 'cx>) -> &'cx [MemberSlot<'db>] {
+    fn get_slots(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        pool: Option<&MapperPool<'db, 'cx>>,
+    ) -> &'cx [MemberSlot<'db>] {
         let hits = match self.slots.get() {
             MemberCache::First(Some(slots)) => return slots.into_ref(),
             MemberCache::First(None) => None,
             MemberCache::Second(hits) => Some(hits),
+
             MemberCache::Third(slot) => return std::slice::from_ref(slot.into_ref()),
+            MemberCache::Fourth(list) => {
+                let slots =
+                    <MemberSlot<'db> as crate::storage::CheckerRecord<'db, 'cx>>::writer(db)
+                        .alloc_empty_slots(list.len());
+                for (slot, value) in slots.iter().zip(*list) {
+                    slot.set(Some(*value));
+                }
+                self.slots.set(MemberCache::First(Some(P::new(&db.data, slots))));
+                return slots;
+            }
         };
         let count = self.layout.members.len();
         if count == 1 {
@@ -3189,8 +3227,20 @@ impl<'db: 'cx, 'cx> LazyState<'db, 'cx> {
             self.slots.set(MemberCache::Third(slot));
             return std::slice::from_ref(slot.into_ref());
         }
-        let slots = <MemberSlot<'db> as crate::storage::CheckerRecord<'db, 'cx>>::writer(db)
-            .alloc_empty_slots(count);
+
+        let array = if let Some(array) =
+            pool.and_then(|pool| pool.member_arrays.borrow_mut().get_mut(count)?.pop())
+        {
+            for slot in *array {
+                slot.set(None);
+            }
+            array
+        } else {
+            let slots = <MemberSlot<'db> as crate::storage::CheckerRecord<'db, 'cx>>::writer(db)
+                .alloc_empty_slots(count);
+            P::new(&db.data, slots)
+        };
+        let slots = *array;
         if let Some(hits) = hits {
             for (index, slot) in hits.indices.iter().zip(&hits.symbols) {
                 if let Some(i) = usize::from(index.get()).checked_sub(1) {
@@ -3198,7 +3248,7 @@ impl<'db: 'cx, 'cx> LazyState<'db, 'cx> {
                 }
             }
         }
-        self.slots.set(MemberCache::First(Some(P::new(&db.data, slots))));
+        self.slots.set(MemberCache::First(Some(array)));
         slots
     }
 }

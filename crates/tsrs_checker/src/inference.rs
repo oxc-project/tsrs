@@ -2518,7 +2518,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             if let Some(constraint) = constraint {
                 let instantiated_constraint =
                     self.instantiate_type(constraint, n.non_fixing_mapper(self.db));
-                let compare_types = n.compare_types.unwrap();
+                let compare_types = n.comparison().unwrap();
                 if let Some(inferred) = inferred_type {
                     // A pure return type inference is still filtered in a recursive call resolution, whose result can become the type of the enclosing declaration.
                     if !n.flags.get().intersects(InferenceFlags::NoConstraintChecks) || {

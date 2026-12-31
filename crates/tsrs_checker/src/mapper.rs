@@ -90,24 +90,27 @@ pub struct ConditionalSnapshot<'db, 'cx, 'a> {
 #[repr(align(8))]
 struct ConditionalSlots<'db, 'cx> {
     sources: tsrs_core::ptr::ShortPointerList<'cx, Type<'db, 'cx>>,
-    targets: [SharedCell<P<'cx, Type<'db, 'cx>>>; 4],
+    // The mapper tail carries the fourth target alongside its escape bit.
+    targets: [SharedCell<P<'cx, Type<'db, 'cx>>>; 3],
 }
 
 impl<'db: 'cx, 'cx> ConditionalSlots<'db, 'cx> {
     #[inline(never)]
-    fn map(&self, t: P<'cx, Type<'db, 'cx>>) -> P<'cx, Type<'db, 'cx>> {
+    fn map(
+        &self,
+        mapper: &TypeMapper<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         self.sources
             .get()
             .iter()
             .position(|&source| source == t)
-            .map_or(t, |i| self.targets[i].get())
+            .map_or(t, |i| if i == 3 { mapper.target() } else { self.targets[i].get() })
     }
 
-    fn snapshot(&self) -> ConditionalSnapshot<'db, 'cx, '_> {
-        ConditionalSnapshot {
-            sources: self.sources.get(),
-            targets: self.targets.each_ref().map(SharedCell::get),
-        }
+    fn snapshot(&self, last: P<'cx, Type<'db, 'cx>>) -> ConditionalSnapshot<'db, 'cx, '_> {
+        let [a, b, c] = self.targets.each_ref().map(SharedCell::get);
+        ConditionalSnapshot { sources: self.sources.get(), targets: [a, b, c, last] }
     }
 }
 
@@ -174,7 +177,9 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
             TripleMap(p) => {
                 TypeMapperData::Array { sources: p.array(), targets: self.triple_targets() }
             }
-            ConditionalMap(slots) => TypeMapperData::ConditionalArray(slots.into_ref().snapshot()),
+            ConditionalMap(slots) => {
+                TypeMapperData::ConditionalArray(slots.into_ref().snapshot(self.target()))
+            }
             RareMap(p) => match *p.into_ref() {
                 ExtraMapper::Array { sources, targets } => {
                     TypeMapperData::Array { sources, targets }
@@ -293,7 +298,7 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
             SimpleMap(source) => Some(if t == source { self.target() } else { t }),
             PairMap(p) => Some(Self::map_fixed(p.array(), || self.pair_targets(), t)),
             TripleMap(p) => Some(Self::map_fixed(p.array(), || self.triple_targets(), t)),
-            ConditionalMap(slots) => Some(slots.map(t)),
+            ConditionalMap(slots) => Some(slots.map(self, t)),
             _ => None,
         }
     }
@@ -348,7 +353,7 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
             SimpleMap(_) => unreachable!(),
             PairMap(p) => Self::map_fixed(p.array(), || self.pair_targets(), t),
             TripleMap(p) => Self::map_fixed(p.array(), || self.triple_targets(), t),
-            ConditionalMap(slots) => slots.map(t),
+            ConditionalMap(slots) => slots.map(self, t),
             RareMap(p) => match *p {
                 ExtraMapper::Array { sources, targets } => {
                     if !self.option_enabled() {
@@ -419,7 +424,7 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
             SimpleMap(source) => Some(if t == source { self.target() } else { t }),
             PairMap(p) => Some(Self::map_fixed(p.array(), || self.pair_targets(), t)),
             TripleMap(p) => Some(Self::map_fixed(p.array(), || self.triple_targets(), t)),
-            ConditionalMap(slots) => Some(slots.map(t)),
+            ConditionalMap(slots) => Some(slots.map(self, t)),
             RareMap(p) => match *p {
                 ExtraMapper::Array { sources, targets } => {
                     Some(sources.iter().position(|&s| s == t).map_or(t, |i| targets[i]))
@@ -563,7 +568,11 @@ impl<'db: 'cx, 'cx> ConditionalMapper<'db, 'cx> {
         crate::sitecount::hit("mapper", "array");
         let mut values = [targets[0]; 4];
         values[..targets.len()].copy_from_slice(targets);
+        let [a, b, c, last] = values;
+        let values = [a, b, c];
+        let tail = TypeTarget(Some(last), false);
         if let Some(IdleMapper(m)) = IdleMapper::take(pool, CONDITIONAL_ARRAY) {
+            m.tail.set(tail);
             let ConditionalMap(slots) = m.head.get() else { unreachable!() };
             slots.sources.set(sources);
             for (slot, value) in slots.targets.iter().zip(values) {
@@ -580,7 +589,7 @@ impl<'db: 'cx, 'cx> ConditionalMapper<'db, 'cx> {
                     targets: values.map(SharedCell::new),
                 },
             )),
-            TypeMapper::option(false),
+            tail,
         )
     }
 

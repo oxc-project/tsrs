@@ -207,6 +207,55 @@ start with byte 0xFE. The [Rust representation](../docs/AST.md) uses
 U+007F, which can also begin a user name. This case is separate from
 the performance comparisons.
 
+## Can denser symbol storage save time as well as memory?
+
+Seven public projects allocated 13,587,156 symbol owners in an
+instrumented run. The first version of a shared slot could hold a
+parent or a single declaration. On Drizzle alone it allocated 479,917
+extra records for lists without a parent. The release trial kept those
+lists in the slot. Its ordinary owner was 48 bytes, down from 56, with
+a separate record when both links were present. Property copies could
+share that immutable record.
+
+This saved memory in 26 of 28 single-threaded pairs, but the extra work
+distinguishing cases raised instructions in 26. With the default
+checker count all seven elapsed medians rose. A separate trial reused
+table slots for properties in matching order and computed the hash
+and alias decision just once per insertion. It saved memory in
+all 28 serial pairs but took longer on five projects with the default
+checker count. I kept both changes out.
+
+| Trial | Serial instructions | Serial elapsed | Serial RSS | Elapsed | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Share a declaration or parent slot | +0.84% | +1.18% | −0.50% | +1.93% | −0.35% |
+| Reuse completed slots and the insertion hash | +0.04% | +0.24% | −0.85% | +0.73% | −0.75% |
+
+These comparisons used D, the same seven projects, four serial pairs
+and six default pairs after warmups. All 336 invocations agreed on
+output and exit status within their comparison.
+
+I also tried to move the filter outside the read guard without growing
+the 24-byte symbol table. Storing an inline borrow or an owned buffer
+in one tagged word required a destructor for the word. Rust rejected
+that version because the destructor could still access the graph when
+its storage was being dropped. There are no timing results for it.
+
+## Is finding the worker on allocation a major cost?
+
+I tried 32-slot batches for conditional types, type parameters, mapped
+types and indexed access types. These constructors already use private
+arena space. A batch needs the worker's storage only on refill. It can
+leave up to 31 unused slots per kind per checker.
+
+In the same seven-project comparison against D, single-threaded elapsed
+time fell 0.97% and was lower in 20 of 28 pairs. Serial instructions
+and RSS each changed by less than 0.01% on the median project. With
+default checkers, median elapsed time increased 0.19% and peak RSS
+increased 0.04%. All 168 invocations agreed on output and exit status.
+On MikroORM, which allocates over a million conditional types, serial
+instructions went from 35.400 to 35.379 billion. This does not explain
+the original gap. I kept the existing allocation policy.
+
 ## What to change next
 
 * Separate a stored link from a borrowed view. A four-byte index needs an

@@ -775,10 +775,19 @@ fn watch_frees_replaced_configs() {
     assert!(alive(config(&w)));
     assert!(!alive(first) && !alive(second));
 
-    // An edit of the config itself parses it again.
+    // An edit of the config itself parses it again. With wildcards, the same cycle also reloads its file names, which
+    // replaces the parsed config at once; with only `files`, the program uses the parsed config itself.
     let mut previous = config(&w);
-    for strict in [true, false, true] {
-        w.write("/app/tsconfig.json", &format!(r#"{{"compilerOptions":{{"strict":{strict}}}}}"#));
+    for (strict, files) in [
+        (true, r#""files":["a.ts"]"#),
+        (false, r#""files":["a.ts"]"#),
+        (true, r#""include":["*.ts"]"#),
+        (false, r#""include":["*.ts"]"#),
+    ] {
+        w.write(
+            "/app/tsconfig.json",
+            &format!(r#"{{"compilerOptions":{{"strict":{strict}}},{files}}}"#),
+        );
         w.send(&[(UPDATE, "/app/tsconfig.json")]);
         assert_ne!(config(&w), previous);
         assert_eq!(program_config(&w), config(&w));

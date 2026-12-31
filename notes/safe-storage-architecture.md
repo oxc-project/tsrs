@@ -618,6 +618,145 @@ development build. They exclude slab rounding and list descriptors.
 The seven fast-mode checks with the default checker count matched the
 control on diagnostics and exit status. Peak RSS needs a release run.
 
+## Does removing a table or sharing its keys pay off?
+
+A release comparison against `d1de9e8de` used three independent changes.
+All 280 runs agreed on output and status by project and mode.
+The first shared name descriptors among symbols, keeping 4,096 recent
+spellings per worker. The second combined candidate insertion with the
+duplicate check and copied short inference lists onto the stack.
+The third kept a single instantiated member in the layout until a caller
+requested the table.
+
+| Trial | Serial instructions | Serial elapsed | Serial RSS | Elapsed | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Share spellings | +0.38% | +1.49% | −0.93% | +1.09% | −0.48% |
+| Inference snapshots | −0.04% | +0.10% | −0.14% | +0.13% | −0.18% |
+| One named member | +0.14% | +0.50% | +0.01% | −0.02% | −0.01% |
+
+Sharing names lowered peak RSS in all 28 serial pairs and 22 default
+pairs. It raised serial instructions on every project and default
+elapsed time on six. A single inline member also raised instructions on
+all seven projects. I excluded both. The inference change lowered peak
+RSS in 23 of 28 default pairs. In Supabase Studio two serial runs took
+36.66 billion instructions and two took 37.75–37.76 billion. The four
+control runs ranged from 36.68 to 36.70 billion.
+
+## What did moving the fields cost?
+
+Three additional release builds used the same control, projects and
+four-order schedule. One kept the member layout at a fixed offset in
+the type header and displaced symbol and alias fields. Another let
+two property caches share a slot until both were populated. The last
+removed an unused origin field from synthetic property records while
+keeping that field on mapped properties.
+
+| Trial | Serial instructions | Serial elapsed | Serial RSS | Elapsed | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Member layout in header | +0.95% | +1.16% | −0.16% | +1.10% | −0.23% |
+| One slot for two caches | +0.05% | +0.31% | −0.08% | +0.95% | −0.36% |
+| Smaller synthetic property | +0.00% | +0.09% | +0.05% | +0.12% | −0.03% |
+
+Moving the layout raised default elapsed time on all seven projects.
+Sharing the cache slot lowered serial peak RSS in 24 of 28 pairs but
+took longer in 19 default pairs. The smaller property record had little
+effect outside MUI Docs. There, serial peak RSS fell 0.58% and default
+peak RSS fell 0.40%, with default elapsed time up 1.74%. The totals
+cover 280 runs including warmups. Outputs and exit statuses agreed
+within each project and checker count.
+
+## How much state does a lazy member lookup need?
+
+The checker consults the base list when resolving an inherited
+member. It can use the mapper directly for declared members. Of
+1,424,847 layouts, 858,781 had no inherited members. This includes
+78,982 that had bases but contributed no inherited slots.
+
+| Project | Layouts | No inherited member | One base used | Several bases stored | Appended receiver | Modeled saving, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| xstate-main | 55,790 | 38,404 | 14,615 | 2,771 | 33,847 | 0.43 |
+| webpack | 95,374 | 51,194 | 39,653 | 4,527 | 40,540 | 0.73 |
+| vscode | 426,898 | 274,553 | 138,879 | 13,466 | 202,419 | 3.21 |
+| mikro-orm | 254,763 | 174,244 | 63,947 | 16,572 | 133,276 | 1.88 |
+| drizzle-orm | 135,546 | 82,614 | 34,023 | 18,909 | 39,551 | 1.15 |
+| supabase-studio | 243,683 | 140,861 | 86,754 | 16,068 | 96,361 | 2.22 |
+| mui-docs | 212,793 | 96,911 | 72,467 | 43,415 | 38,508 | 1.59 |
+| All | 1,424,847 | 858,781 | 450,338 | 115,728 | 584,502 | 11.19 |
+
+The model replaces a 32-byte record plus a 16-byte descriptor for
+nonempty bases with a 24-byte record. It charges another 16 bytes for
+the mapper and one base, or 24 bytes for the mapper and a slice when
+there are multiple bases to retain. Each multiple-base layout with at
+least one inherited slot keeps the entire list. An earlier decision
+to allocate the base elements themselves stays unchanged.
+
+The receiver column counts a separate allocation. Resolving a type
+reference appended a receiver 584,502 times. Those lists contained
+2,004,701 elements including the receiver. A mapper with only one
+element can store it directly in 44,973 cases. Building the other lists
+in their destination avoids the temporary vector. The table estimates
+cumulative record sizes in development runs with default checkers.
+All seven results matched the control in fast mode.
+
+## Can the checker build member records with fewer allocations?
+
+A third comparison kept the same schedule. One variant reserved space
+for signatures only on member records that needed them. The next built
+argument lists with an appended receiver directly in the arena and
+passed a lone receiver by value. The last recycled temporary mappers
+for generic aliases, defaults and variance markers after checking for
+retained references.
+
+| Trial | Serial instructions | Serial elapsed | Serial RSS | Elapsed | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Separate signature storage | +0.02% | +0.50% | −0.12% | −0.37% | +0.04% |
+| Append receiver in arena | −0.02% | +0.69% | +0.00% | +0.85% | +0.32% |
+| Recycle temporary mappers | <0.01% lower | +0.53% | −0.10% | −0.01% | −0.19% |
+
+Moving the signature storage lowered serial RSS in 22 of 28 pairs
+but default RSS in only 10. Appending the receiver in the arena
+lowered serial instructions on all seven projects and in 23 of 28
+pairs. The default run took longer on six projects. Recycling mappers
+changed the median serial instruction count by less than 0.01%.
+All 280 invocations matched in output and status by project and mode.
+
+## Can two ID groups share a directory entry?
+
+In a separate instrumented run I counted type-node, value-symbol and
+signature stores when each checker finished. Groups hold up to 128
+values. A gap in insertion order adds a 128-byte permutation so that
+links issued before the gap keep their original slot. The table counts
+directory lengths in slots and reserved capacities in bytes. It includes
+groups with a permutation among the full groups.
+
+| Project | Directory slots | Allocated groups | Full groups | Directory, MiB | Permutation maps, MiB | Unused value capacity, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| xstate-main | 38,432 | 8,056 | 3,627 | 0.33 | 0.56 | 0.25 |
+| webpack | 242,102 | 28,472 | 9,480 | 2.06 | 2.39 | 1.09 |
+| vscode | 1,824,872 | 168,122 | 43,934 | 15.73 | 15.54 | 6.61 |
+| mikro-orm | 622,520 | 56,763 | 35,771 | 5.25 | 2.66 | 1.21 |
+| drizzle-orm | 176,471 | 20,686 | 12,279 | 1.49 | 1.10 | 0.45 |
+| supabase-studio | 593,944 | 80,308 | 30,777 | 5.11 | 6.14 | 2.85 |
+| mui-docs | 547,498 | 57,207 | 38,920 | 4.62 | 2.28 | 1.12 |
+| All | 4,045,839 | 419,614 | 174,788 | 34.59 | 30.67 | 13.57 |
+
+Workers reserve 256 IDs at once. Putting both 128-ID groups under
+one directory entry would save 17.29 MiB if directory capacity halved.
+It would cost 32 bytes for each previously absent half, at most 12.81 MiB
+over these seven projects. Each half can still allocate its values and
+map independently. The actual directory growth depends on the order in
+which each worker visits the files.
+
+Of the 251,281 groups with a permutation, 146,870 held eight
+or fewer values. Keeping those offsets in eight bytes could avoid
+17.93 MiB of permutation maps at the cost of 3.20 MiB in larger
+headers, before allocator rounding. A second trace counted 12,723,772
+of 281,797,320 accesses in such groups at the time of the access.
+This includes groups that grew beyond eight later. Both traces used
+default checkers in fast mode and matched the control for each project.
+The estimates add up multiple processes and workers at exit. They do
+not measure the peak of any single process.
+
 ## What to change next
 
 * Separate a stored link from a borrowed view. A four-byte index needs an

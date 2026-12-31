@@ -110,6 +110,22 @@ impl CompilerHost for WatchCompilerHost {
 // Files per declaration emit of `start_signature_job`: what a new cycle may wait for once it cancels the job.
 pub(crate) const SIGNATURE_JOB_CHUNK: usize = 256;
 
+// tsrs-only: a build's file system cache. It is disabled and cleared when this is dropped: at the end of a build that
+// starts no signature job, or when the job ends (`start_signature_job`), however either ends.
+struct BuildCache(Arc<cachedvfs::FS<Arc<dyn FS>>>);
+
+impl BuildCache {
+    fn new(fs: Arc<dyn FS>) -> BuildCache {
+        BuildCache(Arc::new(cachedvfs::from(fs)))
+    }
+}
+
+impl Drop for BuildCache {
+    fn drop(&mut self) {
+        self.0.disable_and_clear_cache();
+    }
+}
+
 pub struct Watcher {
     sys: &'static dyn System,
     // tsrs-only: what the programs since the last full build share (`install_program`).
@@ -714,8 +730,8 @@ impl Watcher {
             && !self.watch_set_dirty
             && !self.force_full_rebuild
         {
-            let cached = Arc::new(cachedvfs::from(self.sys.fs()));
-            let inner_host = self.new_compiler_host(Arc::clone(&cached) as Arc<dyn FS>);
+            let cached = BuildCache::new(self.sys.fs());
+            let inner_host = self.new_compiler_host(Arc::clone(&cached.0) as Arc<dyn FS>);
             let host: Arc<dyn CompilerHost> = Arc::new(WatchCompilerHost {
                 inner: inner_host,
                 cache: Arc::clone(&self.source_file_cache),
@@ -724,7 +740,6 @@ impl Watcher {
             if self.try_update_program(host) {
                 self.fast_path_builds += 1;
                 let result = self.compile_and_emit(ctx);
-                cached.disable_and_clear_cache();
                 if let Some(err) = ctx.err() {
                     return Err(tsrs_fswatch::Error::new(err.to_string()));
                 }
@@ -732,17 +747,16 @@ impl Watcher {
                 self.config_modified = false;
                 self.report_error_count(result.diagnostics.len());
                 self.free_replaced_program();
-                self.start_signature_job();
+                self.start_signature_job(cached);
                 if let Some(testing) = self.testing {
                     testing.on_program(self.program.unwrap());
                 }
                 return Ok(());
             }
-            cached.disable_and_clear_cache();
         }
 
-        let cached = Arc::new(cachedvfs::from(self.sys.fs()));
-        let tfs = Arc::new(trackingvfs::FS::new(Arc::clone(&cached)));
+        let cached = BuildCache::new(self.sys.fs());
+        let tfs = Arc::new(trackingvfs::FS::new(Arc::clone(&cached.0)));
         let inner_host = self.new_compiler_host(Arc::clone(&tfs) as Arc<dyn FS>);
         let host: Arc<dyn CompilerHost> = Arc::new(WatchCompilerHost {
             inner: inner_host,
@@ -780,10 +794,7 @@ impl Watcher {
         program_options.regions = Some(Arc::clone(&regions));
         let program = match new_program(ctx, program_options) {
             Ok(program) => program,
-            Err(err) => {
-                cached.disable_and_clear_cache();
-                return Err(tsrs_fswatch::Error::new(err.to_string()));
-            }
+            Err(err) => return Err(tsrs_fswatch::Error::new(err.to_string())),
         };
         self.install_program(program, host, Some(regions));
         if !self.program_ready {
@@ -800,7 +811,6 @@ impl Watcher {
         self.full_builds += 1;
 
         let result = self.compile_and_emit(ctx);
-        cached.disable_and_clear_cache();
         if let Some(err) = ctx.err() {
             return Err(tsrs_fswatch::Error::new(err.to_string()));
         }
@@ -844,7 +854,7 @@ impl Watcher {
         }
         self.report_error_count(result.diagnostics.len());
         self.free_replaced_program();
-        self.start_signature_job();
+        self.start_signature_job(cached);
         if let Some(testing) = self.testing {
             testing.on_program(self.program.unwrap());
         }
@@ -1036,7 +1046,9 @@ impl Watcher {
     // the next edit of a file whose declarations do not change rechecks that file instead of everything importing
     // it. The next cycle cancels the computation and waits for the chunk in progress (`stop_signature_job`). The
     // test harness leaves the placeholders, as Go does, unless the scenario asks for the job (`run_signature_job`).
-    fn start_signature_job(&mut self) {
+    // `cached`: the file system cache of the program's build. The declaration emit looks up files for each module
+    // specifier it makes, most of which the build looked up too.
+    fn start_signature_job(&mut self, cached: BuildCache) {
         let Some(program) = self.program else { return };
         if let Some(testing) = self.testing {
             if testing.run_signature_job() {
@@ -1054,6 +1066,7 @@ impl Watcher {
             .spawn(move || {
                 let start = std::time::Instant::now();
                 let stored = program.compute_placeholder_signatures(&ctx, SIGNATURE_JOB_CHUNK);
+                drop(cached);
                 if let Some(log) = wm.debug_log() {
                     let state = if ctx.err().is_some() { "canceled" } else { "done" };
                     log(&format!(

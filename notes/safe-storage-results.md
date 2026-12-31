@@ -4,7 +4,9 @@ The [source audit](unsafe-audit.md) covers the move from 466 handwritten
 unsafe sites and 29 manual thread-safety implementations to zero of each.
 The [porting guide](../docs/PORTING.md#memory-model-the-important-part)
 describes the borrowing and mutation rules. The [earlier experiments](safe-storage-migration.md)
-include versions that still used a reserved address range.
+include versions that still used a reserved address range. The
+[architecture review](safe-storage-architecture.md) separates the cost
+of wider links, retaining files and changes to graph access.
 
 ## What changed
 

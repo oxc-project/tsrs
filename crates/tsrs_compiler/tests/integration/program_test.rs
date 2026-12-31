@@ -1004,9 +1004,10 @@ fn renewed_checkers_forget_the_pieces_they_checked() {
         return;
     }
     // The owner takes a piece that the other checker does not start in time, which a busy machine can cause. Each
-    // attempt's file is longer, up to a limit, so that a checker that starts late still gets its piece.
+    // attempt's file is longer, up to a limit, so that a checker that starts late still gets its piece. The attempts are
+    // few because their programs are never freed.
     let mut big = String::new();
-    for attempt in 0..50 {
+    for attempt in 0..12 {
         if attempt < 10 {
             for i in attempt * 20000..(attempt + 1) * 20000 {
                 let _ =

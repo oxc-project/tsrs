@@ -1062,10 +1062,7 @@ impl Checker {
         if check_mode == CheckMode::Normal {
             // We can use a cached resolved type if no optionality was included in that type.
             if let Some(symbol) = self.get_symbol_of_declaration(node)
-                && let Some(resolved_type) = self
-                    .value_symbol_links
-                    .try_get_if_id_assigned(symbol)
-                    .and_then(|links| links.resolved_type.get())
+                && let Some(resolved_type) = self.value_symbol_links.resolved_type(symbol)
                 && !(self.strict_null_checks && is_optional_declaration(node))
             {
                 return Some(resolved_type);

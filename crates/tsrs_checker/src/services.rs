@@ -464,7 +464,7 @@ impl Checker {
         if ancestor_node.is_some() {
             let mut cached_resolved_signatures: Vec<(P<SignatureLinks>, Option<P<Signature>>)> =
                 Vec::new();
-            let mut cached_types: Vec<(P<ValueSymbolLinks>, Option<P<Type>>)> = Vec::new();
+            let mut cached_types: Vec<(&'static ValueSymbolLinks, Option<P<Type>>)> = Vec::new();
             while let Some(an) = ancestor_node {
                 let signature_links = self.signature_links.get(an);
                 cached_resolved_signatures
@@ -538,11 +538,9 @@ impl Checker {
                     return vec![left_spread, right_spread.unwrap()];
                 }
             }
-            if self.mapped_symbol_links.has(symbol) {
-                let synthetic_origin = self.mapped_symbol_links.get(symbol).synthetic_origin.get();
-                if let Some(synthetic_origin) = synthetic_origin {
-                    return vec![synthetic_origin];
-                }
+            let mapped_links = self.value_symbol_links.try_mapped(symbol);
+            if let Some(origin) = mapped_links.and_then(|links| links.synthetic_origin.get()) {
+                return vec![origin];
             }
             let target = self.try_get_target(symbol);
             if let Some(target) = target {

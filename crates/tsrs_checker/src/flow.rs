@@ -4009,8 +4009,8 @@ impl Checker {
         if symbol.flags().intersects(SymbolFlags::Variable | SymbolFlags::Property) {
             if symbol.check_flags().intersects(CheckFlags::Mapped) {
                 let origin = self
-                    .mapped_symbol_links
-                    .try_get(symbol)
+                    .value_symbol_links
+                    .try_mapped(symbol)
                     .and_then(|links| links.synthetic_origin.get());
                 if let Some(origin) = origin
                     && self.get_explicit_type_of_symbol(origin, diagnostic).is_some()

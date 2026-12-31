@@ -32,11 +32,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Two parts of crates/tsrs_checker/src follow the design of FTL TS (https://github.com/rysana-os/ftlc):
-single-constituent intersection property reuse (`get_properties_of_union_or_intersection_type` and
-`has_plain_member_table` in checker_09.rs), and direct intersection property never-reduction
-(`property_reduces_to_never_direct` and `some_property_reduces_to_never` in checker_11.rs). FTL TS is under this
-license:
+Three parts of crates/tsrs_checker/src follow the design of FTL TS (https://github.com/rysana-os/ftlc): inline links
+beside checker-owned symbols (`ValueLinkStore` and `LinksRoom` in links.rs), single-constituent intersection property
+reuse (`get_properties_of_union_or_intersection_type` and `has_plain_member_table` in checker_09.rs), and direct
+intersection property never-reduction (`property_reduces_to_never_direct` and `some_property_reduces_to_never` in
+checker_11.rs). FTL TS is under this license:
 
 MIT License
 

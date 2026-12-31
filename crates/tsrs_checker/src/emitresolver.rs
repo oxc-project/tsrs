@@ -734,7 +734,7 @@ impl EmitResolver {
                     None => c.get_symbol_of_declaration(declaration).unwrap(),
                 };
                 let t = c.get_type_of_symbol(symbol);
-                let _ = c.mapped_symbol_links.has(symbol);
+                let _ = c.value_symbol_links.try_mapped(symbol);
                 symbol.flags().intersects(SymbolFlags::Property)
                     && symbol.flags().intersects(SymbolFlags::Optional)
                     && is_optional_declaration(declaration)

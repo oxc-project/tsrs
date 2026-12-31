@@ -1,5 +1,6 @@
 use rustc_hash::FxHashMap;
 use std::cell::Cell;
+use std::sync::atomic::Ordering;
 use tsrs_ast as ast;
 use tsrs_ast::Symbol;
 use tsrs_ast::SymbolFlags;
@@ -362,5 +363,103 @@ fn ids_past_the_old_cap_stay_dense() {
         let value = values.get(node);
         assert_eq!(value.get().get(), n);
         assert_eq!(values.try_get(node), Some(value));
+    }
+}
+
+// A symbol that a checker has made has that checker's links in front of it. Another checker's links of the same symbol are
+// in that checker's table, and so are the links of symbols that no checker has made.
+#[test]
+fn value_links_of_a_symbol_belong_to_one_checker() {
+    let mut first = ValueLinkStore::default();
+    let mut second = ValueLinkStore::default();
+    let declared = Symbol::new(SymbolFlags::Property, "declared");
+    let own = Symbol::new_behind_links(
+        SymbolFlags::Property | SymbolFlags::Transient,
+        "own",
+        first.state_of_new(),
+    );
+    let instance = Symbol::new_shared_data_behind_links(declared, first.state_of_new());
+    assert_eq!((own.name(), instance.name()), ("own", "declared"));
+    for symbol in [declared, own, instance] {
+        assert!(first.resolved_type(symbol).is_none());
+        assert_eq!(ast::get_assigned_raw_symbol_id(symbol), 0, "reading a type assigns no id");
+        assert!(!first.has(symbol));
+        let links = first.get(symbol);
+        links.set_target(Some(own));
+        symbol.set_check_flags(ast::CheckFlags::Readonly);
+        assert_eq!(symbol.check_flags(), ast::CheckFlags::Readonly);
+        assert!(std::ptr::eq(links, first.get(symbol)));
+        assert!(first.try_get(symbol).is_some_and(|l| std::ptr::eq(l, links)));
+
+        assert!(!second.has(symbol));
+        assert_eq!(second.get(symbol).target(), None);
+        second.get(symbol).set_target(Some(declared));
+        assert_eq!(second.get(symbol).target(), Some(declared));
+        assert_eq!(links.target(), Some(own));
+    }
+}
+
+// The same for the second kind of links, which only the members of mapped types have in front of them.
+#[test]
+fn mapped_links_of_a_symbol_belong_to_one_checker() {
+    let mut first = ValueLinkStore::default();
+    let mut second = ValueLinkStore::default();
+    let declared = Symbol::new(SymbolFlags::Property, "declared");
+    let flags = SymbolFlags::Property | SymbolFlags::Transient;
+    let spread = Symbol::new_behind_links(flags, "spread", first.state_of_new());
+    let member = Symbol::new_behind_mapped_links(flags, "member", first.state_of_new());
+    member.set_check_flags(ast::CheckFlags::Mapped);
+    assert_eq!((member.name(), member.check_flags()), ("member", ast::CheckFlags::Mapped));
+    assert!(first.try_mapped(spread).is_none());
+    for symbol in [declared, spread, member] {
+        let links = first.mapped(symbol);
+        links.synthetic_origin.set(Some(spread));
+        assert!(std::ptr::eq(links, first.mapped(symbol)));
+        assert!(first.try_mapped(symbol).is_some_and(|l| std::ptr::eq(l, links)));
+
+        assert!(second.try_mapped(symbol).is_none());
+        second.mapped(symbol).synthetic_origin.set(Some(declared));
+        assert_eq!(links.synthetic_origin.get(), Some(spread));
+        first.get(symbol).set_target(Some(declared));
+        assert_eq!(first.get(symbol).target(), Some(declared));
+        assert_eq!(first.mapped(symbol).synthetic_origin.get(), Some(spread));
+    }
+}
+
+// A language server makes checkers for days, and one of them can meet a symbol that a much earlier one has made. It must not
+// take the links there for its own, not even when the numbers that tell checkers apart have run out.
+#[test]
+fn links_of_a_symbol_stay_its_checkers_however_many_follow() {
+    if !crate::isolated::in_child(
+        "links_test::links_of_a_symbol_stay_its_checkers_however_many_follow",
+    ) {
+        return;
+    }
+    let with_symbol = || {
+        let mut checker = ValueLinkStore::default();
+        let symbol = Symbol::new_behind_mapped_links(
+            SymbolFlags::Property | SymbolFlags::Transient,
+            "own",
+            checker.state_of_new(),
+        );
+        checker.get(symbol).set_target(Some(symbol));
+        checker.mapped(symbol).synthetic_origin.set(Some(symbol));
+        (checker, symbol)
+    };
+    let mut checkers = vec![with_symbol()];
+    for later in 1..70_000 {
+        let checker = ValueLinkStore::default();
+        assert!(!checker.has(checkers[0].1), "checker {later} later");
+        assert!(checker.try_mapped(checkers[0].1).is_none(), "checker {later} later");
+    }
+    NEWEST_OWNER.store(LAST_OWNER - 2, Ordering::Relaxed);
+    checkers.extend(std::iter::repeat_with(with_symbol).take(4)); // the last two numbers, and twice none
+    for (i, (checker, _)) in checkers.iter().enumerate() {
+        for (j, &(_, symbol)) in checkers.iter().enumerate() {
+            let target = checker.try_get(symbol).and_then(ValueSymbolLinks::target);
+            assert_eq!(target, (i == j).then_some(symbol), "checker {i} and the symbol of {j}");
+            let origin = checker.try_mapped(symbol).and_then(|links| links.synthetic_origin.get());
+            assert_eq!(origin, (i == j).then_some(symbol), "checker {i} and the symbol of {j}");
+        }
     }
 }

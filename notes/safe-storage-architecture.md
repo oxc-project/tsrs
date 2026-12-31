@@ -153,6 +153,60 @@ Serial RSS rose in all 28 pairs. The second used four default pairs.
 Although it avoided both temporary and permanent list copies on a match,
 serial elapsed time rose in 48 of 88 pairs. I left both changes out.
 
+## How often can a member table supply the property list?
+
+A lookup by name and an iteration in declaration order can use the same
+storage. That requires the original slots to remain stable. An alias may
+reenter the checker while it collects the named properties. A type can
+also publish a different table while resolving a recursive base type.
+
+I measured four kinds of privately built maps in a development build.
+On the seven projects, **77–94%** of publications met all of these
+conditions at the point of measurement.
+
+* The layout was new, with no calls, constructors or index signatures.
+* Each key matched its symbol's name.
+* Filtering and sorting produced exactly the same symbols in the same order.
+
+On VS Code, 349,726 of 371,282 publications qualified. Counting 24 bytes
+for a separate member record and eight per property slot gives 16.24 MiB
+of potential savings. I also counted writes to the separate table used
+to diagnose overwritten object literal properties. On VS Code, 818,019
+of 825,858 writes had no later spread to read them.
+
+Three release experiments compared against D. Each ran four serial
+and six default pairs per project after warmups. All 504 invocations
+matched their comparison build on output and exit status. The last
+two columns use the default checker count.
+
+| Experiment | Serial instructions | Serial elapsed | Serial RSS | Elapsed | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Publish privately built maps for read-only lookup | −0.09% | +0.03% | −0.07% | +0.19% | −0.11% |
+| Skip writes with no later spread | −0.07% | −0.41% | +0.00% | +0.18% | +0.19% |
+| Reuse the slots after comparing with a sorted vector | +0.15% | +0.26% | −0.83% | +0.16% | −0.79% |
+
+The last implementation published the map before resolving aliases.
+It switched to a full record if recursive writes occurred. It reduced
+peak RSS in all 28 serial pairs and 31 of 42 default pairs, but used
+more instructions in 24 serial pairs. The temporary vector and a second
+pass comparing slots still cost work. I left these versions out.
+
+### A declaration difference that predates the migration
+
+While checking the order of inferred properties, I compared the pinned
+Go compiler with A and D on this input.
+
+```ts
+export const data = { "\u007fbar": 1, visible: true };
+```
+
+With `--strict --target es2022 --module esnext --declaration
+--emitDeclarationOnly`, Go emitted both properties. A and D emitted
+only `visible`, with and without `TSRS_FAST=1`. Go reserves names that
+start with byte 0xFE. The [Rust representation](../docs/AST.md) uses
+U+007F, which can also begin a user name. This case is separate from
+the performance comparisons.
+
 ## What to change next
 
 * Separate a stored link from a borrowed view. A four-byte index needs an

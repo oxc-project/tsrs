@@ -6,9 +6,9 @@ It is a derivative work of TypeScript, Copyright (c) Microsoft Corporation, whic
 License, Version 2.0 (see LICENSE); the bundled lib.*.d.ts files and the structure of the code come from that
 project. The tsrs binary embeds those lib.*.d.ts files.
 
-The walk from a type's few members to a long list of properties (`pick_properties` in
-crates/tsrs_checker/src/relater_1.rs) follows the design of ts-rattle (https://github.com/pingdotgg/ts-rattle), which
-is under this license:
+Two parts of crates/tsrs_checker/src follow the design of ts-rattle (https://github.com/pingdotgg/ts-rattle): the walk
+from a type's few members to a long list of properties (`pick_properties` in relater_1.rs), and the table of what a type
+mapper has instantiated (`MapperCache` in mappercache.rs). ts-rattle is under this license:
 
 MIT License
 

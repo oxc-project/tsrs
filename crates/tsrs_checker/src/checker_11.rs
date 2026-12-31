@@ -1220,8 +1220,21 @@ impl Checker {
     }
 
     // checker.go:22496
+    #[inline]
     pub(crate) fn instantiate_type(&mut self, t: P<Type>, m: Option<P<TypeMapper>>) -> P<Type> {
-        self.instantiate_type_with_alias(t, m, None /*alias*/)
+        match m {
+            Some(m) => self.instantiate_type_by(t, m),
+            None => t,
+        }
+    }
+
+    /// `instantiate_type_with_alias` without an alias, by a mapper that is there. Every path returns or ends in a call.
+    #[inline(never)]
+    fn instantiate_type_by(&mut self, t: P<Type>, m: P<TypeMapper>) -> P<Type> {
+        if t.flags().intersects(TypeFlags::TypeParameter) && m.is_plain() {
+            return self.instantiate_type_parameter(t, m);
+        }
+        self.instantiate_type_with_alias(t, Some(m), None /*alias*/)
     }
 
     // checker.go:22500
@@ -1275,6 +1288,39 @@ impl Checker {
         self.instantiate_type_with_alias_worker(t, m, alias)
     }
 
+    /// The error of `instantiateTypeWithAlias` at its limit.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn report_instantiation_limit(&mut self) -> P<Type> {
+        // We have reached 100 recursive type instantiations, or 5M type instantiations caused by the same statement
+        // or expression. There is a very high likelihood we're dealing with a combination of infinite generic types
+        // that perpetually generate new type identities, so we stop the recursion here by yielding the error type.
+        let circular_type_names = self.get_circular_type_names();
+        match circular_type_names.len().cmp(&1) {
+            std::cmp::Ordering::Equal => {
+                self.error(
+                    self.current_node,
+                    &diagnostics::INSTANTIATIONS_OF_TYPE_0_APPEAR_INFINITELY_CIRCULAR,
+                    &[&circular_type_names[0]],
+                );
+            }
+            std::cmp::Ordering::Greater => {
+                let names: Vec<&str> =
+                    circular_type_names.iter().map(std::string::String::as_str).collect();
+                let quoted = quoted_and_comma_separated(&names);
+                self.error(self.current_node, &diagnostics::INSTANTIATIONS_OF_THE_FOLLOWING_TYPES_APPEAR_INFINITELY_CIRCULAR_COLON_0, &[&quoted]);
+            }
+            std::cmp::Ordering::Less => {
+                self.error(
+                    self.current_node,
+                    &diagnostics::TYPE_INSTANTIATION_IS_EXCESSIVELY_DEEP_AND_POSSIBLY_INFINITE,
+                    &[],
+                );
+            }
+        }
+        self.error_type
+    }
+
     #[inline(never)]
     fn instantiate_type_with_alias_worker(
         &mut self,
@@ -1283,39 +1329,12 @@ impl Checker {
         alias: Option<P<TypeAlias>>,
     ) -> P<Type> {
         if self.instantiation_stack.len() == 100 || self.instantiation_count >= 5_000_000 {
-            // We have reached 100 recursive type instantiations, or 5M type instantiations caused by the same statement
-            // or expression. There is a very high likelihood we're dealing with a combination of infinite generic types
-            // that perpetually generate new type identities, so we stop the recursion here by yielding the error type.
-            let circular_type_names = self.get_circular_type_names();
-            match circular_type_names.len().cmp(&1) {
-                std::cmp::Ordering::Equal => {
-                    self.error(
-                        self.current_node,
-                        &diagnostics::INSTANTIATIONS_OF_TYPE_0_APPEAR_INFINITELY_CIRCULAR,
-                        &[&circular_type_names[0]],
-                    );
-                }
-                std::cmp::Ordering::Greater => {
-                    let names: Vec<&str> =
-                        circular_type_names.iter().map(std::string::String::as_str).collect();
-                    let quoted = quoted_and_comma_separated(&names);
-                    self.error(self.current_node, &diagnostics::INSTANTIATIONS_OF_THE_FOLLOWING_TYPES_APPEAR_INFINITELY_CIRCULAR_COLON_0, &[&quoted]);
-                }
-                std::cmp::Ordering::Less => {
-                    self.error(
-                        self.current_node,
-                        &diagnostics::TYPE_INSTANTIATION_IS_EXCESSIVELY_DEEP_AND_POSSIBLY_INFINITE,
-                        &[],
-                    );
-                }
-            }
-            return self.error_type;
+            return self.report_instantiation_limit();
         }
         if self.keyof_memo.recording {
             self.keyof_memo.record_mapper(m);
         }
         let index = self.find_active_mapper(m);
-        let mut key = CacheHashKey::default();
         match index {
             None => {
                 // A newly pushed mapper has an empty cache, and the result is not cached below.
@@ -1325,8 +1344,13 @@ impl Checker {
                 );
             }
             Some(index) => {
-                key = get_active_mapper_cache_key(t, alias);
-                if let Some(cached_type) = self.active_type_mappers_caches[index].get(&key) {
+                let cache = &self.active_type_mappers_caches[index];
+                let cached = if alias.is_none() {
+                    cache.get(t)
+                } else {
+                    cache.get_aliased(&get_active_mapper_cache_key(t, alias))
+                };
+                if let Some(cached_type) = cached {
                     crate::sitecount::hit("active mapper cache (instantiateTypeWithAlias)", "hit");
                     return cached_type;
                 }
@@ -1344,7 +1368,12 @@ impl Checker {
         match index {
             None => self.pop_active_mapper(),
             Some(index) => {
-                self.active_type_mappers_caches[index].insert(key, result);
+                let cache = &mut self.active_type_mappers_caches[index];
+                if alias.is_none() {
+                    cache.insert(t, result);
+                } else {
+                    cache.insert_aliased(get_active_mapper_cache_key(t, alias), result);
+                }
             }
         }
         self.instantiation_stack.pop();
@@ -1352,16 +1381,9 @@ impl Checker {
     }
 }
 
-// Without an alias the key is just the type ID, which avoids hashing. Hashed keys have
-// a nonzero high half with overwhelming probability, so the two kinds do not collide.
+/// The key of an instantiation with an alias. (Without one Go's key is the type's id, as `MapperCache`'s is.)
 // checker.go:22808
-#[inline]
 fn get_active_mapper_cache_key(t: P<Type>, alias: Option<P<TypeAlias>>) -> CacheHashKey {
-    if alias.is_none() {
-        // Go's `clearableMap.slot` spreads the id; `PackedMap` hashes the low word as it is, so the id is spread here,
-        // by an odd multiplier (a bijection: two ids still never share a key).
-        return CacheHashKey { hi: 0, lo: u64::from(t.id.0).wrapping_mul(0x9e37_79b9_7f4a_7c15) };
-    }
     let mut b = KeyBuilder::default();
     b.write_type(t);
     b.write_alias(alias);
@@ -1444,7 +1466,7 @@ impl Checker {
     pub(crate) fn push_active_mapper(&mut self, mapper: P<TypeMapper>) {
         // The cap may contain an empty cache from popActiveMapper; reuse it (here: the caches past `active_mappers`).
         if self.active_mappers.len() == self.active_type_mappers_caches.len() {
-            self.active_type_mappers_caches.push(PackedMap::default());
+            self.active_type_mappers_caches.push(crate::mappercache::MapperCache::default());
         }
         self.active_mappers.push(mapper);
     }
@@ -1453,20 +1475,14 @@ impl Checker {
     pub(crate) fn pop_active_mapper(&mut self) {
         self.active_mappers.pop();
         // Clear the cache, but leave it in the list for later reuse.
-        let cache = &mut self.active_type_mappers_caches[self.active_mappers.len()];
-        // Go's caches are `clearableMap`s, which clear in constant time by starting a new generation. A `PackedMap`
-        // clears an empty table in constant time and otherwise rewrites a control byte per bucket, so a table one large
-        // instantiation grew is dropped instead of cleared (notes/cpu-checker.md).
-        if cache.capacity() > 64 && cache.capacity() > 4 * cache.len() {
-            *cache = PackedMap::default();
-        } else {
-            cache.clear();
-        }
+        self.active_type_mappers_caches[self.active_mappers.len()].clear();
     }
 
     // checker.go:22596
+    #[inline]
     pub(crate) fn find_active_mapper(&self, mapper: P<TypeMapper>) -> Option<usize> {
-        find_last_index(&self.active_mappers, |&m| m == mapper)
+        // An active mapper is nearly always the last one.
+        self.active_mappers.iter().rposition(|&m| m == mapper)
     }
 
     // checker.go:22600

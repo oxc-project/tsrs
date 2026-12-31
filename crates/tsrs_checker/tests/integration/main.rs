@@ -4,5 +4,6 @@ mod checker_inference_priority_tests;
 mod isolated;
 mod links_test;
 mod mapper_test;
+mod mappercache_test;
 mod printer_symbol_table_kind_tests;
 mod types_test;

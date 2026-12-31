@@ -1217,8 +1217,7 @@ fn create_program(
 
 /// The threads a request may run at once: `RAYON_NUM_THREADS`, or the available cores.
 pub(crate) fn thread_budget() -> usize {
-    rayon_num_threads()
-        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZero::get))
+    rayon_num_threads().unwrap_or_else(tsrs_core::cores::available)
 }
 
 /// `RAYON_NUM_THREADS` (oxlint's thread count), when set to a positive integer.

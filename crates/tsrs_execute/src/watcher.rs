@@ -214,7 +214,11 @@ pub(crate) fn run_watcher(
     if testing.is_none()
         && sys.get_environment_variable("TS_WATCH_DEBUG").is_some_and(|v| !v.is_empty())
     {
-        wm.set_debug_log(Arc::clone(&writer));
+        // Each line at once: stdout is block-buffered, and the next status line can be an edit away.
+        wm.set_debug_log(Arc::new(move |t: &str| {
+            sys.write(t);
+            sys.flush();
+        }));
     }
     if let Some(backend) = backend {
         WatchManager::set_backend(&mut wm.lock(), backend);
@@ -1063,8 +1067,11 @@ impl Watcher {
         }
         let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
         let wm = Arc::clone(&self.wm);
+        // When one checker has all of the files, their declarations are emitted on this thread: it needs a checker
+        // thread's stack.
         let job = std::thread::Builder::new()
             .name("tsrs-signatures".to_string())
+            .stack_size(512 << 20)
             .spawn(move || {
                 let start = std::time::Instant::now();
                 let stored = program.compute_placeholder_signatures(&ctx, SIGNATURE_JOB_CHUNK);

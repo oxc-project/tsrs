@@ -988,9 +988,8 @@ impl Orchestrator {
         } else if let Some(builders) = self.opts.command.build_options.builders {
             builders as usize
         } else if self.fast_build_sizing() {
-            let parallelism =
-                std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-            tsrs_compiler::checkerpool::fast_build_builders(parallelism as i64) as usize
+            tsrs_compiler::checkerpool::fast_build_builders(tsrs_core::cores::available() as i64)
+                as usize
         } else {
             4
         }
@@ -1007,9 +1006,7 @@ impl Orchestrator {
             .checker_budget
             .get_or_init(|| {
                 self.fast_build_sizing().then(|| {
-                    let parallelism = std::thread::available_parallelism()
-                        .map_or(1, std::num::NonZero::get)
-                        as i64;
+                    let parallelism = tsrs_core::cores::available() as i64;
                     let capacity = (FAST_BUILD_CHECKERS_PER_CORE * parallelism) as usize;
                     CheckerBudget {
                         parallelism,
@@ -1174,7 +1171,11 @@ impl Orchestrator {
                     .is_some_and(|v| !v.is_empty())
                 {
                     let sys = self.opts.sys;
-                    self.wm.set_debug_log(Arc::new(move |t: &str| sys.write(t)));
+                    // Each line at once, as in watcher.rs.
+                    self.wm.set_debug_log(Arc::new(move |t: &str| {
+                        sys.write(t);
+                        sys.flush();
+                    }));
                 }
                 self.wm.ensure_default_backend(&mut state);
             }
@@ -1381,8 +1382,10 @@ impl Orchestrator {
             return;
         }
         let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
+        // The stack of a checker thread, as in watcher.rs.
         let job = std::thread::Builder::new()
             .name("tsrs-signatures".to_string())
+            .stack_size(512 << 20)
             .spawn(move || {
                 let start = std::time::Instant::now();
                 let mut stored = 0;

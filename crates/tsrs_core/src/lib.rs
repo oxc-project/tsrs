@@ -27,6 +27,7 @@ pub use frozen::{FrozenCell, FrozenRef, FrozenRefMut, OwnedCell, OwnedTaggedStrC
 
 pub mod collections;
 pub mod compat;
+pub mod cores;
 pub mod debug;
 pub mod fast;
 pub mod festats;

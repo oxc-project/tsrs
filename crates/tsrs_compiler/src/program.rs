@@ -569,11 +569,7 @@ pub fn worker_pool() -> &'static rayon::ThreadPool {
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .filter(|&n| n > 0)
-            .unwrap_or_else(|| {
-                std::thread::available_parallelism()
-                    .map_or(1, std::num::NonZero::get)
-                    .min(PARSE_THREAD_CAP)
-            });
+            .unwrap_or_else(|| tsrs_core::cores::available().min(PARSE_THREAD_CAP));
         build_worker_pool(threads)
     })
 }

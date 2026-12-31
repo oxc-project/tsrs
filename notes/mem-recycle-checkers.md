@@ -71,16 +71,17 @@ by 10.6%), not in tsrs.
   Symbols / Instantiations / lazy-member counters too (added in `Program::type_count` etc.), and it is dropped, then
   its region (which runs the drops of the values in it and gives its chunks back).
 - Applies where leaf freeing is allowed (`ProgramOptions::checker_recycling`: the CLI's `--noEmit` check without
-  declaration diagnostics, `--explainFiles` or Go's check history), but independent of the checker count, and only
-  with more than one checker. No later pass runs a checker over a checked file there, which is what makes dropping it
-  safe; the pass already drops the diagnostics a checker files in files it does not check.
-- With recycling, each checker's queue is heavy files first, then its leaves, then the rest in order: the leaves'
-  regions (1.55 GB here) go early, while the checkers are young.
+  declaration diagnostics, `--explainFiles` or Go's check history), but independent of the checker count, except under
+  `--singleThreaded`. Since 2026-12-31 that includes one checker, which `--fast` starts on one core. No later pass
+  runs a checker over a checked file there, which is what makes dropping it safe; the pass already drops the
+  diagnostics a checker files in files it does not check.
+- With recycling and more than one checker, each checker's queue is heavy files first, then its leaves, then the rest in
+  order: the leaves' regions (1.55 GB here) go early, while the checkers are young. One checker keeps the usual order.
 - `Checkers: retired` in `--extendedDiagnostics`. `--maxMemory` sizes take K, M or G (binary); a bare number is MiB.
   A checker smaller than 128 MiB is never retired (`TSRS_RETIRE_MIN`), so a target below the front end plus fresh
   checkers costs retirements but does not thrash.
 - `crates/tsrs_cli/tests/recycle_checkers.rs`: every testdata/regressions case with `--maxMemory 1M` and
-  `TSRS_RETIRE_MIN=0` (a retirement after nearly every file) at 2 checkers in poison mode and at 3, against tsgo-ref's expected output.
+  `TSRS_RETIRE_MIN=0` (a retirement after nearly every file) at 1 and 2 checkers in poison mode and at 3, against tsgo-ref's expected output.
 
 ## 3. Numbers of the first version, a per-checker budget (8 checkers)
 

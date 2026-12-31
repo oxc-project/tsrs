@@ -59,7 +59,7 @@ libc = "0.2"
 regex = "1"
 # use-libc-auxv: by default rustix reads the auxiliary vector from the kernel, which panics without PR_GET_AUXV and /proc,
 # and crashes under Valgrind, whose vDSO address it dereferences.
-rustix = { version = "1.1.5", features = ["event", "fs", "param", "process", "time", "use-libc-auxv"] }
+rustix = { version = "1.1.5", features = ["event", "fs", "param", "process", "thread", "time", "use-libc-auxv"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 sha2 = "0.11"

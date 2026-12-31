@@ -3366,6 +3366,10 @@ impl Checker {
 
     // grammarchecks.go:2059
     pub(crate) fn check_grammar_numeric_literal(&mut self, node: P<Node>) {
+        // tsrs: emits only suggestion diagnostics.
+        if !self.wants_suggestions {
+            return;
+        }
         let node_text = scanner::get_text_of_node(node);
         let numeric_literal = node.as_numeric_literal();
 

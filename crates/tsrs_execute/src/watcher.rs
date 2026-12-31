@@ -787,6 +787,7 @@ impl Watcher {
         }
 
         let mut program_options = ProgramOptions::new(self.config, Arc::clone(&host));
+        program_options.suggestions = false;
         // Each cycle replaces the program; its checkers' regions are freed with it (`install_program`), and what the
         // file loader allocates with the data the programs updated from it share.
         program_options.checker_regions = true;

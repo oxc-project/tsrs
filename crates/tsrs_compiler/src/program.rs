@@ -73,6 +73,11 @@ pub struct ProgramOptions {
     /// The one-shot CLI keeps every file's text alive for the lifetime of the resolution maps.
     /// Hosts that can replace files while reusing those maps must leave this off.
     pub borrow_import_names: bool,
+    /// tsrs-only: whether callers may request `get_suggestion_diagnostics`.
+    ///
+    /// The language server, API, and test runner leave this on; CLI commands that never print suggestions set it to
+    /// false so checkers skip suggestion-only work (`Checker::wants_suggestions`).
+    pub suggestions: bool,
     /// tsrs-only: whether the type-check pass may retire a checker under `--maxMemory` and go on
     /// with a fresh one (checkerpool.rs `retire_checker`; the CLI's `--noEmit` check, where no later pass needs the
     /// checker that checked a file).
@@ -129,6 +134,7 @@ impl ProgramOptions {
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
             borrow_import_names: false,
+            suggestions: true,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -162,6 +168,7 @@ impl ProgramOptions {
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
             borrow_import_names: false,
+            suggestions: config.suggestions,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -185,6 +192,7 @@ impl ProgramOptions {
             skip_module_resolution: self.skip_module_resolution,
             regions: self.regions.clone(),
             borrow_import_names: self.borrow_import_names && self.regions.is_none(),
+            suggestions: self.suggestions,
             size_load_pool: self.size_load_pool,
         }
     }
@@ -201,6 +209,7 @@ pub struct ProgramConfig {
     pub(crate) regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
     pub(crate) size_load_pool: bool,
     pub(crate) borrow_import_names: bool,
+    pub(crate) suggestions: bool,
 }
 
 impl ProgramConfig {

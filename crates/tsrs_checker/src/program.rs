@@ -9,6 +9,10 @@ pub use tsrs_tsoptions::{ParsedCommandLine, SourceOutputAndProjectReference};
 /// `ast.HasFileName` parameters are `P<SourceFile>`.
 pub trait Program: Send + Sync {
     fn options(&self) -> P<CompilerOptions>;
+    /// Whether callers may ask this program's checkers for suggestion diagnostics.
+    fn wants_suggestions(&self) -> bool {
+        true
+    }
     fn source_files(&self) -> &'static [P<SourceFile>];
     fn bind_source_files(&self);
     fn file_exists(&self, file_name: &str) -> bool;

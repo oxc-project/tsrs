@@ -15,6 +15,10 @@ impl tsrs_checker::Program for Program {
         Program::options(self)
     }
 
+    fn wants_suggestions(&self) -> bool {
+        self.opts.suggestions
+    }
+
     fn source_files(&self) -> &'static [P<SourceFile>] {
         self.files
     }

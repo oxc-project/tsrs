@@ -1172,6 +1172,7 @@ fn create_program(
     options.use_source_of_project_reference = references;
     options.regions = loader_regions;
     options.borrow_import_names = !free_on_drop;
+    options.suggestions = false;
     options.leaf_files = leaf_files;
     // The checkers' memory goes back with the program (`free_unshared_program`), before the next program's is built.
     options.checker_regions = free_on_drop;

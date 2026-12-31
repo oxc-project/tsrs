@@ -305,14 +305,16 @@ fn name_proxy_uses_the_outer_table_graph() {
 }
 
 #[test]
-fn inline_tag_collision_survives_promotion_and_delete() {
+fn inline_filter_collision_survives_promotion_and_delete() {
     let db = &tsrs_ast::FileStorage::new(8192);
 
-    let mut seen = [None; 128];
-    let (a, b) = (0..=128)
+    // Both positions in the table's rejection filter coincide.
+    let mut seen = [None; 1024];
+    let (a, b) = (0..=1024)
         .find_map(|i| {
             let key = tsrs_core::alloc_str(db, &format!("property_inline_collision_{i:03}"));
-            let tag = (HashedName::new(key).hash() >> 24) & 127;
+            let hash = HashedName::new(key).hash();
+            let tag = (hash & 31) | (((hash >> 6) & 31) << 5);
             seen[tag as usize].replace(key).map(|old| (old, key))
         })
         .unwrap();
@@ -321,6 +323,7 @@ fn inline_tag_collision_survives_promotion_and_delete() {
     let alias = Symbol::new(db, SymbolFlags::Property, "alias");
     let source = SymbolTable::new(db);
     source.set(db, a, first);
+    assert_eq!(source.lookup(b), None);
     source.set(db, b, alias);
     assert_eq!(source.lookup(b), Some(alias));
     source.set(db, b, second);

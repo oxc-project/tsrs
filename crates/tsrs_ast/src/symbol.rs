@@ -714,7 +714,7 @@ pub fn get_source_file_of_symbol<'db>(
 // Go's `SymbolTable` is a `*SymbolMap` that iterates in insertion order. Here it is an arena object handled as
 // `P<SymbolTable>`; a Go nil table is `None`. Iteration is in insertion order and returns snapshots.
 //
-// Store the first two entries inline. Linear tables own a short buffer. Above
+// Store the first entry inline. Larger linear tables own a short buffer. Above
 // the linear limit a boxed vector and hash index preserve insertion order.
 // Replacing a name keeps its position. Deletion shifts later entries down.
 //
@@ -725,14 +725,13 @@ pub struct SymbolTable<'db>(FrozenCell<SymbolMap<'db>>);
 
 const SYMBOL_TABLE_LINEAR_MAX: usize = 16;
 
-// Keep the filter at the same offset for every variant. For the two inline entries,
-// store just the high byte of the metadata (proxy and seven fingerprint bits).
-// On promotion recover the entire fingerprint from the key. Fixed-size linear
-// buffers have thin box pointers and use the same full entries as the index.
+// The filter has the same offset in every variant. Fixed-size buffers
+// need only a thin pointer and use the same entries as the index.
 #[repr(u8)]
 enum SymbolMap<'db> {
     Empty { reserve: u8, filter: u32 },
-    Inline { len: u8, tags: [u8; 2], filter: u32, stored: [P<'db, Symbol<'db>>; 2] },
+    One { len: u8, filter: u32, entries: [SymbolMapEntry<'db>; 1] },
+    Two { len: u8, filter: u32, entries: Box<[SymbolMapEntry<'db>; 2]> },
     Four { len: u8, filter: u32, entries: Box<[SymbolMapEntry<'db>; 4]> },
     Eight { len: u8, filter: u32, entries: Box<[SymbolMapEntry<'db>; 8]> },
     Sixteen { len: u8, filter: u32, entries: Box<[SymbolMapEntry<'db>; 16]> },
@@ -749,15 +748,11 @@ impl Clone for SymbolMap<'_> {
     fn clone(&self) -> Self {
         // The checker refills a scratch table for every member layout. Its
         // high-water mark can be hundreds of times the size of a snapshot.
-        if let Self::Inline { len, tags, filter, stored } = *self {
-            return Self::Inline { len, tags, filter, stored };
-        }
         let entries = self.full_entries();
         let filter = self.filter();
         match entries {
             [] => Self::default(),
-            [one] => Self::inline(*one, *one, 1, filter),
-            [a, b] => Self::inline(*a, *b, 2, filter),
+            [one] => Self::One { len: 1, filter, entries: [*one] },
             _ if entries.len() <= SYMBOL_TABLE_LINEAR_MAX => {
                 Self::linear(entries, entries.len(), filter)
             }
@@ -783,8 +778,7 @@ impl Default for SymbolMap<'_> {
 }
 
 const _: () = {
-    const COMPACT: bool = usize::BITS == 32;
-    assert!(size_of::<SymbolMap>() == if COMPACT { 16 } else { 24 });
+    assert!(size_of::<SymbolMap>() == 16);
     assert!(size_of::<SymbolTable>() == size_of::<SymbolMap>() + size_of::<usize>());
 };
 
@@ -882,8 +876,7 @@ impl<'db> SymbolMapEntry<'db> {
     }
 }
 
-/// The common part of inline and full entries. The filter uses different bits
-/// from this tag, so most misses can skip both name reads.
+/// A table entry stripped down to its stored symbol and proxy tag.
 #[derive(Clone, Copy)]
 struct EntryHandle<'db> {
     stored: P<'db, Symbol<'db>>,
@@ -904,19 +897,6 @@ impl<'db> EntryHandle<'db> {
             return SymbolMapEntry::proxy_target(self.stored);
         }
         self.stored
-    }
-
-    fn full(self) -> SymbolMapEntry<'db> {
-        #[cfg(target_pointer_width = "64")]
-        {
-            SymbolMapEntry { stored: self.stored }
-        }
-        #[cfg(target_pointer_width = "32")]
-        {
-            let print = KeyPrint::of(hash_name(self.key()));
-            let proxy = ((self.tag as u32) << 24) & SymbolMapEntry::PROXY;
-            SymbolMapEntry::from_parts(self.stored, print.0 | proxy)
-        }
     }
 }
 
@@ -1037,15 +1017,6 @@ impl<'db> SymbolMap<'db> {
         }
     }
 
-    fn inline(a: SymbolMapEntry<'db>, b: SymbolMapEntry<'db>, len: u8, filter: u32) -> Self {
-        Self::Inline {
-            len,
-            tags: [a.handle().tag, b.handle().tag],
-            filter,
-            stored: [a.stored, b.stored],
-        }
-    }
-
     fn linear(old: &[SymbolMapEntry<'db>], capacity: usize, filter: u32) -> Self {
         fn copy<'db, const N: usize>(old: &[SymbolMapEntry<'db>]) -> Box<[SymbolMapEntry<'db>; N]> {
             let mut entries = Box::new([old[0]; N]);
@@ -1054,7 +1025,8 @@ impl<'db> SymbolMap<'db> {
         }
         let len = old.len() as u8;
         match capacity {
-            0..=4 => Self::Four { len, filter, entries: copy(old) },
+            0..=2 => Self::Two { len, filter, entries: copy(old) },
+            3..=4 => Self::Four { len, filter, entries: copy(old) },
             5..=8 => Self::Eight { len, filter, entries: copy(old) },
             9..=16 => Self::Sixteen { len, filter, entries: copy(old) },
             _ => unreachable!(),
@@ -1065,7 +1037,8 @@ impl<'db> SymbolMap<'db> {
     fn len(&self) -> usize {
         match self {
             Self::Empty { .. } => 0,
-            Self::Inline { len, .. }
+            Self::One { len, .. }
+            | Self::Two { len, .. }
             | Self::Four { len, .. }
             | Self::Eight { len, .. }
             | Self::Sixteen { len, .. } => *len as usize,
@@ -1075,22 +1048,15 @@ impl<'db> SymbolMap<'db> {
 
     #[inline]
     fn entry(&self, i: usize) -> EntryHandle<'db> {
-        match self {
-            Self::Inline { len, tags, stored, .. } => {
-                assert!(i < *len as usize);
-                EntryHandle { stored: stored[i], tag: tags[i] }
-            }
-            _ => self.full_entries()[i].handle(),
-        }
+        self.full_entries()[i].handle()
     }
 
-    /// Entries of tables with full fingerprints. Inline tables use `entry` for
-    /// reads and `with_full_entries` for promotion or a combined name filter.
     #[inline]
     fn full_entries(&self) -> &[SymbolMapEntry<'db>] {
         match self {
             Self::Empty { .. } => &[],
-            Self::Inline { .. } => unreachable!(),
+            Self::One { len, entries, .. } => &entries[..*len as usize],
+            Self::Two { len, entries, .. } => &entries[..*len as usize],
             Self::Four { len, entries, .. } => &entries[..*len as usize],
             Self::Eight { len, entries, .. } => &entries[..*len as usize],
             Self::Sixteen { len, entries, .. } => &entries[..*len as usize],
@@ -1098,18 +1064,11 @@ impl<'db> SymbolMap<'db> {
         }
     }
 
-    fn with_full_entries<R>(&self, f: impl FnOnce(&[SymbolMapEntry<'db>]) -> R) -> R {
-        match self {
-            Self::Inline { len: 0, .. } => f(&[]),
-            Self::Inline { len: 1, .. } => f(&[self.entry(0).full()]),
-            Self::Inline { .. } => f(&[self.entry(0).full(), self.entry(1).full()]),
-            _ => f(self.full_entries()),
-        }
-    }
-
     #[inline]
     fn linear_buffer(&mut self) -> (&mut u8, &mut u32, &mut [SymbolMapEntry<'db>]) {
         match self {
+            Self::One { len, filter, entries } => (len, filter, &mut entries[..]),
+            Self::Two { len, filter, entries } => (len, filter, &mut entries[..]),
             Self::Four { len, filter, entries } => (len, filter, &mut entries[..]),
             Self::Eight { len, filter, entries } => (len, filter, &mut entries[..]),
             Self::Sixteen { len, filter, entries } => (len, filter, &mut entries[..]),
@@ -1136,7 +1095,8 @@ impl<'db> SymbolMap<'db> {
     fn filter(&self) -> u32 {
         match self {
             Self::Empty { filter, .. }
-            | Self::Inline { filter, .. }
+            | Self::One { filter, .. }
+            | Self::Two { filter, .. }
             | Self::Four { filter, .. }
             | Self::Eight { filter, .. }
             | Self::Sixteen { filter, .. }
@@ -1148,7 +1108,8 @@ impl<'db> SymbolMap<'db> {
     fn filter_mut(&mut self) -> &mut u32 {
         match self {
             Self::Empty { filter, .. }
-            | Self::Inline { filter, .. }
+            | Self::One { filter, .. }
+            | Self::Two { filter, .. }
             | Self::Four { filter, .. }
             | Self::Eight { filter, .. }
             | Self::Sixteen { filter, .. }
@@ -1180,11 +1141,6 @@ impl<'db> SymbolMap<'db> {
                 return Err((i, entry.symbol()));
             }
             match self {
-                Self::Inline { tags, stored, .. } => {
-                    let e = SymbolMapEntry::new(db, name, symbol, KeyPrint::of(hash));
-                    tags[i] = e.handle().tag;
-                    stored[i] = e.stored;
-                }
                 Self::Indexed { map, .. } => map.entries[i].set_symbol(db, name, symbol),
                 _ => self.linear_buffer().2[i].set_symbol(db, name, symbol),
             }
@@ -1215,17 +1171,8 @@ impl<'db> SymbolMap<'db> {
         let print = KeyPrint::of(hash);
         let (i, entry) = match self {
             Self::Empty { .. } => return None,
-            Self::Inline { len, tags, stored, .. } => {
-                let tag = (print.0 >> 24) as u8;
-                let i = if *len > 0 && tags[0] & !EntryHandle::PROXY == tag {
-                    0
-                } else if *len == 2 && tags[1] & !EntryHandle::PROXY == tag {
-                    1
-                } else {
-                    return None;
-                };
-                (i, EntryHandle { stored: stored[i], tag: tags[i] })
-            }
+            Self::One { len, entries, .. } => Self::search_linear(entries.as_slice(), *len, print)?,
+            Self::Two { len, entries, .. } => Self::search_linear(entries.as_slice(), *len, print)?,
             Self::Four { len, entries, .. } => {
                 Self::search_linear(entries.as_slice(), *len, print)?
             }
@@ -1279,11 +1226,6 @@ impl<'db> SymbolMap<'db> {
     /// The first fingerprint matched but its key differed.
     #[cold]
     fn search_collision(&self, name: &str, hash: u32, i: usize) -> Option<FoundEntry<'db>> {
-        if let Self::Inline { len, .. } = self {
-            // Both entries may have the same seven-bit fingerprint.
-            let at = (i + 1..*len as usize).find(|&j| same_text(self.entry(j).key(), name))?;
-            return Some(FoundEntry::new(at, self.entry(at)));
-        }
         let print = KeyPrint::of(hash);
         let entries = self.full_entries();
         let matches =
@@ -1313,10 +1255,7 @@ impl<'db> SymbolMap<'db> {
         } else if let Self::Empty { reserve, .. } = self {
             *reserve = (*reserve).max(needed as u8);
         } else {
-            let capacity = match self {
-                Self::Inline { .. } => 2,
-                _ => self.linear_buffer().2.len(),
-            };
+            let capacity = self.linear_buffer().2.len();
             if needed > capacity {
                 self.grow_linear((2 * capacity).max(needed).min(SYMBOL_TABLE_LINEAR_MAX));
             }
@@ -1324,13 +1263,12 @@ impl<'db> SymbolMap<'db> {
     }
 
     fn grow_linear(&mut self, capacity: usize) {
-        *self = self.with_full_entries(|old| {
-            if old.is_empty() {
-                Self::with_capacity(capacity)
-            } else {
-                Self::linear(old, capacity, self.filter())
-            }
-        });
+        let old = self.full_entries();
+        *self = if old.is_empty() {
+            Self::with_capacity(capacity)
+        } else {
+            Self::linear(old, capacity, self.filter())
+        };
     }
 
     fn push(&mut self, entry: SymbolMapEntry<'db>, hash: u32) -> usize {
@@ -1340,25 +1278,18 @@ impl<'db> SymbolMap<'db> {
         loop {
             match self {
                 Self::Empty { reserve, .. } => {
-                    *self = if *reserve > 2 {
+                    *self = if *reserve > 1 {
                         Self::linear(&[entry], *reserve as usize, bits)
                     } else {
-                        Self::inline(entry, entry, 1, bits)
+                        Self::One { len: 1, filter: bits, entries: [entry] }
                     };
                     return 0;
                 }
-                Self::Inline { len, filter, tags, stored } => {
-                    let i = *len as usize;
-                    if i < stored.len() {
-                        tags[i] = entry.handle().tag;
-                        stored[i] = entry.stored;
-                        *len += 1;
-                        *filter |= bits;
-                        return i;
-                    }
-                    self.grow_linear(4);
-                }
-                Self::Four { .. } | Self::Eight { .. } | Self::Sixteen { .. } => {
+                Self::One { .. }
+                | Self::Two { .. }
+                | Self::Four { .. }
+                | Self::Eight { .. }
+                | Self::Sixteen { .. } => {
                     let (len, filter, entries) = self.linear_buffer();
                     let i = *len as usize;
                     if i < entries.len() {
@@ -1395,7 +1326,7 @@ impl<'db> SymbolMap<'db> {
     #[cold]
     fn build_index(&mut self, capacity: usize) {
         let mut entries = Vec::with_capacity(capacity);
-        self.with_full_entries(|old| entries.extend_from_slice(old));
+        entries.extend_from_slice(self.full_entries());
         let index = Self::make_index(&entries, capacity);
         *self =
             Self::Indexed { filter: self.filter(), map: Box::new(IndexedMap { entries, index }) };
@@ -1428,22 +1359,17 @@ impl<'db> SymbolMap<'db> {
             map.entries.remove(i);
             return;
         }
-        if let Self::Inline { len, stored, tags, .. } = self {
-            stored.copy_within(i + 1..*len as usize, i);
-            tags.copy_within(i + 1..*len as usize, i);
-            *len -= 1;
-        } else {
-            let (len, _, entries) = self.linear_buffer();
-            entries.copy_within(i + 1..*len as usize, i);
-            *len -= 1;
-        }
+        let (len, _, entries) = self.linear_buffer();
+        entries.copy_within(i + 1..*len as usize, i);
+        *len -= 1;
     }
 
     fn clear(&mut self) {
         *self.filter_mut() = 0;
         match self {
             Self::Empty { .. } => {}
-            Self::Inline { len, .. }
+            Self::One { len, .. }
+            | Self::Two { len, .. }
             | Self::Four { len, .. }
             | Self::Eight { len, .. }
             | Self::Sixteen { len, .. } => *len = 0,
@@ -1461,11 +1387,7 @@ impl<'db> SymbolMap<'db> {
     }
 
     fn collect_entries<T>(&self, f: impl Fn(EntryHandle<'db>) -> T) -> Vec<T> {
-        if let Self::Inline { .. } = self {
-            (0..self.len()).map(|i| f(self.entry(i))).collect()
-        } else {
-            self.full_entries().iter().map(|e| f(e.handle())).collect()
-        }
+        self.full_entries().iter().map(|e| f(e.handle())).collect()
     }
 }
 
@@ -1547,13 +1469,11 @@ impl NameFilter {
     }
 
     fn add_map(&mut self, m: &SymbolMap<'_>) {
-        m.with_full_entries(|entries| {
-            for entry in entries {
-                for b in Self::bit_positions(entry.print().0) {
-                    self.0[(b >> 6) as usize] |= 1 << (b & 63);
-                }
+        for entry in m.full_entries() {
+            for b in Self::bit_positions(entry.print().0) {
+                self.0[(b >> 6) as usize] |= 1 << (b & 63);
             }
-        });
+        }
     }
 
     #[inline]

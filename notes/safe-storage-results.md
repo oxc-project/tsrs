@@ -1060,3 +1060,42 @@ IDs in the payloads of calls and element and property accesses changed
 those numbers to −2.26% and +3.66%. All 180 outputs and statuses agreed.
 Both layouts cost more instructions on every project, so neither is in
 this change.
+
+### One inline symbol table entry
+
+A table with a single entry now uses the same record as a larger table.
+The symbol already has a fingerprint, so growth no longer has to recover
+the full fingerprint from a separate tag. A second entry now needs a
+boxed pair. On a 64-bit host the complete table shrank from 32 to 24 bytes.
+The 32-bit table remains 20 bytes.
+
+I measured this independently against the literal-sharing build
+(`8339a3968`, with a formatting difference). I used the same host,
+release profile, fast mode and five projects as above. Each round had
+one warmup per mode, three interleaved single-checker runs to count
+instructions and five default-checker runs to measure peak RSS and
+elapsed time. Output and status matched for all 200 invocations in the
+four-build round and all 300 in the six-build round.
+
+In the first round the median changes were +0.03% instructions, −0.10%
+peak RSS and −1.58% elapsed. Peak RSS fell on VS Code, XState and Drizzle
+and rose 0.08% on each of Webpack and MikroORM. The repeat below measured
+−0.03%, −0.27% and −0.62% respectively. The memory differences are small.
+VS Code took longer in both rounds. An alternative with a separate
+atomic snapshot of the table length and filter increased median RSS by
+0.25% and instructions by 0.15%, so I dropped it.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 69.75 → 69.77 (+0.03%) | 2624.1 → 2616.9 (-0.27%) | 971.0 → 982.8 (+1.22%) |
+| xstate-main | 5.31 → 5.32 (+0.10%) | 279.6 → 279.2 (-0.16%) | 126.2 → 126.0 (-0.14%) |
+| webpack | 9.34 → 9.33 (-0.04%) | 514.3 → 513.4 (-0.18%) | 166.7 → 159.8 (-4.12%) |
+| mikro-orm | 35.57 → 35.55 (-0.04%) | 1749.3 → 1721.8 (-1.58%) | 638.1 → 625.1 (-2.05%) |
+| drizzle-orm | 5.26 → 5.26 (-0.03%) | 600.7 → 595.9 (-0.80%) | 165.4 → 164.3 (-0.62%) |
+
+A separate 24-byte type header in the six-build comparison derived
+semantic flags from the payload variant and kept short IDs inline.
+It preserved unusual flag combinations and larger IDs in an extended
+record. Against `723d18454` it saved 1.03% median peak RSS but increased
+instructions by 4.17% and elapsed time by 4.03%. Both CPU measures
+increased on all five projects. I dropped that layout.

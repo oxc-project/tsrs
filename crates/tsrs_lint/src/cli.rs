@@ -30,6 +30,7 @@ pub fn main(args: Vec<String>) -> i32 {
                 &mut io::stdin().lock(),
                 &mut io::BufWriter::new(tsrs_core::stdout::StdoutWriter::new()),
                 std::env::var_os("TSRS_ARENA_POISON").is_none_or(|value| value == "0"),
+                true,
             )
         });
     match result {
@@ -61,7 +62,7 @@ pub fn run(
     input: &mut dyn Read,
     output: &mut dyn Write,
 ) -> i32 {
-    run_with_mode(args, input, output, false)
+    run_with_mode(args, input, output, false, false)
 }
 
 fn run_with_mode(
@@ -69,6 +70,7 @@ fn run_with_mode(
     input: &mut dyn Read,
     output: &mut dyn Write,
     one_shot: bool,
+    is_main: bool,
 ) -> i32 {
     let mut options = engine::Options {
         suppress_program_diagnostics: std::env::var(
@@ -123,14 +125,20 @@ fn run_with_mode(
         return 1;
     }
     let result = (|| {
-        let mut text = String::new();
-        input.read_to_string(&mut text).map_err(|e| format!("error reading from stdin: {e}"))?;
-        let payload = payload::deserialize_payload(&text)
-            .map_err(|e| format!("error parsing config: {e}"))?;
         let cwd =
             std::env::current_dir().map_err(|e| format!("error getting current directory: {e}"))?;
         let cwd = cwd.to_string_lossy();
         let incremental = incremental::Settings::new(incremental, build_info_directory, &cwd);
+        if is_main && incremental.is_some() {
+            // `tsrs --lint` has named its commit. The standalone program cannot (`identify_by_executable`), and without
+            // a name it would reuse no results. Not in `run`, whose caller may be a library that another program loads.
+            // Before the wait for the client's request, as another build can replace the executable meanwhile.
+            tsrs_incremental::identify_by_executable();
+        }
+        let mut text = String::new();
+        input.read_to_string(&mut text).map_err(|e| format!("error reading from stdin: {e}"))?;
+        let payload = payload::deserialize_payload(&text)
+            .map_err(|e| format!("error parsing config: {e}"))?;
         if one_shot {
             engine::run_one_shot(&payload, options, &cwd, incremental, output)
         } else {

@@ -5,6 +5,7 @@
 // `json::marshal` produces Go's exact bytes in Go-compatible history. Unmarshaling follows the Go
 // `UnmarshalJSON` fallbacks; opt-in modes add a performance-policy marker and canonical-cache proof.
 
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use rustc_hash::FxHashMap;
@@ -698,6 +699,28 @@ static BUILD_VERSION: OnceLock<String> = OnceLock::new();
 // build, or by tsgo, is not reused. It never changes within a process: the first call fixes it.
 pub fn tsrs_version() -> &'static str {
     BUILD_VERSION.get_or_init(|| PACKAGED_VERSION.to_string())
+}
+
+// Names a build that has no tsrs commit by a hash of its executable, which differs for every other build. For a crate
+// that is too large to recompile on every commit, as a build script that reads the commit would. Only for a program with
+// tsrs linked into its executable, never for a library that another program loads. Call it before the program works on
+// anything: outside Linux the executable is found by its path, where a new build can replace it. A commit named before
+// and that of a published crate stay.
+pub fn identify_by_executable() {
+    BUILD_VERSION
+        .get_or_init(|| executable_version().unwrap_or_else(|| PACKAGED_VERSION.to_string()));
+}
+
+fn executable_version() -> Option<String> {
+    let build = PACKAGED_VERSION.strip_suffix(UNKNOWN_BUILD)?;
+    // On Linux this link opens the running file itself, even when another build has taken its place.
+    let program = if cfg!(target_os = "linux") {
+        PathBuf::from("/proc/self/exe")
+    } else {
+        std::env::current_exe().ok()?
+    };
+    let hash = xxhash_rust::xxh3::xxh3_128(&std::fs::read(program).ok()?);
+    Some(format!("{build}.exe.{hash:032x}"))
 }
 
 // Names the tsrs commit of a program built from a checkout, found by its build script

@@ -173,6 +173,11 @@ uncommitted files, Git older than 2.31, and HEAD on a branch that is a symbolic 
 `--build --verbose` then says the project is out of date because its `tsrsVersion` names no commit, instead of TS6381,
 which would show that version as both the output's and the current one.
 
+Incremental linting stores its results as build info too. `tsrs --lint` names its commit as above. The standalone
+`tsrs-lint` does not read the commit from Git, because `tsrs_lint` would then recompile on every commit. A linter without
+a named commit ends `tsrsVersion` in `.exe.` and a hash of its executable (`tsrs_incremental::identify_by_executable`), so
+it reuses only the results of the same build.
+
 Fast mode (`--fast` or `TSRS_FAST=1`) records its checker history, lazy members and
 union traversal order in `tsrsPerformance`. Canonical CLI diagnostics also record `tsrsCanonicalCheckSignature`
 for safe warm reuse, and `tsrsInterfaceFiles`, the files that declare an interface: editing a file that declares

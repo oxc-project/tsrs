@@ -1,6 +1,8 @@
 // `tsrs_version` in a program built from a checkout. The version is fixed once per process, so each test has its own.
 
-use tsrs_incremental::{BuildInfo, reuses_own_build_info, set_source_commit, tsrs_version};
+use tsrs_incremental::{
+    BuildInfo, identify_by_executable, reuses_own_build_info, set_source_commit, tsrs_version,
+};
 
 const COMMIT: &str = "e892b722499b0123456789abcdef0123456789ab";
 const OTHER_COMMIT: &str = "1111111111111111111111111111111111111111";
@@ -52,4 +54,33 @@ fn a_program_reuses_build_info_of_the_commit_it_names() {
     assert!(set_source_commit(COMMIT));
     assert!(!set_source_commit(OTHER_COMMIT));
     assert_eq!(tsrs_version(), version);
+}
+
+#[test]
+fn a_program_can_reuse_build_info_of_its_own_executable() {
+    if !crate::isolated::in_child(
+        "source_commit_test::a_program_can_reuse_build_info_of_its_own_executable",
+    ) {
+        return;
+    }
+    identify_by_executable();
+    let version = tsrs_version();
+    let program = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+    let hash = format!(".exe.{:032x}", xxhash_rust::xxh3::xxh3_128(&program));
+    let build = version.strip_suffix(&hash).expect(version);
+    assert!(reuses_own_build_info());
+    assert!(is_reused(version));
+    for other in [format!("{build}.exe.{:032x}", 1), format!("{build}.unknown")] {
+        assert!(!is_reused(&other), "{other:?}");
+    }
+}
+
+#[test]
+fn a_named_commit_wins_over_the_executable() {
+    if !crate::isolated::in_child("source_commit_test::a_named_commit_wins_over_the_executable") {
+        return;
+    }
+    assert!(set_source_commit(COMMIT));
+    identify_by_executable();
+    assert!(tsrs_version().ends_with(".git.e892b722499b"), "{}", tsrs_version());
 }

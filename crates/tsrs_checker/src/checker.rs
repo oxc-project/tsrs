@@ -1653,7 +1653,7 @@ pub struct Checker {
     pub(crate) active_mappers: Vec<P<TypeMapper>>,
     /// One cache per depth of `active_mappers`; the ones past its length are cleared, kept for the next push (as Go
     /// keeps them in the slice capacity).
-    pub(crate) active_type_mappers_caches: Vec<PackedMap<CacheHashKey, P<Type>>>,
+    pub(crate) active_type_mappers_caches: Vec<crate::mappercache::MapperCache>,
     // Mappers and inference contexts `getConditionalType` made, recycled when it returns (notes/mem-recycle.md).
     pub(crate) scratch_mappers: Vec<P<TypeMapper>>,
     pub(crate) scratch_contexts: Vec<P<InferenceContext>>,

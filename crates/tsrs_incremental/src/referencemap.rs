@@ -172,7 +172,7 @@ impl ReferenceMap {
     }
 
     // referencemap.go:31. Unordered, like Go's `maps.Keys`; every caller sorts it.
-    pub(crate) fn get_referenced_by(&self, path: &Path) -> Vec<Path> {
+    pub fn get_referenced_by(&self, path: &Path) -> Vec<Path> {
         let groups = self.groups.get_or_init(|| {
             let mut index: FxHashMap<*const RefSet, usize> = FxHashMap::default();
             let mut groups: Vec<(Arc<RefSet>, Vec<Path>)> = Vec::new();

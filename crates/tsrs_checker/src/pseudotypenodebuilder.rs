@@ -243,6 +243,7 @@ impl NodeBuilderImpl {
                 let params = self.pseudo_parameters_to_node_list(c, d.parameters);
                 let return_type = self.pseudo_type_to_node(c, Some(d.return_type));
                 let result = self.f.new_function_type_node(type_params, Some(params), return_type);
+                self.mark_signature(c, result, signature);
                 cleanup(c);
                 Some(result)
             }
@@ -389,6 +390,11 @@ impl NodeBuilderImpl {
                 }
                 restore_object_literal_flags(c);
                 let result = self.f.new_type_literal_node(self.f.new_node_list(new_elements));
+                self.mark_declarations(
+                    c,
+                    result,
+                    elements.iter().map(|e| e.name.parent().unwrap()),
+                );
                 if !self.ctx().flags.get().intersects(Flags::MultilineObjectLiterals) {
                     self.e.add_emit_flags(result, EmitFlags::SingleLine);
                 }
@@ -462,6 +468,8 @@ impl NodeBuilderImpl {
         // if type_ resolves to an error, we charitably assume equality, since we might be in a single-file checking mode
         if let Some(ty) = type_
             && c.is_error_type(ty)
+            // tsrs-only: of a name that an object has twice, this can be the type of one and the pseudo type of the other.
+            && !self.prints_shape_text()
         {
             return true;
         }
@@ -550,6 +558,15 @@ impl NodeBuilderImpl {
                         target_decl_count
                     });
                 if pt.elements.len() != target_decl_count {
+                    return false;
+                }
+                // tsrs-only: both members of a name that the literal has twice would get the type of the first one.
+                if self.prints_shape_text()
+                    && target_props.iter().any(|prop| {
+                        prop.declarations().len() > 1
+                            && !prop.flags().intersects(SymbolFlags::Accessor)
+                    })
+                {
                     return false;
                 }
                 for &e in pt.elements {

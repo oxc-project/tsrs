@@ -148,6 +148,7 @@ impl Session {
                 emit_only,
                 force_emit: false,
                 write_file: Some(&write),
+                shape_text: false,
             },
         )?;
         let outputs = outputs.into_inner().unwrap();
@@ -231,6 +232,7 @@ fn emit_to_output(
             emit_only,
             force_emit,
             write_file: Some(&write),
+            shape_text: false,
         },
     )?;
     let mut outputs = outputs.into_inner().unwrap();

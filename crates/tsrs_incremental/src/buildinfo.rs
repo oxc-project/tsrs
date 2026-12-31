@@ -961,7 +961,7 @@ impl BuildInfo {
         BuildInfo::unmarshal_json(&tsrs_core::json::unmarshal(text)?)
     }
 
-    pub(crate) fn unmarshal_with_canonical_diagnostics(
+    pub fn unmarshal_with_canonical_diagnostics(
         text: &str,
         canonical_diagnostics: bool,
     ) -> Result<BuildInfo, String> {

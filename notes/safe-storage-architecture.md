@@ -85,6 +85,74 @@ rose 7.3% and misses per 1,000 operations rose 1.9%. Instruction cache
 demand misses rose 15.6% in the second comparison. These events cover
 the process. They cannot assign a time cost to a particular field.
 
+## When did the extra space get used?
+
+On the original compiler, the B → C change increased used thread arena
+space at check end by **31.48%** on the median project. On 21 of 22
+projects most of the difference accrued between starting the checker
+pool and finishing the pass. The median share in that interval was
+**77.77%**. The interval also includes forcing deferred syntax lists.
+
+| Project | Extra MiB at parse end | Extra MiB at check end | Share after parse | Increase in peak RSS, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| vscode | 166.60 | 446.20 | 62.7% | 538.91 |
+| mui-docs | 25.35 | 315.60 | 92.0% | 375.52 |
+| mikro-orm | 21.25 | 325.65 | 93.5% | 401.43 |
+| date-fns | 10.05 | 18.65 | 46.1% | 28.49 |
+| lobehub | 128.45 | 1192.80 | 89.2% | 1494.19 |
+
+These are additional runs with `TSRS_MEM_SPLIT=1`, four pairs per project
+in alternating order, default checkers. The first pair also printed the
+allocator statistics. All 176 runs matched on output and status. Some
+overlapped builds, so only arena cursor positions are used. Each cursor
+counts space handed out, including padding. The last column comes from
+the separate release comparison above. The median ratio of the two
+increases was 81.12%. The arena total and peak RSS can refer to
+different times. Their difference cannot measure allocator waste.
+
+The safe compiler now allocates its private chunks through the global
+allocator. To test how much this changes the earlier findings about page
+release, I ran D with `MIMALLOC_PURGE_DELAY` unset, zero and −1 on the
+five projects in the historical comparison plus Supabase Studio and
+MUI Docs. The executable reported 1,000 ms when unset. All six orders
+ran per project after warmups with the default checker count. All 147
+results matched. Immediate release changed median peak RSS by +0.03%
+and elapsed time by +1.09%. Disabling release changed them by +0.03%
+and −0.66%. Neither policy recovered the memory difference. This control
+cannot test unused space inside live allocations.
+
+## Can the checker skip shared reads and list copies?
+
+A read of a mutable table increments a shared borrow counter and
+decrements it when the guard drops. Even a name that the table can
+reject using its existing 32-bit filter goes through that protocol.
+In separate instrumented development runs, symbol tables accounted for
+68–95% of the read guards on the seven projects above.
+
+Where the compiler reads a table and where it creates the table answer
+different questions. On Supabase Studio, building spread tables took
+0.30 million reads. Tables originating at that site received 18.03
+million lookups with precomputed name hashes. Across the seven projects,
+four constructors accounted for 49–73% of those lookups. They build the
+members of object literals, spreads, mapped types and instantiations.
+The trace saw no later mutation after a hashed lookup on those tables.
+A design relying on that property must enforce it when publishing a map.
+
+Two release experiments used D as the baseline. Both matched on output
+and status in every pair, including warmups. The table gives the median
+project changes. Each experiment had four measured pairs with one thread.
+The last two columns use the default checker count.
+
+| Experiment | Projects | Serial instructions | Serial elapsed | Serial RSS | Elapsed | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Check a copy of the filter before taking a guard | 7 | −0.02% | −1.56% | +0.42% | −1.10% | −0.24% |
+| Borrow an ordered prefix of an input mapper’s targets | 22 | −0.03% | +0.21% | −0.13% | −0.25% | −0.17% |
+
+The first used six default pairs. It grew each table from 24 to 32 bytes.
+Serial RSS rose in all 28 pairs. The second used four default pairs.
+Although it avoided both temporary and permanent list copies on a match,
+serial elapsed time rose in 48 of 88 pairs. I left both changes out.
+
 ## What to change next
 
 * Separate a stored link from a borrowed view. A four-byte index needs an

@@ -663,6 +663,39 @@ fn wildcard_types_with_project_reference_sources() {
     assert_eq!(program.get_program_diagnostics(), [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
 }
 
+// The loader's walk ahead takes a file only if the project it belongs to loads it. Here the root project allows
+// JavaScript; the referenced project, whose source is used, does not.
+#[test]
+fn walk_ahead_follows_the_options_of_the_referenced_project() {
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":[],"allowJs":true},"files":["a.ts","b.ts"],"references":[{"path":"./ref"}]}"#,
+        ),
+        ("/src/a.ts", "import { x } from './ref/x.js';\nexport const a = x;"),
+        ("/src/b.ts", "export const b = 1;"),
+        (
+            "/src/ref/tsconfig.json",
+            r#"{"compilerOptions":{"composite":true,"noLib":true,"types":[]},"files":["index.ts","x.js"]}"#,
+        ),
+        ("/src/ref/index.ts", "export {};"),
+        ("/src/ref/x.js", "export const x = 1;"),
+    ];
+    let host = Arc::new(CancellingCompilerHost {
+        inner: host_for(&files),
+        cancel: None,
+        reads: AtomicUsize::new(0),
+    });
+    let mut options =
+        ProgramOptions::new(config_for(&files), Arc::clone(&host) as Arc<dyn CompilerHost>);
+    options.use_source_of_project_reference = true;
+    let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();
+    let file_names: Vec<_> =
+        program.get_source_files().iter().map(|file| file.file_name()).collect();
+    assert_eq!(file_names, ["/src/a.ts", "/src/b.ts"]);
+    assert_eq!(host.reads.load(Ordering::SeqCst), 2, "ref/x.js was parsed though it is not loaded");
+}
+
 #[test]
 fn a_declaration_piece_returns_its_cached_diagnostics() {
     let files = [
@@ -736,10 +769,10 @@ fn update_program_common_js_file() {
     );
 }
 
-// program_test.go cancellingCompilerHost: cancels on every file it gives out.
+// program_test.go cancellingCompilerHost: counts the files it gives out and, with `cancel`, cancels on every one.
 struct CancellingCompilerHost {
     inner: Arc<dyn CompilerHost>,
-    cancel: tsrs_core::context::CancelFunc,
+    cancel: Option<tsrs_core::context::CancelFunc>,
     reads: AtomicUsize,
 }
 
@@ -762,7 +795,9 @@ impl CompilerHost for CancellingCompilerHost {
     ) -> Option<P<tsrs_ast::SourceFile>> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         let file = self.inner.get_source_file(opts);
-        self.cancel.call();
+        if let Some(cancel) = &self.cancel {
+            cancel.call();
+        }
         file
     }
     fn get_content_mapped_source_files(
@@ -799,7 +834,11 @@ fn two_file_config(code: (&str, &str)) -> (P<tsoptions::ParsedCommandLine>, Arc<
 fn program_loading_stops_on_cancellation() {
     let (config, inner) = two_file_config(("export const a = 1;", "export const b = 2;"));
     let (ctx, cancel) = Context::default().with_cancel();
-    let host = Arc::new(CancellingCompilerHost { inner, cancel, reads: AtomicUsize::new(0) });
+    let host = Arc::new(CancellingCompilerHost {
+        inner,
+        cancel: Some(cancel),
+        reads: AtomicUsize::new(0),
+    });
     let mut opts = ProgramOptions::new(config, Arc::clone(&host) as Arc<dyn CompilerHost>);
     opts.single_threaded = tsrs_core::Tristate::True;
     assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));

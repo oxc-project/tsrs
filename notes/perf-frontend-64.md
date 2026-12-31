@@ -133,7 +133,9 @@ machine is about 2.5 / 64 = 0.04 s.
   the 150 largest files into one leaf. With `with_max_len(8)` or `(2)` the order was neutral (0.057-0.065 at 64
   threads, 5 reps, within noise of the unsorted order), as was the leaf cap alone (32, 8, 2): the phase is not
   tail-bound. On this Mac the `stat` pass alone costs 0.2 s at 16 threads (kernel contention). Not landed.
-- Speculating through the lib chain: rounds 2-9 are ~1 ms in total.
+- Speculating through the lib chain: rounds 2-9 are ~1 ms in total. (Status 2026-12-30: done after all. vscode's `lib`
+  option names `lib.dom.d.ts`, so the largest file is a root there; a program that reaches it through a reference waited
+  for the chain. notes/perf-small-projects.md.)
 
 ## Risks
 

@@ -257,12 +257,16 @@ Each against main after part 1, interleaved, 5 rounds unless noted, paired media
   default `qemu64` is v1). aarch64 (`neoverse-n1`), by reasoning only: the default target already uses LSE atomics
   through outline-atomics dispatch, and the remaining gain is scheduling, so expect less than on x86; not worth
   excluding Cortex-A72 hosts (Graviton 1, Raspberry Pi 4).
-- **Zero-based handles**, re-measured with huge pages on both sides because #62 was closed as unmeasurable in a
-  huge-page-less comparison: they still remove 2.2% of the instructions; cycles move by -0.4% with one checker and
-  -3.2% with four, wall by -0.4% and -2.2%, all within this host's round-to-round spread at one checker. A gain of
-  0-3% does not pay for the low-address-space failure modes the branch documents (non-PIE executables and their brk
-  heap, `MAP_32BIT` users, AddressSanitizer). Against `plain-ptrs` in the same session the zero-based build is at
-  +2.5% / +1.2% wall (main: +2.4% / +1.0%).
+- **Zero-based handles**, re-measured on Linux x86-64 with huge pages on both sides because #62 was closed as
+  unmeasurable in a huge-page-less comparison: they still remove 2.2% of the instructions; cycles move by -0.4% with
+  one checker and -3.2% with four, wall by -0.4% and -2.2%, all within this host's round-to-round spread at one
+  checker (and a later Zen 5 check across 7 projects saw +42-52% more dTLB misses with overall wall flat at +0.08%
+  on 16 cores / -0.74% on 1 core). A gain of 0-3% does not pay for the x86-64 low-address-space failure modes the
+  branch documents (non-PIE executables and their brk heap, `MAP_32BIT` users, AddressSanitizer), so the rejection
+  stands for Linux x86-64 (and macOS). Against `plain-ptrs` in the same session the zero-based build is at +2.5% /
+  +1.2% wall (main: +2.4% / +1.0%). (Update: Linux arm64 later adopted 4-32 GiB with `BASE_ADDR = 0`, 28 GiB usable,
+  where `MAP_32BIT` does not exist, non-PIE/ASan/unlimited-stack work, dTLB misses do not rise, and PGO+BOLT saves
+  0.9-1.2% wall across all 22 catalog projects; see notes/perf-round2-followups.md.)
 - **Front end and kernel time.** After part 1, sys is 2.3-3.3 s per run; the front end alone (`--noCheck`, program
   construction, parse and bind) takes 1.05 s wall with 18 parse threads (5.9 s user, 1.1 s sys), 1.3 s with 8 and
   1.9 s with 4, i.e. 5.6% of a 4-checker run and 6.6% of an 8-checker run. Below the 10% bar, so `io_uring`,

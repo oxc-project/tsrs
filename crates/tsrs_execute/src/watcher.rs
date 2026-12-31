@@ -205,6 +205,8 @@ pub(crate) fn run_watcher(
     testing: Option<&'static dyn CommandLineTesting>,
     backend: Option<Arc<dyn watchmanager::WatchBackend>>,
 ) -> Option<Box<Watcher>> {
+    // TSRS_MEM_SPLIT: the file watcher's threads start before the first build, so no report walks the allocator.
+    tsrs_core::memsplit::set_watch_session();
     let writer: tsc::SyncWriter = Arc::new(move |t: &str| sys.write(t));
     let fs = sys.fs();
     let wm =

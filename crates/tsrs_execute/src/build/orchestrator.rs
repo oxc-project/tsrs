@@ -522,6 +522,10 @@ impl Orchestrator {
     // tsc -b entrypoint
     // orchestrator.go:340
     pub(crate) fn start(&'static self, ctx: &Context) -> CommandLineResult {
+        if self.opts.command.compiler_options.watch.is_true() {
+            // TSRS_MEM_SPLIT: the file watcher's threads run during every later build, so no report walks the allocator.
+            tsrs_core::memsplit::set_watch_session();
+        }
         if self.frees_built_programs() {
             // The declaration and JSON files every project shares go to regions of their own (`host::get_source_file`),
             // bound there, so that freeing a project's program does not take their binder data with it.

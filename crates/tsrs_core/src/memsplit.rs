@@ -31,7 +31,7 @@ pub fn enabled() -> bool {
 
 static CONCURRENT_PROGRAMS: AtomicBool = AtomicBool::new(false);
 
-/// Records that programs build at once (`tsc -b` with more than one builder).
+/// Records that programs build at once (`tsc -b` with more than one builder) or beside other requests (`--lsp`, `--api`).
 ///
 /// A report at one program's parse end or check end would then read the arenas and allocator pages that the other
 /// builders' threads are writing, and the allocator walk collects frees on pages that other threads own, which is only
@@ -39,6 +39,29 @@ static CONCURRENT_PROGRAMS: AtomicBool = AtomicBool::new(false);
 pub fn set_concurrent_programs(on: bool) {
     // Relaxed: the builder threads that read it are spawned after it is set.
     CONCURRENT_PROGRAMS.store(on, Ordering::Relaxed);
+}
+
+static WATCH_SESSION: AtomicBool = AtomicBool::new(false);
+
+/// Records that the process runs a watch session, whose reports skip the allocator walk from then on.
+///
+/// The file watcher's threads run during every build and cannot be parked. They allocate only from the allocator, not in
+/// the arenas, so the reports still read those.
+pub fn set_watch_session() {
+    // Relaxed: the threads that report are the caller or are spawned (or handed work) after it is set.
+    WATCH_SESSION.store(true, Ordering::Relaxed);
+}
+
+/// Why the allocator walk would not be safe now, if so.
+fn walk_skipped() -> Option<&'static str> {
+    // Relaxed (both): set before the threads that report were spawned or handed work.
+    if CONCURRENT_PROGRAMS.load(Ordering::Relaxed) {
+        Some("programs were built at once")
+    } else if WATCH_SESSION.load(Ordering::Relaxed) {
+        Some("the file watcher's threads run during a watch session")
+    } else {
+        None
+    }
 }
 
 /// Whether a program's own reports (parse end, check end) run: the stat is on and no other program builds at once.
@@ -239,11 +262,10 @@ pub fn report(what: &str) {
     #[cfg(compressed_ptrs)]
     let _ =
         writeln!(out, "  reservation: {} MiB in chunks", mib(crate::reserve::reserved_in_use()));
-    // Relaxed: set before the builder threads were spawned.
-    let concurrent = CONCURRENT_PROGRAMS.load(Ordering::Relaxed);
-    let heap = if concurrent { None } else { HEAP_STATS.get().map(|f| f()) };
-    if concurrent {
-        let _ = writeln!(out, "  heap (allocator walk): skipped, programs were built at once");
+    let skipped = walk_skipped();
+    let heap = if skipped.is_some() { None } else { HEAP_STATS.get().map(|f| f()) };
+    if let Some(why) = skipped {
+        let _ = writeln!(out, "  heap (allocator walk): skipped, {why}");
     }
     if let Some(h) = heap {
         let _ = writeln!(

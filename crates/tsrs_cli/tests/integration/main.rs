@@ -88,5 +88,6 @@ mod unsupported_commands;
 mod watch_b_stale_reference_config;
 mod watch_linux;
 mod watch_macos;
+mod watch_mem_split;
 mod watch_windows;
 mod watched_file_ignored_path_raw_uri;

@@ -3934,12 +3934,16 @@ impl Program {
         if let Some(&k) = self.known_symlinks.get() {
             return k;
         }
-        // `UpdateProgram` hands the cache to the next program version, which shares `processed`: in the language
-        // server it lives in the region that owns `processed` (the full build's), not in this version's.
-        let _region = tsrs_core::arena::enter_owner(std::ptr::from_ref::<ProcessedFiles>(
-            self.processed,
-        ) as usize);
         *self.known_symlinks.get_or_init(|| {
+            // `UpdateProgram` hands the cache to the next program version, so it must not go to a region of this
+            // version. The versions share the full build's loader regions (`opts.regions`), which are freed after the
+            // last of them.
+            let _region =
+                crate::programregions::enter(self.opts.regions.as_deref()).or_else(|| {
+                    tsrs_core::arena::enter_owner(std::ptr::from_ref::<ProcessedFiles>(
+                        self.processed,
+                    ) as usize)
+                });
             let resolver = self.new_resolver();
             let known_symlinks = symlinks::new_known_symlink(
                 self.get_current_directory(),

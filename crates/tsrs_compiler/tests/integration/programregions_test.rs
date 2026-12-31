@@ -44,3 +44,48 @@ fn deferred_binding_uses_program_regions() {
         unsafe { free_unshared_program(program) };
     }
 }
+
+// The programs updated from a full build share its symlink cache, whichever of them fills it. It is freed with the full
+// build's regions; in a thread arena every full build of a watch session would leave one behind.
+#[test]
+fn symlink_cache_uses_program_regions() {
+    let regions = Arc::new(ProgramRegions::default());
+    let config = new_parsed_command_line(
+        P::new(CompilerOptions {
+            no_lib: Tristate::True,
+            types: Some(Vec::new()),
+            ..Default::default()
+        }),
+        vec!["/index.ts".into()],
+        Vec::new(),
+        tspath::ComparePathsOptions::default(),
+    );
+    let host = |text: &str| {
+        new_compiler_host(
+            "/",
+            Arc::new(vfstest::from_map([("/index.ts", text)], true)),
+            "",
+            None,
+            None,
+            None,
+        )
+    };
+    let mut options = ProgramOptions::new(P::new(config), host("export const value = 1;"));
+    options.regions = Some(Arc::clone(&regions));
+    let first = new_program(&tsrs_compiler::Context::default(), options).unwrap();
+    let file = first.get_source_file("/index.ts").unwrap();
+    let path = file.path();
+    let (second, _, reused) =
+        first.reuse_program(path, host("export const value = 2;"), None, None);
+    assert!(reused);
+    let second = second.unwrap();
+
+    let cache = second.get_symlink_cache().addr();
+    assert!(regions.0.lock().unwrap().values().any(|region| {
+        region.chunks().iter().any(|&(start, size)| (start..start + size).contains(&cache))
+    }));
+    let (third, _, reused) =
+        second.reuse_program(path, host("export const value = 3;"), None, None);
+    assert!(reused);
+    assert_eq!(third.unwrap().get_symlink_cache().addr(), cache);
+}

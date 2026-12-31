@@ -49,7 +49,7 @@ The linter (`tsrs --lint` and `tsrs-lint`) enables the preset by default; `TSRS_
 | `--help`, `--all`, `-b --help` | Full option help | A version line and short usage, exit status 0 |
 | No tsconfig.json and no files | Version and full help, exit status 1 | Version and one usage line, exit status 1 |
 | `--locale` | Translates messages | Accepted; messages stay in English |
-| `--locale` validation | Checks the tag against the language registry: `--locale zz` gives TS6048 and exit status 1 | Checks only that the tag is well formed: `--locale zz` is accepted |
+| `--locale` validation | Checks the tag against the language registry: `--locale zz` gives TS6048 and exit status 1 | Accepts BCP 47 syntax and grandfathered tags but does not check the language registry: `--locale zz` is accepted |
 | `--generateTrace` | Writes a trace | Warns `Failed to start tracing` and runs without it |
 | `--pprofDir` | Writes CPU and memory profiles | Parsed and ignored. `--lsp -pprofDir` prints the "will be written" line but writes nothing |
 | `Memory used` in `--diagnostics` | Live heap after two garbage collections | Process resident set size |

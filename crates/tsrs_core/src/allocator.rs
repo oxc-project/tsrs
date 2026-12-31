@@ -1,5 +1,22 @@
 //! Startup policy shared by the binaries that use mimalloc as their global allocator.
 
+static ONE_SHOT_FAST: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// Registers `f` to run when the command line turns out to be a one-shot `--fast` compilation (`one_shot_fast`).
+pub fn on_one_shot_fast(f: fn()) {
+    let _ = ONE_SHOT_FAST.set(f);
+}
+
+/// Called when the command line asks for a one-shot `--fast` compilation.
+///
+/// The command line is parsed by then, response files included. Not for `--watch`, a language or API server, a lint
+/// run, or a `--maxMemory` target. Runs before the program is built.
+pub fn one_shot_fast() {
+    if let Some(f) = ONE_SHOT_FAST.get() {
+        f();
+    }
+}
+
 /// Restores transparent huge pages for the arena after mimalloc's startup constructor disables them.
 /// Call at the start of each mimalloc binary's `main`, before spawning worker threads.
 #[cfg(all(target_os = "linux", not(miri)))]

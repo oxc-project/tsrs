@@ -3,6 +3,9 @@
 # The workspace crates are not published; without this the argument-passing lints skip every `pub fn`.
 avoid-breaking-exported-api = false
 
+# Remove once icu_normalizer accepts the checker's smallvec 2 dependency.
+allowed-duplicate-crates = ["smallvec"]
+
 # Keys whose Hash and Eq use the pointer, not the contents, so interior mutability cannot change the hash.
 ignore-interior-mutability = ["tsrs_core::ptr::P", "tsrs_core::ptr::SP", "tsrs_fswatch::watcher::DwKey"]
 

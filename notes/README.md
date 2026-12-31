@@ -175,6 +175,7 @@ Every note is listed once below by subject. The links above are suggested starti
 - [perf-serial-collect](perf-serial-collect.md)
 - [perf-serial-load](perf-serial-load.md)
 - [perf-serial-steps](perf-serial-steps.md)
+- [perf-small-projects](perf-small-projects.md)
 - [perf-vfs-lightweight-metadata](perf-vfs-lightweight-metadata.md)
 - [perf-vfs-probes](perf-vfs-probes.md)
 - [speed-frontend](speed-frontend.md)

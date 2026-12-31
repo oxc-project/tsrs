@@ -1,0 +1,34 @@
+src/c.tsx(2,14): error TS2322: Type 'string' is not assignable to type 'number'.
+bundled:///libs/lib.es5.d.ts
+   Library 'lib.es5.d.ts' specified in compilerOptions
+bundled:///libs/lib.es2015.symbol.d.ts
+   Library referenced via 'es2015.symbol' from file 'node_modules/@types/wired/index.d.ts'
+bundled:///libs/lib.decorators.d.ts
+   Library referenced via 'decorators' from file 'bundled:///libs/lib.es5.d.ts'
+bundled:///libs/lib.decorators.legacy.d.ts
+   Library referenced via 'decorators.legacy' from file 'bundled:///libs/lib.es5.d.ts'
+node_modules/tslib/index.d.ts
+   Imported via "tslib" from file 'src/a.tsx' with packageId 'tslib/index.d.ts@1.0.0' to import 'importHelpers' as specified in compilerOptions
+   Imported via "tslib" from file 'src/b.ts' with packageId 'tslib/index.d.ts@1.0.0' to import 'importHelpers' as specified in compilerOptions
+   Imported via "tslib" from file 'src/c.tsx' with packageId 'tslib/index.d.ts@1.0.0' to import 'importHelpers' as specified in compilerOptions
+node_modules/react/global.d.ts
+   Referenced via 'global.d.ts' from file 'node_modules/react/index.d.ts'
+node_modules/react/index.d.ts
+   Imported via "./index" from file 'node_modules/react/jsx-runtime.d.ts' with packageId 'react/index.d.ts@1.0.0'
+node_modules/react/jsx-runtime.d.ts
+   Imported via "react/jsx-runtime" from file 'src/a.tsx' with packageId 'react/jsx-runtime.d.ts@1.0.0' to import 'jsx' and 'jsxs' factory functions
+   Imported via "react/jsx-runtime" from file 'src/c.tsx' with packageId 'react/jsx-runtime.d.ts@1.0.0' to import 'jsx' and 'jsxs' factory functions
+other/out/value.d.ts
+   Imported via "../other/value" from file 'src/a.tsx'
+   File is output of project reference source 'other/value.ts'
+src/b.ts
+   Imported via "./b" from file 'src/a.tsx'
+   Matched by include pattern 'src' in 'tsconfig.json'
+src/a.tsx
+   Matched by include pattern 'src' in 'tsconfig.json'
+src/c.tsx
+   Matched by include pattern 'src' in 'tsconfig.json'
+node_modules/@types/wired/more.d.ts
+   Referenced via 'more.d.ts' from file 'node_modules/@types/wired/index.d.ts'
+node_modules/@types/wired/index.d.ts
+   Entry point of type library 'wired' specified in compilerOptions

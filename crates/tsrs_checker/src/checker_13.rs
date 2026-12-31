@@ -269,7 +269,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         t.as_union_type().set_origin(self.db, origin);
         t.init_alias(self.db, alias.alias(self.db));
-        self.union_types.insert(key, t);
+        self.union_types.insert_constructed(key, t);
         t
     }
 
@@ -1098,7 +1098,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             // tsrs-only: not cached when a TS2590 was reported below (a split, a restart or an inner intersection
             // returned the error type; `too_complex_since`).
             if !self.too_complex_since(too_complex_before) {
-                self.intersection_types.insert(key, r);
+                if includes.intersects(TypeFlags::Union) {
+                    self.intersection_types.insert(key, r);
+                } else {
+                    self.intersection_types.insert_constructed(key, r);
+                }
             }
             result = Some(r);
         }

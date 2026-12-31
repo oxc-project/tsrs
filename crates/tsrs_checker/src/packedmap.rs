@@ -343,7 +343,7 @@ impl<'db: 'cx, 'cx, const PAIR: u64> PairCache<'db, 'cx, PAIR> {
         self.direct
             .find(lo, |&t| Self::key(t) == Some(lo))
             .copied()
-            .or_else(|| self.reduced.get(&LowWord(lo)))
+            .or_else(|| if self.reduced.is_empty() { None } else { self.reduced.get(&LowWord(lo)) })
     }
 
     #[inline]
@@ -382,6 +382,28 @@ impl<'db: 'cx, 'cx, const PAIR: u64> TypeSetCache<'db, 'cx, PAIR> {
             self.pairs.own.get(key.lo).or_else(|| self.pairs.seed()?.get(key.lo))
         } else {
             self.other.get(key)
+        }
+    }
+    /// Direct construction after a miss doesn't call back into the checker.
+    /// Recursive reductions can install a result before returning and
+    /// must still go through the replacing insertion below.
+    #[inline]
+    pub(crate) fn insert_constructed(&mut self, key: CacheHashKey, value: P<'cx, Type<'db, 'cx>>) {
+        debug_assert!(self.get(&key).is_none());
+        if key.hi == PAIR {
+            let cache = &mut self.pairs.own;
+            if PairCache::<'db, 'cx, PAIR>::key(value) == Some(key.lo) {
+                cache.direct.insert_unique(key.lo, value, |&t| {
+                    PairCache::<'db, 'cx, PAIR>::key(t).unwrap()
+                });
+            } else {
+                cache.reduced.insert(LowWord(key.lo), value);
+            }
+        } else {
+            self.other
+                .own
+                .table
+                .insert_unique(key.lo, PackedSlot { key, value }, |slot| slot.key.lo);
         }
     }
     #[inline]

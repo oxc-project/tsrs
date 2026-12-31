@@ -1209,3 +1209,54 @@ at `9cb24ea7c20d`. The median project used 0.82% fewer instructions,
 | webpack | 9.19 → 9.14 (-0.55%) | 442.5 → 511.4 (+15.56%) | 138.5 → 153.1 (+10.59%) |
 | mikro-orm | 36.95 → 35.73 (-3.31%) | 1425.0 → 1697.0 (+19.09%) | 554.0 → 626.4 (+13.07%) |
 | drizzle-orm | 5.24 → 5.29 (+0.90%) | 463.8 → 579.1 (+24.87%) | 144.3 → 167.4 (+15.94%) |
+
+
+### Inserting newly constructed unions and intersections
+
+Once a lookup misses, a direct union construction can publish the new
+type without searching the same table again. The same holds for an
+intersection with no union constituents. In the other case, reducing
+the intersection can reenter the checker and insert a result before
+returning. That path still looks for an existing entry and replaces it.
+Pair lookups skip the table of reduced results while it is empty.
+
+I compared the change with `18620fa7a` using the same release profile,
+machine and five pinned projects in fast mode. Each of three rounds
+used one warmup per build and mode. The first two used three
+single-checker runs for instruction counts and seven default-checker
+runs for peak RSS and elapsed time. The last used five and nine runs,
+respectively. Each round measured four builds. All 800 invocations
+agreed on output and exit status within each project and mode.
+
+The table pools all three rounds by project. The median project used
+0.02% fewer instructions and 0.01% more peak RSS. Elapsed time fell
+0.80%. Its median went down on four projects in the first round, three
+in the second and four in the last. In paired runs, the new version used
+fewer instructions in 35 of 55 comparisons, finished faster in 69 of
+115 and used less memory in 53 of 115. These are small differences.
+On MikroORM the pooled elapsed time rose slightly.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.29 → 70.33 (+0.05%) | 2608.5 → 2608.3 (-0.01%) | 964.7 → 959.0 (-0.59%) |
+| xstate-main | 5.34 → 5.35 (+0.12%) | 274.4 → 274.7 (+0.11%) | 127.7 → 126.7 (-0.80%) |
+| webpack | 9.13 → 9.12 (-0.12%) | 512.9 → 513.5 (+0.13%) | 156.0 → 153.1 (-1.83%) |
+| mikro-orm | 35.66 → 35.65 (-0.02%) | 1693.1 → 1693.3 (+0.01%) | 632.6 → 634.5 (+0.30%) |
+| drizzle-orm | 5.31 → 5.31 (-0.07%) | 576.2 → 573.6 (-0.45%) | 167.5 → 165.8 (-1.03%) |
+
+I left out three other changes from the first two rounds. A smaller
+conditional type that recovered the outer mapper from a composition
+added 0.07% instructions and saved 0.03% peak RSS. Moving common
+payloads into the type itself with this layout added 0.67% instructions
+and 1.04% elapsed time for a 0.33% peak RSS reduction. Computing the
+type variable flags earlier changed all three measures by less than
+0.1% on the median project.
+
+The last round also tested a 24-byte syntax node. In an instrumented
+build most reads of the node header accessed the kind. This version
+kept the kind directly accessible and shared space for less common flags
+and IDs with the parent link. Peak RSS fell 1.18% on the median project.
+Instructions rose on all five projects and elapsed time rose on four,
+with median increases of 1.50% and 1.14%. On webpack even peak RSS
+rose 2.76%. The VS Code profile showed extra work accessing flags and
+IDs and promoting the parent link. I kept the 32-byte node.

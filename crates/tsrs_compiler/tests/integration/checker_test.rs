@@ -828,3 +828,42 @@ fn indexed_access_cache_keeps_order_flags_and_aliases() {
     let config_storage = tsrs_compiler::ConfigStorage::new();
     run(&tsrs_compiler::ProgramStorage::new(&config_storage));
 }
+
+#[test]
+fn repeated_unions_and_intersections_reuse_constructed_types() {
+    fn run(db: tsrs_compiler::ProgramDb<'_>) {
+        let program = checker_program(
+            db,
+            "interface A { a: string }
+             interface B { b: number }
+             interface C { c: boolean }
+             declare const ab: A | B, ba: B | A;
+             declare const abc: A | B | C, cba: C | B | A;
+             declare const both: A & B, same: A & B;
+             declare const all: A & B & C, again: A & B & C;
+             declare const split: (A | B) & C, repeated: (A | B) & C;
+             declare const ac: A & C, bc: B & C;",
+        );
+        let mut checker = program.get_type_checker(&Context::default());
+        let locals = program.get_source_file("/src/a.ts").unwrap().locals().unwrap();
+        let mut resolve = |name: &str| checker.get_type_of_symbol(locals.lookup(name).unwrap());
+        // The last intersection recurses to build both components of a union.
+        let split = resolve("split");
+        assert!(split.is_union());
+        assert_eq!(split.types().len(), 2);
+        for name in ["ac", "bc"] {
+            assert!(split.types().contains(&resolve(name)));
+        }
+        for (first, second) in [
+            ("ab", "ba"),
+            ("abc", "cba"),
+            ("both", "same"),
+            ("all", "again"),
+            ("split", "repeated"),
+        ] {
+            assert_eq!(resolve(first), resolve(second), "{first}");
+        }
+    }
+    let config = tsrs_compiler::ConfigStorage::new();
+    run(&tsrs_compiler::ProgramStorage::new(&config));
+}

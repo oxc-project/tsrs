@@ -872,3 +872,59 @@ fn watch_new_unmatched_directory_starts_a_cycle() {
     );
     assert!(output.contains("Found 0 errors. Watching for file changes."), "{output}");
 }
+
+// tsrs-only: the `extends` cache keeps a base config that only a referenced project extends for the session, so it
+// must not be freed with the program whose load parsed it. The base has an error, which each later load reads again.
+#[test]
+fn watch_keeps_configs_extended_by_references() {
+    let mut w = Watch::new(
+        "/home/src/workspaces/project",
+        &[
+            (
+                "/home/src/workspaces/project/tsconfig.json",
+                r#"{"files": ["a.ts"], "include": ["*.ts"], "references": [{"path": "./lib"}]}"#,
+            ),
+            ("/home/src/workspaces/project/a.ts", "export const a = 1;"),
+            (
+                "/home/src/workspaces/project/lib/tsconfig.json",
+                r#"{"extends": "../base.json", "files": ["b.ts"]}"#,
+            ),
+            ("/home/src/workspaces/project/lib/b.ts", "export const b = 1;"),
+            (
+                "/home/src/workspaces/project/base.json",
+                r#"{"compilerOptions": {"composite": true, "outDir": "./out", "target": "nope", "paths": {"x": ["./x.ts"]}}}"#,
+            ),
+        ],
+    );
+    let base = |w: &Watch| {
+        let references = w.concrete().compiler_program().get_resolved_project_references();
+        let lib = references[0].unwrap();
+        let options = lib.compiler_options().unwrap();
+        (options.out_dir.clone(), options.paths.as_ref().map(|paths| paths.len()), lib.errors.len())
+    };
+    let first = base(&w);
+    assert_eq!(first.0, "/home/src/workspaces/project/out");
+    let add_files = |w: &mut Watch, name: &str| {
+        for i in 0..4 {
+            let path = format!("/home/src/workspaces/project/{name}{i}.ts");
+            let full_builds = w.full_builds();
+            w.write(&path, "export const c = 1;");
+            w.send(&[(EventKind::UPDATE, &path)]);
+            assert_eq!(w.full_builds(), full_builds + 1);
+            assert_eq!(base(w), first);
+        }
+    };
+    add_files(&mut w, "c");
+
+    // An edit of the config itself starts a new cache.
+    let config = "/home/src/workspaces/project/tsconfig.json";
+    let full_builds = w.full_builds();
+    w.write(
+        config,
+        r#"{"compilerOptions": {"strict": false}, "files": ["a.ts"], "include": ["*.ts"], "references": [{"path": "./lib"}]}"#,
+    );
+    w.send(&[(EventKind::UPDATE, config)]);
+    assert_eq!(w.full_builds(), full_builds + 1);
+    assert_eq!(base(&w), first);
+    add_files(&mut w, "d");
+}

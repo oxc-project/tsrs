@@ -221,7 +221,7 @@ pub(crate) fn run_watcher(
         content_mapper_host: None,
         content_mapper_project: None,
         program: None,
-        extended_config_cache: Arc::new(ExtendedConfigCache::default()),
+        extended_config_cache: Arc::new(ExtendedConfigCache::for_watch()),
         config_modified: false,
         config_has_errors: false,
         config_file_paths: Vec::new(),
@@ -390,7 +390,7 @@ impl Watcher {
         )
     }
 
-    fn compiler_program(&self) -> &'static Program {
+    pub fn compiler_program(&self) -> &'static Program {
         self.program.expect("built").get_program()
     }
 
@@ -1260,7 +1260,7 @@ impl Watcher {
     }
 
     fn parse_config_file(&mut self) -> Option<P<ParsedCommandLine>> {
-        let extended_config_cache = Arc::new(ExtendedConfigCache::default());
+        let extended_config_cache = Arc::new(ExtendedConfigCache::for_watch());
         let host = crate::execute::parse_config_host(self.sys);
         let (config_parse_result, errors) = tsrs_compiler::worker_pool().install(|| {
             tsoptions::get_parsed_command_line_of_config_file(

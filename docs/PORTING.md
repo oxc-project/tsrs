@@ -112,7 +112,7 @@ programs and file versions ([LSP.md](LSP.md#memory-management)). The rules are:
 
 Parsing and binding run per file (in parallel) and finish before checking. Checking runs on N checkers
 (`--checkers N`, default 4; `--singleThreaded` = 1). Fast mode (`--fast` or `TSRS_FAST=1`) uses
-max(cores/2, min(cores, 16)), clamped to 4..32, then capped at one checker per 32 type-checked files (floor 4);
+max(cores/2, min(cores, 16)), at most 32, and beyond 4 at most one checker per 32 type-checked files;
 build mode keeps 4 per project. All modes finally cap the count to the program's file count. Each checker has
 its own OS thread with a 512 MB stack (`tsrs_compiler::checkerpool`). Files use Go's assignment and history by default.
 In fast mode, files are assigned by directory locality; a checker that runs out steals unstarted files from the

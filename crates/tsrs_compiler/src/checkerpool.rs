@@ -3,7 +3,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::{self as ast, Diagnostic, SourceFile};
-use tsrs_core::P;
+use tsrs_core::{P, cores};
 
 use crate::program::{Program, sort_and_deduplicate_diagnostics};
 use crate::splitcheck;
@@ -858,7 +858,7 @@ impl CheckerPoolImpl {
             } else if let Some(c) = program.options().checkers {
                 c
             } else if program.build_checkers {
-                fast_build_checkers(available_parallelism(), checked_file_count(program))
+                fast_build_checkers(cores::available() as i64, checked_file_count(program))
             } else {
                 default_checker_count(program)
             };
@@ -936,7 +936,9 @@ impl CheckerPoolImpl {
                 }
                 crate::program::worker_pool().broadcast(|_| tsrs_core::ptr::release_own_arena());
             }
-            let recycle = program.checker_recycling && !self.single_threaded && max_memory() > 0;
+            // Also with one checker, which is what `--fast` starts on one core; not with `--singleThreaded`.
+            let recycle =
+                program.checker_recycling && !program.single_threaded() && max_memory() > 0;
             let shared = crate::sharedgraph::enabled() && !program.single_threaded();
             let create_and_assign = || {
                 let create_start =
@@ -2370,16 +2372,17 @@ pub fn use_go_default_checker_count() {
 }
 
 // tsrs-only: --fast's checker count when neither --checkers nor --singleThreaded is given. The default is Go's 4. Fast mode uses half the
-// available parallelism but every core up to SMALL_MACHINE_CHECKERS, at least Go's 4 and at most MAX_DEFAULT_CHECKERS,
-// and no more than one checker per MIN_CHECKED_FILES_PER_DEFAULT_CHECKER type-checked files, so small programs keep
-// Go's 4: 4 checkers on 4 cores, 8 on 8, 16 on 16 to 33, 32 on 64 or more. TypeScript's own history-dependent cases can
+// available parallelism but every core up to SMALL_MACHINE_CHECKERS, at most MAX_DEFAULT_CHECKERS, and beyond Go's 4 no
+// more than one checker per MIN_CHECKED_FILES_PER_DEFAULT_CHECKER type-checked files: 1 checker on 1 core, 2 on 2, 4 on
+// 4, 8 on 8, 16 on 16 to 33, 32 on 64 or more. A checker without a core of its own only repeats work
+// (notes/perf-default-checkers-few-cores.md). TypeScript's own history-dependent cases can
 // change diagnostics with the count (notes/open-history-dependence.md). The --extendedDiagnostics Types / Symbols /
 // Instantiations counters also depend on the count (each checker counts what it creates), and therefore on the
 // machine unless --checkers is given.
 fn default_checker_count(program: &Program) -> i64 {
     let by_machine = default_checker_count_by_machine();
     if by_machine <= GO_DEFAULT_CHECKERS {
-        return GO_DEFAULT_CHECKERS;
+        return by_machine;
     }
     by_machine
         .min(checked_file_count(program) / MIN_CHECKED_FILES_PER_DEFAULT_CHECKER)
@@ -2396,10 +2399,6 @@ fn checked_file_count(program: &Program) -> i64 {
                 && program.skip_type_checking(f, false))
         })
         .count() as i64
-}
-
-fn available_parallelism() -> i64 {
-    std::thread::available_parallelism().map_or(1, std::num::NonZero::get) as i64
 }
 
 // Go's `--builders` default.
@@ -2447,15 +2446,13 @@ fn default_checker_count_by_machine() -> i64 {
     {
         return GO_DEFAULT_CHECKERS;
     }
-    default_checkers_for_parallelism(available_parallelism())
+    default_checkers_for_parallelism(cores::available() as i64)
 }
 
 // The machine rule of `default_checker_count_by_machine` for a core count. Benchmark comparisons at default settings
 // leave the checker count unset so this rule applies.
 pub fn default_checkers_for_parallelism(parallelism: i64) -> i64 {
-    (parallelism / 2)
-        .max(parallelism.min(SMALL_MACHINE_CHECKERS))
-        .clamp(GO_DEFAULT_CHECKERS, MAX_DEFAULT_CHECKERS)
+    (parallelism / 2).max(parallelism.min(SMALL_MACHINE_CHECKERS)).clamp(1, MAX_DEFAULT_CHECKERS)
 }
 
 /// Determines the checker limit before program files are loaded.

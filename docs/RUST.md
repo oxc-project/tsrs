@@ -65,7 +65,7 @@ An upgrade is a pull request of its own:
 
 ## Source checks
 
-`tools/lint/source.mjs` (CI: the `lint` job; after Bun's `test/internal/source-lints/`) checks six things
+`tools/lint/source.mjs` (CI: the `lint` job; after Bun's `test/internal/source-lints/`) checks seven things
 clippy cannot express:
 
 - **`unsafe impl Send` / `Sync`.** `tools/lint/send_sync.tsv` lists all of them (31 on 2026-10-10). Adding or removing
@@ -97,6 +97,9 @@ clippy cannot express:
 - **Referenced-project content mappers.** A crate outside `tsrs_compiler` that uses `use_source_of_project_reference`
   must open content mappers through `tsrs_compiler::new_content_mapper_projects` instead of constructing a
   single-config `ProjectSpec` directly (issue #1429).
+- **Core count.** `tsrs_compiler`, `tsrs_execute` and `tsrs_lint` must ask `tsrs_core::cores::available` how many cores
+  there are, not `std::thread::available_parallelism`, which rounds a container's CPU limit down: the build's checker
+  budget once counted one core where each project started a checker for each of two.
 
 The other source checks cover `crates/*/src` and `tasks/*/src`. Test files and generated files are not scanned.
 

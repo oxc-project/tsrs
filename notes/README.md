@@ -151,6 +151,7 @@ Every note is listed once below by subject. The links above are suggested starti
 - [perf-clustered-assignment](perf-clustered-assignment.md)
 - [perf-deep-files](perf-deep-files.md)
 - [perf-default-checkers-16](perf-default-checkers-16.md)
+- [perf-default-checkers-few-cores](perf-default-checkers-few-cores.md)
 - [perf-default-checkers-small-machines](perf-default-checkers-small-machines.md)
 - [perf-fast-audit-20261027](perf-fast-audit-20261027.md)
 - [perf-heavy-files](perf-heavy-files.md)

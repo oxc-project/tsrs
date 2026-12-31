@@ -963,3 +963,42 @@ higher, so checker concurrency alone cannot account for the difference.
 | webpack | 9.39 → 9.33 (-0.59%) | 345.0 → 375.8 (+8.92%) | 363.4 → 392.5 (+8.00%) |
 | mikro-orm | 55.52 → 53.91 (-2.90%) | 1384.0 → 1560.7 (+12.77%) | 1995.5 → 2102.5 (+5.36%) |
 | drizzle-orm | 5.41 → 5.40 (-0.17%) | 349.2 → 427.5 (+22.42%) | 262.8 → 281.3 (+7.03%) |
+
+### Sharing a literal value between its fresh and regular types
+
+The two types still get separate IDs, symbol and alias fields, flags
+and object flags. Both headers borrow one literal record. This saves
+32 bytes on a 64-bit build each time the checker makes a fresh type.
+The cached fresh header stays local to each checker overlay when the
+regular type belongs to a frozen seed.
+
+I compared this change with `7f9c81b15` in two four-build fast-mode
+runs. Each used one warmup per project and mode, three interleaved
+single-checker repetitions for instructions and four default-checker
+repetitions for memory and elapsed time. All 360 invocations agreed
+on output and status within each project and mode.
+
+The table pools the measured runs for each binary. The median project
+used 0.42% less peak RSS and retired 0.16% more instructions. Peak RSS
+fell in 27 of 40 pairs, including all eight on VS Code. The median of
+the paired RSS changes on webpack was +0.95%. Elapsed time was noisy.
+The median change using the table was +1.16%, while taking paired
+changes before the median gave −0.38%. I would not infer a speedup.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 69.62 → 70.14 (+0.76%) | 2634.1 → 2623.2 (-0.42%) | 1087.3 → 1099.9 (+1.16%) |
+| xstate-main | 5.31 → 5.32 (+0.16%) | 280.1 → 279.1 (-0.37%) | 127.5 → 127.1 (-0.31%) |
+| webpack | 9.14 → 9.12 (-0.21%) | 521.5 → 521.1 (-0.08%) | 164.2 → 167.2 (+1.82%) |
+| mikro-orm | 35.75 → 35.89 (+0.40%) | 1768.0 → 1751.9 (-0.91%) | 663.2 → 680.7 (+2.63%) |
+| drizzle-orm | 5.27 → 5.26 (-0.04%) | 588.4 → 583.3 (-0.87%) | 173.8 → 170.0 (-2.23%) |
+
+The second run included an experiment combining smaller declaration
+and list records, compact symbol instances and reuse of a slot during
+symbol resolution. Adding those changes to the shared literal build
+reduced median RSS by 0.94%, increased instructions by 1.81% and took
+1.69% longer. Also caching name descriptors and using smaller directories
+for sparse groups brought the combined change against `7f9c81b15` to
+−2.40% peak RSS, +2.12% instructions and +4.19% elapsed time. Both
+combinations were slower on all five projects than `7f9c81b15`.
+I left them out of this change.

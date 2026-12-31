@@ -680,6 +680,14 @@ fn literal_values_keep_short_and_long_text_after_interning() {
         assert_eq!(string.as_literal_type().value(), Some(LiteralValue::String(&text)));
         assert_eq!(string.as_literal_type().regular_type(), Some(string));
         assert_eq!(checker.get_string_literal_type_exported(&text), string);
+        let fresh = checker.get_fresh_type_of_literal_type(string);
+        assert_ne!(string, fresh);
+        assert_ne!(string.id, fresh.id);
+        assert!(std::ptr::eq(string.as_literal_type(), fresh.as_literal_type()));
+        assert_eq!(fresh.as_literal_type().regular_type(), Some(string));
+        assert_eq!(fresh.as_literal_type().fresh_type(), Some(fresh));
+        assert_eq!(checker.get_fresh_type_of_literal_type(fresh), fresh);
+        assert_eq!(checker.get_fresh_type_of_literal_type(string), fresh);
         for negative in [false, true] {
             if negative && text.is_empty() {
                 continue;

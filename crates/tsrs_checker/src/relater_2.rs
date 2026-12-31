@@ -1097,7 +1097,7 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
                 // identically named enum types are related (see isEnumTypeRelatedTo). We exclude the comparable
                 // relation in entirety because it needs to be checked in both directions.
                 let alternate_form = if Some(source) == source.as_literal_type().regular_type() {
-                    source.as_literal_type().fresh_type.get()
+                    source.as_literal_type().fresh_type()
                 } else {
                     source.as_literal_type().regular_type()
                 };

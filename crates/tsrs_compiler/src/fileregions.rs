@@ -109,6 +109,7 @@ pub fn enable_lazy_dts() {
 }
 
 /// Parallel CLI checks normally force the bundled libraries before checking.
+///
 /// The final count depends on the files. If it drops to one, the libraries
 /// are still valid and the compiler has only done extra parsing up front.
 pub fn enable_cli_lazy_dts(options: &tsrs_core::CompilerOptions) {

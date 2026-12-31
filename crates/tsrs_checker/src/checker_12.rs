@@ -757,12 +757,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
     // checker.go:24387
     fn create_computed_enum_type(&mut self, symbol: P<'db, Symbol<'db>>) -> P<'cx, Type<'db, 'cx>> {
-        let regular_type = self.new_literal_type(TypeFlags::Enum, None, None);
+        let regular_type = self.new_literal_type(TypeFlags::Enum, None);
         regular_type.set_symbol(self.db, Some(symbol));
-        let fresh_type = self.new_literal_type(TypeFlags::Enum, None, Some(regular_type));
-        fresh_type.set_symbol(self.db, Some(symbol));
-        regular_type.as_literal_type().fresh_type.set(Some(fresh_type));
-        fresh_type.as_literal_type().fresh_type.set(Some(fresh_type));
+        self.new_fresh_literal_type(regular_type);
         regular_type
     }
 
@@ -2806,14 +2803,19 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         &mut self,
         flags: TypeFlags,
         value: Option<LiteralValue<'db>>,
-        regular_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        let data = LiteralType::new(self.db, value, regular_type);
+        let data = LiteralType::new(self.db, value);
         let t = self.new_type(flags, ObjectFlags::None, data);
-        if regular_type.is_none() {
-            t.as_literal_type().initialize(t);
-        }
+        t.as_literal_type().initialize(t);
         t
+    }
+
+    pub(crate) fn new_fresh_literal_type(
+        &mut self,
+        regular: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
+        let id = self.next_type_id(regular.flags(), ObjectFlags::None);
+        Type::alloc_fresh_literal(self.db, regular, id)
     }
 
     // checker.go:25525
@@ -3250,19 +3252,15 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     }
 
     // checker.go:25757
-    pub(crate) fn get_fresh_type_of_literal_type(
+    pub fn get_fresh_type_of_literal_type(
         &mut self,
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         if t.flags().intersects(TypeFlags::Freshable) {
-            let d = t.as_literal_type();
-            if d.fresh_type.get().is_none() {
-                let f = self.new_literal_type(t.flags(), d.value(), Some(t));
-                f.set_symbol(self.db, t.symbol());
-                f.as_literal_type().fresh_type.set(Some(f));
-                d.fresh_type.set(Some(f));
-            }
-            return d.fresh_type.get().unwrap();
+            return t
+                .as_literal_type()
+                .fresh_type()
+                .unwrap_or_else(|| self.new_fresh_literal_type(t));
         }
         t
     }
@@ -3270,7 +3268,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
 // checker.go:25771
 pub(crate) fn is_fresh_literal_type<'db: 'cx, 'cx>(t: P<'cx, Type<'db, 'cx>>) -> bool {
-    t.flags().intersects(TypeFlags::Freshable) && t.as_literal_type().fresh_type.get() == Some(t)
+    t.flags().intersects(TypeFlags::Freshable) && t.as_literal_type().fresh_type() == Some(t)
 }
 
 #[inline]
@@ -3311,11 +3309,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     }
 
     fn cache_string_literal(&mut self, value: &'db str, hash: u64) -> P<'cx, Type<'db, 'cx>> {
-        let literal = self.new_literal_type(
-            TypeFlags::StringLiteral,
-            Some(LiteralValue::String(value)),
-            None,
-        );
+        let literal =
+            self.new_literal_type(TypeFlags::StringLiteral, Some(LiteralValue::String(value)));
         self.string_literal_types.insert_new(hash, literal);
         literal
     }
@@ -3326,21 +3321,18 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         // so Go map lookups for NaN always miss. Cache NaN type separately.
         if value.is_nan() {
             if self.nan_type.is_none() {
-                self.nan_type = Some(self.new_literal_type(
-                    TypeFlags::NumberLiteral,
-                    Some(LiteralValue::Number(value)),
-                    None,
-                ));
+                self.nan_type =
+                    Some(self.new_literal_type(
+                        TypeFlags::NumberLiteral,
+                        Some(LiteralValue::Number(value)),
+                    ));
             }
             return self.nan_type.unwrap();
         }
         let mut t = self.number_literal_types.get(&value).copied();
         if t.is_none() {
-            let literal = self.new_literal_type(
-                TypeFlags::NumberLiteral,
-                Some(LiteralValue::Number(value)),
-                None,
-            );
+            let literal =
+                self.new_literal_type(TypeFlags::NumberLiteral, Some(LiteralValue::Number(value)));
             self.number_literal_types.insert(value, literal);
             t = Some(literal);
         }
@@ -3354,11 +3346,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> P<'cx, Type<'db, 'cx>> {
         let mut t = self.bigint_literal_types.get(&value).copied();
         if t.is_none() {
-            let literal = self.new_literal_type(
-                TypeFlags::BigIntLiteral,
-                Some(LiteralValue::BigInt(value)),
-                None,
-            );
+            let literal =
+                self.new_literal_type(TypeFlags::BigIntLiteral, Some(LiteralValue::BigInt(value)));
             self.bigint_literal_types.insert(value, literal);
             t = Some(literal);
         }
@@ -3440,7 +3429,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 if v.is_nan() {
                     let mut t = self.enum_nan_literal_types.get(&enum_symbol).copied();
                     if t.is_none() {
-                        let literal = self.new_literal_type(flags, Some(value), None);
+                        let literal = self.new_literal_type(flags, Some(value));
                         literal.set_symbol(self.db, Some(symbol));
                         self.enum_nan_literal_types.insert(enum_symbol, literal);
                         t = Some(literal);
@@ -3454,7 +3443,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let key = EnumLiteralKey { enum_symbol, value };
         let mut t = self.enum_literal_types.get(&key).copied();
         if t.is_none() {
-            let literal = self.new_literal_type(flags, Some(value), None);
+            let literal = self.new_literal_type(flags, Some(value));
             literal.set_symbol(self.db, Some(symbol));
             self.enum_literal_types.insert(key, literal);
             t = Some(literal);

@@ -1815,6 +1815,28 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
         let TypeLinks::Intrinsic(_, _, data) = self.links else { panic!("expected IntrinsicType") };
         data
     }
+    // Both headers point to the same regular type, fresh type and value.
+    // The checker updates only the fresh link through its overlay. Keep
+    // flags, identity and symbol/alias slots independent in each header.
+    pub(crate) fn alloc_fresh_literal(
+        db: crate::CheckerDb<'db, 'cx>,
+        regular: P<'cx, Self>,
+        id: TypeId,
+    ) -> P<'cx, Self> {
+        let TypeLinks::Literal(_, _, data) = regular.links else { panic!("expected LiteralType") };
+        debug_assert_eq!(data.regular_type(), Some(regular));
+        debug_assert!(data.fresh_type().is_none());
+        let flags = regular.flags();
+        let object = ObjectFlags::None;
+        let properties = payload::Properties::new(flags, object, &payload::Distribution(false));
+        let fresh = db.record(Self {
+            fields: TypeFields::new(flags, id, regular.symbol()),
+            links: TypeLinks::Literal(properties, tsrs_core::SharedCell::new(object), data),
+        });
+        data.fresh_type.set(Some(fresh));
+        fresh
+    }
+
     #[inline]
     pub fn as_literal_type(&self) -> &LiteralType<'db, 'cx> {
         let TypeLinks::Literal(_, _, data) = self.links else { panic!("expected LiteralType") };
@@ -2306,7 +2328,7 @@ pub(crate) struct OtherLiteral<'db, 'cx> {
 
 #[repr(C)]
 pub struct LiteralType<'db, 'cx> {
-    pub(crate) fresh_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
+    fresh_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
     regular: tsrs_core::SharedCell<RegularLink<'db, 'cx>>,
     record: LiteralRecord<'db>,
 }
@@ -2327,28 +2349,20 @@ impl Default for LiteralType<'_, '_> {
 
 impl<'db: 'cx, 'cx> LiteralType<'db, 'cx> {
     #[inline]
-    pub(crate) fn new(
-        db: crate::CheckerDb<'db, 'cx>,
-        value: Option<LiteralValue<'db>>,
-        regular: Option<P<'cx, Type<'db, 'cx>>>,
-    ) -> Self {
+    pub(crate) fn new(db: crate::CheckerDb<'db, 'cx>, value: Option<LiteralValue<'db>>) -> Self {
         let record = match value {
             Some(LiteralValue::String(s)) => LiteralRecord::String(s),
             Some(LiteralValue::Number(n)) => LiteralRecord::Number(n),
             _ => {
                 return Self {
                     regular: tsrs_core::SharedCell::new(RegularLink::Indirect(db.record(
-                        OtherLiteral { regular: tsrs_core::SharedCell::new(regular), value },
+                        OtherLiteral { regular: tsrs_core::SharedCell::default(), value },
                     ))),
                     ..Default::default()
                 };
             }
         };
-        Self {
-            record,
-            regular: tsrs_core::SharedCell::new(RegularLink::Direct(regular)),
-            fresh_type: OvCell::default(),
-        }
+        Self { record, ..Default::default() }
     }
 
     #[inline]

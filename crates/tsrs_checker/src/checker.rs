@@ -2468,23 +2468,11 @@ pub fn new_checker_with_library<'db: 'cx, 'cx>(
     c.number_type = c.new_intrinsic_type(TypeFlags::Number, "number");
     c.bigint_type = c.new_intrinsic_type(TypeFlags::BigInt, "bigint");
     c.regular_false_type =
-        c.new_literal_type(TypeFlags::BooleanLiteral, Some(LiteralValue::Boolean(false)), None);
-    c.false_type = c.new_literal_type(
-        TypeFlags::BooleanLiteral,
-        Some(LiteralValue::Boolean(false)),
-        Some(c.regular_false_type),
-    );
-    c.regular_false_type.as_literal_type().fresh_type.set(Some(c.false_type));
-    c.false_type.as_literal_type().fresh_type.set(Some(c.false_type));
+        c.new_literal_type(TypeFlags::BooleanLiteral, Some(LiteralValue::Boolean(false)));
+    c.false_type = c.new_fresh_literal_type(c.regular_false_type);
     c.regular_true_type =
-        c.new_literal_type(TypeFlags::BooleanLiteral, Some(LiteralValue::Boolean(true)), None);
-    c.true_type = c.new_literal_type(
-        TypeFlags::BooleanLiteral,
-        Some(LiteralValue::Boolean(true)),
-        Some(c.regular_true_type),
-    );
-    c.regular_true_type.as_literal_type().fresh_type.set(Some(c.true_type));
-    c.true_type.as_literal_type().fresh_type.set(Some(c.true_type));
+        c.new_literal_type(TypeFlags::BooleanLiteral, Some(LiteralValue::Boolean(true)));
+    c.true_type = c.new_fresh_literal_type(c.regular_true_type);
     c.boolean_type = c.get_union_type(&[c.regular_false_type, c.regular_true_type]);
     c.es_symbol_type = c.new_intrinsic_type(TypeFlags::ESSymbol, "symbol");
     c.void_type = c.new_intrinsic_type(TypeFlags::Void, "void");

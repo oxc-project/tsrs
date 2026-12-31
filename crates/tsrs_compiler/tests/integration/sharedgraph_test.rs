@@ -113,7 +113,7 @@ fn lazy_member_slots_are_local_to_each_fork() {
 
         // Resolve just one member so the seed owns a partially filled slot array.
         let region = tsrs_core::arena::Region::new_scratch(1 << 20);
-        let (seed, pair, ready, empty, many, last) = {
+        let (seed, pair, ready, empty, many, last, literal) = {
             let _scope = region.enter();
             set_seed_thread(true);
             let mut seed = tsrs_checker::new_checker(&db.checker, program.checker_host());
@@ -125,9 +125,11 @@ fn lazy_member_slots_are_local_to_each_fork() {
             let many = seed.get_type_from_type_node(annotation(5));
             let last = seed.get_property_of_type(many, "x").unwrap();
             assert_eq!(seed.get_properties_of_type(empty), []);
+            let literal = seed.get_string_literal_type_exported("fork-local freshness");
+            assert_eq!(literal.as_literal_type().fresh_type(), None);
             seed.seed_mode = false;
             set_seed_thread(false);
-            (seed, pair, ready, empty, many, last)
+            (seed, pair, ready, empty, many, last, literal)
         };
         drop(region);
         let mut seed = seed.freeze_seed();
@@ -170,6 +172,24 @@ fn lazy_member_slots_are_local_to_each_fork() {
         assert_ne!(a.3, b.3);
         assert_eq!(lookup(&mut first), a);
         assert_eq!(lookup(&mut second), b);
+
+        // Both forks borrow the same literal value. Each overlay must keep
+        // its own cached fresh type, even when accessed from the fresh header.
+        assert!(frozen(literal.get()));
+        let get_fresh = |fork: &mut Checker<'db, 'db>| {
+            let _overlay = enter_overlay(&fork.overlay);
+            let fresh = fork.get_fresh_type_of_literal_type(literal);
+            assert!(!frozen(fresh.get()));
+            assert_eq!(fresh.as_literal_type().regular_type(), Some(literal));
+            assert_eq!(fresh.as_literal_type().fresh_type(), Some(fresh));
+            assert_eq!(literal.as_literal_type().fresh_type(), Some(fresh));
+            fresh
+        };
+        let left = get_fresh(&mut first);
+        let right = get_fresh(&mut second);
+        assert_ne!(left, right);
+        assert_eq!(get_fresh(&mut first), left);
+        assert_eq!(get_fresh(&mut second), right);
     }
     let config_storage = tsrs_compiler::ConfigStorage::new();
     run(&tsrs_compiler::ProgramStorage::new(&config_storage));

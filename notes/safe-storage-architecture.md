@@ -341,6 +341,147 @@ them. On each of the other six projects those hits accounted for less
 than 7% of requests. Allocating fewer small tables alone would leave
 most lookups on the same path.
 
+## How often do union and intersection fields coexist?
+
+A union or intersection has a link to its resolved members and another
+to an optional record of additional fields. I tracked writes to both
+links and to the two property caches in those fields. In these seven
+development runs, 2,939,343 records out of 4,297,616 used neither link.
+Only 1,399 used a member layout without the extra record. The ordinary
+and unaugmented property caches coexisted on 4,130 records.
+
+| Project | Records | Neither | Layout only | Layout and tail | Both caches | Layout saving, MiB | Cache saving, MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| xstate-main | 101,809 | 65,765 | 66 | 683 | 31 | 0.50 | 0.27 |
+| webpack | 115,617 | 87,828 | 117 | 2,336 | 76 | 0.66 | 0.21 |
+| vscode | 392,050 | 302,157 | 567 | 597 | 42 | 2.27 | 0.68 |
+| mikro-orm | 1,872,460 | 1,284,276 | 71 | 14,861 | 3,156 | 9.79 | 4.44 |
+| drizzle-orm | 404,322 | 243,854 | 50 | 1,034 | 110 | 1.86 | 1.22 |
+| supabase-studio | 552,458 | 357,335 | 145 | 4,669 | 255 | 2.72 | 1.48 |
+| mui-docs | 858,900 | 598,128 | 383 | 19,490 | 460 | 4.54 | 1.98 |
+| Total | 4,297,616 | 2,939,343 | 1,399 | 43,670 | 4,130 | 22.35 | 10.29 |
+
+The last two columns model requested bytes on a 64-bit host.
+Moving the layout link to the optional record saves eight bytes
+when neither is used. A layout alone now needs the rest of that
+record, 56 bytes for a union or 48 for an intersection. Giving the
+caches one slot saves eight bytes per existing secondary record.
+The 4,130 records with both caches each need another 16-byte pair.
+The two estimates are independent. They exclude padding between
+allocations and cannot predict a change in peak RSS or elapsed time.
+
+I recorded each allocation before exposing its payload, then
+accumulated the fields used over that allocation's lifetime. When a
+later allocation reused the same address I counted the two records
+separately. There were 1,428 such reuses on MUI Docs. All seven runs
+used fast mode with the default checker count and produced the same
+output and exit status as the uninstrumented compiler.
+
+## How much do instantiated symbols have in common?
+
+An instantiated symbol keeps independent flags and identity but shares
+the declarations of the original. In seven fast-mode runs I counted
+9,460,347 creations. Just the instantiated flag was set at creation
+9,324,299 times. No later write to the checker flags of one of these
+instances appeared in the trace. The interface still supports independent
+writes. I checked that all seven runs produced the same output and exit statuses as the
+uninstrumented executable.
+
+| Project | Instances | Cache hits | Hit rate | Est. saving, MiB | Value links | Both fields |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| xstate-main | 272,571 | 249,882 | 91.7% | 1.15 | 441,268 | 245,403 |
+| webpack | 646,522 | 584,248 | 90.4% | 3.10 | 1,105,824 | 672,184 |
+| vscode | 1,642,125 | 1,440,870 | 87.7% | 7.52 | 4,838,796 | 2,053,137 |
+| mikro-orm | 2,693,364 | 2,526,597 | 93.8% | 16.33 | 4,447,549 | 2,299,105 |
+| drizzle-orm | 1,039,060 | 1,005,128 | 96.7% | 6.74 | 1,635,991 | 1,292,880 |
+| supabase-studio | 1,515,665 | 1,376,208 | 90.8% | 7.97 | 3,810,152 | 1,655,376 |
+| mui-docs | 1,651,040 | 1,409,134 | 85.3% | 6.65 | 4,828,934 | 2,717,887 |
+| Total | 9,460,347 | 8,592,067 | 90.8% | 49.46 | 21,108,514 | 10,935,972 |
+
+I simulated a 4,096-entry direct-mapped cache on each worker. The
+address of the original selected a slot. A hit required the same
+address and checker flags. The estimate saves eight bytes per instance
+and spends 24 per miss and 32 KiB per checker, allowing for 13 checkers
+per project. A real implementation must also distinguish storage graphs.
+A worker can run more than one checker. The count describes address
+reuse on that worker. It cannot establish whether an allocation could
+actually be shared or when it would hit peak RSS.
+
+I also counted the entries in the checkers' value symbol stores at
+worker exit. Of 21,108,514 entries, 10,935,972 had both a resolved type
+and another field. Giving each entry one eight-byte word and allocating
+a separate 16-byte pair whenever both are needed would cost at least
+5.82 MiB more across the seven projects, before accounting for any
+earlier promotions. I kept the hot resolved type directly accessible.
+
+## Do anonymous objects need a mutable member table?
+
+The checker instantiates the properties of an anonymous object before
+publishing its members. On the same seven projects, 184,383 of 184,477
+nonempty tables held the named properties in exactly the same order.
+For this count every member had to be a value under its own non-reserved
+name, with the same name and first declaration as its source. All 48,548
+one-entry tables passed. Of those, 46,679 had no call or construct
+signatures and no index infos.
+
+| Project | Tables | Same order and names | One entry | Lookups of one entry | Misses of one entry | Miss rate |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| xstate-main | 12,238 | 12,238 | 3,147 | 96,321 | 84,790 | 88.0% |
+| webpack | 5,433 | 5,369 | 427 | 1,608 | 1,332 | 82.8% |
+| vscode | 14,343 | 14,313 | 3,602 | 21,969 | 18,189 | 82.8% |
+| mikro-orm | 32,958 | 32,958 | 15,217 | 1,281,832 | 1,220,765 | 95.2% |
+| drizzle-orm | 74,668 | 74,668 | 5,962 | 44,857 | 25,838 | 57.6% |
+| supabase-studio | 34,761 | 34,761 | 16,649 | 5,135,881 | 3,027,679 | 59.0% |
+| mui-docs | 10,076 | 10,076 | 3,544 | 15,367,890 | 15,278,605 | 99.4% |
+| All | 184,477 | 184,383 | 48,548 | 21,950,358 | 19,657,198 | 89.6% |
+
+The one-entry tables accounted for 21,950,358 of the 30,436,137
+subsequent hashed lookups recorded on matching tables. Skipping a read
+guard on a miss could help MUI Docs, but the table representation matters
+for other projects too. Omitting just those 48,548 table headers would
+save 1.11 MiB across the seven runs, before any later materialization.
+This is primarily a candidate for reducing lookup time.
+
+The development build tracked a table's address on the worker that
+published it, ending the count on worker exit or registration of another
+table at that address. I recorded no calls to the instrumented mutation
+methods on the matching tables after publication. This cannot establish
+immutability. It excludes reads by other workers and iteration without
+a hashed lookup. All seven runs used fast mode and the default checker
+count. Output and status matched the control.
+
+## Which savings held up in release builds?
+
+I compared three independent changes to `d1de9e8de`. The first
+borrowed a single declaration or reused a pair in the same order.
+In an instrumented Drizzle run, a 64-entry table found 431,581 exact
+matches among 437,274 pairs. The second moved the member layout of a
+union or intersection to its optional record. A tagged link distinguished
+these two cases from ordinary member layouts. The third shrank an
+instance from 24 to 16 bytes and shared a 24-byte record across symbols
+with the same owner, graph and checker flags. A flag change detached
+the instance from the shared record.
+
+| Change | Serial instructions | Serial elapsed | Serial RSS | Elapsed | Peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Reuse one or two declarations | −0.02% | −0.63% | −0.06% | −0.15% | +0.07% |
+| Move member layouts to the optional record | +0.48% | +0.62% | −0.15% | +0.61% | +0.07% |
+| Share instance descriptors | +1.68% | +2.16% | −0.33% | +1.30% | −0.39% |
+
+Smaller instance headers reduced peak RSS in all 28 serial pairs.
+The cost of reading and building their descriptors outweighed that
+benefit. Both serial and default elapsed medians rose on all seven
+projects. Moving the layout also cost more instructions in 25 of 28
+pairs. I excluded both experiments. Reusing declarations lowered
+median instructions on all seven projects, with only a small change
+on most of them. This comparison does not establish a speedup.
+
+These are medians of project changes on the seven inputs above.
+Each build warmed up once per project and mode. I rotated the four
+builds in the same order as the historical comparison below, using
+four measured rounds per mode. The 280 invocations matched on output
+and exit status within each project and mode.
+
 ## What to change next
 
 * Separate a stored link from a borrowed view. A four-byte index needs an

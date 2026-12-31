@@ -35,7 +35,7 @@ base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 rustc-hash = "2"
 indexmap = "2"
 hashbrown = { version = "0.17", default-features = false, features = ["inline-more"] }
-smallvec = { version = "1.16", features = ["union"] }
+smallvec = "2.0"
 smallbitvec = "2.6.1"
 bitflags = "2"
 rayon = "1"

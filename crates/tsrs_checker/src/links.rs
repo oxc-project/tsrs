@@ -1,4 +1,5 @@
 use crate::*;
+use std::sync::atomic::{AtomicU32, Ordering};
 use tsrs_core::{PKey, PSlot};
 
 /// Go `core.LinkStore` keyed by node or symbol identity.
@@ -743,11 +744,6 @@ impl<K: IdKey, V: 'static> SplitIdStore<K, IdLinkStore<V>> {
         let (store, id) = self.store(raw);
         store.try_get(id)
     }
-
-    #[inline]
-    pub(crate) fn has(&self, key: P<K>) -> bool {
-        self.try_get(key).is_some()
-    }
 }
 
 impl<K: IdKey, V: Default + LinkCopy + 'static> SplitIdStore<K, IdLinkStore<V>> {
@@ -756,6 +752,162 @@ impl<K: IdKey, V: Default + LinkCopy + 'static> SplitIdStore<K, IdLinkStore<V>> 
     pub fn get(&mut self, key: P<K>) -> P<V> {
         let (store, id) = self.store_mut(K::raw_id(&self.generator, key));
         store.get(id)
+    }
+}
+
+/// Go's `valueSymbolLinks`.
+///
+/// A symbol that this checker has made has its links in front of it, so that a read of its type is a test and a load.
+/// Other symbols have them in a table by id (notes/perf-links-beside-symbols.md).
+///
+/// A symbol gets its id when its links are first asked for, as in Go, where the id is their key.
+pub struct ValueLinkStore {
+    /// This checker's number, which the links in front of its symbols hold (`next_owner`).
+    owner: u32,
+    others: SymbolArenaLinkStore<ValueSymbolLinks>,
+    /// Go's `mappedSymbolLinks`, of symbols that don't have them in front (`mapped`).
+    other_mapped: LinkStore<Symbol, MappedSymbolLinks>,
+}
+
+impl Default for ValueLinkStore {
+    fn default() -> Self {
+        ValueLinkStore {
+            owner: next_owner(),
+            others: SymbolArenaLinkStore::default(),
+            other_mapped: LinkStore::default(),
+        }
+    }
+}
+
+/// The number of the newest checker.
+pub static NEWEST_OWNER: AtomicU32 = AtomicU32::new(0);
+
+/// A number for a new checker. None is given twice: a language server can make checkers for days and still look at a symbol of
+/// an early one. When they have run out, a checker gets one that no symbol can hold, and has all links in the table.
+fn next_owner() -> u32 {
+    // Relaxed: only the numbers count.
+    NEWEST_OWNER
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| (n < LAST_OWNER).then_some(n + 1))
+        .map_or(u32::MAX, |n| n + 1)
+}
+
+/// Links that can lie in front of a symbol that a checker has made.
+trait InFront: 'static {
+    /// Where the room for them is, in bytes from the symbol.
+    fn offset(symbol: &Symbol) -> Option<isize>;
+}
+
+impl InFront for ValueSymbolLinks {
+    #[inline]
+    fn offset(symbol: &Symbol) -> Option<isize> {
+        symbol.links_offset()
+    }
+}
+
+impl InFront for MappedSymbolLinks {
+    #[inline]
+    fn offset(symbol: &Symbol) -> Option<isize> {
+        symbol.mapped_links_offset()
+    }
+}
+
+#[inline]
+fn in_front<L: InFront>(symbol: P<Symbol>) -> Option<&'static L> {
+    let offset = L::offset(symbol.get())?;
+    // SAFETY: the room for these links is there, in the symbol's allocation. It has their layout (checked in types.rs), only
+    // this function reads it, and the zeros it begins with are links without values. Any state is a valid one.
+    Some(unsafe { tsrs_core::ptr::arena_neighbor(symbol.get(), offset) })
+}
+
+impl ValueLinkStore {
+    /// Shared graph: see `IdLinkStore::fork`.
+    #[must_use]
+    pub(crate) fn fork(&'static self) -> Self {
+        ValueLinkStore {
+            owner: next_owner(),
+            others: self.others.fork(),
+            other_mapped: self.other_mapped.fork(),
+        }
+    }
+
+    /// The state that the links in front of a new symbol of this checker begin with (`Symbol::new_behind_links`).
+    #[inline]
+    pub fn state_of_new(&self) -> u32 {
+        ValueSymbolLinks::state_of_new(self.owner)
+    }
+
+    #[inline]
+    fn own(&self, symbol: P<Symbol>) -> Option<&'static ValueSymbolLinks> {
+        in_front::<ValueSymbolLinks>(symbol).filter(|links| links.owner() == self.owner)
+    }
+
+    /// Go's `mappedSymbolLinks`. The members of mapped types that this checker has made have them from the start.
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub fn mapped(&mut self, symbol: P<Symbol>) -> &'static MappedSymbolLinks {
+        match self.own_mapped(symbol) {
+            Some(links) => links,
+            None => self.other_mapped.get(symbol).get(),
+        }
+    }
+
+    #[inline]
+    pub fn try_mapped(&self, symbol: P<Symbol>) -> Option<&'static MappedSymbolLinks> {
+        self.own_mapped(symbol).or_else(|| self.other_mapped.try_get(symbol).map(P::get))
+    }
+
+    #[inline]
+    fn own_mapped(&self, symbol: P<Symbol>) -> Option<&'static MappedSymbolLinks> {
+        self.own(symbol)?; // the owner is in the links behind them
+        in_front(symbol)
+    }
+
+    /// The links, created on first use.
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub fn get(&mut self, symbol: P<Symbol>) -> &'static ValueSymbolLinks {
+        match self.own(symbol) {
+            Some(links) if links.made() => links,
+            own => self.get_new_or_other(symbol, own),
+        }
+    }
+
+    #[inline(never)]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    fn get_new_or_other(
+        &mut self,
+        symbol: P<Symbol>,
+        own: Option<&'static ValueSymbolLinks>,
+    ) -> &'static ValueSymbolLinks {
+        let Some(links) = own else {
+            return self.others.get(symbol).get();
+        };
+        self.others.generator.get_raw_symbol_id(symbol);
+        links.set_made();
+        links
+    }
+
+    #[inline]
+    pub fn try_get(&self, symbol: P<Symbol>) -> Option<&'static ValueSymbolLinks> {
+        let Some(links) = self.own(symbol) else {
+            return self.others.try_get(symbol).map(P::get);
+        };
+        self.others.generator.get_raw_symbol_id(symbol);
+        links.made().then_some(links)
+    }
+
+    #[inline]
+    pub fn has(&self, symbol: P<Symbol>) -> bool {
+        self.try_get(symbol).is_some()
+    }
+
+    /// The resolved type in the links, if there is one. Assigns no id and creates no links.
+    #[inline]
+    pub fn resolved_type(&self, symbol: P<Symbol>) -> Option<P<Type>> {
+        match self.own(symbol) {
+            Some(links) => links.resolved_type.get(),
+            None => self.others.try_get_if_id_assigned(symbol)?.resolved_type.get(),
+        }
     }
 }
 

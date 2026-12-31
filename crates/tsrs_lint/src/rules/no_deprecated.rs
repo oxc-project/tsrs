@@ -325,6 +325,35 @@ fn constituent_deprecation(
     })
 }
 
+/// Like `constituent_deprecation`, for a property of `literal`. Inference can put the literal's
+/// own type in its contextual type (`P` in `declare function f<P>(props: P)`). A `@deprecated` tag
+/// on the literal's own property is on the declaration itself, so only other declarations count.
+fn contextual_deprecation(
+    context: &mut RuleContext<'_>,
+    deprecations: &mut Deprecations,
+    literal: P<Node>,
+    constituents: &[P<Type>],
+    name: &str,
+) -> Option<(P<Type>, P<Symbol>, String)> {
+    constituents.iter().find_map(|&constituent| {
+        let property = context.checker.get_property_of_type(constituent, name)?;
+        let in_literal = |declaration: &P<Node>| declaration.parent() == Some(literal);
+        let declarations = property.declarations();
+        let reason = if declarations.iter().any(in_literal) {
+            let others: Vec<_> = declarations
+                .iter()
+                .copied()
+                .filter(|declaration| !in_literal(declaration))
+                .collect();
+            let info = deprecations.declarations(context, &others);
+            info.deprecated.then_some(info.reason)?
+        } else {
+            search_aliases(context, deprecations, Some(property), true)?
+        };
+        Some((constituent, property, reason))
+    })
+}
+
 fn jsx_attribute_deprecation(
     context: &mut RuleContext<'_>,
     deprecations: &mut Deprecations,
@@ -619,7 +648,7 @@ impl NoDeprecated {
         // An object literal can't satisfy a primitive constituent, nor an intersection with a
         // primitive such as `string & Props`, whose apparent type can have unrelated deprecated
         // members such as `String#link`.
-        let constituents: Vec<_> = union_type_parts(&contextual)
+        let mut constituents: Vec<_> = union_type_parts(&contextual)
             .iter()
             .copied()
             .filter(|t| {
@@ -628,9 +657,40 @@ impl NoDeprecated {
                     .any(|part| part.flags().intersects(TypeFlags::Primitive))
             })
             .collect();
-        let Some((constituent, property, reason)) =
-            constituent_deprecation(context, &mut self.deprecations, &constituents, &name)
-        else {
+        let mut found =
+            contextual_deprecation(context, &mut self.deprecations, parent, &constituents, &name);
+        // Inference merges the types of sibling values: `each([legacy, { code: 500 }])` gives the
+        // literal the contextual type `Legacy | { code: number }`, even though it isn't a `Legacy`.
+        // Narrow to the constituents the literal is comparable to, or keep all of them if none
+        // match. Use comparability instead of assignability so a literal with `kind: 'a' | 'b'`
+        // still matches both `{ kind: 'a' }` and `{ kind: 'b' }`.
+        if let Some((deprecated, ..)) = found
+            && constituents.len() > 1
+        {
+            let literal_type = context.checker.get_type_at_location(parent);
+            // Strip freshness so excess properties don't rule out a constituent. Spreading a union
+            // gives a union of fresh types.
+            let literal_types: Vec<_> = union_type_parts(&literal_type)
+                .iter()
+                .map(|&t| context.checker.get_regular_type_of_object_literal(t))
+                .collect();
+            let mut is_candidate = |constituent| {
+                literal_types.iter().any(|&t| context.checker.is_type_comparable_to(t, constituent))
+            };
+            if !is_candidate(deprecated) {
+                constituents.retain(|&t| is_candidate(t));
+                if !constituents.is_empty() {
+                    found = contextual_deprecation(
+                        context,
+                        &mut self.deprecations,
+                        parent,
+                        &constituents,
+                        &name,
+                    );
+                }
+            }
+        }
+        let Some((constituent, property, reason)) = found else {
             return;
         };
         if !self.allow.is_empty() {

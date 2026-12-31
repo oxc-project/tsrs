@@ -29,6 +29,8 @@ pub struct HostImpl {
     // Caches that last only for build cycle and then cleared out
     pub(crate) extended_config_cache: Mutex<Arc<ExtendedConfigCache>>,
     pub(crate) source_files: ParseCache<SourceFileParseOptions, Option<P<SourceFile>>>,
+    // Only ordinary CLI builds populate this set. The full parse options still key source_files.
+    pub(crate) shared_ts_roots: OnceLock<FxHashSet<String>>,
     pub(crate) config_times: Mutex<FxHashMap<Path, Duration>>,
 
     // caches that stay as long as they are needed
@@ -216,8 +218,8 @@ impl CompilerHost for HostImpl {
         }
         if tspath::is_declaration_file_name(&opts.file_name)
             || tspath::file_extension_is(&opts.file_name, tspath::EXTENSION_JSON)
+            || self.shared_ts_roots.get().is_some_and(|roots| roots.contains(&opts.file_name))
         {
-            // Cache dts and json files as they will be reused
             return self.source_files.load_or_store(
                 &opts,
                 |opts| {

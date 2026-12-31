@@ -610,3 +610,50 @@ fn semantic_tokens_property_of_lazily_resolved_interface() {
         r#"{"data":[0,10,1,3,1,0,2,1,5,1,0,6,1,7,1,0,12,1,3,0,0,2,1,5,0,0,4,3,9,1,0,5,1,3,0,0,2,1,5,0,0,4,3,14,1,1,17,6,13,1,0,7,1,5,1,0,3,1,7,1,0,3,1,5,0,0,4,1,3,0,0,2,1,5,0,1,0,6,13,0,0,10,3,9,0,0,4,3,14,0]}"#
     );
 }
+
+// Go's deep clone gives the last item of a trailing-comma list a synthetic position of -2, so a cloned arrow
+// function that is that item cannot take the simple arrow head (`cb => cb`) and prints `(cb) => cb`. The Rust
+// deep clone records the trailing comma with a node flag, so the printer must also reject a marked parent.
+// Expected edits were recorded from `tsgo-ref --lsp -stdio` with the same file and project options.
+#[test]
+fn isolated_declarations_quickfix_arrow_in_trailing_comma_list() {
+    const A: &str = "declare function f(n: number, g: (x: number) => number): { n: number };\nexport default f(1, cb => cb,);\n";
+    let files = [
+        (
+            "/tsconfig.json",
+            r#"{"compilerOptions":{"isolatedDeclarations":true,"declaration":true,"strict":true,"noEmit":true,"target":"esnext","module":"esnext"},"files":["a.ts"]}"#,
+        ),
+        ("/a.ts", A),
+    ];
+    let (ls, ctx) = setup(&files);
+    let uri = lsconv::file_name_to_document_uri("/a.ts");
+    let report = ls.provide_diagnostics(&ctx, &uri).unwrap();
+    let diagnostics = report.full_document_diagnostic_report.unwrap().items;
+    assert_eq!(diagnostics.len(), 1);
+    let params = format!(
+        r#"{{"textDocument":{{"uri":"{}"}},"range":{{"start":{{"line":1,"character":15}},"end":{{"line":1,"character":30}}}},"context":{{"diagnostics":{}}}}}"#,
+        uri.0,
+        lsproto::marshal(&diagnostics).unwrap()
+    );
+    let params = lsproto::unmarshal::<lsproto::CodeActionParams>(params.as_bytes()).unwrap();
+    let actions =
+        ls.provide_code_actions(&ctx, &params).unwrap().command_or_code_action_array.unwrap();
+    let action_text = |title: &str| {
+        let action = actions
+            .iter()
+            .filter_map(|action| action.code_action.as_ref())
+            .find(|action| action.title == title)
+            .unwrap();
+        let changes = action.edit.as_ref().unwrap().changes.as_ref().unwrap();
+        let (_, edits) = changes.iter().next().unwrap();
+        edits[0].new_text.clone()
+    };
+    assert_eq!(
+        action_text("Extract default export to variable"),
+        "const _default_1: {\n    n: number;\n} = f(1, (cb) => cb);\nexport default _default_1;"
+    );
+    assert_eq!(
+        action_text("Add satisfies and an inline type assertion with '{ n: number; }'"),
+        "f(1, (cb) => cb) satisfies {\n    n: number;\n} as {\n    n: number;\n}"
+    );
+}

@@ -953,6 +953,9 @@ impl BuildTask {
             )
         });
         let mut regions = None;
+        if !watch && orchestrator.frees_built_programs() && orchestrator.opts.testing.is_none() {
+            tsrs_core::allocator::enable_huge_heap_pages();
+        }
         let program = reused.map_or_else(
             || {
                 let mut program_options = ProgramOptions::new(self.resolved(), compiler_host);

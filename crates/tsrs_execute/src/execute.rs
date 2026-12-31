@@ -492,6 +492,9 @@ fn perform_compilation(
     );
 
     let options = config.compiler_options().unwrap();
+    if testing.is_none() {
+        tsrs_core::allocator::enable_huge_heap_pages();
+    }
     let leaf_freeing_allowed = leaf_freeing_allowed(&options, testing);
     let leaf_settings = if leaf_freeing_allowed {
         tsrs_compiler::leaf_settings_from_env(tsrs_compiler::checker_count_upper_bound(
@@ -588,6 +591,9 @@ fn perform_incremental_compilation(
         Some(get_trace_from_sys(sys, testing)),
         content_mapper_project,
     );
+    if testing.is_none() {
+        tsrs_core::allocator::enable_huge_heap_pages();
+    }
     // tsrs-only (notes/mem-lazy-dts-members.md): as in `perform_compilation`. The builder uses declaration files'
     // versions as their signatures; its tree readers force any member lists they visit through the usual accessors.
     if testing.is_none() && declaration_files_unchecked(config) && tsrs_compiler::lazy_dts_allowed()

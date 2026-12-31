@@ -44,10 +44,11 @@ simdutf8 = "0.1.5"
 dragonbox_ecma = "0.1.12"
 num-bigint = "0.5.1"
 num-traits = "0.2"
-# Keep every mimalloc binary on the CLI's heap policy, even when built separately. On Linux, each binary calls
-# tsrs_core::allocator::init_mimalloc to retain huge-page advice for the arena (notes/mem-no-thp.md).
+# Build mimalloc without `no_thp` so its startup constructor never calls `prctl(PR_SET_THP_DISABLE, 1)` before `main`
+# (which would block THP for arenas and code before `main` unless `MIMALLOC_ALLOW_THP=0` is explicitly set). Every
+# mimalloc binary installs `tsrs_core::install_mimalloc_heap_policy!()` to keep a 4 KiB starter arena before `main`.
 # Each crate that depends on it also enables `no_opt_arch` on Linux arm64, directly or through tsrs_lint (issue #1457).
-mimalloc-safe = { version = "0.2.0", features = ["v3", "no_thp"] }
+mimalloc-safe = { version = "0.2.0", features = ["v3", "extended"] }
 # Pin exactly: 1.1.2 uses Unicode 15.1.0, matching the pinned TypeScript identifier tables.
 # Newer Unicode versions accept additional identifier characters; upgrade only when TypeScript's tables change.
 unicode-id-start = "=1.1.2"

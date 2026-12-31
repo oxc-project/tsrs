@@ -3,6 +3,9 @@
 #[global_allocator]
 static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
+#[cfg(not(any(feature = "system-alloc", miri)))]
+tsrs_core::install_mimalloc_heap_policy!();
+
 mod api_contentmapper;
 mod api_cwd_rooted;
 mod api_memory_test;
@@ -37,6 +40,7 @@ mod flow_limit;
 mod flow_memo;
 mod free_leaf_files;
 mod generate_trace;
+mod heap_thp;
 mod include_drive_like_directory;
 mod include_rooted_dot_segments;
 mod indexed_access_during_base_cycle;

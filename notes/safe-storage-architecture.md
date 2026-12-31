@@ -482,6 +482,142 @@ builds in the same order as the historical comparison below, using
 four measured rounds per mode. The 280 invocations matched on output
 and exit status within each project and mode.
 
+## Which type fields would move off the common path?
+
+A plain object could keep its eight-byte layout directly in the type
+header. An earlier version needed an extra decision on every member
+lookup because it changed only plain objects. I counted calls to the
+accessors to evaluate moving the layout of every structured type to
+one offset. The symbol and alias would then live in the old layout
+slot of each structured payload. The plain object would still have
+room for both in its header.
+
+| Project | Member layout | Of which plain | Name reads moved | All name reads | Plain objects |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| xstate-main | 7,392,130 | 2,748,248 | 3,333,220 | 6,274,038 | 70,619 |
+| webpack | 10,372,574 | 4,883,870 | 4,919,704 | 9,593,993 | 103,514 |
+| vscode | 54,537,111 | 24,062,712 | 23,467,780 | 47,120,160 | 883,940 |
+| mikro-orm | 51,889,461 | 12,474,823 | 43,479,820 | 77,536,110 | 168,980 |
+| drizzle-orm | 10,179,623 | 2,059,314 | 8,194,815 | 18,654,966 | 20,879 |
+| supabase-studio | 91,217,956 | 44,937,806 | 38,609,775 | 79,343,485 | 442,932 |
+| mui-docs | 112,048,273 | 21,422,812 | 69,323,724 | 100,299,893 | 246,568 |
+| All | 337,637,128 | 112,589,585 | 191,328,838 | 338,822,645 | 1,937,432 |
+
+I counted calls in a separate development build at the default checker
+count in fast mode. The first column of counts includes successful
+projections to a structured type, including projections used just to
+test its kind. The third counts the calls to symbol and alias accessors
+on structured types other than plain objects. Counts include reads of
+empty fields. The release compiler can combine or eliminate loads, so
+the counts describe field access at the source level. All seven
+runs matched the release control on status and output.
+
+At eight bytes apiece the 1,937,432 plain objects would account for
+14.78 MiB across the seven runs. In the same runs 200,621,453 of
+267,939,785 name searches missed. This wider count includes insertion
+checks and searches in immutable maps. Those searches do not all
+acquire a shared borrow guard.
+
+## Would a region save space for growing symbol tables?
+
+A 16-byte table could hold a filter and an inline entry. Larger
+tables would need a borrow counter alongside their entries. I modeled
+moving the entries into the checker region and keeping each old buffer
+when the table grows. Even with an eight-byte saving on every table
+that ends empty or with one inline entry, this would increase the
+bytes allocated on all seven projects.
+
+| Project | Tables | Ended inline | Old buffers | Old MiB | Net extra MiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| xstate-main | 195,466 | 110,970 | 36,974 | 1.40 | 0.55 |
+| webpack | 193,947 | 73,691 | 84,741 | 3.16 | 2.60 |
+| vscode | 1,489,136 | 490,014 | 650,828 | 21.73 | 17.99 |
+| mikro-orm | 488,234 | 215,097 | 239,720 | 12.01 | 10.36 |
+| drizzle-orm | 229,832 | 70,013 | 173,246 | 7.52 | 6.99 |
+| supabase-studio | 972,127 | 474,168 | 327,429 | 13.31 | 9.69 |
+| mui-docs | 626,400 | 304,237 | 232,997 | 10.62 | 8.30 |
+| All | 4,195,142 | 1,738,190 | 1,745,935 | 69.75 | 56.49 |
+
+I tracked table creation and capacity changes at the end of each
+mutable borrow. The model gives an eight-byte saving for a 24-byte
+header and adds eight bytes for a counter on each out-of-line buffer.
+The two charges cancel on a table that ends with a buffer. Each
+discarded buffer costs eight bytes per slot plus eight for the counter.
+Of the 1,745,935 discarded buffers, 955,425 held two slots. The
+13.26 MiB saved on inline tables would cover less than a fifth of the
+69.75 MiB retained in old buffers.
+
+These are sums over the run. A temporary table may die well before
+peak RSS. I omitted changes within a borrow, growth inside the indexed
+representation and allocator rounding. The instrumented development
+build matched output and exit status in fast mode with default checkers.
+The filter ruled out 94,673,107 of 162,349,512 name queries. Keeping
+that early return cheap matters even when storage changes.
+
+## Which temporary mapper slots can be reused?
+
+I counted mapper constructions, escapes into other records and
+returns to the pool. Each checkout starts a new interval even when the
+address is reused. Of 20,061,251 observed constructions, 9,022,985
+escaped and 10,416,254 returned to the pool. For the remaining 622,012
+I observed neither event on the allocating thread.
+
+| Project | Object maps | Retained | Member maps | Alias maps | Defaults | Markers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| xstate-main | 82,407 | 81,977 | 54,820 | 9,739 | 1,294 | 6,876 |
+| webpack | 241,669 | 240,616 | 84,191 | 9,370 | 12,808 | 3,615 |
+| vscode | 400,572 | 397,404 | 370,120 | 11,528 | 12,192 | 8,333 |
+| mikro-orm | 858,593 | 855,791 | 251,458 | 30,294 | 34,055 | 12,628 |
+| drizzle-orm | 329,135 | 328,583 | 140,394 | 13,585 | 22,503 | 12,052 |
+| supabase-studio | 541,391 | 540,572 | 233,672 | 73,988 | 11,501 | 12,024 |
+| mui-docs | 205,154 | 205,053 | 203,653 | 27,799 | 6,910 | 4,156 |
+| All | 2,658,921 | 2,649,996 | 1,338,308 | 176,303 | 101,263 | 59,684 |
+
+The first two counts cover object instantiation and the mappers
+that escaped from that site. All 1,338,308 mappers created during
+object member resolution escaped. Those mappers need to keep their
+target lists. The checker can still avoid building a temporary vector
+when appending the receiver to the list.
+
+At the three sites on the right I observed no escapes or returns.
+Those sites account for 337,250 construction events, including 78,907
+two-argument aliases. The count covers simple, merged, composite,
+array and array-to-single constructors. It excludes dedicated short
+conditional slots and inference mappers. The probe counts the first
+escape recorded by the checker, including through a parent mapper.
+These counts alone cannot justify reuse. The consumer must have finished,
+and any retained mapper must be marked before the pool accepts it.
+
+## How many member records need signatures?
+
+A member record holds a link to a table, an ordered property
+list and a third word for signatures and index information. The third
+word was empty on 127,929,081 of 150,265,120 reads of a member link
+with a record present. A common prefix could keep the first two
+fields at the same offset in both layouts.
+
+| Project | Records | Initially plain | Added later | Modeled saving, MiB |
+| --- | ---: | ---: | ---: | ---: |
+| xstate-main | 120,842 | 85,982 | 84 | 0.65 |
+| webpack | 171,624 | 80,366 | 3,227 | 0.54 |
+| vscode | 1,156,675 | 605,486 | 26,690 | 4.01 |
+| mikro-orm | 484,588 | 260,219 | 5,591 | 1.86 |
+| drizzle-orm | 142,415 | 113,105 | 1,316 | 0.83 |
+| supabase-studio | 728,817 | 534,080 | 1,211 | 4.05 |
+| mui-docs | 356,913 | 277,043 | 238 | 2.11 |
+| All | 3,161,874 | 1,956,281 | 38,357 | 14.05 |
+
+The estimate saves eight bytes on each record that starts plain and
+charges a new 24-byte record whenever a write requests signatures or
+index information while that field is empty. It counts each such write
+even if the field had been cleared earlier. A single call stored without a
+member record is already compact and stays out of the count.
+
+As with the mapper counts, these are cumulative events in a separate
+development build. They exclude slab rounding and list descriptors.
+The seven fast-mode checks with the default checker count matched the
+control on diagnostics and exit status. Peak RSS needs a release run.
+
 ## What to change next
 
 * Separate a stored link from a borrowed view. A four-byte index needs an

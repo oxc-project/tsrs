@@ -1260,3 +1260,54 @@ Instructions rose on all five projects and elapsed time rose on four,
 with median increases of 1.50% and 1.14%. On webpack even peak RSS
 rose 2.76%. The VS Code profile showed extra work accessing flags and
 IDs and promoting the parent link. I kept the 32-byte node.
+
+### Reducing the stack used by recursive type mappers
+
+The safe mapper now uses two words and has direct cases for short
+arrays. The [previous experiment](perf-instantiate-catchup.md) split
+only merges and compositions out of a different representation. Here
+the direct cases stay in `map_other`. Inference and the less frequent
+mapper variants have separate functions. The arm64 release disassembly
+shows a 48-byte stack frame in `map_other`, down from 160 bytes.
+The order of substitutions and the point at which an inference is
+fixed are unchanged.
+
+I compared this change with `8ba5cd86c` on five projects with
+`TSRS_FAST=1`. Six builds rotated through one warmup per configuration,
+five measured runs with one checker and seven with the default checker
+count. The second round used eight builds, three runs with one checker
+and seven at the default. All 900 invocations matched on output and
+exit status within each project and configuration.
+
+Pooling the two rounds, elapsed time fell on four projects and rose
+1.47% on Drizzle. The median project finished 1.08% faster. Instructions
+and peak RSS each changed by at most 0.01% at the median. In paired
+runs, 43 of 70 elapsed times were lower, 35 of 70 peaks were lower
+and 21 of 40 single-checker runs retired fewer instructions.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 69.51 → 69.51 (<0.01% lower) | 2607.2 → 2608.2 (+0.04%) | 968.6 → 958.1 (-1.08%) |
+| xstate-main | 5.32 → 5.32 (+0.05%) | 274.5 → 274.7 (+0.07%) | 126.2 → 126.0 (-0.21%) |
+| webpack | 9.11 → 9.11 (-0.05%) | 513.8 → 512.6 (-0.23%) | 155.2 → 152.8 (-1.55%) |
+| mikro-orm | 35.56 → 35.48 (-0.24%) | 1691.6 → 1691.5 (-0.01%) | 637.5 → 629.2 (-1.30%) |
+| drizzle-orm | 5.27 → 5.28 (+0.02%) | 575.5 → 574.9 (-0.10%) | 163.3 → 165.7 (+1.47%) |
+
+The first round also included the original compiler at `9cb24ea7c20d`.
+The median project still used 21.09% more peak memory and took 9.79%
+longer. VS Code's instruction count varied within each round. In the
+first round the new version retired about 69.50 billion instructions
+twice and 70.56 billion three times.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.21 → 70.56 (+0.50%) | 1878.1 → 2609.1 (+38.92%) | 865.7 → 950.4 (+9.79%) |
+| xstate-main | 5.37 → 5.32 (-0.95%) | 223.3 → 274.3 (+22.83%) | 117.2 → 126.5 (+7.90%) |
+| webpack | 9.16 → 9.11 (-0.58%) | 439.6 → 512.1 (+16.50%) | 140.0 → 152.2 (+8.75%) |
+| mikro-orm | 36.81 → 35.48 (-3.63%) | 1420.8 → 1693.0 (+19.16%) | 569.3 → 632.9 (+11.16%) |
+| drizzle-orm | 5.24 → 5.28 (+0.69%) | 475.9 → 576.2 (+21.09%) | 149.1 → 164.1 (+10.04%) |
+
+In the second round I also tried batching small syntax nodes per factory.
+It raised peak RSS on four projects, by 0.86% at the median. Reusing a
+group slot during checker link creation added 0.19% instructions at
+the median, with an increase on all five projects. I left both out.

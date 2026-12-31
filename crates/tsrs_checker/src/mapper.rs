@@ -455,37 +455,7 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
             PairMap(p) => Self::map_fixed(p.array(), || self.pair_targets(), t),
             TripleMap(p) => Self::map_fixed(p.array(), || self.triple_targets(), t),
             ConditionalMap(slots) => slots.map(self, t),
-            RareMap(p) => match *p {
-                ExtraMapper::Array(pair) => {
-                    let (sources, targets) = pair.slices();
-                    if !self.option_enabled() {
-                        return sources.iter().position(|&s| s == t).map_or(t, |i| targets[i]);
-                    }
-                    match sources.binary_search_by_key(&t.id, |source| source.id) {
-                        Ok(i) if sources[i] == t => targets[i],
-                        _ => t,
-                    }
-                }
-                ExtraMapper::SingleBackreference { source, target } => {
-                    if t == source {
-                        target
-                    } else {
-                        t
-                    }
-                }
-                ExtraMapper::ArrayToSingle { ref sources, target } => {
-                    let sources = sources.get();
-                    if sources.contains(&t) { target } else { t }
-                }
-                ExtraMapper::Deferred { ref sources, parent } => {
-                    let sources = sources.get();
-                    sources
-                        .iter()
-                        .position(|&s| s == t)
-                        .map_or(t, |i| c.get_effective_type_argument_at_index(parent, sources, i))
-                }
-                ExtraMapper::Function { f } => f(c, t),
-            },
+            RareMap(p) => self.map_extra(p, c, t),
             MergedMap(m1) => {
                 let t1 = m1.map(c, t);
                 self.second().map(c, t1)
@@ -497,25 +467,73 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
                 }
                 self.second().map(c, t)
             }
-            InferenceMap(n) => {
-                let fixing = self.option_enabled();
-                let inferences = n.inferences.get();
-                if let Some((i, inference)) = inferences
-                    .iter()
-                    .enumerate()
-                    .find(|(_, inference)| t == inference.type_parameter())
-                {
-                    if fixing && !inference.is_fixed.get() {
-                        // Before committing to an inference, infer from the collected intra-expression sites.
-                        c.infer_from_intra_expression_sites(n);
-                        clear_cached_inferences(n.inferences.get());
-                        inference.is_fixed.set(true);
-                    }
-                    return c.get_inferred_type(n, i);
-                }
-                t
-            }
+            InferenceMap(n) => self.map_inference(n, c, t),
         }
+    }
+
+    // Keep inference and the callbacks in the uncommon mappings out
+    // of each recursive merge and composition frame.
+    #[inline(never)]
+    fn map_extra(
+        &self,
+        p: P<'cx, ExtraMapper<'db, 'cx>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
+        match *p.into_ref() {
+            ExtraMapper::Array(pair) => {
+                let (sources, targets) = pair.slices();
+                if !self.option_enabled() {
+                    return sources.iter().position(|&s| s == t).map_or(t, |i| targets[i]);
+                }
+                match sources.binary_search_by_key(&t.id, |source| source.id) {
+                    Ok(i) if sources[i] == t => targets[i],
+                    _ => t,
+                }
+            }
+            ExtraMapper::SingleBackreference { source, target } => {
+                if t == source {
+                    target
+                } else {
+                    t
+                }
+            }
+            ExtraMapper::ArrayToSingle { ref sources, target } => {
+                let sources = sources.get();
+                if sources.contains(&t) { target } else { t }
+            }
+            ExtraMapper::Deferred { ref sources, parent } => {
+                let sources = sources.get();
+                sources
+                    .iter()
+                    .position(|&s| s == t)
+                    .map_or(t, |i| c.get_effective_type_argument_at_index(parent, sources, i))
+            }
+            ExtraMapper::Function { f } => f(c, t),
+        }
+    }
+
+    #[inline(never)]
+    fn map_inference(
+        &self,
+        n: P<'cx, InferenceContext<'db, 'cx>>,
+        c: &mut Checker<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
+        let fixing = self.option_enabled();
+        let inferences = n.inferences.get();
+        if let Some((i, inference)) =
+            inferences.iter().enumerate().find(|(_, inference)| t == inference.type_parameter())
+        {
+            if fixing && !inference.is_fixed.get() {
+                // Before committing to an inference, infer from the collected intra-expression sites.
+                c.infer_from_intra_expression_sites(n);
+                clear_cached_inferences(n.inferences.get());
+                inference.is_fixed.set(true);
+            }
+            return c.get_inferred_type(n, i);
+        }
+        t
     }
 
     /// What `map(t)` returns when that computes nothing (`None` otherwise): the simple and array mappers, a deferred

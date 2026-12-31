@@ -256,6 +256,48 @@ On MikroORM, which allocates over a million conditional types, serial
 instructions went from 35.400 to 35.379 billion. This does not explain
 the original gap. I kept the existing allocation policy.
 
+## Do copied property lists survive until peak memory?
+
+A lazy member layout already stores one symbol per property
+in insertion order. On 64-bit hosts, each occupied slot has the same
+type as a property list entry. A checker can borrow that slice without
+a pass to compare or sort the symbols. On 32-bit hosts the slots carry
+other data, so the implementation keeps the separate list.
+
+I compared three versions with `d1de9e8de` on the same seven projects.
+All three borrow the ordered list. One also grouped consecutive inherited
+properties by origin, splitting groups when a private or shadowed member
+interrupted the run. The other shared a reference-counted index between
+layouts with matching name fingerprints in the same order. Lookups still
+checked the full name. Each compiler ran once to warm up and four times
+in a balanced order per project and mode. All 280 invocations matched
+on output and exit status within their group.
+
+| Change | Serial instructions | Serial elapsed | Serial RSS | Default elapsed | Default peak RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Borrow the list | −0.05% | +0.06% | −0.06% | +0.04% | −0.19% |
+| Also group inherited properties | +0.04% | +0.26% | −0.19% | −0.11% | −0.41% |
+| Also share the index | −0.07% | −0.14% | −0.18% | −0.09% | −0.09% |
+
+Borrowing alone reduced serial instructions in 26 of 28 pairs.
+Grouping inherited properties increased serial elapsed time on five
+projects. Sharing the index reduced default peak RSS by 1.83% on MUI
+Docs but increased it by 1.61% on Drizzle, with an increase on Drizzle
+in all four pairs.
+
+I then switched copying on and off in the same development executable
+on MUI Docs, four times each. Each worker reported its arena cursor,
+bytes of lists first copied and process RSS every eight work items and
+when it finished its queue. The median sum of workers' final arena
+usage fell from 551.4 to 522.2 MiB. Workers copied 31.8 MiB of lists
+in total in the median copying run. At the highest sampled RSS, the
+last reports from workers still processing files accounted for just
+3.9 MiB of those lists. Thirteen of fourteen workers had finished
+in seven runs, and eleven had finished in the eighth. A queue finishing
+does not measure how many pages the allocator retained. These samples
+show why a reduction in total allocations can overstate the change in
+peak RSS.
+
 ## What to change next
 
 * Separate a stored link from a borrowed view. A four-byte index needs an

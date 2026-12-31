@@ -42,7 +42,7 @@ fn str_of(value: Option<&Json>) -> String {
 
 fn num_of(value: Option<&Json>) -> i32 {
     match value {
-        Some(Json::Number(n)) => *n as i32,
+        Some(Json::Number(n)) => n.parse::<f64>().unwrap_or(0.0) as i32,
         _ => 0,
     }
 }

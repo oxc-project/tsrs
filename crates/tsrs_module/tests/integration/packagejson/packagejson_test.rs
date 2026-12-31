@@ -139,7 +139,7 @@ fn test_json_value() {
 	}"#,
     )
     .unwrap();
-    let get = |name: &str| JSONValue::from_json(member(&raw, name));
+    let get = |name: &str| JSONValue::from_json(member(&raw, name)).unwrap();
 
     assert_eq!(get("private").data, JSONData::Boolean(true));
     assert!(!get("private").is_falsy());
@@ -178,7 +178,7 @@ fn test_json_value_is_falsy() {
         ("[]", false),
         ("{}", false),
     ] {
-        let value = JSONValue::from_json(&json::parse(text).unwrap());
+        let value = JSONValue::from_json(&json::parse(text).unwrap()).unwrap();
         assert_eq!(value.is_falsy(), falsy, "{text}");
     }
 }

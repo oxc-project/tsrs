@@ -1,6 +1,6 @@
 // `impl checker.Program for *compiler.Program` (the Go assertion `var _ checker.Program = (*Program)(nil)`).
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{Diagnostic, Node, SourceFile, SourceFileMetaData};
 use tsrs_core::tspath::Path;
 use tsrs_core::{CompilerOptions, ModuleKind, P, ResolutionMode};
@@ -15,8 +15,16 @@ impl tsrs_checker::Program for Program {
         Program::options(self)
     }
 
+    fn wants_suggestions(&self) -> bool {
+        self.opts.suggestions
+    }
+
     fn source_files(&self) -> &'static [P<SourceFile>] {
         self.files
+    }
+
+    fn js_emit_const_enum_names(&self) -> Option<&FxHashSet<&'static str>> {
+        self.js_emit_const_enum_names.get()
     }
 
     fn bind_source_files(&self) {
@@ -223,10 +231,10 @@ impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for Program {
         Program::get_mode_for_usage_location(self, file, module_specifier)
     }
 
-    fn exports_module_name_cache(
+    fn module_name_cache(
         &self,
         options: &tsrs_core::CompilerOptions,
-    ) -> Option<&tsrs_modulespecifiers::ExportsModuleNameCache> {
-        std::ptr::eq(options, &raw const *self.options()).then_some(&self.exports_module_name_cache)
+    ) -> Option<&tsrs_modulespecifiers::ModuleNameCache> {
+        std::ptr::eq(options, &raw const *self.options()).then_some(&self.module_name_cache)
     }
 }

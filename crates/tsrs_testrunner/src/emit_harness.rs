@@ -146,6 +146,7 @@ pub(crate) fn compile_files_with_host_emit(
     let pre_errors = compiler::sort_and_deduplicate_diagnostics(&pre_errors);
 
     let post_program = create_program(Arc::clone(host), config);
+    post_program.program().prepare_one_shot_js_emit();
     let emit_result = crate::compile::emit_in_order(
         ctx,
         host,

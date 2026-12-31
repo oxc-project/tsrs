@@ -7,7 +7,7 @@ use tsrs_ast::*;
 use tsrs_core::collections::OrderedSet;
 use tsrs_core::*;
 
-use crate::factory::{NodeFactory, new_node_factory_for_context};
+use crate::factory::NodeFactory;
 use crate::*;
 
 // Stores side-table information used during transformation that can be read by the printer to customize emit
@@ -106,13 +106,8 @@ impl EmitContext {
 
     // emitcontext.go:90
     // Creates a new NodeVisitor attached to this EmitContext
-    pub fn new_node_visitor(&self, visit: VisitFn) -> NodeVisitor {
-        // SAFETY: an EmitContext is only created by `new_emit_context_in` (`new_emit_context` /
-        // `new_scratch_emit_context`), which allocates it with `P::new_in` in the process-lifetime arena or the
-        // thread's scratch region; the visitor (and the `P<EmitContext>` its hooks capture) must not outlive that
-        // region.
-        let c: P<EmitContext> =
-            P::from_static(unsafe { &*std::ptr::from_ref::<EmitContext>(self) });
+    pub fn new_node_visitor(&'static self, visit: VisitFn) -> NodeVisitor {
+        let c: P<EmitContext> = P::from_static(self);
         tsrs_ast::new_node_visitor(
             Some(visit),
             Some(self.factory.as_node_factory().clone()),

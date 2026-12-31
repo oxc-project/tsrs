@@ -19,7 +19,7 @@ monorepo used for end-to-end checks, outside this repository.
   or another agent's worktree). `ts-ref` inside it may be a symlink to a shared reference checkout; verify it
   against the worktree's own `Cargo.toml` pin.
 - Build with your own target dir: `CARGO_TARGET_DIR=$PWD/target cargo build --profile dev -p tsrs_testrunner -p tsrs_cli`
-  (`dev`: Cargo's default development settings with debug information disabled. Build `--release` only to measure
+  (`dev`: opt-level 1 without LTO or debug information. Build `--release` only to measure
   performance.)
 
 ## Landing changes (trunk-based, through GitHub)
@@ -292,7 +292,11 @@ heap and other anonymous memory, and file-backed pages, with a one-line split `a
 heap live + heap retained (in pages, outside pages) | stacks | file` (`crates/tsrs_core/src/memsplit.rs`,
 notes/mem-linux-residency-32.md). `TSRS_MEM_SPLIT=purge` also has mimalloc purge its freed memory after `check end`
 (`mi_collect(true)`) and prints the split again. Under `tsc -b` with more than one builder, programs build at once, so
-it prints only at `exit`, without the mimalloc walk (which collects frees on pages other threads own).
+it prints only at `exit`, without the mimalloc walk (which collects frees on pages other threads own, so it is safe only
+while those threads are parked). A watch session (`--watch`, `-b --watch`) also skips the walk, because the file
+watcher's threads keep running: its reports have the other lines, and the Linux split shows `?` for the heap parts. The
+language server (`--lsp`) and the API server (`--api`) print no reports, since their request threads allocate at any time.
+Run the project once without `--watch` for the heap numbers.
 The thread arena line also gives the bytes on their free lists. A checker that runs in a region of its own (watch mode,
 `--maxMemory`, or `TSRS_CHECKER_REGIONS=1`) gets a line of its own: the region's capacity, used and resident bytes, its
 drop list (the values whose type needs drop, and the heap the list takes), its free lists, and the frees of such values
@@ -510,7 +514,8 @@ A warm run that checks little pays for the file regions without freeing much: no
 thread count (`RAYON_NUM_THREADS`, else the available cores). A leaf is freed after its rules have run, the last
 pass over it, and the checker running them reads it until then (`Checker::set_readable_leaf`). A request that
 reports type errors for a project with declaration output keeps every tree, because the declaration pass reads them
-all. A file the request lists under two names is kept. The linter frees each program when it is done, so a program
+all. A file the request lists under two names is kept, and `--incremental` keeps every tree, because the signatures it
+stores are computed after linting. The linter frees each program when it is done, so a program
 with loader regions keeps its file regions with them instead of in the process-wide table, whose entries would
 outlive the files they are keyed by.
 

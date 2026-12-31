@@ -105,14 +105,14 @@ impl TypeOrValueSpecifier {
                 }
                 let types_package = get_types_package_name(&self.package);
                 files().any(|file| {
-                    source_file_package_name(program, file.file_name()).is_some_and(|name| {
-                        (path_is_in_package(&name, &self.package)
-                            || path_is_in_package(
-                                name.strip_prefix("@types/").unwrap_or(&name),
-                                &types_package,
-                            ))
-                            && program.is_source_file_from_external_library(file)
-                    })
+                    program.is_source_file_from_external_library(file)
+                        && source_file_package_name(program, file.file_name()).is_some_and(|name| {
+                            path_is_in_package(&name, &self.package)
+                                || path_is_in_package(
+                                    name.strip_prefix("@types/").unwrap_or(&name),
+                                    &types_package,
+                                )
+                        })
                 })
             }
         }
@@ -136,7 +136,7 @@ fn find_parent_module_declaration(mut node: P<Node>) -> Option<P<Node>> {
 }
 
 fn contains_node_modules_segment(path: &str) -> bool {
-    format!("/{path}/").contains("/node_modules/")
+    path.split('/').any(|segment| segment == "node_modules")
 }
 
 fn path_is_in_package(path: &str, package: &str) -> bool {
@@ -164,6 +164,16 @@ fn source_file_package_name(program: &Program, file_name: &str) -> Option<String
         }
         directory = parent;
     }
+    package_name_in_path(&file_name)
+}
+
+/// The name of the package that has the file `file_name`, if its path does not tell it.
+pub fn unexpected_package_name(program: &Program, file_name: &str) -> Option<String> {
+    source_file_package_name(program, file_name)
+        .filter(|name| package_name_in_path(file_name).as_ref() != Some(name))
+}
+
+fn package_name_in_path(file_name: &str) -> Option<String> {
     let segments: Vec<_> = file_name.split('/').collect();
     for (index, &segment) in segments.iter().enumerate().rev() {
         if segment != "node_modules" {

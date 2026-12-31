@@ -7,7 +7,7 @@ use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_core::{P, jsnum};
 
 use crate::protocol::Range;
-use crate::rule::trim_node_range;
+use crate::rule::{RuleContext, trim_node_range};
 
 pub fn get_await_token_removal_range(source_file: P<SourceFile>, pos: u32) -> Range {
     let range = tsrs_scanner::get_range_of_token_at_position(source_file, pos);
@@ -209,6 +209,27 @@ fn get_params_start(source_file: P<SourceFile>, node: P<Node>) -> u32 {
 
 pub fn union_type_parts(t: &P<Type>) -> &[P<Type>] {
     if t.flags().intersects(TypeFlags::Union) { t.types() } else { std::slice::from_ref(t) }
+}
+
+/// Visits the union members of `t`'s reduced apparent type. Stops and returns false once `visit` does.
+///
+/// A type parameter constrained to a union of function types is so visited one member at a time. The signatures of the
+/// union itself would combine its members' signatures, which intersects their callback parameters and can create
+/// exponentially many types.
+pub fn visit_function_type_parts(
+    context: &mut RuleContext<'_>,
+    t: P<Type>,
+    visit: &mut impl FnMut(&mut RuleContext<'_>, P<Type>) -> bool,
+) -> bool {
+    let t = context.checker.get_reduced_apparent_type(t);
+    if t.flags().intersects(TypeFlags::Union) {
+        return t
+            .as_union_type()
+            .types()
+            .iter()
+            .all(|&part| visit_function_type_parts(context, part, visit));
+    }
+    visit(context, t)
 }
 
 pub fn intersection_type_parts(t: &P<Type>) -> &[P<Type>] {

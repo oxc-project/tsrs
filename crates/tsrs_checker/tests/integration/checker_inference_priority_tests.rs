@@ -12,7 +12,7 @@ fn reachable_priorities_match_integer_semantics() {
     assert!(!circularity.intersects(circularity));
     assert_eq!(InferencePriority::from_bits(0x7fff).memo_bits(), 0x7fff);
     for bits in [0x8000, u16::MAX] {
-        assert!(std::panic::catch_unwind(|| InferencePriority::from_bits(bits)).is_err());
+        std::panic::catch_unwind(|| InferencePriority::from_bits(bits)).unwrap_err();
     }
     // All OR combinations of the twelve public flag bits, including MaxValue.
     for left_bits in 0..4096u16 {

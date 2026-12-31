@@ -534,7 +534,8 @@ fn invoke(
     match command.spawn() {
         Err(error) => outcome.failure = Some(format!("launch failed: {error}")),
         Ok(mut child) => {
-            let deadline = Instant::now() + settings.timeout;
+            let started = Instant::now();
+            let deadline = started + settings.timeout;
             loop {
                 if let Some(status) = child.try_wait()? {
                     outcome.exit_code = status.code();
@@ -554,7 +555,11 @@ fn invoke(
                         Some(format!("timeout after {} seconds", settings.timeout.as_secs()));
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                // Most regression fixtures finish within 100 ms: poll often at first, then every 20 ms.
+                std::thread::sleep(
+                    (started.elapsed() / 10)
+                        .clamp(Duration::from_millis(1), Duration::from_millis(20)),
+                );
             }
         }
     }

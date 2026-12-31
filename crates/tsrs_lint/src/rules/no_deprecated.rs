@@ -14,7 +14,7 @@ use crate::type_matches_specifier::{
     TypeOrValueSpecifier, symbol_matches_specifier_name_and_source, type_matches_some_specifier,
     value_matches_some_specifier,
 };
-use crate::utils::union_type_parts;
+use crate::utils::{intersection_type_parts, union_type_parts};
 
 pub struct NoDeprecated {
     allow: Vec<TypeOrValueSpecifier>,
@@ -616,12 +616,17 @@ impl NoDeprecated {
         else {
             return;
         };
-        // An object literal can't satisfy a primitive constituent, whose apparent type can have
-        // unrelated deprecated members such as `String#link`.
+        // An object literal can't satisfy a primitive constituent, nor an intersection with a
+        // primitive such as `string & Props`, whose apparent type can have unrelated deprecated
+        // members such as `String#link`.
         let constituents: Vec<_> = union_type_parts(&contextual)
             .iter()
             .copied()
-            .filter(|t| !t.flags().intersects(TypeFlags::Primitive))
+            .filter(|t| {
+                !intersection_type_parts(t)
+                    .iter()
+                    .any(|part| part.flags().intersects(TypeFlags::Primitive))
+            })
             .collect();
         let Some((constituent, property, reason)) =
             constituent_deprecation(context, &mut self.deprecations, &constituents, &name)

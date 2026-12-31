@@ -695,8 +695,10 @@ fn is_valid_preceding_node(node: P<Node>, source_file: P<SourceFile>) -> bool {
         return !node.jsdoc(Some(source_file.get())).is_empty();
     }
     let start = get_start_of_node(node, source_file, false /*includeJSDoc*/);
-    let width = node.end().expect_source("parsed nodes have source positions") - start;
-    !(ast::is_whitespace_only_jsx_text(node) || width == 0)
+    let end = node.end().expect_source("parsed nodes have source positions");
+    // Go: `width == 0` with `width = node.End() - start`. The width is negative for some JSDoc nodes: with several
+    // comments in a row, the parser (Go's too) also creates one that ends before it starts.
+    !(ast::is_whitespace_only_jsx_text(node) || end == start)
 }
 
 // tokens.go:474

@@ -1,12 +1,10 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::fmt::Display;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_binder as binder;
 use tsrs_core::{TextRange, stringutil, tspath};
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 use tsrs_scanner as scanner;
 
 impl Checker {
@@ -3368,6 +3366,10 @@ impl Checker {
 
     // grammarchecks.go:2059
     pub(crate) fn check_grammar_numeric_literal(&mut self, node: P<Node>) {
+        // tsrs: emits only suggestion diagnostics.
+        if !self.wants_suggestions {
+            return;
+        }
         let node_text = scanner::get_text_of_node(node);
         let numeric_literal = node.as_numeric_literal();
 

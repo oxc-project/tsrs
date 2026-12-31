@@ -66,7 +66,7 @@ fn write_tsconfig(dir: &Path, files: &[&str]) {
 
 // Two-half homomorphic remapped intersection (`ReqData<T, C>`) in the shape of MikroORM's `RequiredEntityData`, with
 // top-level union/indexed-access helper aliases (`ProbablyOpt<T>`, `NullableKeys<T>`) evaluated on every key.
-const CARTESIAN_TYPES_HEADER: &str = r"
+const CARTESIAN_TYPES_HEADER: &str = "
 declare const optBrand: unique symbol;
 export type Opt<T> = T & { [optBrand]?: true };
 export type Raw = { __raw: true };
@@ -126,7 +126,7 @@ fn fast_type_memos_match_default_on_cartesian_mapped_unions_and_local_aliases() 
 
     // Case A: valid and invalid nested `em.create` calls exercising Cartesian `keyof ReqData<AnyEnt, Convert>`,
     // plus adversarial local alias capturing an outer type param `K` and a conditional alias reducing on `never`.
-    let use_ts = r"
+    let use_ts = "
 import { Manager, Holder, Ent0, Ent1 } from './types';
 
 declare const em: Manager;
@@ -211,7 +211,7 @@ fn fast_index_type_memo_preserves_ts2589_instantiation_budget() {
     // incurs hundreds of steady-state instantiations, crossing the 5,000,000 instantiation cap (TS2589).
     // `--fast` must still report TS2589 at the same site rather than hiding it behind the steady-state memo.
     let mut src = String::from(
-        r"
+        "
 declare const optBrand: unique symbol;
 type Opt<T> = T & { [optBrand]?: true };
 type ExplicitlyOpt<T> = { [K in keyof T]: T[K] extends { [optBrand]?: true } ? K : never }[keyof T];
@@ -288,7 +288,7 @@ fn fast_type_memos_keep_ts2589_on_cartesian_unions_near_the_limit() {
         std::fs::write(dir.join("types.ts"), &types_ts).unwrap();
         std::fs::write(
             dir.join("use.ts"),
-            r"
+            "
 import { Manager, Holder, Ent0, Ent1 } from './types';
 
 declare const em: Manager;

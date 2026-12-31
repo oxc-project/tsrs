@@ -73,6 +73,11 @@ pub struct ProgramOptions {
     /// The one-shot CLI keeps every file's text alive for the lifetime of the resolution maps.
     /// Hosts that can replace files while reusing those maps must leave this off.
     pub borrow_import_names: bool,
+    /// tsrs-only: whether callers may request `get_suggestion_diagnostics`.
+    ///
+    /// The language server, API, and test runner leave this on; CLI commands that never print suggestions set it to
+    /// false so checkers skip suggestion-only work (`Checker::wants_suggestions`).
+    pub suggestions: bool,
     /// tsrs-only: whether the type-check pass may retire a checker under `--maxMemory` and go on
     /// with a fresh one (checkerpool.rs `retire_checker`; the CLI's `--noEmit` check, where no later pass needs the
     /// checker that checked a file).
@@ -109,6 +114,9 @@ pub struct ProgramOptions {
     /// one after another, most of a few hundred files, and waking every worker for each small round cost more than
     /// it gained.
     pub size_load_pool: bool,
+    /// tsrs-only: drop checker slots in parallel on the shared worker pool when the program is freed. Used by
+    /// `tsrs-lint`; `tsc -b` and watch mode keep serial background drops so they do not compete with parsing.
+    pub parallel_pool_drop: bool,
 }
 
 impl ProgramOptions {
@@ -126,6 +134,7 @@ impl ProgramOptions {
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
             borrow_import_names: false,
+            suggestions: true,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -135,6 +144,7 @@ impl ProgramOptions {
             build_checkers: false,
             work_stealing: true,
             size_load_pool: false,
+            parallel_pool_drop: false,
         }
     }
 
@@ -158,6 +168,7 @@ impl ProgramOptions {
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
             borrow_import_names: false,
+            suggestions: config.suggestions,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -167,6 +178,7 @@ impl ProgramOptions {
             build_checkers: false,
             work_stealing: true,
             size_load_pool: config.size_load_pool,
+            parallel_pool_drop: false,
         }
     }
 
@@ -180,6 +192,7 @@ impl ProgramOptions {
             skip_module_resolution: self.skip_module_resolution,
             regions: self.regions.clone(),
             borrow_import_names: self.borrow_import_names && self.regions.is_none(),
+            suggestions: self.suggestions,
             size_load_pool: self.size_load_pool,
         }
     }
@@ -196,6 +209,7 @@ pub struct ProgramConfig {
     pub(crate) regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
     pub(crate) size_load_pool: bool,
     pub(crate) borrow_import_names: bool,
+    pub(crate) suggestions: bool,
 }
 
 impl ProgramConfig {
@@ -276,14 +290,15 @@ pub struct Program {
     // Cached map of package names to whether they bundle types
     packages_map: OnceLock<FxHashMap<String, bool>>,
 
-    // tsrs-only (tsrs_modulespecifiers::ExportsModuleNameCache)
-    pub(crate) exports_module_name_cache: tsrs_modulespecifiers::ExportsModuleNameCache,
+    // tsrs-only (tsrs_modulespecifiers::ModuleNameCache)
+    pub(crate) module_name_cache: tsrs_modulespecifiers::ModuleNameCache,
 
     // tsrs-only: `ProgramOptions::leaf_files`, and whether the type-check pass that may free leaves has started.
     pub(crate) leaf_files: crate::fileregions::LeafMode,
     pub(crate) leaf_pass_started: std::sync::atomic::AtomicBool,
     // tsrs-only: set once every file is bound, so `bind_source_files_ctx` scans them only until then.
     pub(crate) all_files_bound: OnceLock<()>,
+    pub(crate) js_emit_const_enum_names: OnceLock<FxHashSet<&'static str>>,
     // tsrs-only: the files that can be leaves and that another file refers to (`fileregions::prepare`).
     pub(crate) leaf_referred: OnceLock<rustc_hash::FxHashSet<P<SourceFile>>>,
     // tsrs-only: `checkerpool::tsgo_default_check_slots`, built on first use.
@@ -302,6 +317,8 @@ pub struct Program {
     pub(crate) build_checkers: bool,
     // tsrs-only: `ProgramOptions::work_stealing`.
     pub(crate) work_stealing: bool,
+    // tsrs-only: `ProgramOptions::parallel_pool_drop`.
+    pub(crate) parallel_pool_drop: bool,
     // tsrs-only: the file loader's synthetic imports of the files `reuse_program` replaced since the full build
     // (parented to the full build's versions), to the ones made for this program's versions
     // (`replace_synthetic_imports`).
@@ -442,6 +459,15 @@ impl Program {
         self.project_reference_file_mapper.range_resolved_project_reference(f)
     }
 
+    /// tsrs-only: whether `config` is the program's own config or the one it resolved the reference at `path` to.
+    pub fn uses_config(&self, path: &Path, config: P<ParsedCommandLine>) -> bool {
+        let mapper = self.project_reference_file_mapper;
+        let same = |c: P<ParsedCommandLine>| c.addr() == config.addr();
+        same(self.command_line())
+            || same(mapper.config)
+            || mapper.config_to_project_reference.get(path).copied().flatten().is_some_and(same)
+    }
+
     // program.go:243
     pub fn range_resolved_project_reference_in_child_config(
         &self,
@@ -525,11 +551,12 @@ impl Program {
 }
 
 // Parsing and binding recurse deeply on large files; Go's goroutine stacks grow on demand, so the
-// worker threads get large stacks. The pool has at most PARSE_THREAD_CAP threads: with the heap on 4 KiB pages
-// (mimalloc `no_thp`, notes/mem-no-thp.md) the parallel parse is bound by page-fault contention, not threads (vscode
-// on 64 vCPUs: 0.124 s at 32 threads, 0.131 s at 64), and every allocating thread keeps its own partly filled
-// allocator pages and arena chunk tail (64 -> 32 threads: -0.09 GiB peak). RAYON_NUM_THREADS still sets the count
-// exactly, as before (single-threaded runs with `node bench/bench.mjs count` use 1).
+// worker threads get large stacks. The pool has at most PARSE_THREAD_CAP threads: when the heap is on 4 KiB pages
+// (small builds, watch/LSP/API, or `TSRS_HUGE_HEAP_PAGES=0`; notes/mem-no-thp.md) parallel parse is bound by
+// page-fault contention, not threads (vscode on 64 vCPUs: 0.124 s at 32 threads, 0.131 s at 64), and every
+// allocating thread keeps its own partly filled allocator pages and arena chunk tail (64 -> 32 threads: -0.09 GiB
+// peak). RAYON_NUM_THREADS still sets the count exactly, as before (single-threaded runs with
+// `node bench/bench.mjs count` use 1).
 const PARSE_THREAD_CAP: usize = 32;
 
 /// Runs worker jobs on the calling thread for threadless targets.
@@ -552,11 +579,7 @@ pub fn worker_pool() -> &'static rayon::ThreadPool {
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .filter(|&n| n > 0)
-            .unwrap_or_else(|| {
-                std::thread::available_parallelism()
-                    .map_or(1, std::num::NonZero::get)
-                    .min(PARSE_THREAD_CAP)
-            });
+            .unwrap_or_else(|| tsrs_core::cores::available().min(PARSE_THREAD_CAP));
         build_worker_pool(threads)
     })
 }
@@ -636,10 +659,11 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         package_names: OnceLock::new(),
         has_ts_file: OnceLock::new(),
         packages_map: OnceLock::new(),
-        exports_module_name_cache: tsrs_modulespecifiers::ExportsModuleNameCache::default(),
+        module_name_cache: tsrs_modulespecifiers::ModuleNameCache::default(),
         leaf_files: opts.leaf_files,
         leaf_pass_started: std::sync::atomic::AtomicBool::new(false),
         all_files_bound: OnceLock::new(),
+        js_emit_const_enum_names: OnceLock::new(),
         leaf_referred: OnceLock::new(),
         tsgo_check_slots: OnceLock::new(),
         tsgo_import_adjacency: OnceLock::new(),
@@ -649,6 +673,7 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         checker_diagnostic_regions: opts.checker_diagnostic_regions,
         build_checkers: opts.build_checkers,
         work_stealing: opts.work_stealing,
+        parallel_pool_drop: opts.parallel_pool_drop,
         replaced_synthetic_imports: FxHashMap::default(),
         reused_from: 0,
         own_region: None,
@@ -919,11 +944,12 @@ impl Program {
             package_names: OnceLock::new(),
             has_ts_file: OnceLock::new(),
             packages_map: OnceLock::new(),
-            exports_module_name_cache: tsrs_modulespecifiers::ExportsModuleNameCache::default(),
+            module_name_cache: tsrs_modulespecifiers::ModuleNameCache::default(),
             // A reused program keeps the files of this one, so nothing of them may be freed.
             leaf_files: crate::fileregions::LeafMode::Off,
             leaf_pass_started: std::sync::atomic::AtomicBool::new(false),
             all_files_bound: OnceLock::new(),
+            js_emit_const_enum_names: OnceLock::new(),
             leaf_referred: OnceLock::new(),
             tsgo_check_slots: OnceLock::new(),
             tsgo_import_adjacency: OnceLock::new(),
@@ -933,6 +959,7 @@ impl Program {
             checker_diagnostic_regions: self.checker_diagnostic_regions,
             build_checkers: self.build_checkers,
             work_stealing: self.work_stealing,
+            parallel_pool_drop: self.parallel_pool_drop,
             replaced_synthetic_imports: self.replaced_synthetic_imports.clone(),
             reused_from: std::ptr::from_ref(self) as usize,
             own_region,
@@ -1331,6 +1358,13 @@ impl Program {
         }
     }
 
+    /// Initializes the built-in checker pool (including parallel `fileregions::prepare`) ahead of leaf classification.
+    pub fn prepare_checker_pool(&self) {
+        if let Some(pool) = self.compiler_checker_pool() {
+            let _ = pool.state();
+        }
+    }
+
     /// Runs `cb` for every file of `files` with the file's checker, one task per checker, each visiting its files in
     /// the order of `files` under one lock acquisition (`checkerPool::for_each_checker_group_do`). False, without
     /// calling `cb`, when the program has no checker pool of its own.
@@ -1345,6 +1379,42 @@ impl Program {
         };
         pool.for_each_checker_group_do(ctx, files, self.single_threaded(), cb);
         true
+    }
+
+    /// Runs `cb` for every file of `files` on the program's checker pool, optionally with work stealing and split
+    /// declaration checks, then runs `after_checker` on each active checker thread with the `(index, file)` pairs
+    /// that checker processed before releasing its lock. False when the program has no checker pool of its own.
+    pub fn for_each_checker_group_with_post(
+        &self,
+        ctx: &Context,
+        files: &[P<SourceFile>],
+        allow_steal: bool,
+        split_declarations: bool,
+        cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
+        after_checker: impl Fn(&mut Checker, &[(usize, P<SourceFile>)]) + Sync,
+    ) -> bool {
+        let Some(pool) = self.compiler_checker_pool() else {
+            return false;
+        };
+        pool.for_each_checker_group_do_with_post(
+            ctx,
+            files,
+            self.single_threaded(),
+            allow_steal,
+            (allow_steal && split_declarations).then_some(ctx),
+            cb,
+            after_checker,
+        );
+        true
+    }
+
+    /// tsrs-only: gives `files` fresh checkers. What a checker reports for a file can depend on what it was asked before,
+    /// so one that has printed declarations does not always check a file as a new one does. Nothing may refer to a type,
+    /// symbol or diagnostic of the old checkers.
+    pub fn renew_checkers(&self, files: &[P<SourceFile>]) {
+        if let Some(pool) = self.compiler_checker_pool() {
+            pool.renew_checkers(files);
+        }
     }
 
     // program.go:615
@@ -3870,12 +3940,16 @@ impl Program {
         if let Some(&k) = self.known_symlinks.get() {
             return k;
         }
-        // `UpdateProgram` hands the cache to the next program version, which shares `processed`: in the language
-        // server it lives in the region that owns `processed` (the full build's), not in this version's.
-        let _region = tsrs_core::arena::enter_owner(std::ptr::from_ref::<ProcessedFiles>(
-            self.processed,
-        ) as usize);
         *self.known_symlinks.get_or_init(|| {
+            // `UpdateProgram` hands the cache to the next program version, so it must not go to a region of this
+            // version. The versions share the full build's loader regions (`opts.regions`), which are freed after the
+            // last of them.
+            let _region =
+                crate::programregions::enter(self.opts.regions.as_deref()).or_else(|| {
+                    tsrs_core::arena::enter_owner(std::ptr::from_ref::<ProcessedFiles>(
+                        self.processed,
+                    ) as usize)
+                });
             let resolver = self.new_resolver();
             let known_symlinks = symlinks::new_known_symlink(
                 self.get_current_directory(),

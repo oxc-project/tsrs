@@ -914,7 +914,7 @@ fn replaced_api_checker_makes_old_handles_stale() {
     let id = num(&t, "id") as u32;
     let checker_id = h.registry.project_checker_id(h.project);
     assert_ne!(checker_id, 0);
-    assert!(h.registry.resolve_type(h.project, id, Some(checker_id)).is_ok());
+    h.registry.resolve_type(h.project, id, Some(checker_id)).unwrap();
     let err = h.registry.resolve_type(h.project, id, Some(checker_id + 1)).unwrap_err();
     assert!(err.message.contains("stale"), "{err}");
 }
@@ -1810,7 +1810,7 @@ export declare const __key: unique symbol;
 // getRootOfConditionalType, as probed from the Go server at that commit.
 #[test]
 fn conditional_type_root() {
-    const INDEX: &str = r"
+    const INDEX: &str = "
 export type IsString<T> = T extends string ? true : false;
 export type Unwrap<T> = T extends Promise<infer U> ? U : T;
 export type NonDist<T> = [T] extends [string] ? 1 : 2;
@@ -2223,7 +2223,7 @@ fn literal_nullable_and_boolean_type_getters() {
 fn jsx_private_names_overloads_destructuring_and_ambient_modules() {
     const JSX: &str = "declare namespace JSX {\n    interface IntrinsicElements { div: {}; span: {}; }\n    interface Element {}\n}\n";
     const VIEW: &str = "export const el = <div />;\n";
-    const MAIN: &str = r"export class Cache {
+    const MAIN: &str = "export class Cache {
     #bar = 1;
     getBar(): number {
         return this.#bar;
@@ -2336,7 +2336,7 @@ point;
 
 #[test]
 fn repeated_requests_leave_the_api_checker_arena_as_it_was() {
-    const MAIN: &str = r"export class Cache {
+    const MAIN: &str = "export class Cache {
     #bar = 1;
     getBar(): number {
         return this.#bar;

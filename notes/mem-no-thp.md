@@ -1,6 +1,11 @@
 # mem-no-thp: mimalloc without transparent-huge-page advice on its heap
 
-Current configuration: the workspace enables mimalloc-safe's `v3` and `no_thp` features for every consumer. The CLI,
+> **Update:** This note records the October 2026 baseline that introduced `no_thp`. The current Linux heap policy
+> (a 256 MiB 4 KiB starter arena before `main`, automatic 2 MiB huge heap pages for subsequent arenas on large
+> one-shot CLI compiles, unchanged huge heap pages from the start for lint runs, and `TSRS_HUGE_HEAP_PAGES=0` to
+> restore exact 4 KiB heap behavior without disabling arena THP) is documented in `docs/DEFAULTS.md` and `docs/RUST.md`.
+
+Historical configuration from that change: the workspace enabled mimalloc-safe's `v3` and `no_thp` features for every consumer. The CLI,
 test runner, compiler benchmark and parser oracle call `tsrs_core::allocator::init_mimalloc` at startup on Linux,
 before spawning workers, unless running under Miri (or, for the CLI, with `system-alloc`). This keeps the allocator
 policy consistent when binaries are built separately or together: the heap is not advised, the arena can use THP,

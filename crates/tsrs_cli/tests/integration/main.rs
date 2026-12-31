@@ -3,6 +3,9 @@
 #[global_allocator]
 static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
+#[cfg(not(any(feature = "system-alloc", miri)))]
+tsrs_core::install_mimalloc_heap_policy!();
+
 // Whether the `tsrs` these tests start reuses build info it wrote itself: only when build.rs named a tsrs commit.
 fn reuses_own_build_info() -> bool {
     !env!("TSRS_SOURCE_COMMIT").is_empty()
@@ -21,14 +24,17 @@ mod build_free_programs;
 mod build_info_caret_directory;
 mod build_mem_split;
 mod build_project_path_trailing_slash;
+mod build_shared_lib_ids;
 mod build_verbose_caret_directory;
 mod buildinfo_name_config_drive_stem;
 mod buildinfo_root_empty_array_omitted;
 mod buildinfo_tsrs_version;
 mod buildinfo_tuple_array_length;
+mod circular_constraint_location;
 mod cli_option_name_unicode_lowercase;
 mod common_source_dir_config_dir;
 mod dead_return_inference;
+mod declaration_paths_names;
 mod declaration_specifier_caret_directory;
 mod default_emit;
 mod deferred_type_argument_check;
@@ -39,6 +45,7 @@ mod flow_limit;
 mod flow_memo;
 mod free_leaf_files;
 mod generate_trace;
+mod heap_thp;
 mod include_drive_like_directory;
 mod include_rooted_dot_segments;
 mod indexed_access_during_base_cycle;
@@ -49,6 +56,7 @@ mod invalid_utf8_argument;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod isolated;
 mod jsdoc_callback_strip_internal;
+mod jsx_numeric_entities;
 mod key_property_instantiation_budget;
 mod lazy_dts_build;
 mod lint_mode;
@@ -58,6 +66,7 @@ mod lsp_edit_resolutions;
 mod maproot_not_resolved;
 mod memmove;
 mod merged_interface_check_site;
+mod no_emit_on_error_batch;
 mod nonblocking_stdout;
 mod npm_lib_path;
 mod outdir_drive_like_segment;
@@ -90,4 +99,6 @@ mod unsupported_commands;
 mod watch_b_stale_reference_config;
 mod watch_linux;
 mod watch_macos;
+mod watch_mem_split;
+mod watch_windows;
 mod watched_file_ignored_path_raw_uri;

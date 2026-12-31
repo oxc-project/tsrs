@@ -1,9 +1,7 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in checker.go:1-2172 (hand-ported by checker-foundation):
 //   type CheckMode (checker.go:36)
@@ -718,6 +716,12 @@ impl Checker {
 
     // checker.go:1540
     pub(crate) fn symbol_referenced(&mut self, symbol: P<Symbol>, meaning: SymbolFlags) {
+        if !(self.reports_unused
+            || symbol.flags().intersects(SymbolFlags::Variable)
+                && symbol.value_declaration().is_some_and(ast::is_binding_element))
+        {
+            return;
+        }
         self.symbol_reference_links.add_reference_kinds(symbol, meaning);
     }
 

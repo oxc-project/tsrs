@@ -263,9 +263,10 @@ pnpm exec tsrs -p path/to/project --noEmit --extendedDiagnostics
 ```
 
 Without `--checkers`, tsrs 0.20.0 and later use four checkers, as tsgo does, capped by file count. With `--fast`
-or `TSRS_FAST=1`, the count adapts to the machine: every core up to 16, then the greater of 16 and half the cores,
-clamped to 4–32; a program with fewer than 32 type-checked files per checker gets fewer, down to 4, and never more
-checkers than files. `--build` uses 4 per project in both modes; `--singleThreaded` uses one.
+or `TSRS_FAST=1`, the count adapts to the machine: every core up to 16 (a container's CPU limit counts as cores,
+rounded up with Linux cgroup v2 and down with v1), then the greater of 16 and half the cores, capped at 32. Beyond 4
+checkers, a program with fewer than 32 type-checked files per checker gets fewer, down to 4, and never more checkers
+than files. `--build` uses 4 per project in both modes; `--singleThreaded` uses one.
 `GOMEMLIMIT` has no effect on tsrs.
 `--extendedDiagnostics` uses tsgo's counter labels; `Memory used` is the process RSS and `Memory allocs` is always 0.
 Compilation timings are collected only when `--diagnostics` or `--extendedDiagnostics` is enabled. Pass the flag on

@@ -44,34 +44,37 @@ fn parse_frames(mut bytes: &[u8]) -> Vec<(u8, Value)> {
     frames
 }
 
-/// Lints `source` with no-base-to-string alone and returns the descriptions it reports, in order.
-/// Fails if the process is still running after `limit`. Only for output that fits in a pipe's
-/// buffer: nothing reads it until the process has exited.
 fn no_base_to_string_descriptions(name: &str, source: &str, limit: Duration) -> Vec<String> {
-    let file = std::env::current_dir()
-        .unwrap()
-        .join("target/lint-base-string-cycles")
-        .join(name)
-        .to_string_lossy()
-        .into_owned();
+    rule_descriptions("no-base-to-string", &[(name, source)], limit)
+}
+
+/// Lints the first of `sources` (name and text) with `rule` alone and returns the descriptions it
+/// reports, in order. Fails if the process is still running after `limit`. Only for output that
+/// fits in a pipe's buffer: nothing reads it until the process has exited.
+fn rule_descriptions(rule: &str, sources: &[(&str, &str)], limit: Duration) -> Vec<String> {
+    let directory = std::env::current_dir().unwrap().join("target/lint-cycles").join(rule);
+    let path = |name: &str| directory.join(name).to_string_lossy().into_owned();
+    let name = sources[0].0;
     let payload = protocol::object([
         ("version", Value::Integer(2)),
         (
             "configs",
             Value::Array(vec![protocol::object([
-                ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                ("file_paths", Value::Array(vec![Value::String(path(name))])),
                 (
                     "rules",
-                    Value::Array(vec![protocol::object([(
-                        "name",
-                        Value::String("no-base-to-string".into()),
-                    )])]),
+                    Value::Array(vec![protocol::object([("name", Value::String(rule.into()))])]),
                 ),
             ])]),
         ),
         (
             "source_overrides",
-            Value::Object(std::iter::once((file, Value::String(source.into()))).collect()),
+            Value::Object(
+                sources
+                    .iter()
+                    .map(|(name, source)| (path(name), Value::String((*source).into())))
+                    .collect(),
+            ),
         ),
     ]);
     let mut child = Command::new(env!("CARGO_BIN_EXE_tsrs-lint"))
@@ -793,10 +796,10 @@ fn strict_boolean_expressions_rejects_invalid_options() {
         .to_string_lossy()
         .into_owned();
     for options in [
-        r"true",
-        r"false",
-        r"[]",
-        r"1",
+        "true",
+        "false",
+        "[]",
+        "1",
         r#""invalid""#,
         r#"{"allowAny":1}"#,
         r#"{"allowAny":[]}"#,
@@ -1849,16 +1852,16 @@ fn dot_notation_accepts_go_regex_syntax_for_ascii_property_names() {
         .into_owned();
     for (pattern, count) in [
         (r"^\Qa\E$", 0),
-        (r"^(?P<1>a)$", 0),
-        (r"^[a&&b]$", 0),
-        (r"^[^^]$", 0),
+        ("^(?P<1>a)$", 0),
+        ("^[a&&b]$", 0),
+        ("^[^^]$", 0),
         (r"^\141$", 0),
-        (r"^[[a]$", 0),
-        (r"^[[:alpha:]]$", 0),
-        (r"^a{01}$", 1),
-        (r"^a{1, 2}$", 1),
-        (r"^a{1,0002}$", 1),
-        (r"^a{foo|a$", 0),
+        ("^[[a]$", 0),
+        ("^[[:alpha:]]$", 0),
+        ("^a{01}$", 1),
+        ("^a{1, 2}$", 1),
+        ("^a{1,0002}$", 1),
+        ("^a{foo|a$", 0),
         (r"^[\d-a]$", 0),
         (r"^[\w-a]$", 0),
         (r"^[\pL-a]$", 0),
@@ -2260,6 +2263,55 @@ fn no_deprecated_preserves_bigint_property_names() {
         let Value::Object(message) = &diagnostic["message"] else { panic!() };
         assert_eq!(message["description"], Value::String("`1n` is deprecated. one n".into()));
     }
+}
+
+#[test]
+fn no_deprecated_skips_primitive_intersections_in_object_literal_contexts() {
+    let file = std::env::current_dir()
+        .unwrap()
+        .join("target/lint-deprecated-primitive-intersection/virtual.ts")
+        .to_string_lossy()
+        .into_owned();
+    let payload = |source: &str| {
+        protocol::object([
+            ("version", Value::Integer(2)),
+            (
+                "configs",
+                Value::Array(vec![protocol::object([
+                    ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                    (
+                        "rules",
+                        Value::Array(vec![protocol::object([(
+                            "name",
+                            Value::String("no-deprecated".into()),
+                        )])]),
+                    ),
+                ])]),
+            ),
+            (
+                "source_overrides",
+                Value::Object(
+                    std::iter::once((file.clone(), Value::String(source.into()))).collect(),
+                ),
+            ),
+        ])
+    };
+    for source in [
+        "type Cell = (string | { text: string; bold?: boolean }) & { colSpan?: number };\n\nexport const cell: Cell = { text: 'a', bold: true };\n",
+        "interface CellProps { colSpan?: number }\ninterface Text { text: string; bold?: boolean }\ntype Cell = (string & CellProps) | (Text & CellProps);\nconst cell: Cell = { text: 'x', bold: true };\n",
+    ] {
+        let (status, frames) = run(&payload(source), &[]);
+        assert_eq!(status, 0, "{frames:?}");
+        assert!(frames.is_empty(), "{source}: {frames:?}");
+    }
+
+    let source = "interface CellProps { colSpan?: number }\ninterface Text {\n  /** @deprecated legacy */\n  bold?: boolean;\n}\ntype Cell = (string & CellProps) | (Text & CellProps);\nconst cell: Cell = { bold: true };\n";
+    let (status, frames) = run(&payload(source), &[]);
+    assert_eq!(status, 0, "{frames:?}");
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    let Value::Object(diagnostic) = &frames[0].1 else { panic!() };
+    let Value::Object(message) = &diagnostic["message"] else { panic!() };
+    assert_eq!(message["description"], Value::String("`bold` is deprecated. legacy".into()));
 }
 
 #[test]
@@ -3141,6 +3193,35 @@ fn no_unnecessary_condition_matches_regression_records() {
         let (status, frames) = run(&payload, &["-fix-suggestions"]);
         assert_eq!(status, 0, "{label}: {frames:?}");
         assert_eq!(frames, expected, "{label}");
+    }
+}
+
+#[test]
+fn no_unnecessary_qualifier_finishes_on_alias_cycles() {
+    // The report on `N.T` shows that the rule goes on after the cycle.
+    let used = "namespace N { x.y; export type T = 1; export const t: N.T = 1; }";
+    let imported = format!("import {{ x }} from './a'; {used}");
+    let own = format!("export var x = 1; export {{ x }}; {used}");
+    for (case, sources) in [
+        ("an export of itself", vec![("own.ts", own.as_str())]),
+        (
+            "an imported export of itself",
+            vec![("b.ts", imported.as_str()), ("a.ts", "export var x = 1; export { x as x };")],
+        ),
+        (
+            "two files that export each other's variable",
+            vec![
+                ("b.ts", imported.as_str()),
+                ("a.ts", "export var x = 1; export { x } from './c';"),
+                ("c.ts", "export var x = 1; export { x } from './a';"),
+            ],
+        ),
+    ] {
+        assert_eq!(
+            rule_descriptions("no-unnecessary-qualifier", &sources, Duration::from_secs(30)),
+            ["Qualifier is unnecessary since 'T' is in scope."],
+            "{case}"
+        );
     }
 }
 
@@ -5481,74 +5562,74 @@ fn prefer_nullish_coalescing_reports_strictness_per_file_and_rejects_invalid_opt
 fn prefer_promise_reject_errors_preserves_utf8_options_and_executor_boundaries() {
     let cases = [
         (
-            r"export {}; const café = '😀'; (Promise['reject'])(café);",
-            r"null",
-            vec![r"(Promise['reject'])(café)"],
+            "export {}; const café = '😀'; (Promise['reject'])(café);",
+            "null",
+            vec!["(Promise['reject'])(café)"],
         ),
         (
-            r"export {}; const clé: 'reject' = 'reject'; Promise[clé]?.('é');",
-            r"null",
-            vec![r"Promise[clé]?.('é')"],
+            "export {}; const clé: 'reject' = 'reject'; Promise[clé]?.('é');",
+            "null",
+            vec!["Promise[clé]?.('é')"],
         ),
         (
-            r"export {}; new Promise(((résout, rejette) => { (() => (rejette)('😀'))(); function nested() { rejette(1); } const alias = rejette; alias('x'); function inner(rejette: (x: unknown) => void) { rejette(2); } }));",
-            r"null",
-            vec![r"(rejette)('😀')", r"rejette(1)"],
+            "export {}; new Promise(((résout, rejette) => { (() => (rejette)('😀'))(); function nested() { rejette(1); } const alias = rejette; alias('x'); function inner(rejette: (x: unknown) => void) { rejette(2); } }));",
+            "null",
+            vec!["(rejette)('😀')", "rejette(1)"],
         ),
         (
-            r"export {}; new Promise(undefined, (résout, rejette) => rejette('é'));",
-            r"null",
-            vec![r"rejette('é')"],
+            "export {}; new Promise(undefined, (résout, rejette) => rejette('é'));",
+            "null",
+            vec!["rejette('é')"],
         ),
         (
-            r"export {}; class P extends Promise<number> {} new P((résout, rejette) => rejette('é')); P.reject('é');",
-            r"null",
-            vec![r"P.reject('é')"],
+            "export {}; class P extends Promise<number> {} new P((résout, rejette) => rejette('é')); P.reject('é');",
+            "null",
+            vec!["P.reject('é')"],
         ),
         (
-            r"export {}; declare const é: Error | Readonly<Error>; Promise.reject(é);",
-            r"null",
-            vec![r"Promise.reject(é)"],
+            "export {}; declare const é: Error | Readonly<Error>; Promise.reject(é);",
+            "null",
+            vec!["Promise.reject(é)"],
         ),
         (
-            r"export {}; function f<T extends Readonly<Readonly<Error>>>(é: T) { Promise.reject(é); }",
-            r"null",
+            "export {}; function f<T extends Readonly<Readonly<Error>>>(é: T) { Promise.reject(é); }",
+            "null",
             vec![],
         ),
         (
-            r"export {}; type Readonly<T> = { reason: T }; declare const é: Readonly<Error>; Promise.reject(é);",
-            r"null",
-            vec![r"Promise.reject(é)"],
+            "export {}; type Readonly<T> = { reason: T }; declare const é: Readonly<Error>; Promise.reject(é);",
+            "null",
+            vec!["Promise.reject(é)"],
         ),
         (
-            r"export {}; const café = 1; Promise.reject(café); Promise.reject(undefined); Promise.reject();",
+            "export {}; const café = 1; Promise.reject(café); Promise.reject(undefined); Promise.reject();",
             r#"{"allow":["number","undefined"]}"#,
-            vec![r"Promise.reject(café)", r"Promise.reject()"],
+            vec!["Promise.reject(café)", "Promise.reject()"],
         ),
         (
-            r"export {}; declare const é: any; declare const u: unknown; Promise.reject(é); Promise.reject(u); Promise.reject();",
-            r"null",
-            vec![r"Promise.reject(é)", r"Promise.reject(u)", r"Promise.reject()"],
+            "export {}; declare const é: any; declare const u: unknown; Promise.reject(é); Promise.reject(u); Promise.reject();",
+            "null",
+            vec!["Promise.reject(é)", "Promise.reject(u)", "Promise.reject()"],
         ),
         (
-            r"export {}; declare const é: any; declare const u: unknown; Promise.reject(é); Promise.reject(u); Promise.reject();",
+            "export {}; declare const é: any; declare const u: unknown; Promise.reject(é); Promise.reject(u); Promise.reject();",
             r#"{"allowThrowingAny":true,"allowEmptyReject":true}"#,
-            vec![r"Promise.reject(u)"],
+            vec!["Promise.reject(u)"],
         ),
         (
-            r"export {}; declare const é: any; declare const u: unknown; Promise.reject(é); Promise.reject(u); Promise.reject();",
+            "export {}; declare const é: any; declare const u: unknown; Promise.reject(é); Promise.reject(u); Promise.reject();",
             r#"{"allowThrowingUnknown":true}"#,
-            vec![r"Promise.reject(é)", r"Promise.reject()"],
+            vec!["Promise.reject(é)", "Promise.reject()"],
         ),
         (
-            r"export {}; declare const é: any; declare const u: unknown; Promise.reject(é); Promise.reject(u); Promise.reject();",
+            "export {}; declare const é: any; declare const u: unknown; Promise.reject(é); Promise.reject(u); Promise.reject();",
             r#"{"allow":null,"allowEmptyReject":null,"allowThrowingAny":null,"allowThrowingUnknown":null}"#,
-            vec![r"Promise.reject(é)", r"Promise.reject(u)", r"Promise.reject()"],
+            vec!["Promise.reject(é)", "Promise.reject(u)", "Promise.reject()"],
         ),
         (
-            r"export {}; function f<T extends PromiseConstructor>(p: T) { p.reject('😀'); }",
-            r"null",
-            vec![r"p.reject('😀')"],
+            "export {}; function f<T extends PromiseConstructor>(p: T) { p.reject('😀'); }",
+            "null",
+            vec!["p.reject('😀')"],
         ),
     ];
     let mut configs = Vec::new();
@@ -7844,16 +7925,326 @@ fn type_check_reports_errors_before_rule_queries() {
     let input =
         type_check_payload_with_rule(vec![file("a.ts"), file("b.ts")], "no-unsafe-enum-assignment");
     for fast in ["0", "1"] {
-        assert_eq!(
-            reported_ids(
-                &input,
-                &[("TSRS_FAST", fast), ("RAYON_NUM_THREADS", "1")],
-                "lint-check-before-rules"
-            ),
-            vec!["b.ts TS2590"],
-            "fast={fast}",
-        );
+        for threads in ["1", "4"] {
+            assert_eq!(
+                reported_ids(
+                    &input,
+                    &[("TSRS_FAST", fast), ("RAYON_NUM_THREADS", threads)],
+                    "lint-check-before-rules"
+                ),
+                vec!["b.ts TS2590"],
+                "fast={fast} threads={threads}",
+            );
+        }
     }
+
+    // With `noCheck: true`, global diagnostics must still be collected before any rule runs so a rule's type query
+    // cannot surface a bogus global TS2590 on `tsconfig.json`.
+    let nocheck_root =
+        std::env::current_dir().unwrap().join("target/lint-check-before-rules-nocheck");
+    std::fs::create_dir_all(&nocheck_root).unwrap();
+    std::fs::write(
+        nocheck_root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"noCheck":true,"noEmit":true},"include":["*.ts"]}"#,
+    )
+    .unwrap();
+    std::fs::copy(root.join("a.ts"), nocheck_root.join("a.ts")).unwrap();
+    std::fs::copy(root.join("b.ts"), nocheck_root.join("b.ts")).unwrap();
+    let nc_file =
+        |name: &str| Value::String(nocheck_root.join(name).to_string_lossy().into_owned());
+    for rule in ["no-misused-promises", "no-unsafe-enum-assignment"] {
+        let nc_input = type_check_payload_with_rule(vec![nc_file("a.ts"), nc_file("b.ts")], rule);
+        for fast in ["0", "1"] {
+            for threads in ["1", "4"] {
+                assert_eq!(
+                    reported_ids(
+                        &nc_input,
+                        &[("TSRS_FAST", fast), ("RAYON_NUM_THREADS", threads)],
+                        "lint-check-before-rules-nocheck"
+                    ),
+                    Vec::<String>::new(),
+                    "rule={rule} fast={fast} threads={threads}",
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn multi_checker_stealing_and_declarations_match_single_threaded_output() {
+    for declaration in [false, true] {
+        let dir_name = if declaration {
+            "target/lint-multi-checker-parity-decl"
+        } else {
+            "target/lint-multi-checker-parity"
+        };
+        let root = std::env::current_dir().unwrap().join(dir_name);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("tsconfig.json"),
+            format!(
+                r#"{{"compilerOptions":{{"strict":true,"declaration":{declaration},"noEmit":true,"types":[]}},"include":["*.ts"]}}"#
+            ),
+        )
+        .unwrap();
+        let mut files_with_rules = Vec::new();
+        let mut files_without_rules = Vec::new();
+        // Listed declaration file heavy enough to spread files across checkers so `TSRS_SPLIT_FILES=force:2`
+        // splits it in both normal and `declaration: true` modes.
+        let mut dts_body = String::new();
+        for i in 0..1000 {
+            std::fmt::Write::write_fmt(
+                &mut dts_body,
+                format_args!(
+                    "export declare const decl{i}: number;\nexport interface DeclI{i} {{ x: number; }}\n"
+                ),
+            )
+            .unwrap();
+        }
+        std::fs::write(root.join("types.d.ts"), dts_body).unwrap();
+        files_without_rules
+            .push(Value::String(root.join("types.d.ts").to_string_lossy().into_owned()));
+        for i in 0..16 {
+            let name = format!("f{i}.ts");
+            let body = if i % 4 == 0 {
+                format!(
+                    "export const make{i} = () => new class {{ private v = {i}; }};\n\
+                     export async function run{i}() {{ await {i}; }}\n"
+                )
+            } else if i % 4 == 1 {
+                format!(
+                    "export const bad{i}: string = {i};\nexport async function ok{i}() {{ await {i}; }}\n"
+                )
+            } else {
+                format!(
+                    "export const plain{i}: number = {i};\nexport const err{i}: boolean = {i};\n"
+                )
+            };
+            std::fs::write(root.join(&name), body).unwrap();
+            let path = Value::String(root.join(&name).to_string_lossy().into_owned());
+            if i % 2 == 0 {
+                files_with_rules.push(path);
+            } else {
+                files_without_rules.push(path);
+            }
+        }
+        let obj = |entries: Vec<(&str, Value)>| {
+            Value::Object(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+        };
+        let payload = json::marshal(&obj(vec![
+            ("version", Value::Number(2.0)),
+            ("report_syntactic", Value::Bool(true)),
+            ("report_semantic", Value::Bool(true)),
+            (
+                "configs",
+                Value::Array(vec![
+                    obj(vec![
+                        ("file_paths", Value::Array(files_with_rules)),
+                        (
+                            "rules",
+                            Value::Array(vec![obj(vec![(
+                                "name",
+                                Value::String("await-thenable".into()),
+                            )])]),
+                        ),
+                    ]),
+                    obj(vec![
+                        ("file_paths", Value::Array(files_without_rules)),
+                        ("rules", Value::Array(Vec::new())),
+                    ]),
+                ]),
+            ),
+        ]))
+        .unwrap();
+        let stats_path = root.join("split-stats.txt");
+        for fast in ["0", "1"] {
+            let (status1, frames1) =
+                run_raw_with_env(&payload, &[], &[("TSRS_FAST", fast), ("RAYON_NUM_THREADS", "1")]);
+            assert_eq!(status1, 0, "declaration={declaration} fast={fast}: {frames1:?}");
+            assert!(
+                frames1.len() >= 16,
+                "declaration={declaration} expected semantic/lint frames: {frames1:?}"
+            );
+            let _ = std::fs::remove_file(&stats_path);
+            let split_env = if fast == "1" {
+                format!("force:2,stats:{}", stats_path.display())
+            } else {
+                "force:2".to_owned()
+            };
+            for rep in 0..3 {
+                let (status4, frames4) = run_raw_with_env(
+                    &payload,
+                    &[],
+                    &[
+                        ("TSRS_FAST", fast),
+                        ("RAYON_NUM_THREADS", "4"),
+                        ("TSRS_SPLIT_FILES", split_env.as_str()),
+                    ],
+                );
+                assert_eq!(
+                    status4, 0,
+                    "declaration={declaration} fast={fast} rep={rep}: {frames4:?}"
+                );
+                assert_eq!(frames4, frames1, "declaration={declaration} fast={fast} rep={rep}");
+            }
+            if fast == "1" {
+                let stats = std::fs::read_to_string(&stats_path).unwrap_or_else(|e| {
+                    panic!("declaration={declaration}: expected split stats at {stats_path:?}: {e}")
+                });
+                let split_lines = stats
+                    .lines()
+                    .filter(|line| line.contains("split check: 1 files, 2 pieces"))
+                    .count();
+                assert_eq!(
+                    split_lines, 3,
+                    "declaration={declaration}: expected 3 split check lines, got:\n{stats}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn one_shot_cli_with_unmatched_imports_matches_poison_mode_output() {
+    let root = std::env::current_dir().unwrap().join("target/lint-oneshot-unmatched");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::create_dir_all(root.join("tests")).unwrap();
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"module":"esnext","moduleResolution":"bundler","noEmit":true,"types":[]},"include":["src/**/*.ts"]}"#,
+    )
+    .unwrap();
+    let app = root.join("src/app.ts");
+    let excluded_test = root.join("tests/app.test.ts");
+    std::fs::write(
+        &app,
+        "export const n: number = 1;\nexport const bad: string = n;\nexport async function f() { await n; }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        &excluded_test,
+        "import { n } from '../src/app';\nexport async function t() { await n; }\n",
+    )
+    .unwrap();
+    let obj = |entries: Vec<(&str, Value)>| {
+        Value::Object(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+    };
+    let payload = json::marshal(&obj(vec![
+        ("version", Value::Number(2.0)),
+        ("report_syntactic", Value::Bool(true)),
+        ("report_semantic", Value::Bool(true)),
+        (
+            "configs",
+            Value::Array(vec![obj(vec![
+                (
+                    "file_paths",
+                    Value::Array(vec![
+                        Value::String(app.to_string_lossy().into_owned()),
+                        Value::String(excluded_test.to_string_lossy().into_owned()),
+                    ]),
+                ),
+                (
+                    "rules",
+                    Value::Array(vec![obj(vec![("name", Value::String("await-thenable".into()))])]),
+                ),
+            ])]),
+        ),
+    ]))
+    .unwrap();
+    let (status_oneshot, frames_oneshot) =
+        run_raw_with_env(&payload, &[], &[("TSRS_ARENA_POISON", "0"), ("RAYON_NUM_THREADS", "4")]);
+    let (status_poison, frames_poison) =
+        run_raw_with_env(&payload, &[], &[("TSRS_ARENA_POISON", "1"), ("RAYON_NUM_THREADS", "4")]);
+    assert_eq!(status_oneshot, 0, "{frames_oneshot:?}");
+    assert_eq!(status_poison, 0, "{frames_poison:?}");
+    assert_eq!(frames_oneshot, frames_poison);
+    assert_eq!(
+        frames_oneshot.len(),
+        3,
+        "expected TS2322 + 2 await-thenable frames: {frames_oneshot:?}"
+    );
+}
+
+#[test]
+fn no_floating_promises_allow_for_known_safe_calls_checks_promises_only() {
+    let root = std::env::current_dir().unwrap().join("target/lint-floating-safe-calls");
+    std::fs::create_dir_all(root.join("node_modules/safe-pkg")).unwrap();
+    std::fs::create_dir_all(root.join("node_modules/other-pkg")).unwrap();
+    std::fs::write(
+        root.join("tsconfig.json"),
+        r#"{"compilerOptions":{"strict":true,"module":"esnext","moduleResolution":"bundler","noEmit":true}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("node_modules/safe-pkg/package.json"),
+        r#"{"name":"safe-pkg","types":"./index.d.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("node_modules/safe-pkg/index.d.ts"),
+        "export declare function run(): Promise<void>;\nexport declare function sync(): void;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("node_modules/other-pkg/package.json"),
+        r#"{"name":"other-pkg","types":"./index.d.ts"}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("node_modules/other-pkg/index.d.ts"),
+        "export declare function run(): Promise<void>;\nexport declare function sync(): void;\n",
+    )
+    .unwrap();
+    let file = root.join("index.ts");
+    std::fs::write(
+        &file,
+        "import { run as safeRun, sync as safeSync } from 'safe-pkg';\n\
+         import { run as otherRun, sync as otherSync } from 'other-pkg';\n\
+         safeSync();\n\
+         otherSync();\n\
+         safeRun();\n\
+         otherRun();\n",
+    )
+    .unwrap();
+    let obj = |entries: Vec<(&str, Value)>| {
+        Value::Object(entries.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+    };
+    let payload = json::marshal(&obj(vec![
+        ("version", Value::Number(2.0)),
+        (
+            "configs",
+            Value::Array(vec![obj(vec![
+                (
+                    "file_paths",
+                    Value::Array(vec![Value::String(file.to_string_lossy().into_owned())]),
+                ),
+                (
+                    "rules",
+                    Value::Array(vec![obj(vec![
+                        ("name", Value::String("no-floating-promises".into())),
+                        (
+                            "options",
+                            json::unmarshal(
+                                r#"{"allowForKnownSafeCalls":[{"from":"package","name":["run","sync"],"package":"safe-pkg"}]}"#,
+                            )
+                            .unwrap(),
+                        ),
+                    ])]),
+                ),
+            ])]),
+        ),
+    ]))
+    .unwrap();
+    let (status, frames) = run_raw_with_env(&payload, &[], &[]);
+    assert_eq!(status, 0, "{frames:?}");
+    let reported = frames
+        .iter()
+        .filter(|(_, value)| {
+            let Value::Object(diag) = value else { return false };
+            diag.get("rule") == Some(&Value::String("no-floating-promises".into()))
+        })
+        .count();
+    assert_eq!(reported, 1, "only otherRun() should report: {frames:?}");
 }
 
 #[test]
@@ -8806,4 +9197,86 @@ process.stdin.on('end', () => process.exit(0))
             ),
         ],
     );
+}
+
+/// Rules that ask about the same expressions report the same, in the same order, whether they share the answers
+/// (`Checker::remember_types_at_locations`) or not.
+#[test]
+fn sharing_types_between_rules_changes_no_diagnostic() {
+    let base = std::env::current_dir().unwrap().join("target/lint-type-memo");
+    let file = base.join("a.ts").to_string_lossy().into_owned();
+    let config = base.join("tsconfig.json").to_string_lossy().into_owned();
+    let source = r#"
+declare const loose: any;
+declare function load(id: number): Promise<{ name: string | undefined; tags: string[] }>;
+export async function run(value: string | number, item: { a: 1 } | { a: 2 }) {
+    const taken = loose.first.second(value);
+    load(1);
+    const plain = await value;
+    if (typeof value === "string") {
+        const again = value as string;
+        return again + ({} + "");
+    }
+    const { name } = await load(value as number);
+    for (const key in [1, 2]) load(Number(key));
+    [1, 2].forEach(async n => { await load(n); });
+    const same = { inner: { a: item.a } } as { inner: { a: 1 | 2 } };
+    return `${name} ${{ taken }} ${plain} ${same.inner}` + value + 1n;
+}
+"#;
+    let rules = [
+        "await-thenable",
+        "no-base-to-string",
+        "no-floating-promises",
+        "no-for-in-array",
+        "no-misused-promises",
+        "no-unnecessary-type-assertion",
+        "no-unsafe-assignment",
+        "no-unsafe-call",
+        "no-unsafe-member-access",
+        "restrict-plus-operands",
+        "restrict-template-expressions",
+    ]
+    .map(|name| protocol::object([("name", Value::String(name.into()))]));
+    let payload = protocol::object([
+        ("version", Value::Integer(2)),
+        (
+            "configs",
+            Value::Array(vec![protocol::object([
+                ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                ("rules", Value::Array(rules.into())),
+            ])]),
+        ),
+        (
+            "source_overrides",
+            Value::Object(
+                [
+                    (file, Value::String(source.into())),
+                    (
+                        config,
+                        Value::String(
+                            r#"{"compilerOptions":{"strict":true,"target":"esnext","types":[]},"files":["a.ts"]}"#
+                                .into(),
+                        ),
+                    ),
+                ]
+                .into_iter()
+                .collect(),
+            ),
+        ),
+    ]);
+    let input = json::marshal(&payload).unwrap();
+    let (status, shared) = run_raw_with_env(&input, &[], &[("TSRS_LINT_TYPE_MEMO", "1")]);
+    assert_eq!(status, 0, "{shared:?}");
+    let reported: std::collections::BTreeSet<String> = shared
+        .iter()
+        .map(|(_, frame)| {
+            let Value::Object(diagnostic) = frame else { panic!("{frame:?}") };
+            let Value::String(rule) = &diagnostic["rule"] else { panic!("{frame:?}") };
+            rule.clone()
+        })
+        .collect();
+    assert_eq!(reported.len(), 11, "every rule reports something: {reported:?}");
+    let alone = run_raw_with_env(&input, &[], &[("TSRS_LINT_TYPE_MEMO", "0")]);
+    assert_eq!((status, shared), alone);
 }

@@ -55,12 +55,14 @@ if [[ "$published" == true ]]; then
 fi
 
 oracle="$here/.work/oracle"
-if [[ ! -x "$oracle/tsc" || "$(cat "$oracle/commit" 2>/dev/null || true)" != "$pin" ]]; then
+stamp="$pin $(git hash-object "$here/setup.sh")"
+if [[ ! -x "$oracle/tsc" || "$(cat "$oracle/stamp" 2>/dev/null || true)" != "$stamp" ]]; then
     command -v go > /dev/null || { echo "go is required to build the oracle (see ts-ref/go.work for the version)" >&2; exit 2; }
     mkdir -p "$oracle"
+    rm -f "$oracle/stamp"
     exe=tsc
     [[ "$(go env GOOS)" == windows ]] && exe=tsc.exe
     (cd "$ref/tsc" && go build -o "$oracle/$exe" ./cmd/tsc)
-    echo "$pin" > "$oracle/commit"
+    echo "$stamp" > "$oracle/stamp"
 fi
 echo "ts-ref $pin ready; oracle: $oracle/tsc"

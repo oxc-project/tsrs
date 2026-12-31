@@ -1,10 +1,12 @@
 //! The process-wide address range behind compressed `P<T>` handles (`cfg(compressed_ptrs)`: on unix unless
 //! `plain-ptrs` is enabled, see build.rs; notes/mem-pointer-compression.md).
 //!
-//! The first chunk request reserves `RESERVE` bytes of address space with no access, and every arena chunk of every
-//! thread arena and region is carved from it and committed on hand-out, so one `base()` turns any handle into an
-//! address: `base() + (handle << UNIT_SHIFT)`. The first `GRANULE` is never handed out, so handle 0 is never an
-//! object (the `Option<P<T>>` niche). Released chunks (region slabs) are decommitted and their ranges reused.
+//! The first chunk request reserves `RESERVE_MAP_LEN` bytes of address space with no access (32 GiB on macOS and
+//! Linux x86-64; 4–32 GiB = 28 GiB on Linux arm64 with `BASE_ADDR = 0`), and every arena chunk of every thread arena
+//! and region is carved from it and committed on hand-out, so `base() + (handle << UNIT_SHIFT)` (just
+//! `handle << UNIT_SHIFT` when `BASE_ADDR == 0`) turns any handle into an address. Offsets below `RESERVE_START`
+//! (`GRANULE`, or 4 GiB when `BASE_ADDR == 0`) are never handed out, so handle 0 is never an object (the
+//! `Option<P<T>>` niche). Released chunks (region slabs) are decommitted and their ranges reused.
 //!
 //! Linux: thread-arena chunks from 2 MiB up (`alloc_chunk` with `huge`) are whole, aligned 2 MiB blocks advised
 //! with `MADV_HUGEPAGE`, so the kernel backs them with transparent huge pages where THP is `madvise` or `always`
@@ -46,30 +48,37 @@ pub const HUGE_CHUNK: usize = GRANULE;
 /// Keeps handle reconstruction to a constant-base address calculation.
 ///
 /// Where the reservation lives: a fixed address, so `base()` is a constant and turning a handle into an
-/// address costs an add, no load (a loaded base cost ~25% more instructions). 64 TiB + 4 GiB is clear of
-/// every placement seen on the supported platforms: macOS keeps 4-448 GiB for the binary, the shared cache
+/// address costs at most an add, no load (a loaded base cost ~25% more instructions). 64 TiB + 4 GiB is clear of
+/// every placement seen on macOS and Linux x86-64: macOS keeps 4-448 GiB for the binary, the shared cache
 /// and its malloc zones and places other mappings upward from 448 GiB; mimalloc hints from 2 to 30 TiB; Linux
 /// x86-64 puts PIE binaries near 85 TiB and maps top-down below the stack (near 128 TiB). It needs a 47-bit
 /// address space.
 ///
-/// Linux arm64 kernels can give a process 39 bits (512 GiB) or 42 bits (4 TiB) instead of 48, so there the range
-/// is 68-100 GiB (#1134), below every placement at any of these widths: the kernel puts PIE binaries at 2/3 of the
-/// address space (341 GiB with 39 bits, 170 TiB with 48), maps top-down below the stack, and with an unlimited stack
-/// maps bottom-up from 1/4 of it (128 GiB with 39 bits); mimalloc's hints start at 2 TiB.
+/// On Linux arm64, kernels can give a process 39 bits (512 GiB) or 42 bits (4 TiB) instead of 48, and 4-32 GiB
+/// is clear of every placement at all of those widths: non-PIE binaries sit at 4 MiB, PIE binaries at 2/3 of
+/// the address space (341 GiB with 39 bits, 170 TiB with 48), bottom-up mappings start at 1/4 of it (128 GiB
+/// with 39 bits), top-down mappings sit below the stack, and mimalloc's hints start at 2 TiB. Starting the
+/// mapping at 4 GiB (`RESERVE_START`) with `BASE_ADDR = 0` keeps 28 GiB of usable address space while turning
+/// every `P::get` into a single `lsl x, w, #3` with no base register materialization (`movz #0x1100000000`) or
+/// `add x, base, w, uxtw #3`.
 ///
-/// The value is chosen for arm64 codegen: one `movz` materializes it (a single 16-bit chunk, `0x4001 << 32` or
-/// `0x11 << 32`), and bit 32 overlaps the offset range (`handle << 3` < 2^35), so LLVM cannot turn the add into an
-/// `orr`; `add x, base, w, uxtw #3` then folds the zero-extension and the shift of a 32-bit handle into the one
-/// instruction. A base with disjoint bits (`0x4000_0000_0000`) gave `mov w, w` + `orr` per dereference of a
-/// handle passed in a register.
-pub(crate) const BASE_ADDR: usize = if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-    0x0011_0000_0000
-} else {
-    0x4001_0000_0000
-};
+/// On macOS and Linux x86-64 (`0x4001_0000_0000`), one `movz` materializes the base on arm64 (`0x4001 << 32`),
+/// and bit 32 overlaps the offset range (`handle << 3` < 2^35), so LLVM emits `add x, base, w, uxtw #3` rather
+/// than `mov w, w` + `orr`.
+pub(crate) const BASE_ADDR: usize =
+    if cfg!(all(target_os = "linux", target_arch = "aarch64")) { 0 } else { 0x4001_0000_0000 };
+/// First offset inside the handle space handed out to chunks (`GRANULE` when `BASE_ADDR != 0`, 4 GiB on
+/// zero-based Linux arm64 so low virtual addresses stay unmapped).
+pub(crate) const RESERVE_START: usize =
+    if cfg!(all(target_os = "linux", target_arch = "aarch64")) { 4usize << 30 } else { GRANULE };
+/// Start address of the `mmap` reservation.
+pub(crate) const RESERVE_MAP_ADDR: usize = if BASE_ADDR == 0 { RESERVE_START } else { BASE_ADDR };
+/// Length of the `mmap` reservation.
+pub(crate) const RESERVE_MAP_LEN: usize =
+    if BASE_ADDR == 0 { RESERVE - RESERVE_START } else { RESERVE };
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 const _: () = assert!(
-    BASE_ADDR + RESERVE <= 1 << 37,
+    RESERVE_MAP_ADDR + RESERVE_MAP_LEN <= 1 << 37,
     "the arena must end below 128 GiB, where a 39-bit kernel starts bottom-up mappings"
 );
 
@@ -93,7 +102,7 @@ pub struct Chunks {
 }
 
 static CHUNKS: Mutex<Chunks> =
-    Mutex::new(Chunks { next: GRANULE, free: BTreeMap::new(), live: 0, peak: GRANULE });
+    Mutex::new(Chunks { next: RESERVE_START, free: BTreeMap::new(), live: 0, peak: RESERVE_START });
 
 /// Aborts on a full range, saying what fills it and how to stay within it.
 #[cold]
@@ -104,7 +113,7 @@ fn exhausted(live: usize) -> ! {
          split the work across processes. A build of tsrs with the tsrs_core/plain-ptrs feature has no such limit \
          (it uses more memory).",
         live >> 20,
-        RESERVE >> 30
+        RESERVE_MAP_LEN >> 30
     );
     std::process::abort()
 }
@@ -115,7 +124,7 @@ fn fail(what: &str) -> ! {
     eprintln!(
         "tsrs: {what} (compressed pointers: one {} GiB address range for every arena; {} MiB of it in use). \
          Build with the tsrs_core/plain-ptrs feature to lift the limit.",
-        RESERVE >> 30,
+        RESERVE_MAP_LEN >> 30,
         live >> 20
     );
     std::process::abort()
@@ -126,8 +135,8 @@ fn reserve() {
     // SAFETY: a fresh anonymous mapping with no access at a hint; nothing else refers to it.
     let p = unsafe {
         libc::mmap(
-            std::ptr::without_provenance_mut(BASE_ADDR),
-            RESERVE,
+            std::ptr::without_provenance_mut(RESERVE_MAP_ADDR),
+            RESERVE_MAP_LEN,
             libc::PROT_NONE,
             libc::MAP_PRIVATE | libc::MAP_ANON | libc::MAP_NORESERVE,
             -1,
@@ -137,11 +146,11 @@ fn reserve() {
     if p == libc::MAP_FAILED {
         fail("could not reserve the arena address range");
     }
-    if p.addr() != BASE_ADDR {
+    if p.addr() != RESERVE_MAP_ADDR {
         // SAFETY: the mapping just made, unused.
-        unsafe { libc::munmap(p, RESERVE) };
+        unsafe { libc::munmap(p, RESERVE_MAP_LEN) };
         fail(&format!(
-            "the arena address range at {BASE_ADDR:#x} is taken (the system placed it at {:#x})",
+            "the arena address range at {RESERVE_MAP_ADDR:#x} is taken (the system placed it at {:#x})",
             p.addr()
         ));
     }
@@ -262,8 +271,12 @@ pub fn alloc_chunk(size: usize, huge: bool) -> *mut u8 {
         exhausted(live);
     };
     drop(c);
-    // SAFETY: inside the reservation.
-    let p = unsafe { base.add(off) };
+    let p = if BASE_ADDR == 0 {
+        std::ptr::with_exposed_provenance_mut(off)
+    } else {
+        // SAFETY: inside the reservation.
+        unsafe { base.add(off) }
+    };
     commit(p, size, huge);
     p
 }
@@ -282,14 +295,7 @@ pub unsafe fn release_chunk(p: *mut u8, size: usize) {
 /// The system page size (16 KiB on Apple silicon, 4 KiB on most Linux machines).
 #[cfg(unix)]
 pub fn page_size() -> usize {
-    static PAGE_SIZE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *PAGE_SIZE.get_or_init(|| {
-        // SAFETY: sysconf reads a system constant.
-        usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) })
-            .ok()
-            .filter(|p| p.is_power_of_two())
-            .unwrap_or(4096)
-    })
+    rustix::param::page_size()
 }
 
 /// Gives the memory of the whole pages inside `p .. p + len` (part of a chunk from `alloc_chunk`) back to the
@@ -305,8 +311,8 @@ pub fn page_size() -> usize {
 /// hold their chunks' capacity (vscode: 408 MB for 2,337 leaves; 2.0 GB of the reservation in use at the peak
 /// with 4 checkers, with or without freeing). File regions take about a third more reservation than the bytes
 /// they use (unused chunk tails: vscode 1,050 MB for 794 MB), so about 0.3 GiB more on the 38k-file codebase
-/// (27.5k TypeScript files, 954 MiB of parse and bind output), whose worst measured peak is 11.4 GiB of the
-/// 32 GiB (notes/mem-free-leaf-files.md).
+/// (27.5k TypeScript files, 954 MiB of parse and bind output), whose worst measured peak in that note was 11.4 GiB
+/// of the 32 GiB (28 GiB on Linux arm64; notes/mem-free-leaf-files.md).
 ///
 /// # Safety
 /// Nothing may use the memory afterwards.
@@ -336,5 +342,6 @@ pub(crate) fn reserved_in_use() -> usize {
 
 /// How far into the reservation chunks have ever been carved (released ranges are reused before it grows).
 pub(crate) fn reserved_high_water() -> usize {
-    CHUNKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).peak
+    let peak = CHUNKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner).peak;
+    if BASE_ADDR == 0 { peak.saturating_sub(RESERVE_START) } else { peak }
 }

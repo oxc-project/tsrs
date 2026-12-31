@@ -4,6 +4,7 @@
 
 use rustc_hash::FxHashMap;
 use tsrs_core::CompilerOptions;
+use tsrs_core::arena::Region;
 use tsrs_execute::tsc::{self, System};
 use tsrs_fswatch::{Event, EventKind};
 use tsrs_vfs::FS;
@@ -729,6 +730,166 @@ fn watch_same_timestamp_edit() {
     }
 }
 
+// tsrs-only: each root file that appears or goes reloads the config, with its whole list of root files. The replaced
+// config lives as long as the programs that use it, not for the session. Poisoned memory is never used again, so an
+// address in no region was freed.
+#[test]
+fn watch_frees_replaced_configs() {
+    if !crate::isolated::in_child_with_env(
+        "tsctests::watch_shallow_test::watch_frees_replaced_configs",
+        &[("TSRS_ARENA_POISON", "1")],
+    ) {
+        return;
+    }
+    let mut w =
+        Watch::new("/app", &[("/app/tsconfig.json", "{}"), ("/app/a.ts", "export const a = 1;")]);
+    let config = |w: &Watch| w.concrete().config().addr();
+    let program_config = |w: &Watch| w.concrete().compiler_program().command_line().addr();
+    let alive = |addr: usize| Region::containing(addr).is_some();
+    let add = |w: &mut Watch, path: &str| {
+        let full_builds = w.full_builds();
+        w.write(path, "export const x = 1;");
+        w.send(&[(UPDATE, path)]);
+        assert_eq!(w.full_builds(), full_builds + 1);
+        assert_eq!(w.concrete().config().file_names().last().map(String::as_str), Some(path));
+    };
+
+    add(&mut w, "/app/b.ts");
+    let first = config(&w);
+    assert!(alive(first));
+
+    // A new directory without sources reloads the config but keeps the root files, so the program is updated in place
+    // and still uses the config of the full build.
+    let fast_path_builds = w.fast_path_builds();
+    w.write("/app/new/notes.txt", "");
+    w.write("/app/a.ts", "export const a = 2;");
+    w.send(&[(UPDATE, "/app/new"), (UPDATE, "/app/a.ts")]);
+    assert_eq!(w.fast_path_builds(), fast_path_builds + 1);
+    let second = config(&w);
+    assert_ne!(second, first);
+    assert_eq!(program_config(&w), first);
+    assert!(alive(first) && alive(second));
+
+    add(&mut w, "/app/c.ts");
+    assert_eq!(program_config(&w), config(&w));
+    assert!(alive(config(&w)));
+    assert!(!alive(first) && !alive(second));
+
+    // An edit of the config itself parses it again. With wildcards, the same cycle also reloads its file names, which
+    // replaces the parsed config at once; with only `files`, the program uses the parsed config itself.
+    let mut previous = config(&w);
+    for (strict, files) in [
+        (true, r#""files":["a.ts"]"#),
+        (false, r#""files":["a.ts"]"#),
+        (true, r#""include":["*.ts"]"#),
+        (false, r#""include":["*.ts"]"#),
+    ] {
+        w.write(
+            "/app/tsconfig.json",
+            &format!(r#"{{"compilerOptions":{{"strict":{strict}}},{files}}}"#),
+        );
+        w.send(&[(UPDATE, "/app/tsconfig.json")]);
+        assert_ne!(config(&w), previous);
+        assert_eq!(program_config(&w), config(&w));
+        assert!(alive(config(&w)) && !alive(previous));
+        previous = config(&w);
+    }
+    add(&mut w, "/app/d.ts");
+    assert!(!alive(previous));
+}
+
+// tsrs-only: `watch_frees_replaced_configs` for `-b --watch`, where the program of a project that is not built again
+// keeps using the replaced config of a project it references.
+#[test]
+fn build_watch_frees_replaced_configs() {
+    if !crate::isolated::in_child_with_env(
+        "tsctests::watch_shallow_test::build_watch_frees_replaced_configs",
+        &[("TSRS_ARENA_POISON", "1")],
+    ) {
+        return;
+    }
+    let sys = new_sys(
+        "/app",
+        &[
+            (
+                "/app/tsconfig.json",
+                r#"{"compilerOptions":{"composite":true},"files":["main.ts"],"references":[{"path":"../lib"}]}"#,
+            ),
+            ("/app/main.ts", r#"import { a } from "../lib/a"; export const m = a;"#),
+            ("/lib/tsconfig.json", r#"{"compilerOptions":{"composite":true},"include":["*.ts"]}"#),
+            ("/lib/a.ts", "export const a = 1;"),
+        ],
+    );
+    let mut w =
+        Watch { sys, watcher: command_line(sys, &["--build", "--watch"]).1.expect("a watcher") };
+    let project = |w: &Watch, config: &str| {
+        let watcher: &dyn std::any::Any = &*w.watcher;
+        let watcher: &tsrs_execute::build::orchestrator::OrchestratorWatcher =
+            watcher.downcast_ref().expect("the --build --watch watcher");
+        let (config, program) = watcher.project(config);
+        (config.expect("a config"), program.expect("a program"))
+    };
+    let alive = |addr: usize| Region::containing(addr).is_some();
+
+    let mut replaced = Vec::new();
+    let mut kept_for_reference = false;
+    for i in 0..6 {
+        // The new file's declarations make /app build again. Removing the file changes none that are left, so /app
+        // keeps its program.
+        let add = i % 2 == 0;
+        if add {
+            w.write("/lib/x.ts", "export const x = 1;");
+            w.send(&[(UPDATE, "/lib/x.ts")]);
+        } else {
+            w.remove("/lib/x.ts");
+            w.send(&[(DELETE, "/lib/x.ts")]);
+        }
+        if i == 3 {
+            w.write(
+                "/app/main.ts",
+                &format!("import {{ a }} from \"../lib/a\"; export const m = a + {i};"),
+            );
+            w.send(&[(UPDATE, "/app/main.ts")]);
+        }
+        let (lib, lib_program) = project(&w, "/lib/tsconfig.json");
+        assert_eq!(lib.file_names().contains(&"/lib/x.ts".to_string()), add);
+        assert_eq!(lib_program.command_line().addr(), lib.addr());
+        let (_, app_program) = project(&w, "/app/tsconfig.json");
+        let referenced = app_program.get_resolved_project_references()[0].expect("lib").addr();
+        assert!(alive(lib.addr()));
+        kept_for_reference |= referenced != lib.addr() && replaced.contains(&referenced);
+        for &addr in &replaced {
+            assert_eq!(alive(addr), addr == referenced, "cycle {i}");
+        }
+        replaced.push(lib.addr());
+    }
+    assert!(kept_for_reference, "the reference must have used a replaced config");
+
+    // An edit of a config itself parses it again.
+    for strict in [true, false, true] {
+        let (before, before_program) = project(&w, "/lib/tsconfig.json");
+        let before = before.addr();
+        // The program and the resolution hosts made for it hold its compiler host.
+        let host = std::sync::Arc::downgrade(before_program.host());
+        let holders = host.strong_count();
+        assert!(holders > 1);
+        let config = format!(
+            r#"{{"compilerOptions":{{"composite":true,"strict":{strict}}},"include":["*.ts"]}}"#
+        );
+        w.write("/lib/tsconfig.json", &config);
+        w.send(&[(UPDATE, "/lib/tsconfig.json")]);
+        let (lib, lib_program) = project(&w, "/lib/tsconfig.json");
+        assert_ne!(lib.addr(), before);
+        assert_eq!(lib_program.command_line().addr(), lib.addr());
+        let (_, app_program) = project(&w, "/app/tsconfig.json");
+        let referenced = app_program.get_resolved_project_references()[0].expect("lib").addr();
+        assert!(alive(lib.addr()));
+        assert_eq!(alive(before), before == referenced);
+        // The edit replaced the build task, which frees its program.
+        assert_eq!(host.strong_count(), 0, "of {holders} before the edit");
+    }
+}
+
 // tsrs's own: `watch_same_timestamp_edit` for `-b --watch`. Go's build cycle reads every file again, and builds a
 // project whose last build reported errors whatever the file times (buildtask.go `getUpToDateStatus`), so an edit that
 // fixes the error and keeps the file's time clears it. Once the project built without errors, its outputs are newer
@@ -871,4 +1032,60 @@ fn watch_new_unmatched_directory_starts_a_cycle() {
         "{output}"
     );
     assert!(output.contains("Found 0 errors. Watching for file changes."), "{output}");
+}
+
+// tsrs-only: the `extends` cache keeps a base config that only a referenced project extends for the session, so it
+// must not be freed with the program whose load parsed it. The base has an error, which each later load reads again.
+#[test]
+fn watch_keeps_configs_extended_by_references() {
+    let mut w = Watch::new(
+        "/home/src/workspaces/project",
+        &[
+            (
+                "/home/src/workspaces/project/tsconfig.json",
+                r#"{"files": ["a.ts"], "include": ["*.ts"], "references": [{"path": "./lib"}]}"#,
+            ),
+            ("/home/src/workspaces/project/a.ts", "export const a = 1;"),
+            (
+                "/home/src/workspaces/project/lib/tsconfig.json",
+                r#"{"extends": "../base.json", "files": ["b.ts"]}"#,
+            ),
+            ("/home/src/workspaces/project/lib/b.ts", "export const b = 1;"),
+            (
+                "/home/src/workspaces/project/base.json",
+                r#"{"compilerOptions": {"composite": true, "outDir": "./out", "target": "nope", "paths": {"x": ["./x.ts"]}}}"#,
+            ),
+        ],
+    );
+    let base = |w: &Watch| {
+        let references = w.concrete().compiler_program().get_resolved_project_references();
+        let lib = references[0].unwrap();
+        let options = lib.compiler_options().unwrap();
+        (options.out_dir.clone(), options.paths.as_ref().map(|paths| paths.len()), lib.errors.len())
+    };
+    let first = base(&w);
+    assert_eq!(first.0, "/home/src/workspaces/project/out");
+    let add_files = |w: &mut Watch, name: &str| {
+        for i in 0..4 {
+            let path = format!("/home/src/workspaces/project/{name}{i}.ts");
+            let full_builds = w.full_builds();
+            w.write(&path, "export const c = 1;");
+            w.send(&[(EventKind::UPDATE, &path)]);
+            assert_eq!(w.full_builds(), full_builds + 1);
+            assert_eq!(base(w), first);
+        }
+    };
+    add_files(&mut w, "c");
+
+    // An edit of the config itself starts a new cache.
+    let config = "/home/src/workspaces/project/tsconfig.json";
+    let full_builds = w.full_builds();
+    w.write(
+        config,
+        r#"{"compilerOptions": {"strict": false}, "files": ["a.ts"], "include": ["*.ts"], "references": [{"path": "./lib"}]}"#,
+    );
+    w.send(&[(EventKind::UPDATE, config)]);
+    assert_eq!(w.full_builds(), full_builds + 1);
+    assert_eq!(base(&w), first);
+    add_files(&mut w, "d");
 }

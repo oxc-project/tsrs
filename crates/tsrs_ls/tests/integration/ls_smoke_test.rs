@@ -170,7 +170,7 @@ fn position_of(text: &str, marker: &str) -> lsproto::Position {
     lsproto::Position { line, character }
 }
 
-const INDEX: &str = r"/**
+const INDEX: &str = "/**
  * Adds two numbers.
  * @param a the first
  * @returns the sum
@@ -280,7 +280,7 @@ fn hover_jsdoc_aliases_overloads() {
             )
             .unwrap()
         ),
-        r"null",
+        "null",
         "{}",
         "Widget<number>"
     );

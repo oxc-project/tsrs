@@ -2,8 +2,6 @@ use crate::*;
 use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
-use tsrs_core::stringutil;
-use tsrs_core::tspath;
 use tsrs_core::*;
 use tsrs_module::packagejson::{self, JSONData, JSONValueType};
 use tsrs_tsoptions::outputpaths;
@@ -664,15 +662,24 @@ fn get_local_module_specifier(
 
     let mut from_paths = String::new();
     if let Some(paths) = paths.filter(|_| paths_only || from_package_json_imports.is_empty()) {
-        from_paths = try_get_module_name_from_paths(
-            &relative_to_base_url,
-            module_file_name,
-            paths,
-            &allowed_endings,
-            &base_directory,
-            host,
-            compiler_options,
-        );
+        let compute = || {
+            try_get_module_name_from_paths(
+                &relative_to_base_url,
+                module_file_name,
+                paths,
+                &allowed_endings,
+                &base_directory,
+                host,
+                compiler_options,
+            )
+        };
+        from_paths = match host.module_name_cache(compiler_options) {
+            // the importing file affects the name only through the endings it allows
+            Some(cache) => {
+                cache.get_or_compute(format!("{module_file_name}\0{allowed_endings:?}"), compute)
+            }
+            None => compute(),
+        };
     }
 
     if paths_only {
@@ -1116,7 +1123,7 @@ fn try_directory_with_package_json(
                     &conditions,
                 )
             };
-            from_exports = match host.exports_module_name_cache(options) {
+            from_exports = match host.module_name_cache(options) {
                 Some(cache) => {
                     // the exports map is the one of `package_root_path`'s package.json
                     let mut key =

@@ -3,7 +3,6 @@ use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in checker.go:28300-30509 (hand-ported by checker-foundation):
 //   const (checker.go:29618): maxTemplateLiteralTypeLength, maxTemplateLiteralTypeSpans
@@ -732,6 +731,9 @@ impl Checker {
                     return; // builtin JSX tag names aren't real type refs by most metrics, but are expressions, so must be filtered
                 }
                 if is_identifier(location) {
+                    if self.identifier_marks_no_alias(location) {
+                        return;
+                    }
                     // A shorthand property with an object-assignment-initializer (e.g. `{ s = 5 }`) is only valid inside a
                     // destructuring assignment target. When it appears in an ordinary object literal expression, the checker
                     // checks the initializer and never resolves the property name, so resolving it here would report a spurious
@@ -869,6 +871,20 @@ impl Checker {
                     }
                 }
                 if is_property_access_or_qualified_name(location) {
+                    // tsrs-only: `mark_property_alias_referenced` would mark nothing here: it leaves a left side that
+                    // is no identifier alone, and `mark_alias_referenced` a settled one. Go still looks up the property
+                    // on the type of a settled left side first, to decide whether to mark; that lookup is dropped on
+                    // purpose. One-shot `--noCheck` JavaScript emit already drops it (`js_emit_const_enum_names`). Types
+                    // and symbols that only this lookup would create are then missing, so `--extendedDiagnostics` can
+                    // count a few less; no emitted file was found to differ.
+                    let left = if is_property_access_expression(location) {
+                        location.expression().unwrap()
+                    } else {
+                        location.as_qualified_name().left
+                    };
+                    if !is_identifier(left) || self.resolves_to_settled_symbol(left) {
+                        return;
+                    }
                     let mut top_prop = location;
                     while is_property_access_or_qualified_name(top_prop) {
                         // Names in an import type's qualifier (`ns.y` in `typeof import("./b").ns.y`)
@@ -979,6 +995,33 @@ pub(crate) fn is_internal_module_import_equals_declaration(node: P<Node>) -> boo
 }
 
 impl Checker {
+    // tsrs-only: whether the emit walk (`ReferenceHint::Unspecified`) would do nothing for this identifier, known
+    // without the walk's ancestor searches. After a check that is nearly every identifier of a file
+    // (the walk was a third of the JavaScript transform's time on vscode).
+    fn identifier_marks_no_alias(&self, location: P<Node>) -> bool {
+        let parent = location.parent().unwrap();
+        // The name is a property lookup, and the left side is marked with the property access.
+        if is_property_access_expression(parent) {
+            return true;
+        }
+        // Only these reach `mark_identifier_alias_referenced`.
+        self.resolves_to_settled_symbol(location)
+            || !(is_expression_node(location) || is_shorthand_property_assignment(parent))
+            || !should_mark_identifier_alias_referenced(location)
+    }
+
+    // tsrs-only: whether an identifier is resolved already, to a symbol that `mark_alias_referenced` leaves alone: one
+    // that is no alias, or an alias marked before.
+    fn resolves_to_settled_symbol(&self, identifier: P<Node>) -> bool {
+        self.symbol_node_links
+            .try_get_if_id_assigned(identifier)
+            .and_then(|links| links.resolved_symbol.get())
+            .is_some_and(|symbol| {
+                !is_non_local_alias(symbol, SymbolFlags::Value /*excludes*/)
+                    || self.is_alias_already_marked_referenced(symbol)
+            })
+    }
+
     // checker.go:28867
     fn mark_identifier_alias_referenced(&mut self, location: P<Node>) {
         if is_this_in_type_query(location) {
@@ -1031,6 +1074,14 @@ impl Checker {
         }
         let parent_symbol = self.get_resolved_symbol(left);
         if parent_symbol == self.unknown_symbol {
+            return;
+        }
+        // The emit walk only needs the type of the left side if marking its alias could keep an import.
+        if parent_type.is_none()
+            && self.program.js_emit_const_enum_names().is_some()
+            && (!is_non_local_alias(parent_symbol, SymbolFlags::Value)
+                || self.is_alias_already_marked_referenced(parent_symbol))
+        {
             return;
         }
         // In `Foo.Bar.Baz`, 'Foo' is not referenced if 'Bar' is a const enum or a module containing only const enums.

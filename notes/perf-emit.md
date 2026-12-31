@@ -76,11 +76,14 @@ for any compiler.
    - The 38k-file codebase went from 730.3 G to 706.9 G instructions.
 4. **Memoized `try_get_module_name_from_exports`.** The result depends only on the target file, the package
    directory and name, the conditions and the program. The program keeps a mutex-guarded memo, used only when the
-   caller passes the program's own options object (the `ModuleSpecifierGenerationHost::exports_module_name_cache`
+   caller passes the program's own options object (the `ModuleSpecifierGenerationHost::module_name_cache`
    hook; other hosts return `None`).
    - Without it, every file that printed a zod or vitest type walked the package's exports map again.
    - The 38k-file codebase went from 706.9 G to 665.6 G instructions. The declaration-transform sum went from
      12.7 s to 8.1 s.
+   - Since 2026-12-29 the memo also holds the names from the options' `paths` (`try_get_module_name_from_paths`), by
+     target file and allowed endings. trivikr found the repeated work and wrote the first version (#1580). mui-docs with
+     declarations and source maps has 33 patterns and writes 39,595 files: 82.3 G to 53.5 G instructions.
 5. **Subtree-facts cache.** Go caches `SubtreeFacts` in every composite node. The port recomputes them, because it
    has no field for them. Every transformer asks at every node, so recomputing is quadratic in depth: 30% of
    vscode's transform CPU.
@@ -131,7 +134,7 @@ Base is 9850161 (worktree `perf-emit-base`); head is this branch.
 - **Checker-thread imbalance.** In emit, the threads ran 2.2 / 2.8 / 3.4 / 4.1 CPU-s. A file has to be transformed
   by the checker that checked it: printed inferred types depend on which checker saw a file first.
 - **Next CPU candidates on the critical checker thread**, each about 3% or less of emit:
-  - `get_local_module_specifier`: relative-path computation and `paths` matching.
+  - `get_local_module_specifier`: relative-path computation. Its `paths` matching is memoized since 2026-12-29 (4 above).
   - `get_nearest_ancestor_directory_with_package_json`: a memo would save about 0.1 s.
   - `get_accessible_symbol_chain_from_symbol_table`.
 - **webpack with `--declaration`** (JS input, `checkJs`):

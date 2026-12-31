@@ -1,6 +1,6 @@
 [package]
 name = "tsrs_ls"
-version = "7.1.0"
+version = "7.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -16,6 +16,7 @@ description = "TypeScript language service for tsrs"
 workspace = true
 
 [dependencies]
+memchr.workspace = true
 rayon.workspace = true
 tsrs_core.workspace = true
 tsrs_diagnostics.workspace = true

@@ -345,6 +345,18 @@ function singleConfigMappers(crateFiles) {
     }
     return problems;
 }
+// Checkers, parse threads, builders and lint threads are sized by one count, `tsrs_core::cores::available`: the standard
+// library rounds a container's CPU limit down.
+function coreCounts(crateFiles) {
+    const problems = [];
+    for (const crate of ["crates/tsrs_compiler", "crates/tsrs_execute", "crates/tsrs_lint"])
+        for (const [rel, code] of crateFiles.get(crate) ?? [])
+            for (const m of code.matchAll(/\bavailable_parallelism\b/g))
+                problems.push(
+                    `${rel}:${code.slice(0, m.index).split("\n").length}: ask tsrs_core::cores::available for the core count, not the standard library`,
+                );
+    return problems;
+}
 const key = (row) => JSON.stringify(row);
 const sortRows = (rows) =>
     rows.sort((a, b) => {
@@ -356,7 +368,7 @@ const sortRows = (rows) =>
     });
 main(() => {
     const a = args(
-        "Check Send/Sync, atomic comments, reference frees, unsafe site inventories, test layout, and referenced-project mappers.",
+        "Check Send/Sync, atomic comments, reference frees, unsafe site inventories, test layout, referenced-project mappers, and core counts.",
         {
             update: false,
             "allow-increase": false,
@@ -530,6 +542,17 @@ main(() => {
                 "crates/tsrs_lint/src/engine.rs:2: crates/tsrs_lint uses use_source_of_project_reference; open content mappers with tsrs_compiler::new_content_mapper_projects instead of Host::project(ProjectSpec)",
             ],
         );
+        assert.deepEqual(
+            coreCounts(
+                new Map([
+                    ["crates/tsrs_core", [["crates/tsrs_core/src/cores.rs", "std::thread::available_parallelism()"]]],
+                    ["crates/tsrs_lint", [["crates/tsrs_lint/src/a.rs", "fn f() {\n    std::thread::available_parallelism()"]]],
+                ]),
+            ),
+            [
+                "crates/tsrs_lint/src/a.rs:2: ask tsrs_core::cores::available for the core count, not the standard library",
+            ],
+        );
         assert(files > 100 && sites.size > 300);
         console.log("source checks self-test: ok");
         return;
@@ -568,7 +591,7 @@ main(() => {
         console.log(`source checks: ${inventory.length} Send/Sync impls, ${sites.size} unsafe sites recorded`);
         return;
     }
-    const problems = [...testLayout(), ...singleConfigMappers(crateFiles)];
+    const problems = [...testLayout(), ...singleConfigMappers(crateFiles), ...coreCounts(crateFiles)];
     const old = new Set(tsv(path.join(dir, "send_sync.tsv")).map(key)),
         current = new Set(inventory.map(key));
     for (const [rel, n, line] of frees)

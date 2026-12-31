@@ -10,7 +10,7 @@ use tsrs_core::P;
 use tsrs_core::tspath::{self, ComparePathsOptions};
 
 use crate::baseline::NO_CONTENT;
-use crate::diagnosticwriter::{self as dw, Diag, FormattingOptions, compute_ecma_line_starts};
+use crate::diagnosticwriter::{self as dw, Diag, FormattingOptions};
 use crate::harnessutil::TestFile;
 
 // IO
@@ -233,7 +233,7 @@ fn iterate_error_baseline(
 
         // For each line, emit the line followed by any error squiggles matching this line
         let content = input_file.content.as_bytes();
-        let line_starts = compute_ecma_line_starts(&input_file.content);
+        let line_starts = tsrs_core::compute_ecma_line_starts(&input_file.content);
         let lines: Vec<&str> = LINE_DELIMITER.split(&input_file.content).collect();
 
         for (line_index, line) in lines.iter().enumerate() {

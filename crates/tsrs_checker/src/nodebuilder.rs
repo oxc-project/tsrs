@@ -1,5 +1,4 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 
@@ -72,6 +71,19 @@ impl NodeBuilder {
         self.propagate_verbosity_out();
         self.exit_context_check();
         let encountered_error = self.impl_.ctx().encountered_error.get();
+        // tsrs-only: the caller prints `any` without a word for a missing result.
+        if encountered_error
+            && let Some(node) = result
+            && self.impl_.prints_shape_text()
+        {
+            self.pop_context();
+            return Some(self.impl_.e.add_synthetic_leading_comment(
+                node,
+                Kind::MultiLineCommentTrivia,
+                "elided",
+                false, /*hasTrailingNewLine*/
+            ));
+        }
         self.pop_context();
         if encountered_error {
             return None;
@@ -172,6 +184,7 @@ impl NodeBuilder {
         self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result =
             self.impl_.serialize_type_for_declaration(c, Some(declaration), None, symbol, true);
+        self.impl_.mark_constant(c, result, declaration);
         self.exit_context(Some(result))
     }
 

@@ -7,7 +7,6 @@
 
 use super::async_::{assignment_target_contains_super_property, is_update_expression};
 use crate::*;
-use tsrs_core::collections::OrderedSet;
 
 // utilities.go:10
 pub(crate) fn convert_class_declaration_to_class_expression(
@@ -99,7 +98,7 @@ impl SuperAccessState {
     ) {
         let _ = self.factory.set(factory);
         let s = P::from_static(self);
-        let _ = self.super_access_visitor.set(emit_context.new_node_visitor(Rc::new(
+        let _ = self.super_access_visitor.set(emit_context.get().new_node_visitor(Rc::new(
             move |_: &mut NodeVisitor, n: P<Node>| Some(s.visit_super_access_node(n)),
         )));
     }

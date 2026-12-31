@@ -2,6 +2,8 @@
 
 Since 0.20.0, this adaptive rule belongs to `--fast`; ordinary compilation uses four checkers.
 Explicit checker counts override either preset. See [current defaults](../docs/DEFAULTS.md#command-line).
+Status (2026-12-30): the lower limit of 4 is gone, 1 to 3 cores get 1 to 3 checkers
+([few cores](perf-default-checkers-few-cores.md)).
 
 Without `--checkers`, tsrs ran `clamp(max(cores / 2, min(cores, 8)), 4, 32)` checker threads
 (notes/perf-default-checkers-small-machines.md): every core up to 8, then half the cores. The comment justified the

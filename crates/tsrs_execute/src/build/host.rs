@@ -46,9 +46,11 @@ pub struct HostImpl {
     >,
     // tsrs-only, watch mode: how many times the builds wrote each file (`note_watch_write`).
     pub(crate) watch_writes: Mutex<FxHashMap<Path, u64>>,
-    // tsrs-only, watch mode: the regions of those files (watchmem.rs; `Orchestrator::free_unreachable_watch_files`).
+    // tsrs-only, watch mode: the regions of those files (watchmem.rs; `Orchestrator::free_unreachable_watch_data`).
     // A build that frees its programs (`Orchestrator::frees_built_programs`): the regions of the cached `source_files`.
     pub(crate) watch_file_regions: crate::watchmem::FileRegions,
+    // tsrs-only, watch mode: the regions of the configs (`Orchestrator::free_unreachable_watch_data`).
+    pub(crate) watch_config_regions: crate::watchmem::ConfigRegions,
 }
 
 impl HostImpl {
@@ -289,7 +291,18 @@ impl CompilerHost for HostImpl {
                 );
                 let config_time = config_start.elapsed();
                 self.config_times.lock().unwrap().insert(path.clone(), config_time);
-                command_line.map(P::new)
+                if self.watch_source_files.is_none() {
+                    return command_line.map(P::new);
+                }
+                // tsrs-only (Go's GC): freed once an edit of the config replaced it
+                // (`Orchestrator::free_unreachable_watch_data`).
+                command_line.map(|config| {
+                    let (config, region) = crate::watchmem::parsed_config_in_region(config);
+                    if let Some(region) = region {
+                        self.watch_config_regions.insert(path.clone(), config, region);
+                    }
+                    config
+                })
             },
             true, /* allowZero */
         )

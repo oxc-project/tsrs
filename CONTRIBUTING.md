@@ -48,9 +48,10 @@ tools/lint/source.mjs                              # unsafe Send/Sync inventory,
 tools/gen-check.sh                                # generated code matches its generator (change the generator, then --write)
 ```
 
-Use the `dev` profile while editing and testing. It uses Cargo's default development settings with debug information
-disabled. CI uses the optimized `ci` profile without LTO, with debug assertions and overflow checks, for workspace
-tests, compiler conformance and determinism.
+Use the `dev` profile while editing and testing. It builds at opt-level 1 without LTO or debug information: an
+unoptimized build runs the conformance suite 7 times slower and times tests out (`notes/dev-loop-build.md`). CI uses
+the optimized `ci` profile without LTO, with debug assertions and overflow checks, for workspace tests, compiler
+conformance and determinism.
 Build `--release` for performance measurements: its fat LTO and single codegen unit are what ships.
 
 The language-server test server and WebAssembly module have separate builds:

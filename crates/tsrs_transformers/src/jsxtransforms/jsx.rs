@@ -1,6 +1,4 @@
 use crate::*;
-use printer::EmitFlags;
-use tsrs_core::TextRange;
 use tsrs_core::collections::OrderedMap;
 use tsrs_core::stringutil;
 use tsrs_core::{JsxEmit, LanguageVariant};
@@ -1285,7 +1283,8 @@ fn decode_entity(entity: &str) -> Option<stringutil::Rune> {
             return result;
         }
 
-        return u32::from_str_radix(entity, base).ok();
+        // Go: `strconv.ParseInt(entity, base, 32)`, so a value above `i32::MAX` stays text.
+        return i32::from_str_radix(entity, base).ok().map(i32::cast_unsigned);
     }
 
     entities(entity)

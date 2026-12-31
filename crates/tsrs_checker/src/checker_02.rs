@@ -1,11 +1,9 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::fmt::Display;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 impl Checker {
     // Return the type-only declaration node (if any) for the given alias symbol (non-transitively)
@@ -274,8 +272,8 @@ impl Checker {
             }
         }
 
-        if !self.within_unreachable_code
-            && self.compiler_options.allow_unreachable_code != Tristate::True
+        if self.reports_unreachable_code
+            && !self.within_unreachable_code
             && self.check_source_element_unreachable(node)
         {
             self.within_unreachable_code = true;
@@ -1288,8 +1286,9 @@ impl Checker {
                     self.check_type_argument_constraints(node, &type_parameters);
                 }
             }
-            let symbol = self.get_resolved_symbol_or_nil(node);
-            if let Some(symbol) = symbol {
+            if self.wants_suggestions
+                && let Some(symbol) = self.get_resolved_symbol_or_nil(node)
+            {
                 let declarations = symbol.declarations();
                 if declarations
                     .iter()

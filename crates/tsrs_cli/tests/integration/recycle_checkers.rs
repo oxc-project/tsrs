@@ -74,31 +74,38 @@ fn retired_checkers_report_what_one_checker_reports() {
     cases.sort();
     // The cases are independent processes; run them on all cores (serially this test was most of `cargo test`).
     let next = AtomicUsize::new(0);
-    let retired = AtomicUsize::new(0);
+    // By checker count: one checker (`--fast` on one core) and two.
+    let retired = [AtomicUsize::new(0), AtomicUsize::new(0)];
     let threads =
         std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(cases.len());
     std::thread::scope(|s| {
         for _ in 0..threads {
             s.spawn(|| {
                 while let Some(dir) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
-                    retired.fetch_add(check_case(dir), Ordering::Relaxed);
+                    for (total, count) in retired.iter().zip(check_case(dir)) {
+                        total.fetch_add(count, Ordering::Relaxed);
+                    }
                 }
             });
         }
     });
-    let retired = retired.into_inner();
+    let retired = retired.map(AtomicUsize::into_inner);
     // Most cases are `--noEmit` checks that retire a checker at least once.
-    assert!(retired >= cases.len(), "only {retired} checkers retired over {} cases", cases.len());
+    assert!(
+        retired.iter().all(|&n| n >= cases.len()),
+        "only {retired:?} checkers retired over {} cases with 1 and 2 checkers",
+        cases.len()
+    );
 }
 
-// Checks one case and returns how many checkers its `--extendedDiagnostics` run retired.
-fn check_case(dir: &Path) -> usize {
+// Checks one case and returns how many checkers its `--extendedDiagnostics` runs with one and with two checkers retired.
+fn check_case(dir: &Path) -> [usize; 2] {
     // These runs use --fast: a case whose fast history differs from Go's has expected.fast.txt (tools/regressions.sh).
     let fast = dir.join("expected.fast.txt");
     let expected =
         std::fs::read_to_string(if fast.is_file() { fast } else { dir.join("expected.txt") })
             .unwrap();
-    for (checkers, poison) in [("2", true), ("3", false)] {
+    for (checkers, poison) in [("1", true), ("2", true), ("3", false)] {
         assert_eq!(
             run(dir, checkers, poison, false),
             expected,
@@ -112,9 +119,10 @@ fn check_case(dir: &Path) -> usize {
         "{} relation caches emptied after every file",
         dir.display()
     );
-    let stats = run(dir, "2", false, true);
-    stats
-        .lines()
-        .find_map(|l| l.strip_prefix("Checkers: retired:"))
-        .map_or(0, |n| n.trim().parse::<usize>().unwrap())
+    ["1", "2"].map(|checkers| {
+        run(dir, checkers, false, true)
+            .lines()
+            .find_map(|l| l.strip_prefix("Checkers: retired:"))
+            .map_or(0, |n| n.trim().parse::<usize>().unwrap())
+    })
 }

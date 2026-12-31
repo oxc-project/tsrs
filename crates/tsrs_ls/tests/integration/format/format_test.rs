@@ -76,3 +76,25 @@ fn test_format_jsx_attribute_with_unterminated_string() {
     let actual = apply_bulk_edits(input, &format_document(&ctx, source_file));
     assert_eq!(actual, "const x = <HangupButton customClass='ha\n");
 }
+
+// Enter in a file that starts with an empty line: Go's end of the format span goes to -1 before it adds 1; tsrs
+// panicked with "attempt to subtract with overflow". The expected texts are Go's `FormatOnEnter`.
+#[test]
+fn test_format_on_enter_after_empty_first_line() {
+    for (text, position, expected) in [
+        ("\n", 1, "\n"),
+        ("\r\n", 2, "\r\n"),
+        ("\n\n", 1, "\n\n"),
+        ("\nlet  x;", 1, "\nlet x;"),
+        ("let  x;\n", 8, "let x;\n"),
+    ] {
+        let ctx = with_format_code_settings(
+            &FormatContext::default(),
+            lsutil::get_default_format_code_settings(),
+            "\n",
+        );
+        let source_file = parse_for_test("/test.ts", text, ScriptKind::TS);
+        let actual = apply_bulk_edits(text, &format_on_enter(&ctx, source_file, position));
+        assert_eq!(actual, expected, "{text:?}");
+    }
+}

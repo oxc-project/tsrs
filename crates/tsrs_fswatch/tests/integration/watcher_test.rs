@@ -1,5 +1,5 @@
-// watcher_test.go (the tests that run on macOS / Linux with the ported backends). Each per-backend test runs
-// against every available watcher (FSEvents + kqueue on macOS, inotify on Linux).
+// watcher_test.go (the tests that run with the ported backends). Each per-backend test runs
+// against every available watcher (FSEvents + kqueue on macOS, inotify on Linux, ReadDirectoryChangesW on Windows).
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -160,11 +160,11 @@ fn rebase_path_cases() {
 #[test]
 fn physical_dir_for_resolves_symlink_ancestor() {
     let mut t = TestT::new(1);
-    let root = t.temp_dir();
+    let root = new_tmp_dir(&mut t);
     let target = format!("{root}/target");
     std::fs::create_dir_all(format!("{target}/nested")).unwrap();
     let link = format!("{root}/link");
-    std::os::unix::fs::symlink(&target, &link).unwrap();
+    make_dir_symlink(&target, &link);
 
     let dir = format!("{link}/nested");
     let want = physical_dir_for(&format!("{target}/nested"));
@@ -551,6 +551,8 @@ fn default_backend_matches_platform() {
         "inotify"
     } else if cfg!(target_os = "macos") {
         "fsevents"
+    } else if cfg!(windows) {
+        "windows"
     } else {
         return;
     };
@@ -778,4 +780,34 @@ fn indexed_delivery_matches_single_callback_delivery() {
             }
         }
     }
+}
+
+// tsrs-only: Go drops the direct children of a watched root. The events are made up: nothing is written to the root.
+#[test]
+fn a_watched_root_reports_its_direct_children() {
+    let root = if cfg!(windows) { "D:/" } else { "/" };
+    let w = DirWatch::new(
+        root.to_string(),
+        root.to_string(),
+        &Debounce::new_without_loop_for_test(),
+        BytePathComparer::default(),
+        None,
+        false,
+    );
+    let got: Arc<Mutex<Vec<String>>> = Arc::default();
+    let sink = Arc::clone(&got);
+    w.add_callback(
+        root,
+        root,
+        false,
+        Arc::new(move |events: Vec<Event>, _: Option<Error>| {
+            sink.lock().unwrap().extend(events.into_iter().map(|e| e.path));
+        }),
+        None,
+        "",
+    );
+    w.events.create(&format!("{root}a.ts"));
+    w.events.create(&format!("{root}sub/b.ts"));
+    w.trigger_callbacks_for_test();
+    assert_eq!(*got.lock().unwrap(), [format!("{root}a.ts")]);
 }

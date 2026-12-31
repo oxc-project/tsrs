@@ -31,7 +31,7 @@ pub fn enabled() -> bool {
 
 static CONCURRENT_PROGRAMS: AtomicBool = AtomicBool::new(false);
 
-/// Records that programs build at once (`tsc -b` with more than one builder).
+/// Records that programs build at once (`tsc -b` with more than one builder) or beside other requests (`--lsp`, `--api`).
 ///
 /// A report at one program's parse end or check end would then read the arenas and allocator pages that the other
 /// builders' threads are writing, and the allocator walk collects frees on pages that other threads own, which is only
@@ -39,6 +39,29 @@ static CONCURRENT_PROGRAMS: AtomicBool = AtomicBool::new(false);
 pub fn set_concurrent_programs(on: bool) {
     // Relaxed: the builder threads that read it are spawned after it is set.
     CONCURRENT_PROGRAMS.store(on, Ordering::Relaxed);
+}
+
+static WATCH_SESSION: AtomicBool = AtomicBool::new(false);
+
+/// Records that the process runs a watch session, whose reports skip the allocator walk from then on.
+///
+/// The file watcher's threads run during every build and cannot be parked. They allocate only from the allocator, not in
+/// the arenas, so the reports still read those.
+pub fn set_watch_session() {
+    // Relaxed: the threads that report are the caller or are spawned (or handed work) after it is set.
+    WATCH_SESSION.store(true, Ordering::Relaxed);
+}
+
+/// Why the allocator walk would not be safe now, if so.
+fn walk_skipped() -> Option<&'static str> {
+    // Relaxed (both): set before the threads that report were spawned or handed work.
+    if CONCURRENT_PROGRAMS.load(Ordering::Relaxed) {
+        Some("programs were built at once")
+    } else if WATCH_SESSION.load(Ordering::Relaxed) {
+        Some("the file watcher's threads run during a watch session")
+    } else {
+        None
+    }
 }
 
 /// Whether a program's own reports (parse end, check end) run: the stat is on and no other program builds at once.
@@ -148,8 +171,7 @@ fn own_stack_resident() -> Option<usize> {
 /// Resident bytes of the whole pages inside `start .. start + len` (`mincore`).
 #[cfg(unix)]
 pub fn resident(start: usize, len: usize) -> usize {
-    // SAFETY: sysconf reads a system constant.
-    let page = usize::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).unwrap_or(4096);
+    let page = rustix::param::page_size();
     let s = start.next_multiple_of(page);
     let e = (start + len) & !(page - 1);
     if e <= s {
@@ -240,11 +262,10 @@ pub fn report(what: &str) {
     #[cfg(compressed_ptrs)]
     let _ =
         writeln!(out, "  reservation: {} MiB in chunks", mib(crate::reserve::reserved_in_use()));
-    // Relaxed: set before the builder threads were spawned.
-    let concurrent = CONCURRENT_PROGRAMS.load(Ordering::Relaxed);
-    let heap = if concurrent { None } else { HEAP_STATS.get().map(|f| f()) };
-    if concurrent {
-        let _ = writeln!(out, "  heap (allocator walk): skipped, programs were built at once");
+    let skipped = walk_skipped();
+    let heap = if skipped.is_some() { None } else { HEAP_STATS.get().map(|f| f()) };
+    if let Some(why) = skipped {
+        let _ = writeln!(out, "  heap (allocator walk): skipped, {why}");
     }
     if let Some(h) = heap {
         let _ = writeln!(
@@ -305,8 +326,10 @@ mod linux {
         );
         let smaps = crate::utf8::read_to_string("/proc/self/smaps").unwrap_or_default();
         #[cfg(compressed_ptrs)]
-        let arena_range =
-            (crate::reserve::BASE_ADDR, crate::reserve::BASE_ADDR + crate::reserve::RESERVE);
+        let arena_range = (
+            crate::reserve::RESERVE_MAP_ADDR,
+            crate::reserve::RESERVE_MAP_ADDR + crate::reserve::RESERVE_MAP_LEN,
+        );
         #[cfg(not(compressed_ptrs))]
         let arena_range = (0usize, 0usize);
         let names =
@@ -398,8 +421,7 @@ mod linux {
 ///
 /// Re-read at most every 5 ms; callers between two checked files share the value.
 pub fn process_memory() -> usize {
-    use std::sync::OnceLock;
-    use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicU64;
     static START: OnceLock<std::time::Instant> = OnceLock::new();
     static LAST_NS: AtomicU64 = AtomicU64::new(0);
     static VALUE: AtomicUsize = AtomicUsize::new(0);
@@ -445,8 +467,7 @@ fn read_process_memory() -> usize {
 fn read_process_memory() -> usize {
     let statm = crate::utf8::read_to_string("/proc/self/statm").unwrap_or_default();
     let pages: usize = statm.split_whitespace().nth(1).and_then(|v| v.parse().ok()).unwrap_or(0);
-    // SAFETY: sysconf has no preconditions.
-    pages * unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize
+    pages * rustix::param::page_size()
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]

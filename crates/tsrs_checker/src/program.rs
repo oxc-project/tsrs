@@ -1,6 +1,5 @@
 use tsrs_core::tspath::Path;
-use tsrs_core::{CompilerOptions, ModuleKind, ResolutionMode};
-use tsrs_module::{ModeAwareCache, ResolvedModule};
+use tsrs_module::ModeAwareCache;
 
 use crate::*;
 
@@ -10,6 +9,10 @@ pub use tsrs_tsoptions::{ParsedCommandLine, SourceOutputAndProjectReference};
 /// `ast.HasFileName` parameters are `P<SourceFile>`.
 pub trait Program: Send + Sync {
     fn options(&self) -> P<CompilerOptions>;
+    /// Whether callers may ask this program's checkers for suggestion diagnostics.
+    fn wants_suggestions(&self) -> bool {
+        true
+    }
     fn source_files(&self) -> &'static [P<SourceFile>];
     fn bind_source_files(&self);
     fn file_exists(&self, file_name: &str) -> bool;
@@ -67,6 +70,11 @@ pub trait Program: Send + Sync {
     /// 0 like Go's map lookup, so `compareSymbols` is not a total order (`sort_symbols`).
     fn source_files_complete(&self) -> bool {
         true
+    }
+
+    /// Member names shared by all checkers during a one-shot, JavaScript-only `--noCheck` emit.
+    fn js_emit_const_enum_names(&self) -> Option<&FxHashSet<&'static str>> {
+        None
     }
 
     /// Not in Go: where tsgo's compiler, at its default checker count, type checks `file`: the checker's index and the

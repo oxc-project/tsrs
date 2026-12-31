@@ -1,6 +1,6 @@
 [package]
 name = "tsrs_compiler"
-version = "7.1.0"
+version = "7.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -39,3 +39,6 @@ rayon.workspace = true
 [lib]
 test = false
 doctest = false
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true

@@ -663,6 +663,39 @@ fn wildcard_types_with_project_reference_sources() {
     assert_eq!(program.get_program_diagnostics(), [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
 }
 
+// The loader's walk ahead takes a file only if the project it belongs to loads it. Here the root project allows
+// JavaScript; the referenced project, whose source is used, does not.
+#[test]
+fn walk_ahead_follows_the_options_of_the_referenced_project() {
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":[],"allowJs":true},"files":["a.ts","b.ts"],"references":[{"path":"./ref"}]}"#,
+        ),
+        ("/src/a.ts", "import { x } from './ref/x.js';\nexport const a = x;"),
+        ("/src/b.ts", "export const b = 1;"),
+        (
+            "/src/ref/tsconfig.json",
+            r#"{"compilerOptions":{"composite":true,"noLib":true,"types":[]},"files":["index.ts","x.js"]}"#,
+        ),
+        ("/src/ref/index.ts", "export {};"),
+        ("/src/ref/x.js", "export const x = 1;"),
+    ];
+    let host = Arc::new(CancellingCompilerHost {
+        inner: host_for(&files),
+        cancel: None,
+        reads: AtomicUsize::new(0),
+    });
+    let mut options =
+        ProgramOptions::new(config_for(&files), Arc::clone(&host) as Arc<dyn CompilerHost>);
+    options.use_source_of_project_reference = true;
+    let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();
+    let file_names: Vec<_> =
+        program.get_source_files().iter().map(|file| file.file_name()).collect();
+    assert_eq!(file_names, ["/src/a.ts", "/src/b.ts"]);
+    assert_eq!(host.reads.load(Ordering::SeqCst), 2, "ref/x.js was parsed though it is not loaded");
+}
+
 #[test]
 fn a_declaration_piece_returns_its_cached_diagnostics() {
     let files = [
@@ -736,10 +769,10 @@ fn update_program_common_js_file() {
     );
 }
 
-// program_test.go cancellingCompilerHost: cancels on every file it gives out.
+// program_test.go cancellingCompilerHost: counts the files it gives out and, with `cancel`, cancels on every one.
 struct CancellingCompilerHost {
     inner: Arc<dyn CompilerHost>,
-    cancel: tsrs_core::context::CancelFunc,
+    cancel: Option<tsrs_core::context::CancelFunc>,
     reads: AtomicUsize,
 }
 
@@ -762,7 +795,9 @@ impl CompilerHost for CancellingCompilerHost {
     ) -> Option<P<tsrs_ast::SourceFile>> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         let file = self.inner.get_source_file(opts);
-        self.cancel.call();
+        if let Some(cancel) = &self.cancel {
+            cancel.call();
+        }
         file
     }
     fn get_content_mapped_source_files(
@@ -799,7 +834,11 @@ fn two_file_config(code: (&str, &str)) -> (P<tsoptions::ParsedCommandLine>, Arc<
 fn program_loading_stops_on_cancellation() {
     let (config, inner) = two_file_config(("export const a = 1;", "export const b = 2;"));
     let (ctx, cancel) = Context::default().with_cancel();
-    let host = Arc::new(CancellingCompilerHost { inner, cancel, reads: AtomicUsize::new(0) });
+    let host = Arc::new(CancellingCompilerHost {
+        inner,
+        cancel: Some(cancel),
+        reads: AtomicUsize::new(0),
+    });
     let mut opts = ProgramOptions::new(config, Arc::clone(&host) as Arc<dyn CompilerHost>);
     opts.single_threaded = tsrs_core::Tristate::True;
     assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
@@ -967,6 +1006,107 @@ fn a_cancelled_split_check_stops_the_owner() {
     let _ = program.get_semantic_diagnostics(&ctx, None);
     println!("checked in {:?}", start.elapsed());
     timer.join().unwrap();
+}
+
+const RENEW_CHILD: &str = "TSRS_RENEW_CHECKERS_TEST";
+
+// tsrs-only: `renew_checkers` also renews a checker that only checked a piece of one of the files (splitcheck.rs), and
+// the next pass can share the files between the checkers as the first one did. A child process runs the checks: fast
+// mode and the forced split are read once per process.
+#[test]
+fn renewed_checkers_forget_the_pieces_they_checked() {
+    use std::fmt::Write as _;
+    use std::sync::Condvar;
+    use std::time::Duration;
+
+    if std::env::var_os(RENEW_CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "program_test::renewed_checkers_forget_the_pieces_they_checked",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(RENEW_CHILD, "1")
+            .env("TSRS_FAST", "1")
+            .env("TSRS_SPLIT_FILES", "force:2,stats")
+            .output()
+            .unwrap();
+        let (stdout, stderr) =
+            (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(output.status.success(), "{stdout}{stderr}");
+        assert!(stdout.contains("1 passed;"), "the child must run the check:\n{stdout}");
+        // Two passes over each program, and both split the file.
+        let programs = stdout.lines().filter(|line| line.contains("checked a program")).count();
+        let splits = stderr.matches("split check: 1 files, 2 pieces").count();
+        assert_eq!(splits, 2 * programs, "{stdout}{stderr}");
+        return;
+    }
+    // The owner takes a piece that the other checker does not start in time, which a busy machine can cause. Each
+    // attempt's file is longer, up to a limit, so that a checker that starts late still gets its piece. The attempts are
+    // few because their programs are never freed.
+    let mut big = String::new();
+    for attempt in 0..12 {
+        if attempt < 10 {
+            for i in attempt * 20000..(attempt + 1) * 20000 {
+                let _ =
+                    writeln!(big, "export declare const v{i}: {{ a: {{ b: number }}; c: [{i}] }};");
+            }
+        }
+        let files = [
+            (
+                "/src/tsconfig.json",
+                r#"{"compilerOptions":{"noLib":true,"checkers":2},"files":["big.d.ts","work.ts"]}"#,
+            ),
+            ("/src/big.d.ts", big.as_str()),
+            ("/src/work.ts", "export const w = 1;\n"),
+        ];
+        let options = ProgramOptions::new(config_for(&files), host_for(&files));
+        let program = new_program(&Context::default(), options).unwrap();
+        let type_counts = || {
+            let counts = Mutex::new([0; 2]);
+            program.for_each_checker_parallel(|index, checker| {
+                counts.lock().unwrap()[index] = checker.type_count;
+            });
+            counts.into_inner().unwrap()
+        };
+        let check = || {
+            let context = Context::default();
+            // Each checker waits at its file until the other is at the other file. Without this, one that is done
+            // could steal the other's file and own both, and a pass with one active checker splits nothing.
+            let (arrived, both_arrived) = (Mutex::new(0), Condvar::new());
+            assert!(program.for_each_checker_group_with_post(
+                &context,
+                program.get_source_files(),
+                true,
+                true,
+                |checker, _, file| {
+                    let mut count = arrived.lock().unwrap();
+                    *count += 1;
+                    both_arrived.notify_all();
+                    let (count, wait) = both_arrived
+                        .wait_timeout_while(count, Duration::from_mins(1), |count| *count < 2)
+                        .unwrap();
+                    drop(count);
+                    assert!(!wait.timed_out(), "one checker got both files");
+                    program.get_semantic_diagnostics_with_checker(&context, checker, file);
+                },
+                |_, _| {},
+            ));
+        };
+        let fresh = type_counts();
+        check();
+        let has_helper = type_counts().iter().all(|&count| count > fresh[0] + 1000);
+        program.renew_checkers(&[program.get_source_file("/src/big.d.ts").unwrap()]);
+        let renewed = type_counts();
+        check();
+        println!("checked a program");
+        if has_helper {
+            assert_eq!(renewed, fresh, "both checkers checked a piece");
+            return;
+        }
+    }
+    panic!("the other checker never checked a piece");
 }
 
 // A file system that records the paths `file_exists` is asked about and cancels the context at the first path that

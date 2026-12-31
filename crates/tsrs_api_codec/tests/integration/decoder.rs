@@ -93,6 +93,23 @@ fn decoded_tree_shape() {
     );
 }
 
+#[test]
+fn a_source_file_path_must_be_rooted_and_normalized() {
+    let (_region, file) = parse_like_server("path.ts", "let a;");
+    let (bytes, _) = encode_source_file(file.get()).unwrap();
+    // The file name and the path are the same text here; the path is stored last.
+    let path = file.path().0.to_string();
+    let at = bytes.windows(path.len()).rposition(|window| window == path.as_bytes()).unwrap();
+    for (first, expected) in [
+        (b'/', None),
+        (b'z', Some(format!("invalid source file path {:?}", format!("z{}", &path[1..])))),
+    ] {
+        let mut bytes = bytes.clone();
+        bytes[at] = first;
+        assert_eq!(decode_source_file(&bytes).err().map(|error| error.to_string()), expected);
+    }
+}
+
 /// Encoded positions are UTF-16 offsets into the root source file's text; Go's decoder maps them to UTF-8 byte
 /// offsets. A subtree encoding has no text to map through and keeps them.
 #[test]

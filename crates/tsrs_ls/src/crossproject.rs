@@ -475,7 +475,6 @@ struct ProjectSearch<Resp> {
 }
 
 // The body of Go's per-project work group function (crossproject.go:89).
-#[expect(clippy::too_many_arguments, reason = "the captured variables of Go's closure")]
 fn search_project<Req, Resp>(
     ctx: &Context,
     params: &Req,

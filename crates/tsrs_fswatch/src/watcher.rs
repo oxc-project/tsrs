@@ -130,7 +130,7 @@ static ERR_FILESYSTEM_UNSUPPORTED: Sentinel =
     Sentinel("fswatch: watcher backend unsupported on this filesystem");
 
 // `fmt.Errorf("%w: watched directory removed", ErrWatchTerminated)`.
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) fn err_watched_directory_removed() -> Error {
     Error::wrap(
         format!("{}: watched directory removed", ERR_WATCH_TERMINATED.0),
@@ -290,9 +290,12 @@ static KQUEUE_WATCHER: LazyLock<PlatformWatcher> = LazyLock::new(|| {
     let w = crate::kqueue::init(w);
     w
 });
-// windows.go (ReadDirectoryChangesW) is not ported: Windows builds get an unavailable watcher.
-static WINDOWS_WATCHER: LazyLock<PlatformWatcher> =
-    LazyLock::new(|| PlatformWatcher::new("windows"));
+static WINDOWS_WATCHER: LazyLock<PlatformWatcher> = LazyLock::new(|| {
+    let w = PlatformWatcher::new("windows");
+    #[cfg(windows)]
+    let w = crate::windows::init(w);
+    w
+});
 // fanotify_linux.go is not ported: fanotify().Available() is false, so Linux uses inotify (Go's Default() falls
 // back to inotify the same way on kernels without fanotify).
 static FANOTIFY_WATCHER: LazyLock<PlatformWatcher> =
@@ -355,13 +358,13 @@ static WRITE_SETTLING: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 /// Go fires the first event after a quiet period immediately, so a save is seen right after its truncation
 /// and the file is read half-written; batching for a fixed time instead adds that time to every save.
 /// `FSEvents` has no close event: there a file that is empty when its event arrives counts as being written
-/// (a truncation whose data has not followed yet), until an event shows it non-empty. kqueue ignores the
-/// setting. For the CLI's `--watch`, which turns it on before it watches anything.
+/// (a truncation whose data has not followed yet), until an event shows it non-empty; so it does on macOS's kqueue
+/// and on Windows. For the CLI's `--watch`, which turns it on before it watches anything.
 pub fn set_write_settling(on: bool) {
     WRITE_SETTLING.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) fn write_settling() -> bool {
     // Relaxed: set before the first watch is made; the backend threads that read it took the locks that publish
     // that watch, which order the store before this load.
@@ -792,7 +795,7 @@ impl Watcher for PlatformWatcher {
                 return Err(ERR_NETWORK_PATH.into());
             }
             let dir = filepath_clean(&request.dir);
-            if !dir.starts_with('/') {
+            if !filepath_is_abs(&request.dir) {
                 rollback(&prepared);
                 return Err(ERR_NOT_ABSOLUTE.into());
             }
@@ -872,10 +875,10 @@ impl Watcher for PlatformWatcher {
         if tspath::is_network_path(path) {
             return Err(ERR_NETWORK_PATH.into());
         }
-        let path = filepath_clean(path);
-        if !path.starts_with('/') {
+        if !filepath_is_abs(path) {
             return Err(ERR_NOT_ABSOLUTE.into());
         }
+        let path = filepath_clean(path);
         let path = canonicalize_path(&path);
         let dir = filepath_dir(&path);
         if dir == path {
@@ -1073,6 +1076,16 @@ fn watch_remove(impl_: &Arc<dyn WatcherImpl>, w: &Arc<DirWatch>) {
     let _ = impl_.close_watch(w);
 }
 
+// watcher.go:772
+#[cfg(windows)] // the other ported backends report their errors themselves
+pub(crate) fn handle_watcher_error(impl_: &Arc<dyn WatcherImpl>, w: &Arc<DirWatch>, err: &Error) {
+    watch_remove(impl_, w);
+    w.notify_error(&Error::wrap(
+        format!("{}: {}", ERR_WATCH_TERMINATED.0, err),
+        &ERR_WATCH_TERMINATED.into(),
+    ));
+}
+
 // ----- dirWatch: per-directory watch state -------------------------
 
 #[derive(Clone)]
@@ -1089,7 +1102,7 @@ pub struct Callback {
     terminal: Option<Error>,
     delivered: bool,
     comparer: BytePathComparer,
-    #[cfg(target_os = "macos")] // read only by terminate_callbacks_for_deleted_root
+    #[cfg(any(target_os = "macos", windows))] // read only by terminate_callbacks_for_deleted_root
     dir_comparison: ComparisonPath<'static>,
     physical_comparison: ComparisonPath<'static>,
     file_comparison: ComparisonPath<'static>,
@@ -1112,7 +1125,7 @@ pub struct DirWatch {
     pub(crate) physical_dir_fold: String,
 
     // state stores per-directory platform-specific bookkeeping (fsevents, windows).
-    #[cfg(target_os = "macos")] // windows.go is not ported
+    #[cfg(any(target_os = "macos", windows))] // the other backends keep none
     pub(crate) state: Mutex<Option<Arc<dyn std::any::Any + Send + Sync>>>,
     // sequence returns a backend event sequence cutoff for new logical callbacks.
     sequence: Option<fn() -> u64>,
@@ -1157,7 +1170,7 @@ impl DirWatch {
             dir_fold,
             #[cfg(target_os = "macos")]
             physical_dir_fold,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             state: Mutex::new(None),
             sequence,
             mu: Mutex::new(DirWatchState {
@@ -1195,7 +1208,7 @@ impl DirWatch {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     // tsrs-only (`set_write_settling`): see `debounce::write_started` / `write_finished`.
     pub(crate) fn write_started(&self, path: &str) {
         let db = self.mu.lock().unwrap().debounce.clone();
@@ -1204,7 +1217,7 @@ impl DirWatch {
         }
     }
 
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(crate) fn write_finished(&self, path: &str) {
         let db = self.mu.lock().unwrap().debounce.clone();
         if let Some(db) = db {
@@ -1222,7 +1235,7 @@ impl DirWatch {
     }
 
     // watcher.go:926
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     pub(crate) fn notify(&self) {
         let st = self.mu.lock().unwrap();
         let has_pending_cbs = st.callbacks.iter().any(|cb| !cb.delivered);
@@ -1357,7 +1370,7 @@ impl DirWatch {
     }
 
     // watcher.go:1066
-    #[cfg(target_os = "macos")] // only the FSEvents backend calls it
+    #[cfg(any(target_os = "macos", windows))] // only the FSEvents and Windows backends call it
     pub(crate) fn terminate_callbacks_for_deleted_root(
         &self,
         path: &str,
@@ -1440,7 +1453,7 @@ impl DirWatch {
             terminal: None,
             delivered: false,
             comparer: self.comparer,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             dir_comparison: self.comparer.prepare(dir),
             physical_comparison: self.comparer.prepare(physical_dir),
             file_comparison: self.comparer.prepare(file),
@@ -1602,14 +1615,27 @@ impl EventIndex {
 // ancestor of dir, is a symlink or reparse point, events are subscribed on its
 // realpath while callbacks still use dir.
 pub fn physical_dir_for(dir: &str) -> String {
-    let Ok(realpath) = std::fs::canonicalize(dir) else {
+    let Ok(realpath) = native_realpath(dir) else {
         return dir.to_string();
     };
-    let realpath = realpath.to_string_lossy().into_owned();
+    // A mapped drive resolves to the network share behind it; keep watching
+    // it through the drive letter rather than opening the share directly.
     if realpath == dir || tspath::is_network_path(&realpath) {
         return dir.to_string();
     }
     canonicalize_path(&filepath_clean(&realpath))
+}
+
+#[cfg(not(windows))]
+fn native_realpath(path: &str) -> std::io::Result<String> {
+    Ok(std::fs::canonicalize(path)?.to_string_lossy().into_owned())
+}
+
+// Paths in this crate have forward slashes on Windows too (see `filepath_clean`).
+#[cfg(windows)]
+fn native_realpath(path: &str) -> std::io::Result<String> {
+    let realpath = tsrs_vfs::osvfs::os::native_realpath(&path.replace('/', "\\"))?;
+    Ok(tspath::normalize_slashes(&realpath))
 }
 
 // watcher.go:878
@@ -1689,17 +1715,48 @@ fn is_direct_child(dir: &str, path: &str) -> bool {
         return false;
     }
     let rest = &path[dir.len()..];
-    if rest.is_empty() {
-        return false;
-    }
-    if !rest.starts_with('/') {
-        return false;
-    }
-    let rest = &rest[1..];
+    let rest = match rest.strip_prefix('/') {
+        Some(rest) => rest,
+        // tsrs-only: `dir` is a root (`/`, `D:/`), which ends in the separator. Go rejects its children here.
+        None if dir.ends_with('/') => rest,
+        None => return false,
+    };
     !rest.is_empty() && !rest.contains('/')
 }
 
+// Go `filepath.IsAbs`, for a path that is not cleaned yet: `filepath_clean` completes `C:` to `C:/`.
+fn filepath_is_abs(path: &str) -> bool {
+    if cfg!(windows) {
+        // A drive and a separator: `/dir` and `C:dir` depend on the current drive or directory. (Network paths are
+        // rejected before.)
+        let bytes = path.as_bytes();
+        return bytes.len() >= 3
+            && tspath::is_volume_character(bytes[0])
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\');
+    }
+    path.starts_with('/')
+}
+
+// Go `filepath.Clean` (Windows), but with forward slashes: this crate's path helpers and the callers, which compare
+// event paths with the program's file names, use only those. Go returns backslashes, and its callers convert them.
+#[cfg(windows)]
+fn filepath_clean(path: &str) -> String {
+    let path = tspath::normalize_path(path);
+    if tspath::is_disk_path_root(&path) {
+        return path; // `D:/` keeps its separator
+    }
+    tspath::remove_trailing_directory_separator(&path).to_string()
+}
+
+// Go `filepath.Dir` (Windows), with forward slashes.
+#[cfg(windows)]
+fn filepath_dir(path: &str) -> String {
+    tspath::get_directory_path(path)
+}
+
 // Go `filepath.Clean` (Unix).
+#[cfg(not(windows))]
 fn filepath_clean(path: &str) -> String {
     if path.is_empty() {
         return ".".to_string();
@@ -1730,6 +1787,7 @@ fn filepath_clean(path: &str) -> String {
 }
 
 // Go `filepath.Dir` (Unix).
+#[cfg(not(windows))]
 fn filepath_dir(path: &str) -> String {
     let i = path.rfind('/').map_or(0, |i| i + 1);
     filepath_clean(&path[..i])

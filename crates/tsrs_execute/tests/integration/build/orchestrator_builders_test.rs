@@ -29,7 +29,7 @@ fn builders_follow_go_without_fast_and_the_machine_with_it() {
     assert_eq!(orchestrator(&["--build", "--checkers", "2"]).builder_count(), 4);
 
     tsrs_core::fast::set_enabled(true);
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get) as i64;
+    let cores = tsrs_core::cores::available() as i64;
     let machine = tsrs_compiler::checkerpool::fast_build_builders(cores) as usize;
     assert_eq!(orchestrator(&["--build"]).builder_count(), machine);
     assert_eq!(orchestrator(&["--build", "--builders", "3"]).builder_count(), 3);

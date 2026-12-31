@@ -759,7 +759,7 @@ fn test_content_mapper_include_inheritance() {
 #[test]
 fn test_content_mapper_manifest_extension_validation() {
     for extensions in
-        [r"null", r#""toml""#, r"[1]", r#"["toml"]"#, r#"[".ts"]"#, r#"[".foo.ts"]"#, r#"[".a/b"]"#]
+        ["null", r#""toml""#, "[1]", r#"["toml"]"#, r#"[".ts"]"#, r#"[".foo.ts"]"#, r#"[".a/b"]"#]
     {
         let manifest = format!(
             r#"{{

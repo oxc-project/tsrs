@@ -279,7 +279,7 @@ jobs:
         run: chmod +x "$RUNNER_TEMP/seabed-benchmark/compiler" "$RUNNER_TEMP/seabed-benchmark/compiler-memory"
 
       - name: Measure with Seabed
-        uses: oxc-project/seabed/actions/criterion@0fb5488d51688cfe1090c1d382d333301a053edc
+        uses: oxc-project/seabed/actions/criterion@e8d7d26903d4ddd5146af05fa7adb3f4125132e8
         env:
           MIMALLOC_ARENA_PURGE_MULT: "-1"
           RAYON_NUM_THREADS: "1"
@@ -292,7 +292,7 @@ jobs:
       - name: Measure memory with Seabed
         # webpack's memory run takes about 13 minutes under DHAT, more than the rest of the stage, so it's left out.
         if: matrix.project != 'webpack'
-        uses: oxc-project/seabed/actions/criterion@0fb5488d51688cfe1090c1d382d333301a053edc
+        uses: oxc-project/seabed/actions/criterion@e8d7d26903d4ddd5146af05fa7adb3f4125132e8
         env:
           RAYON_NUM_THREADS: "1"
         with:
@@ -354,25 +354,6 @@ jobs:
           hyperfine --version
 
       - uses: ./.github/actions/setup-node-tools
-
-      - name: Cache keys
-        id: keys
-        run: node bench/bench.mjs plan --format keys --projects "$PROJECT" | sed "s/^$PROJECT=/project=/" >> "$GITHUB_OUTPUT"
-
-      - name: Restore shared benchmark checkout
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            bench/.work/suite
-            bench/.work/tsgo
-          key: bench-shared-${{ runner.os }}-${{ steps.keys.outputs.shared }}
-
-      - name: Restore benchmark project
-        if: steps.keys.outputs.project != ''
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: bench/.work/solutions/${{ matrix.project }}
-          key: bench-${{ matrix.project }}-${{ runner.os }}-${{ steps.keys.outputs.project }}
 
       - name: Compare main and PR with Hyperfine
         run: |
@@ -565,25 +546,6 @@ jobs:
 
       - uses: ./.github/actions/setup-node-tools
 
-      - name: Cache keys
-        id: keys
-        run: node bench/bench.mjs plan --format keys --projects "$PROJECT" | sed "s/^$PROJECT=/project=/" >> "$GITHUB_OUTPUT"
-
-      - name: Restore suite
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            bench/.work/suite
-          key: bench-shared-${{ runner.os }}-${{ steps.keys.outputs.shared }}
-
-      - name: Restore project
-        if: steps.keys.outputs.project != ''
-        id: project-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: bench/.work/solutions/${{ matrix.project }}
-          key: bench-${{ matrix.project }}-${{ runner.os }}-${{ steps.keys.outputs.project }}
-
       - name: Set up project
         run: node bench/bench.mjs prepare --projects "$PROJECT"
 
@@ -619,13 +581,6 @@ jobs:
           path: ${{ runner.temp }}/bench-partial/${{ matrix.project }}
           if-no-files-found: error
           retention-days: 14
-
-      - name: Save benchmark project on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.project-cache.outputs.cache-hit != 'true' && (steps.keys.outputs.project != '')
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: bench/.work/solutions/${{ matrix.project }}
-          key: ${{ steps.project-cache.outputs.cache-primary-key }}
 
   publish:
     needs: publish-measure

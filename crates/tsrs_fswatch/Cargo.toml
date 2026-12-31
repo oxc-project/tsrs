@@ -1,6 +1,6 @@
 [package]
 name = "tsrs_fswatch"
-version = "7.1.0"
+version = "7.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -18,8 +18,16 @@ workspace = true
 [dependencies]
 rustc-hash.workspace = true
 tsrs_core.workspace = true
-# kqueue / inotify / pipe / pathconf / stat bindings (Go: golang.org/x/sys/unix).
+# Constants, and the calls rustix has no safe form of (Go: golang.org/x/sys/unix).
 libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# The real path of a watched directory, without the verbatim prefix.
+tsrs_vfs.workspace = true
+windows-sys.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
 
 [lib]
 test = false

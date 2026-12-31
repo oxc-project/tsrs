@@ -1,6 +1,6 @@
 [package]
 name = "tsrs_lint"
-version = "7.1.0"
+version = "7.1.1"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -28,12 +28,16 @@ tsrs_checker.workspace = true
 tsrs_compiler.workspace = true
 tsrs_contentmapper.workspace = true
 tsrs_diagnostics.workspace = true
+tsrs_incremental.workspace = true
 tsrs_module.workspace = true
+tsrs_parser.workspace = true
 tsrs_scanner.workspace = true
 tsrs_spanmap.workspace = true
 tsrs_tsoptions.workspace = true
 tsrs_vfs.workspace = true
+rayon.workspace = true
 rustc-hash.workspace = true
+xxhash-rust.workspace = true
 regex = "1"
 regress = "0.12.0"
 

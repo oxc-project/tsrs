@@ -7,6 +7,7 @@
 // signals are Mutex + Condvar stand-ins for Go's closed channels (buildtask.rs closeSignal). Each task's state is
 // Mutex/atomic; the shared host caches are Mutex-guarded.
 
+use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -256,50 +257,79 @@ impl Orchestrator {
         }
     }
 
-    // orchestrator.go:185
+    // orchestrator.go:185. Go queues every config on a work group; here each level of references is parsed in parallel
+    // (`resolves_configs_in_parallel`) before the tasks of the next one are created.
     fn create_build_tasks(
         &self,
         ctx: &Context,
         old_tasks: Option<&FxHashMap<Path, P<BuildTask>>>,
         configs: &[String],
     ) {
-        for config in configs {
+        let mut level = configs.to_vec();
+        while !level.is_empty() {
+            let mut created: Vec<(String, Path, P<BuildTask>)> = Vec::with_capacity(level.len());
+            for config in level {
+                if ctx.is_canceled() {
+                    return;
+                }
+                let path = self.to_path(&config);
+                let mut tasks = self.tasks.lock().unwrap();
+                let Entry::Vacant(entry) = tasks.entry(path.clone()) else {
+                    continue;
+                };
+                let mut task = None;
+                let mut build_info = None;
+                if let Some(existing) = old_tasks.and_then(|old| old.get(&path)) {
+                    if existing.dirty.load(Ordering::SeqCst) {
+                        existing.close_content_mapper_project();
+                        build_info = existing.take_build_info_entry();
+                    } else {
+                        // Reuse existing task if config is same
+                        task = Some(*existing);
+                    }
+                }
+                let task = task.unwrap_or_else(|| {
+                    let task = P::new(BuildTask::new(config.clone(), old_tasks.is_none()));
+                    task.pending.store(true, Ordering::SeqCst);
+                    task.set_build_info_entry(build_info);
+                    task
+                });
+                entry.insert(task);
+                created.push((config, path, task));
+            }
+            let resolve = |(config, path, task): &(String, Path, P<BuildTask>)| {
+                if ctx.is_canceled() {
+                    return;
+                }
+                *task.resolved.lock().unwrap() =
+                    self.host().get_resolved_project_reference(config, path.clone());
+                task.up_stream.lock().unwrap().clear();
+            };
+            if created.len() > 1 && self.resolves_configs_in_parallel() {
+                tsrs_compiler::worker_pool().scope(|scope| {
+                    for created in &created {
+                        scope.spawn(|_| resolve(created));
+                    }
+                });
+            } else {
+                created.iter().for_each(resolve);
+            }
             if ctx.is_canceled() {
                 return;
             }
-            let path = self.to_path(config);
-            let mut task = None;
-            let mut build_info = None;
-            if let Some(existing) = old_tasks.and_then(|old| old.get(&path)) {
-                if existing.dirty.load(Ordering::SeqCst) {
-                    existing.close_content_mapper_project();
-                    build_info = existing.take_build_info_entry();
-                } else {
-                    // Reuse existing task if config is same
-                    task = Some(*existing);
-                }
-            }
-            let task = task.unwrap_or_else(|| {
-                let task = P::new(BuildTask::new(config.clone(), old_tasks.is_none()));
-                task.pending.store(true, Ordering::SeqCst);
-                task.set_build_info_entry(build_info);
-                task
-            });
-            if self.tasks.lock().unwrap().contains_key(&path) {
-                continue;
-            }
-            self.tasks.lock().unwrap().insert(path.clone(), task);
-            *task.resolved.lock().unwrap() =
-                self.host().get_resolved_project_reference(config, path);
-            task.up_stream.lock().unwrap().clear();
-            if let Some(resolved) = task.resolved_opt() {
-                self.create_build_tasks(
-                    ctx,
-                    old_tasks,
-                    resolved.resolved_project_reference_paths(),
-                );
-            }
+            level = created
+                .iter()
+                .filter_map(|(_, _, task)| task.resolved_opt())
+                .flat_map(|resolved| resolved.resolved_project_reference_paths().to_vec())
+                .collect();
         }
+    }
+
+    /// API builds allocate the configs in the calling thread's region (`enter_api_region`), so they parse them there.
+    fn resolves_configs_in_parallel(&self) -> bool {
+        !tsrs_core::NO_THREADS
+            && !self.api_mode.load(Ordering::SeqCst)
+            && !self.opts.command.compiler_options.single_threaded.is_true()
     }
 
     // orchestrator.go:227
@@ -394,13 +424,14 @@ impl Orchestrator {
             // Each old task is closed on its own; the order does not matter.
             #[expect(
                 clippy::iter_over_hash_type,
-                reason = "closes each replaced task's content mapper project; no output depends on the order"
+                reason = "closes each replaced task's content mapper project and frees its program; no output depends on the order"
             )]
             for (path, old_task) in old_tasks {
                 if self.tasks.lock().unwrap().get(path).is_some_and(|task| *task == *old_task) {
                     continue;
                 }
                 old_task.close_content_mapper_project();
+                old_task.free_watch_program(self);
             }
         }
         if ctx.is_canceled() {
@@ -491,6 +522,10 @@ impl Orchestrator {
     // tsc -b entrypoint
     // orchestrator.go:340
     pub(crate) fn start(&'static self, ctx: &Context) -> CommandLineResult {
+        if self.opts.command.compiler_options.watch.is_true() {
+            // TSRS_MEM_SPLIT: the file watcher's threads run during every later build, so no report walks the allocator.
+            tsrs_core::memsplit::set_watch_session();
+        }
         if self.frees_built_programs() {
             // The declaration and JSON files every project shares go to regions of their own (`host::get_source_file`),
             // bound there, so that freeing a project's program does not take their binder data with it.
@@ -953,9 +988,8 @@ impl Orchestrator {
         } else if let Some(builders) = self.opts.command.build_options.builders {
             builders as usize
         } else if self.fast_build_sizing() {
-            let parallelism =
-                std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
-            tsrs_compiler::checkerpool::fast_build_builders(parallelism as i64) as usize
+            tsrs_compiler::checkerpool::fast_build_builders(tsrs_core::cores::available() as i64)
+                as usize
         } else {
             4
         }
@@ -972,9 +1006,7 @@ impl Orchestrator {
             .checker_budget
             .get_or_init(|| {
                 self.fast_build_sizing().then(|| {
-                    let parallelism = std::thread::available_parallelism()
-                        .map_or(1, std::num::NonZero::get)
-                        as i64;
+                    let parallelism = tsrs_core::cores::available() as i64;
                     let capacity = (FAST_BUILD_CHECKERS_PER_CORE * parallelism) as usize;
                     CheckerBudget {
                         parallelism,
@@ -1096,7 +1128,7 @@ impl Orchestrator {
             if let (true, Some(program)) = (self.frees_built_programs(), program) {
                 // Keep the free thread's overlap with building, but bound the completed programs it retains when
                 // builders outpace it. Watch-mode frees still run in FIFO order (`Freer::run`).
-                self.freer.run_bounded(4, move || task.free_built_program(program, regions));
+                self.freer.run_bounded(4, move || BuildTask::free_built_program(program, regions));
             } else if let (true, Some(program)) = (self.api_mode.load(Ordering::SeqCst), program) {
                 // API builds free each project's program once it is built (its arenas go with the task region when
                 // the orchestrator is freed; this frees the heap side: program, checkers, processed data). It is a
@@ -1139,14 +1171,18 @@ impl Orchestrator {
                     .is_some_and(|v| !v.is_empty())
                 {
                     let sys = self.opts.sys;
-                    self.wm.set_debug_log(Arc::new(move |t: &str| sys.write(t)));
+                    // Each line at once, as in watcher.rs.
+                    self.wm.set_debug_log(Arc::new(move |t: &str| {
+                        sys.write(t);
+                        sys.flush();
+                    }));
                 }
                 self.wm.ensure_default_backend(&mut state);
             }
             self.update_watch();
             self.reconcile(&mut state);
             self.reset_caches();
-            self.free_unreachable_watch_files();
+            self.free_unreachable_watch_data();
         }
         if self.opts.testing.is_none() {
             self.queue_files_changed_since(build_started);
@@ -1318,7 +1354,7 @@ impl Orchestrator {
         self.update_watch();
         self.reconcile(state);
         self.reset_caches();
-        self.free_unreachable_watch_files();
+        self.free_unreachable_watch_data();
     }
 
     // tsrs-only: `--watch`'s signature job (watcher.rs `start_signature_job`) over each task's incremental program,
@@ -1346,8 +1382,10 @@ impl Orchestrator {
             return;
         }
         let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
+        // The stack of a checker thread, as in watcher.rs.
         let job = std::thread::Builder::new()
             .name("tsrs-signatures".to_string())
+            .stack_size(512 << 20)
             .spawn(move || {
                 let start = std::time::Instant::now();
                 let mut stored = 0;
@@ -1375,9 +1413,10 @@ impl Orchestrator {
         }
     }
 
-    // tsrs-only (watchmem.rs): after a cycle's builds, frees the regions of the parsed files that neither the host's
-    // cache nor a task's program refers to, once the programs the cycle replaced are freed (queued before this).
-    fn free_unreachable_watch_files(&self) {
+    // tsrs-only (watchmem.rs): after a cycle's builds, frees the regions of the parsed files and the configs
+    // that neither the host's caches nor a task or its program refers to, once the programs the cycle replaced are
+    // freed (queued before this).
+    fn free_unreachable_watch_data(&self) {
         let host = self.host();
         let Some(cache) = &host.watch_source_files else {
             return;
@@ -1385,11 +1424,18 @@ impl Orchestrator {
         let mut live: rustc_hash::FxHashSet<usize> =
             cache.lock().unwrap().values().map(|(f, _, _)| f.addr()).collect();
         let tasks: Vec<P<BuildTask>> = self.tasks.lock().unwrap().values().copied().collect();
-        for task in tasks {
+        let mut current_configs: rustc_hash::FxHashSet<usize> =
+            host.resolved_references.values().into_iter().flatten().map(P::addr).collect();
+        for task in &tasks {
             task.add_live_watch_files(&mut live);
+            current_configs.extend(task.resolved_opt().map(P::addr));
         }
         let dead = host.watch_file_regions.take_unreachable(&live);
-        self.freer.run(move || drop(dead));
+        let dead_configs =
+            host.watch_config_regions.take_unreachable(&current_configs, |path, config| {
+                tasks.iter().any(|task| task.programs_use_config(path, config))
+            });
+        self.freer.run(move || drop((dead, dead_configs)));
     }
 
     // orchestrator.go:515
@@ -1433,10 +1479,13 @@ impl Orchestrator {
             if !self.file_names_may_change(&resolved, changed_paths) {
                 continue;
             }
-            let new_config = P::new(
-                resolved.reload_file_names_of_parsed_command_line(CompilerHost::fs(self.host())),
-            );
+            let new_config =
+                resolved.reload_file_names_of_parsed_command_line(CompilerHost::fs(self.host()));
             if resolved.file_names() != new_config.file_names() {
+                // tsrs-only (Go's GC): a region of its own, as in watcher.rs `reload_config_file_names`; the programs
+                // of other projects may use the config too (`free_unreachable_watch_data`).
+                let (new_config, region) = crate::watchmem::config_in_region(new_config);
+                self.host().watch_config_regions.insert(path.clone(), new_config, region);
                 self.host().resolved_references.store(path, Some(new_config));
                 *task.resolved.lock().unwrap() = Some(new_config);
                 // The program the task built last has the old file list: its next build, in this cycle or (when the
@@ -1488,14 +1537,14 @@ impl Orchestrator {
         let fs = CompilerHost::fs(self.host());
         let names = resolved.file_names_by_path();
         let cwd = self.opts.sys.get_current_directory();
-        changed_paths.keys().any(|p| {
+        let may_change = |p: &str| {
             let listed = names.get(&self.to_path(p));
             let is_name = listed.is_some();
             if fs.file_exists(p) {
                 // An edit of a listed file keeps the set (unless it was renamed in case only: the path is the same,
                 // the spelling is not); a new file changes it if the wildcards may match it.
                 match listed {
-                    Some(name) => tspath::get_normalized_absolute_path(name, cwd) != *p,
+                    Some(name) => tspath::get_normalized_absolute_path(name, cwd) != p,
                     None => resolved.possibly_matches_file_name(p),
                 }
             } else {
@@ -1505,7 +1554,27 @@ impl Orchestrator {
                     || resolved.possibly_matches_directory_name(&self.to_path(p))
                     || resolved.possibly_matches_file_name(p)
             }
+        };
+        let aliases = self.wildcard_directory_aliases(resolved);
+        changed_paths.keys().any(|p| {
+            may_change(p) || paths_in_wildcard_directories(&aliases, p).any(|p| may_change(&p))
         })
+    }
+
+    // tsrs-only: the wildcard directories whose real path differs (reached through a symlink, a junction or a Windows
+    // 8.3 name), as (real path, directory). Their events have the real path (`compute_desired_watches` watches that),
+    // but the wildcards match only the project's own spelling.
+    fn wildcard_directory_aliases(
+        &self,
+        resolved: &tsrs_tsoptions::ParsedCommandLine,
+    ) -> Vec<(String, String)> {
+        resolved
+            .wildcard_directories()
+            .into_iter()
+            .flat_map(|dirs| dirs.keys())
+            .map(|dir| (self.cached_realpath(dir), dir.clone()))
+            .filter(|(real, dir)| real != dir)
+            .collect()
     }
 
     // The tsconfig, an extended config, or a content mapper's package manifest changed.
@@ -1755,9 +1824,14 @@ impl Orchestrator {
         }
         let order = self.order.lock().unwrap().clone();
         order.iter().any(|config| {
-            self.get_task(&self.to_path(config))
-                .resolved_opt()
-                .is_some_and(|resolved| resolved.possibly_matches_directory_name(&p))
+            self.get_task(&self.to_path(config)).resolved_opt().is_some_and(|resolved| {
+                resolved.possibly_matches_directory_name(&p)
+                    || paths_in_wildcard_directories(
+                        &self.wildcard_directory_aliases(&resolved),
+                        dir,
+                    )
+                    .any(|p| resolved.possibly_matches_directory_name(&self.to_path(&p)))
+            })
         })
     }
 
@@ -1803,12 +1877,37 @@ impl Orchestrator {
 }
 
 // Go's `tsc.Watcher` for the test harness.
-struct OrchestratorWatcher(&'static Orchestrator);
+pub struct OrchestratorWatcher(&'static Orchestrator);
+
+impl OrchestratorWatcher {
+    // tsrs-only: the current config of the project at `config` and the program built last, for tests of what a
+    // reload keeps.
+    pub fn project(
+        &self,
+        config: &str,
+    ) -> (Option<P<tsrs_tsoptions::ParsedCommandLine>>, Option<&'static tsrs_compiler::Program>)
+    {
+        let task = self.0.get_task(&self.0.to_path(config));
+        (task.resolved_opt(), task.watch_program())
+    }
+}
 
 impl tsc::Watcher for OrchestratorWatcher {
     fn do_cycle(&mut self, ctx: &Context) {
         self.0.do_cycle(ctx);
     }
+}
+
+// tsrs-only: the event path `path` as the project spells it, for each of the `aliases`
+// (`wildcard_directory_aliases`) that it lies in.
+fn paths_in_wildcard_directories<'a>(
+    aliases: &'a [(String, String)],
+    path: &'a str,
+) -> impl Iterator<Item = String> + 'a {
+    aliases.iter().filter_map(move |(real, dir)| {
+        let rest = path.strip_prefix(real.as_str())?;
+        (rest.is_empty() || rest.starts_with('/')).then(|| format!("{dir}{rest}"))
+    })
 }
 
 // orchestrator.go:774
@@ -1961,6 +2060,7 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
         watch_source_files: watch.then(|| Mutex::new(FxHashMap::default())),
         watch_writes: Mutex::new(FxHashMap::default()),
         watch_file_regions: crate::watchmem::FileRegions::default(),
+        watch_config_regions: crate::watchmem::ConfigRegions::default(),
     }));
     let _ = h.orchestrator.set(orchestrator);
     let _ = orchestrator.host.set(h);

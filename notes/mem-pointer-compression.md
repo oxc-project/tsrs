@@ -347,9 +347,10 @@ them.
 - `PSlice<T>` / `PStr` for position independence of the front end (section 5).
 - The census strong mark in compressed mode (section 5).
 - The fixed base needs a 47-bit user address space (x86-64, macOS) and no `ulimit -v` below 32 GiB; on Linux arm64,
-  where kernels with a 39-bit (512 GiB) address space exist, it sits at 68 GiB instead (#1134). Otherwise `tsrs`
-  aborts with a message naming `tsrs_core/plain-ptrs`. Windows builds fall back to plain pointers
-  (build.rs; a `VirtualAlloc` reservation would do).
+  where kernels with a 39-bit (512 GiB) address space exist, it originally sat at 68 GiB (#1134) and now maps
+  4-32 GiB (28 GiB usable) with `BASE_ADDR = 0` (needing 35 to 45 GiB of address space under `ulimit -v` for real builds and eliminating the arm64 base
+  register; Linux x86-64 and macOS keep `0x4001_0000_0000`). Otherwise `tsrs` aborts with a message naming
+  `tsrs_core/plain-ptrs`. Windows builds fall back to plain pointers (build.rs; a `VirtualAlloc` reservation would do).
 - Smaller layouts that compressed handles would allow but need a representation change: the `Type` header 24 -> 20
   bytes (symbol word as a handle plus a record byte; gains only where the payload is 4-aligned, at most ~38 MB),
   `TypeMapper` below 16 bytes (needs a place for kind and escape bits), the checker's raw-pointer tail words.

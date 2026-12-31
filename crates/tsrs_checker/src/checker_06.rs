@@ -4,7 +4,6 @@ use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Go closure state of getInstantiationExpressionType.
 struct InstantiationExpressionState {
@@ -331,7 +330,8 @@ impl Checker {
         self.check_grammar_await_or_await_using(node);
         let operand_type = self.check_expression(node.expression().unwrap());
         let awaited_type = self.check_awaited_type(operand_type, true /*withAlias*/, node, &diagnostics::TYPE_OF_AWAIT_OPERAND_MUST_EITHER_BE_A_VALID_PROMISE_OR_MUST_NOT_CONTAIN_A_CALLABLE_THEN_MEMBER);
-        if awaited_type == operand_type
+        if self.wants_suggestions
+            && awaited_type == operand_type
             && !self.is_error_type(awaited_type)
             && !operand_type.flags().intersects(TypeFlags::AnyOrUnknown)
         {
@@ -662,6 +662,31 @@ impl Checker {
         t
     }
 
+    #[inline(never)]
+    fn check_deprecated_identifier(&mut self, node: P<Node>, symbol: P<Symbol>) {
+        let target_symbol = self.resolve_alias_with_deprecation_check(symbol, node);
+        let has_declarations = !target_symbol.declarations().is_empty();
+        if has_declarations
+            && self.is_deprecated_symbol(target_symbol)
+            && self.is_uncalled_function_reference(node, target_symbol)
+        {
+            let declarations = target_symbol.declarations();
+            self.add_deprecated_suggestion(node, declarations, node.text());
+        }
+    }
+
+    #[inline(never)]
+    fn check_deprecated_property_access(&mut self, node: P<Node>, right: P<Node>, prop: P<Symbol>) {
+        let target_prop_symbol = self.resolve_alias_with_deprecation_check(prop, right);
+        if self.is_deprecated_symbol(target_prop_symbol)
+            && self.is_uncalled_function_reference(node, target_prop_symbol)
+            && !target_prop_symbol.declarations().is_empty()
+        {
+            let declarations = target_prop_symbol.declarations();
+            self.add_deprecated_suggestion(right, declarations, right.text());
+        }
+    }
+
     // checker.go:11242
     pub(crate) fn check_identifier(&mut self, node: P<Node>, check_mode: CheckMode) -> P<Type> {
         if ast::is_this_in_type_query(node) {
@@ -690,14 +715,20 @@ impl Checker {
         }
         let local_or_export_symbol =
             self.get_export_symbol_of_value_symbol_if_exported(Some(symbol)).unwrap();
-        let target_symbol = self.resolve_alias_with_deprecation_check(local_or_export_symbol, node);
-        let has_declarations = !target_symbol.declarations().is_empty();
-        if has_declarations
-            && self.is_deprecated_symbol(target_symbol)
-            && self.is_uncalled_function_reference(node, target_symbol)
-        {
-            let declarations = target_symbol.declarations();
-            self.add_deprecated_suggestion(node, declarations, node.text());
+        if self.wants_suggestions {
+            self.check_deprecated_identifier(node, local_or_export_symbol);
+        } else {
+            let target_symbol = if local_or_export_symbol.flags().intersects(SymbolFlags::Alias)
+                && Self::get_declaration_of_alias_symbol(local_or_export_symbol).is_some()
+            {
+                self.resolve_alias(local_or_export_symbol)
+            } else {
+                local_or_export_symbol
+            };
+            if tsrs_core::compat::go_compatible_history() && target_symbol.declarations().len() > 1
+            {
+                self.get_parent_of_symbol(target_symbol);
+            }
         }
         let mut declaration = local_or_export_symbol.value_declaration();
         let immediate_declaration = declaration;
@@ -856,7 +887,15 @@ impl Checker {
         // A variable is considered uninitialized when it is possible to analyze the entire control flow graph
         // from declaration to use, and when the variable's declared type doesn't include undefined but the
         // control flow based type does include undefined.
-        if type_is_automatic && !self.is_evolving_array_operation_target(node) {
+        // tsrs: Go evaluates `isEvolvingArrayOperationTarget` first, though only an automatic type needs its answer.
+        // For an element assignment it types the index and relates it to number: that counts instantiations and can
+        // be where a circular constraint is found (TS2313's related location), so every mode asks then. Otherwise it
+        // only reads the tree, which `--fast` skips.
+        let is_evolving_array_target = (type_is_automatic
+            || tsrs_core::compat::go_compatible_history()
+            || Self::is_element_assignment_target(node))
+            && self.is_evolving_array_operation_target(node);
+        if type_is_automatic && !is_evolving_array_target {
             if flow_type == self.auto_type || flow_type == self.auto_array_type {
                 if self.no_implicit_any {
                     let symbol_string = self.symbol_to_string(symbol);
@@ -1211,7 +1250,8 @@ impl Checker {
                 {
                     self.error(Some(right), &diagnostics::PROPERTY_0_COMES_FROM_AN_INDEX_SIGNATURE_SO_IT_MUST_BE_ACCESSED_WITH_0, &[&right.text()]);
                 }
-                if let Some(declaration) = index_info.declaration.get()
+                if self.wants_suggestions
+                    && let Some(declaration) = index_info.declaration.get()
                     && self.is_deprecated_declaration(declaration)
                 {
                     self.add_deprecated_suggestion(right, &[declaration], right.text());
@@ -1219,13 +1259,21 @@ impl Checker {
                 pt
             }
             Some(prop) => {
-                let target_prop_symbol = self.resolve_alias_with_deprecation_check(prop, right);
-                if self.is_deprecated_symbol(target_prop_symbol)
-                    && self.is_uncalled_function_reference(node, target_prop_symbol)
-                    && !target_prop_symbol.declarations().is_empty()
-                {
-                    let declarations = target_prop_symbol.declarations();
-                    self.add_deprecated_suggestion(right, declarations, right.text());
+                if self.wants_suggestions {
+                    self.check_deprecated_property_access(node, right, prop);
+                } else {
+                    let target_prop = if prop.flags().intersects(SymbolFlags::Alias)
+                        && Self::get_declaration_of_alias_symbol(prop).is_some()
+                    {
+                        self.resolve_alias(prop)
+                    } else {
+                        prop
+                    };
+                    if tsrs_core::compat::go_compatible_history()
+                        && target_prop.declarations().len() > 1
+                    {
+                        self.get_parent_of_symbol(target_prop);
+                    }
                 }
                 self.check_property_not_used_before_declaration(prop, node, right);
                 let is_self_type_access = self.is_self_type_access(left, parent_symbol);

@@ -1,9 +1,7 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in checker.go:6527-8748 (hand-ported by checker-foundation):
 //   type UnusedKind (checker.go:7249)
@@ -902,11 +900,25 @@ impl Checker {
             }
         }
         if is_import_specifier(node) {
-            let target_symbol = self.resolve_alias_with_deprecation_check(symbol, node);
-            if self.is_deprecated_symbol(target_symbol) && !target_symbol.declarations().is_empty()
-            {
-                let declarations = target_symbol.declarations();
-                self.add_deprecated_suggestion(node, declarations, target_symbol.name());
+            if self.wants_suggestions {
+                let target_symbol = self.resolve_alias_with_deprecation_check(symbol, node);
+                if self.is_deprecated_symbol(target_symbol)
+                    && !target_symbol.declarations().is_empty()
+                {
+                    let declarations = target_symbol.declarations();
+                    self.add_deprecated_suggestion(node, declarations, target_symbol.name());
+                }
+            } else if tsrs_core::compat::go_compatible_history() {
+                let target_symbol = if symbol.flags().intersects(SymbolFlags::Alias)
+                    && Self::get_declaration_of_alias_symbol(symbol).is_some()
+                {
+                    self.resolve_alias(symbol)
+                } else {
+                    symbol
+                };
+                if target_symbol.declarations().len() > 1 {
+                    self.get_parent_of_symbol(target_symbol);
+                }
             }
         }
     }
@@ -1187,6 +1199,9 @@ impl Checker {
 
     // checker.go:7212
     pub(crate) fn register_for_unused_identifiers_check(&mut self, node: P<Node>) {
+        if !self.reports_unused {
+            return;
+        }
         let source_file = get_source_file_of_node(node).unwrap();
         let links = self.source_file_links.get(source_file);
         links.identifier_check_nodes.borrow_mut().push(node);
@@ -3284,6 +3299,11 @@ impl Checker {
         if let Some(declaration) = sig.declaration()
             && self.is_deprecated_declaration(declaration)
         {
+            if !self.wants_suggestions {
+                // Formatting the signature resolves parameter/return types and can surface circularity or depth errors.
+                self.signature_to_string(sig);
+                return;
+            }
             let suggestion_node = Self::get_deprecated_suggestion_node(node);
             let name =
                 try_get_property_access_or_identifier_to_string(get_invoked_expression(node));

@@ -4,9 +4,6 @@ use std::sync::atomic::AtomicU32;
 use rustc_hash::FxBuildHasher;
 use tsrs_core::{FrozenCell, OwnedCell, OwnedTaggedStrCell, P, PKey, ThinSlice};
 
-use crate::ast::{Node, SourceFile};
-use crate::checkflags::CheckFlags;
-use crate::symbolflags::SymbolFlags;
 use crate::*;
 
 // Symbol

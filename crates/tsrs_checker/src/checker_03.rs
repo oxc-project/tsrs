@@ -5,12 +5,10 @@
 
 use std::collections::hash_map::Entry;
 
-use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 use crate::*;
 

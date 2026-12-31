@@ -443,6 +443,15 @@ impl Program {
         self.project_reference_file_mapper.range_resolved_project_reference(f)
     }
 
+    /// tsrs-only: whether `config` is the program's own config or the one it resolved the reference at `path` to.
+    pub fn uses_config(&self, path: &Path, config: P<ParsedCommandLine>) -> bool {
+        let mapper = self.project_reference_file_mapper;
+        let same = |c: P<ParsedCommandLine>| c.addr() == config.addr();
+        same(self.command_line())
+            || same(mapper.config)
+            || mapper.config_to_project_reference.get(path).copied().flatten().is_some_and(same)
+    }
+
     // program.go:243
     pub fn range_resolved_project_reference_in_child_config(
         &self,

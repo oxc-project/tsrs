@@ -16,6 +16,7 @@ use tsrs_ast::SourceFile;
 use tsrs_contentmapper::{self as contentmapper, SourceFiles};
 use tsrs_core::P;
 use tsrs_core::arena::Region;
+use tsrs_core::tspath::Path;
 use tsrs_tsoptions::ParsedCommandLine;
 
 /// The regions of the files a watch session parsed, by the address of the file.
@@ -67,11 +68,6 @@ impl FileRegions {
         Ok(files)
     }
 
-    /// Adds the region of something else that a session replaces and that programs refer to: a reloaded config.
-    pub(crate) fn insert(&self, addr: usize, region: Region) {
-        self.0.lock().unwrap().insert(addr, region);
-    }
-
     /// Removes the regions of the files that are not in `live` and returns them, to be dropped once nothing that may
     /// still read those files runs (`Freer`).
     pub(crate) fn take_unreachable(&self, live: &FxHashSet<usize>) -> Vec<Region> {
@@ -80,6 +76,34 @@ impl FileRegions {
             .unwrap()
             .extract_if(|addr, _| !live.contains(addr))
             .map(|(_, region)| region)
+            .collect()
+    }
+}
+
+/// The regions of the configs a `-b --watch` session read, each with the path it is referenced by.
+#[derive(Default)]
+pub struct ConfigRegions(Mutex<Vec<(Path, P<ParsedCommandLine>, Region)>>);
+
+impl ConfigRegions {
+    pub(crate) fn insert(&self, path: Path, config: P<ParsedCommandLine>, region: Region) {
+        self.0.lock().unwrap().push((path, config, region));
+    }
+
+    /// Removes the regions of the configs that are not in `current` and that `in_use` denies, and returns them, to be
+    /// dropped as those of `FileRegions::take_unreachable`. `in_use` is asked only about replaced configs, so a cycle
+    /// that replaced none does not look through the programs.
+    pub(crate) fn take_unreachable(
+        &self,
+        current: &FxHashSet<usize>,
+        in_use: impl Fn(&Path, P<ParsedCommandLine>) -> bool,
+    ) -> Vec<Region> {
+        self.0
+            .lock()
+            .unwrap()
+            .extract_if(.., |(path, config, _)| {
+                !current.contains(&config.addr()) && !in_use(path, *config)
+            })
+            .map(|(_, _, region)| region)
             .collect()
     }
 }

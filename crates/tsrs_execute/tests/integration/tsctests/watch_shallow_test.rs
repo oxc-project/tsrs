@@ -858,7 +858,12 @@ fn build_watch_frees_replaced_configs() {
 
     // An edit of a config itself parses it again.
     for strict in [true, false, true] {
-        let before = project(&w, "/lib/tsconfig.json").0.addr();
+        let (before, before_program) = project(&w, "/lib/tsconfig.json");
+        let before = before.addr();
+        // The program and the resolution hosts made for it hold its compiler host.
+        let host = std::sync::Arc::downgrade(before_program.host());
+        let holders = host.strong_count();
+        assert!(holders > 1);
         let config = format!(
             r#"{{"compilerOptions":{{"composite":true,"strict":{strict}}},"include":["*.ts"]}}"#
         );
@@ -871,6 +876,8 @@ fn build_watch_frees_replaced_configs() {
         let referenced = app_program.get_resolved_project_references()[0].expect("lib").addr();
         assert!(alive(lib.addr()));
         assert_eq!(alive(before), before == referenced);
+        // The edit replaced the build task, which frees its program.
+        assert_eq!(host.strong_count(), 0, "of {holders} before the edit");
     }
 }
 

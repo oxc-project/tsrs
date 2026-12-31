@@ -50,7 +50,7 @@ pub struct HostImpl {
     // A build that frees its programs (`Orchestrator::frees_built_programs`): the regions of the cached `source_files`.
     pub(crate) watch_file_regions: crate::watchmem::FileRegions,
     // tsrs-only, watch mode: the regions of the configs (`Orchestrator::free_unreachable_watch_data`).
-    pub(crate) watch_config_regions: crate::watchmem::FileRegions,
+    pub(crate) watch_config_regions: crate::watchmem::ConfigRegions,
 }
 
 impl HostImpl {
@@ -299,7 +299,7 @@ impl CompilerHost for HostImpl {
                 command_line.map(|config| {
                     let (config, region) = crate::watchmem::parsed_config_in_region(config);
                     if let Some(region) = region {
-                        self.watch_config_regions.insert(config.addr(), region);
+                        self.watch_config_regions.insert(path.clone(), config, region);
                     }
                     config
                 })

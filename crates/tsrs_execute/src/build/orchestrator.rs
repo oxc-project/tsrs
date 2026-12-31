@@ -1417,14 +1417,17 @@ impl Orchestrator {
         let mut live: rustc_hash::FxHashSet<usize> =
             cache.lock().unwrap().values().map(|(f, _, _)| f.addr()).collect();
         let tasks: Vec<P<BuildTask>> = self.tasks.lock().unwrap().values().copied().collect();
-        let mut live_configs: rustc_hash::FxHashSet<usize> =
+        let mut current_configs: rustc_hash::FxHashSet<usize> =
             host.resolved_references.values().into_iter().flatten().map(P::addr).collect();
-        for task in tasks {
+        for task in &tasks {
             task.add_live_watch_files(&mut live);
-            task.add_live_watch_configs(&mut live_configs);
+            current_configs.extend(task.resolved_opt().map(P::addr));
         }
         let dead = host.watch_file_regions.take_unreachable(&live);
-        let dead_configs = host.watch_config_regions.take_unreachable(&live_configs);
+        let dead_configs =
+            host.watch_config_regions.take_unreachable(&current_configs, |path, config| {
+                tasks.iter().any(|task| task.programs_use_config(path, config))
+            });
         self.freer.run(move || drop((dead, dead_configs)));
     }
 
@@ -1475,7 +1478,7 @@ impl Orchestrator {
                 // tsrs-only (Go's GC): a region of its own, as in watcher.rs `reload_config_file_names`; the programs
                 // of other projects may use the config too (`free_unreachable_watch_data`).
                 let (new_config, region) = crate::watchmem::config_in_region(new_config);
-                self.host().watch_config_regions.insert(new_config.addr(), region);
+                self.host().watch_config_regions.insert(path.clone(), new_config, region);
                 self.host().resolved_references.store(path, Some(new_config));
                 *task.resolved.lock().unwrap() = Some(new_config);
                 // The program the task built last has the old file list: its next build, in this cycle or (when the
@@ -2050,7 +2053,7 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
         watch_source_files: watch.then(|| Mutex::new(FxHashMap::default())),
         watch_writes: Mutex::new(FxHashMap::default()),
         watch_file_regions: crate::watchmem::FileRegions::default(),
-        watch_config_regions: crate::watchmem::FileRegions::default(),
+        watch_config_regions: crate::watchmem::ConfigRegions::default(),
     }));
     let _ = h.orchestrator.set(orchestrator);
     let _ = orchestrator.host.set(h);

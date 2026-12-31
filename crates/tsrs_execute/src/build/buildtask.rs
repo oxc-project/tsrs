@@ -682,23 +682,18 @@ impl BuildTask {
         }
     }
 
-    // tsrs-only (watch mode): adds the configs the task and its programs refer to: a program keeps those it was built
-    // with, its own and its references', until the task is built again.
-    pub(crate) fn add_live_watch_configs(&self, live: &mut rustc_hash::FxHashSet<usize>) {
-        live.extend(self.resolved_opt().map(P::addr));
+    // tsrs-only (watch mode): whether a program of the task refers to `config`, which it knows by `path`: a program keeps
+    // the configs it was built with, its own and its references', until the task is built again.
+    pub(crate) fn programs_use_config(&self, path: &Path, config: P<ParsedCommandLine>) -> bool {
         let result = self.result.lock().unwrap().as_ref().and_then(|r| r.program);
-        let programs = [
+        [
             self.watch_program(),
             self.watch_incremental_program().and_then(|p| p.compiler_program()),
             result.and_then(|p| p.compiler_program()),
-        ];
-        for program in programs.into_iter().flatten() {
-            live.insert(program.command_line().addr());
-            program.range_resolved_project_reference(|_, config, _, _| {
-                live.extend(config.map(P::addr));
-                true
-            });
-        }
+        ]
+        .into_iter()
+        .flatten()
+        .any(|program| program.uses_config(path, config))
     }
 
     // tsrs-only (watch mode): the program `kept` was made from, when `kept`, the incremental program of the task's last

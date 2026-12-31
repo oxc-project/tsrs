@@ -2836,7 +2836,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 result.set_object_flags(result.object_flags_lazy() | propagating);
             }
         }
-        let d = result.as_object_type();
+        let d = result.object_with_mapper().expect("instantiated object type");
         d.target.set(Some(t));
         d.mapper.set(self.db, Some(m));
         result

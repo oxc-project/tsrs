@@ -1313,3 +1313,69 @@ In the second round I also tried batching small syntax nodes per factory.
 It raised peak RSS on four projects, by 0.86% at the median. Reusing a
 group slot during checker link creation added 0.19% instructions at
 the median, with an increase on all five projects. I left both out.
+
+### Smaller anonymous objects
+
+The checker allocates a common member layout immediately after the
+type header. Instantiated anonymous objects need a target and a mapper.
+An isolated signature can receive a mapper later. Those two cases and
+the specialized object types still reserve both fields. A plain object
+now takes 40 bytes instead of 56 on 64-bit targets without shared graph
+overlays. The two layouts present the same object and member views.
+
+In a development build checking VS Code, 881,824 of 1,256,053 ordinary
+and instantiated object records qualified. At 16 bytes each that saves
+13.46 MiB of requested bytes, before counting unused slots. An alternative
+stored the member layout directly in the header. It saved 24 bytes per
+object and reduced median default peak RSS by 0.92% on seven projects,
+but retired more instructions in 27 of 28 single-threaded pairs. Keeping
+the same direct payload access across all the structured types avoids
+that additional case on member reads.
+
+The baseline was the safe build at `548b951c8`. Both builds used fat LTO,
+one code generation unit, full debug information and no stripping on
+the same M3 Max with Rust 1.100.1. Each project and mode ran one warmup
+per build, then four pairs in alternating order with `TSRS_FAST=1`.
+The instructions column uses `--singleThreaded`. Peak RSS and elapsed
+use the default checker count. All 440 invocations agreed with the
+comparison build on exit status and output.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 69.39 → 69.39 (+0.00%) | 2609.5 → 2592.8 (−0.64%) | 1033.7 → 1093.6 (+5.80%) |
+| xstate-main | 5.23 → 5.23 (−0.04%) | 275.1 → 272.8 (−0.86%) | 124.4 → 126.6 (+1.72%) |
+| webpack | 9.02 → 9.02 (+0.00%) | 512.4 → 514.2 (+0.34%) | 189.3 → 174.2 (−8.00%) |
+| mui-docs | 32.47 → 31.90 (−1.77%) | 1514.9 → 1499.3 (−1.03%) | 1128.4 → 1108.9 (−1.72%) |
+| Compiler | 1.44 → 1.44 (−0.03%) | 88.7 → 88.5 (−0.20%) | 67.2 → 66.7 (−0.78%) |
+| Compiler-Unions | 2.38 → 2.38 (+0.02%) | 95.5 → 95.4 (−0.05%) | 100.4 → 98.1 (−2.28%) |
+| cal-diy | 26.63 → 26.63 (−0.01%) | 1768.1 → 1782.6 (+0.82%) | 711.6 → 711.9 (+0.05%) |
+| formbricks-web | 35.50 → 35.49 (−0.04%) | 2000.9 → 1987.7 (−0.66%) | 832.3 → 823.8 (−1.02%) |
+| supabase-studio | 36.67 → 36.66 (−0.02%) | 1696.1 → 1682.2 (−0.82%) | 813.2 → 805.6 (−0.93%) |
+| t3code-server | 29.87 → 29.86 (−0.03%) | 1824.0 → 1819.0 (−0.27%) | 713.6 → 683.0 (−4.30%) |
+| mikro-orm | 35.40 → 35.39 (−0.02%) | 1683.0 → 1696.3 (+0.79%) | 641.0 → 634.6 (−0.99%) |
+| next-packages-next | 14.77 → 14.77 (−0.02%) | 668.6 → 662.8 (−0.87%) | 251.3 → 248.3 (−1.19%) |
+| next-root | 16.31 → 16.31 (+0.01%) | 546.8 → 545.3 (−0.27%) | 399.0 → 414.0 (+3.75%) |
+| storybook | 8.52 → 8.51 (−0.09%) | 489.4 → 485.3 (−0.83%) | 202.0 → 192.8 (−4.56%) |
+| nuxt | 8.75 → 8.95 (+2.29%) | 493.1 → 493.3 (+0.04%) | 196.6 → 214.5 (+9.12%) |
+| playwright | 6.36 → 6.36 (−0.02%) | 465.3 → 464.4 (−0.20%) | 135.1 → 138.1 (+2.21%) |
+| drizzle-orm | 5.20 → 5.20 (−0.00%) | 571.4 → 579.9 (+1.49%) | 164.6 → 167.4 (+1.72%) |
+| typeorm | 6.65 → 6.65 (−0.03%) | 273.6 → 273.9 (+0.11%) | 176.7 → 174.5 (−1.25%) |
+| date-fns | 3.94 → 3.94 (−0.01%) | 206.6 → 206.2 (−0.19%) | 126.6 → 131.6 (+3.93%) |
+| opencode-core | 21.40 → 21.39 (−0.03%) | 2013.1 → 1988.5 (−1.22%) | 951.6 → 917.3 (−3.61%) |
+| lobehub | 152.74 → 152.85 (+0.07%) | 6770.4 → 6790.0 (+0.29%) | 4201.2 → 4154.9 (−1.10%) |
+| sentry | 70.78 → 70.77 (−0.01%) | 2442.3 → 2436.6 (−0.23%) | 1256.0 → 1207.8 (−3.84%) |
+
+Across project medians, instructions changed by −0.02%, default peak
+RSS by −0.22% and default elapsed time by −1.00%. With one thread,
+RSS fell by 0.29% and elapsed time rose by 0.37%. RSS fell in 82 of
+88 single-threaded pairs and 52 of 88 default pairs. This change
+reduces memory. The timings give limited evidence about speed.
+
+Follow-ups on 13 projects added 616 invocations, all with matching
+output and status. The Nuxt elapsed increase fell from 9.12% to 1.19%
+in 20 more default pairs. On Next.js (`next-root`), the default increase
+was 4.12% over another 12 pairs and 0.42% over a further 32. In ten more
+serial pairs, instructions rose 3.14% there. Both builds ranged from
+16.3 to 17.5 billion instructions. Drizzle’s default peak RSS increased
+by 1.49%, 0.88% and 0.61% in the three comparisons (4, 20 and 30 pairs).
+The [gap with the original compiler](safe-storage-architecture.md) remains.

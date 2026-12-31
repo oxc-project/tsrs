@@ -149,6 +149,39 @@ fn union_and_intersection_caches_keep_independent_tails() {
 }
 
 #[test]
+fn anonymous_object_views_agree_for_plain_instantiated_and_callable_types() {
+    let config_storage = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config_storage);
+    for (index, flags) in
+        [ObjectFlags::None, ObjectFlags::Instantiated, ObjectFlags::SingleSignatureType]
+            .into_iter()
+            .enumerate()
+    {
+        let expected = if flags.is_empty() { 40 } else { 56 };
+        let flags = flags | ObjectFlags::Anonymous;
+        let before = db.local_records().used_bytes();
+        let ty = Type::alloc(
+            db,
+            TypeFlags::Object,
+            flags,
+            TypeId(index as u32 + 1),
+            ObjectType::default(),
+        );
+        if cfg!(target_pointer_width = "64") && !tsrs_core::sharedgraph::COMPILED_IN {
+            assert_eq!(db.local_records().used_bytes() - before, expected);
+        }
+        assert_eq!(ty.data_tag(), <ObjectType as TypePayload>::TAG);
+        assert_eq!(ty.object_flags(), flags);
+        assert!(ty.target().is_none());
+        let view = ty.as_object_type();
+        assert!(std::ptr::eq(ty.data().as_object_type().unwrap(), view));
+        let structured: &StructuredType<'_, '_> = view;
+        assert!(std::ptr::eq(ty.as_structured_type(), structured));
+        assert!(ty.try_as_type_reference().is_none());
+    }
+}
+
+#[test]
 fn typed_payloads_survive_arena_growth() {
     let config_storage = tsrs_tsoptions::ConfigStorage::new();
     let db = &tsrs_checker::CheckerStorage::new(&config_storage);

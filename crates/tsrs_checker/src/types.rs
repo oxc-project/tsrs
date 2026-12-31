@@ -1581,7 +1581,8 @@ pub(crate) mod payload {
     #[derive(Default)]
     pub struct Batches<'db, 'cx> {
         pub(crate) symbols: tsrs_ast::SymbolBatches<'db>,
-        pub(super) objects: Slots<'db, 'cx, ObjectType<'db, 'cx>>,
+        pub(super) objects: Slots<'db, 'cx, ObjectWithMapper<'db, 'cx>>,
+        pub(super) anonymous: Slots<'db, 'cx, ObjectType<'db, 'cx>>,
         pub(super) references: Slots<'db, 'cx, TypeReference<'db, 'cx>>,
         pub(super) literals: Slots<'db, 'cx, LiteralType<'db, 'cx>>,
         pub(super) unions: Slots<'db, 'cx, UnionType<'db, 'cx>>,
@@ -1607,33 +1608,41 @@ pub trait TypePayload<'db, 'cx>: payload::Sealed<'db, 'cx> + Send + Sync + Sized
     const TAG: TypeDataTag;
 }
 
+// Keep plain and instantiated objects next to one another. Both project
+// to the same public object type. Every structured variant starts with
+// its member layout so the common projection can use a single range check.
 macro_rules! type_payloads {
-    ($($tag:ident => $record:ident $($slot:ident)?,)+) => {
+    (@view ObjectWithMapper) => { ObjectType<'db,'cx> };
+    (@view $record:ident) => { $record<'db,'cx> };
+    ($($( [$plain:ident] )? $tag:ident => $record:ident $($slot:ident)?,)+) => {
         #[repr(u8)]
         #[derive(Clone, Copy, PartialEq, Eq, Debug, zerocopy::IntoBytes, zerocopy::Immutable)]
         pub enum TypeDataTag {
             $($tag,)+
         }
         #[derive(Clone, Copy)]
-        pub enum TypeData<'db,'cx,'a> { $($tag(&'a $record<'db,'cx>),)+ }
+        pub enum TypeData<'db,'cx,'a> { $($tag(&'a type_payloads!(@view $record)),)+ }
         #[doc(hidden)]
         #[repr(u8)]
         pub enum TypeLinks<'db,'cx> {
-            $($tag(payload::Properties, tsrs_core::SharedCell<ObjectFlags>, &'cx $record<'db,'cx>),)+
+            $(
+                $($plain(payload::Properties, tsrs_core::SharedCell<ObjectFlags>, &'cx ObjectType<'db,'cx>),)?
+                $tag(payload::Properties, tsrs_core::SharedCell<ObjectFlags>, &'cx $record<'db,'cx>),
+            )+
         }
 
         impl TypeLinks<'_, '_> {
             #[inline]
             fn kind(&self) -> TypeDataTag {
-                match self {$(Self::$tag(..) => TypeDataTag::$tag,)+}
+                match self {$(Self::$tag(..) => TypeDataTag::$tag,)+ Self::PlainObject(..)=>TypeDataTag::Object,}
             }
             #[inline]
             fn attributes(&self) -> &tsrs_core::SharedCell<ObjectFlags> {
-                match self { $( Self::$tag(_, flags, _) )|+ => flags }
+                match self { $( Self::$tag(_, flags, _) )|+ | Self::PlainObject(_,flags,_) => flags }
             }
             #[inline]
             fn properties(&self) -> &payload::Properties {
-                match self { $( Self::$tag(properties, _, _) )|+ => properties }
+                match self { $( Self::$tag(properties, _, _) )|+ | Self::PlainObject(properties,_,_) => properties }
             }
         }
         $(
@@ -1663,6 +1672,7 @@ macro_rules! type_payloads {
             pub fn data(&self) -> TypeData<'db,'cx,'_> {
                 match self.links {
                     $(TypeLinks::$tag(_,_,data)=>TypeData::$tag(data),)+
+                    TypeLinks::PlainObject(_,_,object) => TypeData::Object(object),
                 }
             }
             #[inline]
@@ -1681,7 +1691,7 @@ type_payloads! {
     Intrinsic => IntrinsicType,
     Literal => LiteralType literals,
     UniqueESSymbol => UniqueESSymbolType,
-    Object => ObjectType objects,
+    [PlainObject] Object => ObjectWithMapper objects,
     TypeReference => TypeReference references,
     Interface => InterfaceType,
     Tuple => TupleType,
@@ -1979,6 +1989,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     #[inline]
     pub fn try_as_structured_type(&self) -> Option<&StructuredType<'db, 'cx>> {
         Some(match self.links {
+            TypeLinks::PlainObject(_, _, object) => object,
             TypeLinks::Object(_, _, data) => data,
             TypeLinks::TypeReference(_, _, data) => data,
             TypeLinks::Interface(_, _, data) => data,
@@ -1994,6 +2005,13 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     }
     #[inline]
     pub fn try_as_object_type(&self) -> Option<&ObjectType<'db, 'cx>> {
+        match self.links {
+            TypeLinks::PlainObject(_, _, object) => Some(object),
+            _ => self.object_with_mapper().map(|o| &o.base),
+        }
+    }
+    #[inline]
+    pub(crate) fn object_with_mapper(&self) -> Option<&ObjectWithMapper<'db, 'cx>> {
         Some(match self.links {
             TypeLinks::Object(_, _, data) => data,
             TypeLinks::TypeReference(_, _, data) => data,
@@ -2040,7 +2058,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     pub fn target(&self) -> Option<P<'cx, Type<'db, 'cx>>> {
         let flags = self.flags;
         if flags.intersects(TypeFlags::Object) {
-            return self.as_object_type().target.get();
+            return self.object_target();
         }
         if flags.intersects(TypeFlags::TypeParameter) {
             return self.as_type_parameter().target.get();
@@ -2057,14 +2075,14 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     /// `target()` of an object type, without the flag dispatch (`target()` is out of line at most call sites).
     #[inline]
     pub(crate) fn object_target(&self) -> Option<P<'cx, Type<'db, 'cx>>> {
-        self.as_object_type().target.get()
+        self.object_with_mapper()?.target.get()
     }
 
     #[inline]
     pub(crate) fn mapper(&self) -> Option<P<'cx, TypeMapper<'db, 'cx>>> {
         let flags = self.flags;
         if flags.intersects(TypeFlags::Object) {
-            return self.as_object_type().mapper.get();
+            return self.object_with_mapper()?.mapper.get();
         }
         if flags.intersects(TypeFlags::TypeParameter) {
             return self.as_type_parameter().mapper.get();
@@ -2922,31 +2940,85 @@ pub(crate) fn get_lazy_state<'db: 'cx, 'cx>(
 // EvolvingArrayType:
 // ObjectFlagsEvolvingArray: Evolving array type
 
-/// Each object variant starts with the same structured data, including
-/// the symbol. The enum can project shared fields with one range check.
+/// The member layout is common to all object variants. Only instantiated
+/// objects, isolated signatures and specialized variants need the other links.
 #[derive(Default)]
 #[repr(C)]
 pub struct ObjectType<'db, 'cx> {
     structured_type: StructuredType<'db, 'cx>,
-    pub(crate) target: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>, // Target of instantiated type
-    pub(crate) mapper: ObjectMapper<'db, 'cx>, // Type mapper for instantiated type
-                                               // Go's `instantiations` map is used only by the targets of instantiations: generic interfaces and tuples keep
-                                               // it in `InterfaceType`, other object types (declared anonymous and mapped types, deferred type references) in
-                                               // `Checker::object_type_instantiations`, so the millions of instantiated object types and references do not
-                                               // carry it.
 }
 embeds!(ObjectType, structured_type, StructuredType);
+
+impl<'db: 'cx, 'cx> TypePayload<'db, 'cx> for ObjectType<'db, 'cx> {
+    const TAG: TypeDataTag = TypeDataTag::Object;
+}
+
+impl<'db: 'cx, 'cx> payload::Sealed<'db, 'cx> for ObjectType<'db, 'cx> {
+    #[inline]
+    fn into_type(
+        self,
+        db: crate::CheckerDb<'db, 'cx>,
+        fields: TypeFields<'db, 'cx>,
+        object_flags: ObjectFlags,
+        distribution: payload::Distribution,
+        batches: Option<&payload::Batches<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
+        use crate::storage::CheckerRecord;
+        // Anonymous instantiations have an explicit target and mapper.
+        // An isolated call signature can also receive a mapper after creation.
+        if object_flags.intersects(ObjectFlags::Instantiated | ObjectFlags::SingleSignatureType) {
+            return ObjectWithMapper { base: self, ..Default::default() }.into_type(
+                db,
+                fields,
+                object_flags,
+                distribution,
+                batches,
+            );
+        }
+        let properties = payload::Properties::new(fields.flags, object_flags, &distribution);
+        let make_header = |object| Type {
+            links: TypeLinks::PlainObject(
+                properties,
+                tsrs_core::SharedCell::new(object_flags),
+                object,
+            ),
+            fields,
+        };
+        if let Some(batches) = batches {
+            return payload::Block::<Self>::allocate_batch(
+                &batches.anonymous,
+                || payload::Block::<Self>::writer(db),
+                self,
+                make_header,
+            )
+            .0;
+        }
+        payload::Block::<Self>::allocate(&payload::Block::<Self>::writer(db), self, make_header).0
+    }
+}
+
+#[derive(Default)]
+#[repr(C)]
+#[doc(hidden)]
+pub struct ObjectWithMapper<'db, 'cx> {
+    base: ObjectType<'db, 'cx>,
+    pub(crate) target: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>, // Target of instantiated type
+    // Interfaces and tuples keep their instantiation caches on InterfaceType.
+    // The checker holds the other caches in object_type_instantiations.
+    pub(crate) mapper: ObjectMapper<'db, 'cx>,
+}
+embeds!(ObjectWithMapper, base, ObjectType);
 
 // TypeReference (instantiation of an InterfaceType)
 
 #[derive(Default)]
 #[repr(C)]
 pub struct TypeReference<'db, 'cx> {
-    object_type: ObjectType<'db, 'cx>,
+    object_type: ObjectWithMapper<'db, 'cx>,
     pub(crate) resolved_type_arguments:
         crate::storage::OvOptionListCell<'cx, P<'cx, Type<'db, 'cx>>>, // nil = not computed (Go tests against nil)
 }
-embeds!(TypeReference, object_type, ObjectType);
+embeds!(TypeReference, object_type, ObjectWithMapper);
 
 // Object instantiations use a mapper. Ordinary references need only
 // their lazy layout. A deferred reference can retain both and its node.
@@ -2966,7 +3038,8 @@ pub(crate) struct DeferredReference<'db, 'cx> {
     lazy: OvCell<Option<P<'cx, LazyState<'db, 'cx>>>>,
 }
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(size_of::<ObjectType>() == 3 * size_of::<usize>());
+    assert!(size_of::<ObjectType>() == size_of::<usize>());
+    assert!(size_of::<ObjectWithMapper>() == 3 * size_of::<usize>());
     assert!(size_of::<TypeReference>() == 4 * size_of::<usize>());
 };
 
@@ -3054,7 +3127,7 @@ impl<'db: 'cx, 'cx> TypeReference<'db, 'cx> {
         arguments: &[P<'cx, Type<'db, 'cx>>],
     ) -> Self {
         Self {
-            object_type: ObjectType {
+            object_type: ObjectWithMapper {
                 target: tsrs_core::SharedCell::new(Some(target)),
                 ..Default::default()
             },
@@ -3072,9 +3145,9 @@ impl<'db: 'cx, 'cx> TypeReference<'db, 'cx> {
             lazy: OvCell::default(),
         });
         Self {
-            object_type: ObjectType {
+            object_type: ObjectWithMapper {
                 mapper: ObjectMapper(OvExact::new(ObjectLink::Third(deferred))),
-                ..ObjectType::default()
+                ..ObjectWithMapper::default()
             },
             ..Self::default()
         }
@@ -3560,17 +3633,17 @@ impl<'db: 'cx, 'cx> TupleType<'db, 'cx> {
 #[derive(Default)]
 #[repr(C)]
 pub struct InstantiationExpressionType<'db, 'cx> {
-    object_type: ObjectType<'db, 'cx>,
+    object_type: ObjectWithMapper<'db, 'cx>,
     pub(crate) node: tsrs_core::SharedCell<Option<P<'db, Node<'db>>>>,
 }
-embeds!(InstantiationExpressionType, object_type, ObjectType);
+embeds!(InstantiationExpressionType, object_type, ObjectWithMapper);
 
 // MappedType
 
 #[derive(Default)]
 #[repr(C)]
 pub struct MappedType<'db, 'cx> {
-    object_type: ObjectType<'db, 'cx>,
+    object_type: ObjectWithMapper<'db, 'cx>,
     pub(crate) declaration: tsrs_core::SharedCell<Option<P<'db, Node<'db>>>>, // MappedTypeNode
     pub(crate) type_parameter: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>,
     pub(crate) constraint_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
@@ -3580,7 +3653,7 @@ pub struct MappedType<'db, 'cx> {
     pub(crate) resolved_apparent_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
     pub(crate) contains_error: tsrs_core::SharedCell<bool>,
 }
-embeds!(MappedType, object_type, ObjectType);
+embeds!(MappedType, object_type, ObjectWithMapper);
 
 impl<'db: 'cx, 'cx> MappedType<'db, 'cx> {
     #[inline]
@@ -3613,23 +3686,23 @@ impl<'db: 'cx, 'cx> MappedType<'db, 'cx> {
 #[derive(Default)]
 #[repr(C)]
 pub struct ReverseMappedType<'db, 'cx> {
-    object_type: ObjectType<'db, 'cx>,
+    object_type: ObjectWithMapper<'db, 'cx>,
     pub(crate) source: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>,
     pub(crate) mapped_type: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>,
     pub(crate) constraint_type: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>,
 }
-embeds!(ReverseMappedType, object_type, ObjectType);
+embeds!(ReverseMappedType, object_type, ObjectWithMapper);
 
 // EvolvingArrayType
 
 #[derive(Default)]
 #[repr(C)]
 pub struct EvolvingArrayType<'db, 'cx> {
-    object_type: ObjectType<'db, 'cx>,
+    object_type: ObjectWithMapper<'db, 'cx>,
     pub(crate) element_type: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>,
     pub(crate) final_array_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
 }
-embeds!(EvolvingArrayType, object_type, ObjectType);
+embeds!(EvolvingArrayType, object_type, ObjectWithMapper);
 
 // UnionOrIntersectionTypeData
 

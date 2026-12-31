@@ -94,7 +94,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 );
                 let new_return_type = self.get_or_create_type_from_signature(new_return_signature);
                 new_return_type
-                    .as_object_type()
+                    .object_with_mapper()
+                    .expect("single signature type")
                     .mapper
                     .set(self.db, instantiated_signature.mapper.get());
                 let new_instantiated_signature = self.clone_signature(instantiated_signature);
@@ -2265,8 +2266,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
     // checker.go:20991
     pub(crate) fn resolve_anonymous_type_members(&mut self, t: P<'cx, Type<'db, 'cx>>) {
-        let d = t.as_object_type();
-        if let Some(target) = d.target.get() {
+        if let Some(d) = t.object_with_mapper()
+            && let Some(target) = d.target.get()
+        {
             self.set_structured_type_members(t, None, &[], &[], &[]);
             let mapper = d.mapper.get().unwrap();
             let target_properties = self.get_properties_of_object_type(target);
@@ -2363,6 +2365,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 index_infos.push(self.enum_number_index_info);
             }
         }
+        let d = t.as_structured_type();
         if !index_infos.is_empty() {
             d.set_index_infos(self.db, alloc_vec(&self.db.data, index_infos));
         }

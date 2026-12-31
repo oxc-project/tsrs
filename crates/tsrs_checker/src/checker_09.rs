@@ -4125,7 +4125,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         {
             return None;
         }
-        Some(t.as_object_type().target.get().unwrap_or(t))
+        Some(t.object_target().unwrap_or(t))
     }
 
     /// The base recorded for `base_type`'s shape (`get_layout_base_exemplar_key`), found without computing anything

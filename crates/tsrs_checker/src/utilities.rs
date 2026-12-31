@@ -794,8 +794,8 @@ fn compare_types_same_flags<'db: 'cx, 'cx>(
                 // (which reflect the mapping of in-scope type parameters to type arguments).
                 let r = compare_type_mappers(
                     c,
-                    t1.as_object_type().mapper.get(),
-                    t2.as_object_type().mapper.get(),
+                    t1.object_with_mapper().and_then(|o| o.mapper.get()),
+                    t2.object_with_mapper().and_then(|o| o.mapper.get()),
                 );
                 if r != Ordering::Equal {
                     return r;
@@ -829,8 +829,8 @@ fn compare_types_same_flags<'db: 'cx, 'cx>(
                     return r;
                 }
             }
-            let mut m1 = t1.as_object_type().mapper.get();
-            let mut m2 = t2.as_object_type().mapper.get();
+            let mut m1 = t1.object_with_mapper().and_then(|o| o.mapper.get());
+            let mut m2 = t2.object_with_mapper().and_then(|o| o.mapper.get());
             if flags1.intersects(ObjectFlags::Mapped) {
                 // instantiateAnonymousType prepends a fresh type parameter mapping.
                 // Compare the effective instantiation, not the identity of that fresh parameter.

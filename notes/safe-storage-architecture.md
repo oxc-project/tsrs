@@ -298,6 +298,49 @@ does not measure how many pages the allocator retained. These samples
 show why a reduction in total allocations can overstate the change in
 peak RSS.
 
+## Does a separate table per generic target pay off?
+
+The control at `d1de9e8de` stores a hash set behind a borrow guard in
+each generic target. Two prototypes moved the sets to the checker. Both
+used the type's existing arguments for exact equality, kept the lookup
+hash on a miss and let a fork read frozen entries without modifying
+them. One created a table only on the first distinct argument list for
+a target. The other used one table per checker, including the target
+in each key.
+
+| Storage | Serial instructions | Serial elapsed | Serial RSS | Default elapsed | Default RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Table per active target | −0.044% | +0.24% | −0.004% | −0.02% | −0.14% |
+| Table per checker | −0.045% | +0.38% | −0.008% | −0.64% | −0.26% |
+
+The seven-project comparison ran all six orders in each mode after a
+warmup. Output and exit status matched in all 294 invocations. The
+per-target version reduced median instructions on every project but
+increased default peak RSS on MUI Docs by 1.48%, with five of six pairs
+higher. The combined table took longer in serial mode on six projects.
+Neither change went into the compiler.
+
+A separate instrumented run of the per-target version counted tables
+at worker exit and checked the size of each table at lookup time. The
+last column counts hits in tables holding at most two entries as a
+share of all requests, including misses and direct answers from a
+target before it gets a table.
+
+| Project | Tables at exit | At most two entries at exit | Requests | Hits in small tables |
+| --- | ---: | ---: | ---: | ---: |
+| xstate-main | 1,913 | 613 | 208,358 | 1.00% |
+| webpack | 6,167 | 3,309 | 362,146 | 6.48% |
+| vscode | 60,836 | 50,695 | 1,651,771 | 23.48% |
+| mikro-orm | 8,769 | 3,519 | 1,324,896 | 1.67% |
+| drizzle-orm | 2,948 | 627 | 448,214 | 1.54% |
+| supabase-studio | 9,185 | 3,680 | 1,030,608 | 0.54% |
+| mui-docs | 6,830 | 1,187 | 781,926 | 0.24% |
+
+VS Code had both a large number of small tables and frequent hits in
+them. On each of the other six projects those hits accounted for less
+than 7% of requests. Allocating fewer small tables alone would leave
+most lookups on the same path.
+
 ## What to change next
 
 * Separate a stored link from a borrowed view. A four-byte index needs an

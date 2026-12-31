@@ -3368,6 +3368,7 @@ pub struct MemberLayout<'db, 'cx> {
     pub(crate) members: ast::LayoutMembers<'db>, // Uninstantiated symbols keyed by property name; an entry's position is its slot
     pub(crate) declared: u32,
     pub(crate) inherited: &'cx [InheritedMember],
+    #[cfg(target_pointer_width = "32")]
     pub(crate) layout_properties: crate::storage::OvOptionListCell<'cx, P<'db, Symbol<'db>>>, // Lazily created list of layout properties (the symbols in members)
 }
 

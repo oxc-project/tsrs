@@ -2921,12 +2921,19 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return self.get_properties_of_type(t);
         };
         let layout = lazy.layout;
-        if layout.layout_properties.get().is_none() {
-            layout
-                .layout_properties
-                .set(&self.db.data, Some(alloc_vec(&self.db.data, layout.members.values())));
+        #[cfg(target_pointer_width = "64")]
+        {
+            layout.into_ref().members.as_slice()
         }
-        layout.layout_properties.get().unwrap()
+        #[cfg(target_pointer_width = "32")]
+        {
+            if layout.layout_properties.get().is_none() {
+                layout
+                    .layout_properties
+                    .set(&self.db.data, Some(alloc_vec(&self.db.data, layout.members.values())));
+            }
+            layout.layout_properties.get().unwrap()
+        }
     }
 
     // checker.go:19402
@@ -4409,6 +4416,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             members: layout_members.clone(),
             declared: u32::try_from(declared).expect("member count fits the table's slot index"),
             inherited: alloc_slice(&self.db.data, &inherited),
+            #[cfg(target_pointer_width = "32")]
             layout_properties: crate::storage::OvOptionListCell::default(),
         });
         self.member_layout_count += 1;

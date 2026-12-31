@@ -782,12 +782,14 @@ const _: () = {
     assert!(size_of::<SymbolTable>() == size_of::<SymbolMap>() + size_of::<usize>());
 };
 
-/// A proxy is also a symbol with an immutable name. Only a 32-bit host
-/// needs a separate fingerprint in the table.
+// Direct entries can also supply the checker's ordered property slice.
+#[cfg(target_pointer_width = "64")]
+type SymbolMapEntry<'db> = P<'db, Symbol<'db>>;
+
+#[cfg(target_pointer_width = "32")]
 #[derive(Clone, Copy)]
 struct SymbolMapEntry<'db> {
     stored: P<'db, Symbol<'db>>,
-    #[cfg(target_pointer_width = "32")]
     metadata: u32,
 }
 
@@ -809,16 +811,17 @@ impl KeyPrint {
     }
 }
 
-impl<'db> SymbolMapEntry<'db> {
-    const PROXY: u32 = 1 << 31;
+trait MapSlot<'db>: Copy {
+    const PROXY: u32;
 
+    // A table can store an alias under another symbol's name.
     #[inline]
-    fn new(
+    fn with_key(
         db: crate::Db<'db>,
         key: &'db str,
         symbol: P<'db, Symbol<'db>>,
         print: KeyPrint,
-    ) -> SymbolMapEntry<'db> {
+    ) -> Self {
         if same_text(symbol.name(), key) {
             Self::from_parts(symbol, print.0)
         } else {
@@ -827,13 +830,43 @@ impl<'db> SymbolMapEntry<'db> {
     }
 
     #[inline]
+    fn set_symbol(&mut self, db: crate::Db<'db>, key: &'db str, symbol: P<'db, Symbol<'db>>) {
+        *self = Self::with_key(db, key, symbol, self.print());
+    }
+
+    fn from_parts(stored: P<'db, Symbol<'db>>, metadata: u32) -> Self;
+    fn stored(self) -> P<'db, Symbol<'db>>;
+    fn metadata(self) -> u32;
+    fn proxy_target(proxy: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>>;
+    fn handle(self) -> EntryHandle<'db>;
+    fn print(self) -> KeyPrint;
+}
+
+impl<'db> MapSlot<'db> for SymbolMapEntry<'db> {
+    const PROXY: u32 = 1 << 31;
+
+    #[inline]
     fn from_parts(stored: P<'db, Symbol<'db>>, metadata: u32) -> Self {
         #[cfg(target_pointer_width = "64")]
-        debug_assert_eq!(stored.origin.key, metadata);
-        Self {
-            stored,
-            #[cfg(target_pointer_width = "32")]
-            metadata,
+        {
+            debug_assert_eq!(stored.origin.key, metadata);
+            stored
+        }
+        #[cfg(target_pointer_width = "32")]
+        {
+            Self { stored, metadata }
+        }
+    }
+
+    #[inline]
+    fn stored(self) -> P<'db, Symbol<'db>> {
+        #[cfg(target_pointer_width = "64")]
+        {
+            self
+        }
+        #[cfg(target_pointer_width = "32")]
+        {
+            self.stored
         }
     }
 
@@ -841,7 +874,7 @@ impl<'db> SymbolMapEntry<'db> {
     fn metadata(self) -> u32 {
         #[cfg(target_pointer_width = "64")]
         {
-            self.stored.origin.key
+            self.origin.key
         }
         #[cfg(target_pointer_width = "32")]
         {
@@ -856,18 +889,7 @@ impl<'db> SymbolMapEntry<'db> {
 
     #[inline]
     fn handle(self) -> EntryHandle<'db> {
-        EntryHandle { stored: self.stored, tag: (self.metadata() >> 24) as u8 }
-    }
-
-    #[inline]
-    fn key(self) -> &'db str {
-        let stored = self.stored;
-        stored.name()
-    }
-
-    #[inline]
-    fn set_symbol(&mut self, db: crate::Db<'db>, key: &'db str, symbol: P<'db, Symbol<'db>>) {
-        *self = Self::new(db, key, symbol, self.print());
+        EntryHandle { stored: self.stored(), tag: (self.metadata() >> 24) as u8 }
     }
 
     #[inline]
@@ -1146,7 +1168,7 @@ impl<'db> SymbolMap<'db> {
             }
             return Ok(i);
         }
-        let entry = SymbolMapEntry::new(db, name, symbol, KeyPrint::of(hash));
+        let entry = SymbolMapEntry::with_key(db, name, symbol, KeyPrint::of(hash));
         Ok(self.push(entry, hash))
     }
 
@@ -1228,8 +1250,9 @@ impl<'db> SymbolMap<'db> {
     fn search_collision(&self, name: &str, hash: u32, i: usize) -> Option<FoundEntry<'db>> {
         let print = KeyPrint::of(hash);
         let entries = self.full_entries();
-        let matches =
-            |j: usize| j != i && entries[j].print() == print && same_text(entries[j].key(), name);
+        let matches = |j: usize| {
+            j != i && entries[j].print() == print && same_text(entries[j].stored().name(), name)
+        };
         let at = match self.index() {
             None => (i + 1..entries.len()).find(|&j| matches(j)),
             Some(index) => {
@@ -1559,6 +1582,15 @@ impl<'db> LayoutMembers<'db> {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Layout slots always hold the member itself, in declaration order.
+    /// On 64-bit hosts the fingerprint lives on the symbol, so the slot
+    /// array is already the ordered list of symbols.
+    #[cfg(target_pointer_width = "64")]
+    #[inline]
+    pub fn as_slice(&self) -> &[P<'db, Symbol<'db>>] {
+        self.0.full_entries()
     }
 
     pub fn values(&self) -> Vec<P<'db, Symbol<'db>>> {

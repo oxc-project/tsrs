@@ -1379,3 +1379,159 @@ serial pairs, instructions rose 3.14% there. Both builds ranged from
 16.3 to 17.5 billion instructions. Drizzle’s default peak RSS increased
 by 1.49%, 0.88% and 0.61% in the three comparisons (4, 20 and 30 pairs).
 The [gap with the original compiler](safe-storage-architecture.md) remains.
+
+### Borrowed member lists and inference storage trials
+
+A layout keeps members in declaration order. Every stored key is the
+symbol's own name. On 64-bit targets the fingerprint is already on the
+symbol, so the immutable slots can supply the whole property slice.
+This also removes a lazy field and a second array. On 32-bit targets
+the slots still carry a separate fingerprint and the checker keeps
+the cached list.
+
+I tracked the maximum length reached by each populated list of
+inference candidates, including reuse across calls. On seven projects,
+95.7–99.5% needed only one slot. I tried storing that candidate
+in the existing word. A second candidate created a vector, and
+clearing the list kept that buffer for reuse. Snapshots borrowed
+the types but kept independent lists.
+
+A third experiment gave the checker its own indexed storage for alias
+and conditional instantiations. A fork could read a frozen table and
+clone it on the first write. Its median single-threaded peak rose on
+16 projects and its default peak rose on 15. I kept the existing
+tables for those caches.
+
+I compared each change separately against the safe build at
+`d1de9e8de`. The four release binaries used Rust 1.100.1, fat LTO, one
+code generation unit, full debug information and no stripping on the
+same M3 Max. With `TSRS_FAST=1`, each project and mode ran once per
+binary for warmup, then four times in a balanced order. Each build
+occupied each position once and followed each other build once.
+All 880 invocations agreed on output and exit status within their
+project and mode.
+
+| Change | Serial instructions | Serial elapsed | Serial RSS | Default elapsed | Default RSS |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Borrow ordered member slots | −0.05% | −0.16% | −0.08% | −0.33% | −0.26% |
+| Index per-checker maps | −0.02% | −0.13% | +0.05% | −0.15% | +0.17% |
+| Keep the first candidate inline | −0.04% | +0.05% | −0.12% | −0.65% | −0.15% |
+
+Each cell below gives single-threaded instructions, default peak RSS
+and default elapsed time in that order. The control uses billions of
+instructions, MiB and milliseconds. Other columns give changes
+relative to that control. Each value compares medians across runs.
+
+| Project | Control | Borrowed list | Indexed maps | Inline candidate |
+| --- | ---: | ---: | ---: | ---: |
+| vscode | 69.37 / 2598.4 / 945.1 | −0.04% / −0.46% / +0.38% | −0.02% / −0.06% / +0.09% | −0.08% / −0.37% / −0.37% |
+| xstate-main | 5.23 / 273.0 / 126.7 | −0.06% / +0.21% / +0.43% | −0.03% / +0.21% / −0.53% | −0.17% / −0.26% / −0.63% |
+| webpack | 9.03 / 513.2 / 155.5 | −0.05% / −1.59% / −0.62% | −0.01% / +0.32% / −0.44% | −0.04% / −1.10% / −2.14% |
+| mui-docs | 31.84 / 1477.1 / 1094.8 | +1.17% / −2.78% / −1.71% | +0.01% / +0.40% / −1.03% | +1.94% / −1.29% / −1.68% |
+| Compiler | 1.44 / 88.5 / 64.7 | −0.04% / −0.08% / −2.79% | +0.00% / +0.02% / −0.51% | −0.03% / +0.04% / −0.68% |
+| Compiler-Unions | 2.38 / 95.4 / 94.7 | −0.08% / −0.50% / +0.72% | +0.02% / +0.13% / +0.06% | +0.01% / +0.11% / −1.69% |
+| cal-diy | 26.65 / 1777.0 / 738.1 | −0.13% / +0.06% / −7.83% | +1.00% / +0.37% / +1.10% | −0.14% / −0.31% / −5.80% |
+| formbricks-web | 36.01 / 1982.6 / 776.5 | −1.43% / +0.13% / −0.43% | −1.40% / +0.37% / −1.53% | −1.44% / +0.35% / +0.13% |
+| supabase-studio | 36.69 / 1688.3 / 822.4 | −0.05% / −0.14% / −1.84% | −0.03% / −0.29% / −1.21% | +0.97% / −0.21% / −1.31% |
+| t3code-server | 29.87 / 1826.8 / 701.0 | −0.05% / −0.57% / −0.91% | +0.00% / −0.36% / +0.02% | −0.28% / −1.48% / −1.42% |
+| mikro-orm | 35.40 / 1691.5 / 635.3 | −0.06% / −0.74% / −1.36% | −0.03% / +0.04% / +1.37% | −0.04% / −0.15% / −0.37% |
+| next-packages-next | 14.77 / 663.8 / 251.5 | −0.03% / −0.34% / +1.44% | −0.00% / +1.17% / −1.32% | +0.01% / +0.50% / +1.69% |
+| next-root | 16.34 / 543.9 / 414.1 | −0.02% / −0.22% / +1.08% | −0.01% / −0.09% / +0.42% | −0.04% / −0.18% / +1.76% |
+| storybook | 8.52 / 489.6 / 182.0 | −0.06% / −1.43% / −0.95% | −0.03% / −0.14% / −0.29% | −0.03% / −0.59% / −0.84% |
+| nuxt | 8.52 / 491.2 / 202.8 | −0.03% / +0.17% / +2.17% | +0.00% / −0.18% / +0.58% | −0.03% / +0.23% / −0.76% |
+| playwright | 6.36 / 463.2 / 131.6 | −0.08% / +0.90% / +1.14% | −0.04% / +1.15% / +0.12% | −0.06% / +2.42% / +3.14% |
+| drizzle-orm | 5.20 / 568.0 / 166.8 | −0.06% / +2.48% / +0.00% | −0.05% / +1.34% / −0.96% | −0.04% / +0.51% / −0.03% |
+| typeorm | 6.67 / 272.9 / 185.2 | −0.08% / −0.39% / −1.22% | −0.04% / −0.61% / −1.98% | −0.06% / −0.15% / −2.85% |
+| date-fns | 3.95 / 205.9 / 134.9 | −0.02% / −0.60% / +0.68% | −0.04% / +0.59% / −0.80% | −0.07% / −0.14% / +0.31% |
+| opencode-core | 21.41 / 1970.6 / 891.3 | −0.05% / +0.30% / −2.46% | −0.01% / +1.11% / +1.95% | −0.05% / −0.46% / −3.39% |
+| lobehub | 152.76 / 6763.0 / 4214.5 | −0.01% / +0.23% / −0.22% | +0.44% / +0.23% / −0.01% | −0.04% / +0.35% / +1.07% |
+| sentry | 71.95 / 2432.7 / 1181.0 | −1.67% / −0.31% / +1.20% | −1.62% / +0.01% / +0.06% | −1.66% / −0.12% / +0.48% |
+
+The borrowed list reduced instructions in 79 of 88 single-threaded
+pairs. The inline candidate did so in 75. The respective counts for lower
+single-threaded RSS were 65 and 69. Default elapsed time was lower
+in 49 and 46 pairs. These results support reducing allocation and
+instruction count. They do not establish a general speedup.
+
+I repeated cases with a higher median time, RSS or instruction count.
+Both variants and the same control ran in all six orders equally often
+after warmup. The first repeat covered 17 projects and 840
+invocations. Both variants reduced default peak RSS in 131 of 204
+pairs, and reduced single-threaded RSS in 43 and 41 of 54 pairs,
+respectively. In this selected group the median default elapsed time
+rose 0.59% for both, with lower times in 95 and 101 of 204 pairs.
+All output and exit statuses agreed with the first comparison.
+
+The entries below use the same metric order. Each row uses just one
+mode, so the memory and time in serial rows use one thread. A dash
+omits the multithreaded instruction count. Rounds exclude warmups.
+
+| Project | Mode | Rounds | Borrowed list | Inline candidate |
+| --- | --- | ---: | ---: | ---: |
+| mui-docs | serial | 18 | −0.07% / −0.70% / +0.24% | −0.01% / −0.04% / +0.07% |
+| date-fns | serial | 6 | −0.03% / −0.04% / +0.66% | −0.06% / −0.11% / −0.24% |
+| date-fns | default | 12 | – / −0.48% / −0.26% | – / +0.32% / −0.45% |
+| lobehub | serial | 6 | −0.04% / −0.09% / +0.59% | +0.03% / −0.17% / +0.35% |
+| lobehub | default | 18 | – / −0.04% / +1.25% | – / −0.19% / +1.02% |
+| vscode | default | 12 | – / −0.26% / +0.60% | – / −0.30% / +1.64% |
+| xstate-main | default | 12 | – / −0.30% / +0.15% | – / −0.76% / +0.03% |
+| Compiler-Unions | default | 12 | – / −0.25% / −1.09% | – / −0.26% / +0.18% |
+| cal-diy | serial | 6 | −0.05% / +0.00% / −0.81% | −0.03% / −0.27% / −0.13% |
+| cal-diy | default | 12 | – / −0.45% / +1.16% | – / −0.73% / +0.92% |
+| formbricks-web | default | 18 | – / −0.25% / +1.36% | – / −0.18% / +0.58% |
+| next-packages-next | serial | 6 | −1.07% / −0.34% / −1.34% | −0.85% / −0.04% / −0.13% |
+| next-packages-next | default | 18 | – / −0.09% / +0.40% | – / −0.17% / −0.73% |
+| next-root | default | 12 | – / +0.16% / +0.97% | – / −0.06% / +0.87% |
+| nuxt | default | 12 | – / +0.36% / −0.34% | – / +0.14% / −1.70% |
+| playwright | default | 18 | – / −0.17% / −1.13% | – / +1.13% / +1.32% |
+| drizzle-orm | default | 12 | – / +0.39% / +0.40% | – / +0.30% / +1.64% |
+| opencode-core | default | 12 | – / −0.13% / +0.64% | – / −0.66% / +0.59% |
+| sentry | serial | 6 | −0.06% / −0.19% / +0.82% | −0.04% / −0.23% / +0.18% |
+| sentry | default | 12 | – / −0.48% / +0.59% | – / −0.27% / +1.07% |
+| supabase-studio | serial | 6 | −0.02% / +0.13% / +0.91% | −0.03% / −0.10% / +0.49% |
+| Compiler | default | 12 | – / −0.05% / +0.99% | – / +0.11% / −0.46% |
+
+A longer check repeated 6 of those projects in the same six orders.
+All 693 invocations matched again. The entries use the same units
+and order as the preceding table.
+
+| Project | Mode | Rounds | Borrowed list | Inline candidate |
+| --- | --- | ---: | ---: | ---: |
+| playwright | serial | 12 | −0.04% / −0.11% / −0.00% | −0.04% / −0.11% / +0.79% |
+| playwright | default | 36 | – / −0.55% / +0.53% | – / −0.48% / +0.99% |
+| drizzle-orm | serial | 12 | −0.03% / −0.02% / +0.12% | −0.01% / −0.11% / −0.08% |
+| drizzle-orm | default | 36 | – / −0.48% / −0.69% | – / −0.29% / −0.90% |
+| nuxt | default | 36 | – / −0.34% / +0.65% | – / +0.08% / +0.25% |
+| next-root | default | 24 | – / −0.51% / −0.36% | – / −0.07% / +0.01% |
+| date-fns | serial | 18 | −0.03% / +0.00% / +0.28% | −0.03% / −0.08% / +0.25% |
+| date-fns | default | 24 | – / +0.14% / −0.48% | – / −0.02% / −0.66% |
+| sentry | default | 24 | – / −0.48% / −0.04% | – / −0.25% / +1.86% |
+
+I left the inline candidate experiment out. With the default checker
+count, Sentry took 0.48%, 1.07% and 1.86% longer across the three
+comparisons. It was slower in 3 of 4, 9 of 12 and 16 of 24 matched
+rounds. Its lower peak RSS did not justify that repeated slowdown.
+
+The last repeat used only the borrowed list and the control. The two
+binaries alternated first position after warmup. All 184 invocations
+matched on output and exit status. Counts in parentheses show how
+often a measurement fell in a matched pair. Percentages compare
+the two medians.
+
+| Project | Mode | Pairs | Instructions | Peak RSS | Elapsed |
+| --- | --- | ---: | ---: | ---: | ---: |
+| lobehub | serial | 12 | +0.39% (6) | −0.09% (12) | −0.28% (7) |
+| supabase-studio | serial | 16 | −0.05% (8) | −0.06% (12) | −0.65% (9) |
+| nuxt | default | 48 | – | −0.59% (29) | +0.07% (24) |
+| sentry | serial | 12 | −0.10% (9) | −0.20% (10) | +0.20% (8) |
+
+Across the first run and the three repeats, the borrowed list reduced
+single-threaded instructions in 172 of 224 pairs and default peak RSS
+in 329 of 520. The median paired change in serial instructions was
+negative for every project. The +0.39% instruction result on LobeHub
+in the last repeat split evenly by pair. On Nuxt, the single-threaded
+peak rose in all four original pairs. With default checkers Nuxt took
+longer in 58 of 100 pairs. Its median paired time rose 3.14% when the
+control ran first and fell 1.14% when it ran second. The last 48 pairs
+split evenly. I kept the borrowed list for the allocation and instruction
+savings. The time difference remains uncertain.

@@ -620,6 +620,11 @@ fn layout_snapshots_keep_first_symbols_and_slots_after_reuse() {
         assert!(members.is_empty());
         assert_eq!(snapshot.len(), len);
         assert_eq!(snapshot.values(), symbols[..len]);
+        #[cfg(target_pointer_width = "64")]
+        {
+            assert_eq!(snapshot.as_slice(), &symbols[..len]);
+            assert_eq!(members.as_slice(), &[]);
+        }
         let mut filter = NameFilter::default();
         filter.add_layout_keys(&snapshot);
         for (i, &symbol) in symbols[..len].iter().enumerate() {

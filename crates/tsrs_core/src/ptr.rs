@@ -241,7 +241,8 @@ impl<T> P<T> {
         {
             let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::base().addr());
             debug_assert!(
-                off < crate::reserve::RESERVE && off & 7 == 0 && off != 0,
+                (crate::reserve::RESERVE_START..crate::reserve::RESERVE).contains(&off)
+                    && off & 7 == 0,
                 "P::from_arena outside the arena"
             );
             // SAFETY: `r` is an arena object (this function's contract), and the reservation's first granule is never
@@ -424,7 +425,8 @@ impl<T> P<T> {
     #[track_caller]
     pub fn from_static(r: &'static T) -> P<T> {
         let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::base().addr());
-        if off >= crate::reserve::RESERVE || off & 7 != 0 || off == 0 {
+        if !(crate::reserve::RESERVE_START..crate::reserve::RESERVE).contains(&off) || off & 7 != 0
+        {
             from_static_failed(std::any::type_name::<T>(), std::ptr::from_ref::<T>(r).addr());
         }
         P(
@@ -483,9 +485,15 @@ impl<T: ?Sized> P<T> {
     {
         // SAFETY: a handle is the offset of a live arena object from the base of the reservation it lives in.
         unsafe {
-            &*crate::reserve::base()
-                .add((self.0.get() as usize) << crate::reserve::UNIT_SHIFT)
-                .cast::<T>()
+            if crate::reserve::BASE_ADDR == 0 {
+                &*std::ptr::with_exposed_provenance::<T>(
+                    (self.0.get() as usize) << crate::reserve::UNIT_SHIFT,
+                )
+            } else {
+                &*crate::reserve::base()
+                    .add((self.0.get() as usize) << crate::reserve::UNIT_SHIFT)
+                    .cast::<T>()
+            }
         }
     }
 

@@ -283,12 +283,13 @@ Three ways to tell a shared object from a private one:
 - **A bit in the type header.** It costs no space: the 24-byte header (types.rs:1104-1112) has 3 bytes of padding
   after the one-byte `data_tag` (1308). But a read of a payload field would have to load the header. Signatures,
   index infos, symbols, mappers and link records have no common header.
-- **Pointer tagging.** A `P` is a 32-bit handle that counts 8-byte units over a 32 GiB reservation (ptr.rs:128-136,
+- **Pointer tagging.** A `P` is a 32-bit handle that counts 8-byte units over a 32 GiB handle space (ptr.rs:128-136,
   reserve.rs:18-20), so no bit is spare. But the reservation sits at a constant address (`BASE_ADDR =
-  0x4001_0000_0000`, `0x0011_0000_0000` on Linux arm64, reserve.rs:51, chosen because "a loaded base cost ~25% more
-  instructions"). If a window of the reservation is kept for the frozen region, for example its top 4 GiB, then "is
-  this object frozen" is one comparison of the handle (or of the address minus a constant) against a constant. It
-  needs no load and works for every kind of object. **This is the option chosen.**
+  0x4001_0000_0000` on x86-64/macOS, `0` mapping 4-32 GiB = 28 GiB usable on Linux arm64 — previously
+  `0x0011_0000_0000` — reserve.rs, chosen because "a loaded base cost ~25% more instructions"). If a window of the
+  reservation is kept for the frozen region, for example its top 4 GiB, then "is this object frozen" is one comparison
+  of the handle (or of the address minus a constant) against a constant. It needs no load and works for every kind of
+  object. **This is the option chosen.**
 - **An indirection for shared objects only** (a separate handle type). Every function that takes a `P<Type>` would
   have to handle both, which is the monomorphized checker the spike considered and did not build ("doubles the
   checker's code", section 10.5).

@@ -904,12 +904,27 @@ fn watch_keeps_configs_extended_by_references() {
     };
     let first = base(&w);
     assert_eq!(first.0, "/home/src/workspaces/project/out");
-    for i in 0..4 {
-        let path = format!("/home/src/workspaces/project/c{i}.ts");
-        let full_builds = w.full_builds();
-        w.write(&path, "export const c = 1;");
-        w.send(&[(EventKind::UPDATE, &path)]);
-        assert_eq!(w.full_builds(), full_builds + 1);
-        assert_eq!(base(&w), first);
-    }
+    let add_files = |w: &mut Watch, name: &str| {
+        for i in 0..4 {
+            let path = format!("/home/src/workspaces/project/{name}{i}.ts");
+            let full_builds = w.full_builds();
+            w.write(&path, "export const c = 1;");
+            w.send(&[(EventKind::UPDATE, &path)]);
+            assert_eq!(w.full_builds(), full_builds + 1);
+            assert_eq!(base(w), first);
+        }
+    };
+    add_files(&mut w, "c");
+
+    // An edit of the config itself starts a new cache.
+    let config = "/home/src/workspaces/project/tsconfig.json";
+    let full_builds = w.full_builds();
+    w.write(
+        config,
+        r#"{"compilerOptions": {"strict": false}, "files": ["a.ts"], "include": ["*.ts"], "references": [{"path": "./lib"}]}"#,
+    );
+    w.send(&[(EventKind::UPDATE, config)]);
+    assert_eq!(w.full_builds(), full_builds + 1);
+    assert_eq!(base(&w), first);
+    add_files(&mut w, "d");
 }

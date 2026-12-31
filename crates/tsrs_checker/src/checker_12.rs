@@ -351,7 +351,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 pub(crate) fn get_type_reference_name<'db>(node: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
     match node.kind() {
         Kind::TypeReference => {
-            return Some(node.as_type_reference_node().type_name);
+            return Some(node.as_type_reference_node().type_name());
         }
         Kind::ExpressionWithTypeArguments => {
             // We only support expressions that are simple qualified names. For other
@@ -1895,10 +1895,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if let Some(result) = slot.get() {
             return result;
         }
-        let result = if d.combined_mapper.get().is_some() {
+        let result = if let Some(mapper) = results.combined_mapper {
             let node = d.root.unwrap().node.unwrap().as_conditional_type_node().true_type;
             let branch = self.get_type_from_type_node(node);
-            self.instantiate_type(branch, d.combined_mapper.get())
+            self.instantiate_type(branch, Some(mapper))
         } else {
             self.get_true_type_from_conditional_type(t)
         };
@@ -3125,9 +3125,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             root,
             self.instantiate_type(root.check_type.unwrap(), mapper),
             self.instantiate_type(root.extends_type.unwrap(), mapper),
+            mapper,
+            combined_mapper,
         );
-        data.mapper.set(mapper);
-        data.combined_mapper.set(combined_mapper);
         self.new_type(TypeFlags::Conditional, ObjectFlags::None, data)
     }
 
@@ -3501,7 +3501,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let t = self.get_base_constraint_or_type(t);
         // Scan intersections such that tagged literal types are considered unit types.
         if t.flags().intersects(TypeFlags::Intersection) {
-            return t.as_intersection_type().types.iter().any(|&t| is_unit_type(t));
+            return t.as_intersection_type().types().iter().any(|&t| is_unit_type(t));
         }
         is_unit_type(t)
     }
@@ -3509,7 +3509,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // checker.go:25894
     pub(crate) fn extract_unit_type(t: P<'cx, Type<'db, 'cx>>) -> P<'cx, Type<'db, 'cx>> {
         if t.flags().intersects(TypeFlags::Intersection) {
-            let u = t.as_intersection_type().types.iter().copied().find(|&t| is_unit_type(t));
+            let u = t.as_intersection_type().types().iter().copied().find(|&t| is_unit_type(t));
             if let Some(u) = u {
                 return u;
             }
@@ -3750,7 +3750,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return f(self, t);
         }
         let u = t.as_union_type();
-        let mut types = u.types;
+        let mut types = u.types();
         if let Some(origin) = u.origin()
             && origin.flags().intersects(TypeFlags::Union)
         {

@@ -569,9 +569,12 @@ pub use packed_pair::{
 };
 #[forbid(unsafe_code)]
 mod pair;
-pub use pair::{AlignedSlice, PointerList, PointerPair, PointerSlice, ShortPointerList};
+pub use pair::{
+    AlignedSlice, ArraySlice, LongerList, PointerList, PointerPair, PointerSlice, ShortPointerList,
+};
 
 mod plain;
+pub use plain::{DeferredLink, FixedLink};
 
 #[cfg(target_pointer_width = "64")]
 shared_pointer!([<'a>] PackedText<'a>, atomic_ref::AtomicRef<'a, &'a str>,

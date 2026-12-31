@@ -497,6 +497,138 @@ impl<'db> ModifierList<'db> {
     }
 }
 
+// The symbol is the only field common to these declarations. When the
+// parser supplies optional syntax, keep the symbol beside it so that
+// rebinding leaves the original syntax available to every reader.
+type DeclarationEntry<'db> = tsrs_core::ptr::PointerPair<'db, Symbol<'db>, DeclarationExtras<'db>>;
+
+#[derive(Default)]
+pub struct DeclarationSymbol<'db>(OwnedCell<DeclarationEntry<'db>>);
+
+#[doc(hidden)]
+pub struct DeclarationExtras<'db> {
+    fields: RareDeclaration<'db>,
+    symbol: OwnedCell<Option<P<'db, Symbol<'db>>>>,
+}
+
+impl<'db> DeclarationSymbol<'db> {
+    #[inline]
+    pub(crate) fn with_syntax(db: crate::Db<'db>, fields: RareDeclaration<'db>) -> Self {
+        let extra = crate::store(db, DeclarationExtras { fields, symbol: OwnedCell::default() });
+        Self(OwnedCell::new(DeclarationEntry::Indirect(extra)))
+    }
+
+    #[inline]
+    pub(crate) fn syntax(&self) -> Option<&'db RareDeclaration<'db>> {
+        match self.0.get() {
+            DeclarationEntry::Direct(_) => None,
+            DeclarationEntry::Indirect(extra) => Some(&extra.into_ref().fields),
+        }
+    }
+
+    #[inline]
+    pub fn get(&self) -> Option<P<'db, Symbol<'db>>> {
+        match self.0.get() {
+            DeclarationEntry::Direct(symbol) => symbol,
+            DeclarationEntry::Indirect(extra) => extra.symbol.get(),
+        }
+    }
+
+    #[inline]
+    pub fn set(&self, symbol: Option<P<'db, Symbol<'db>>>) {
+        match self.0.get() {
+            DeclarationEntry::Direct(_) => self.0.set(DeclarationEntry::Direct(symbol)),
+            DeclarationEntry::Indirect(extra) => extra.symbol.set(symbol),
+        }
+    }
+}
+
+// Named members usually have only a name. The optional question or
+// exclamation token is immutable too. Reparsed modifiers and types
+// remain independent cells.
+pub(crate) struct MemberName<'db>(tsrs_core::ptr::FixedLink<'db, Node<'db>, PostfixName<'db>>);
+
+struct PostfixName<'db> {
+    name: P<'db, Node<'db>>,
+    token: P<'db, Node<'db>>,
+}
+type NameChoice<'db> = tsrs_core::ptr::PointerPair<'db, Node<'db>, PostfixName<'db>>;
+
+impl<'db> MemberName<'db> {
+    #[inline]
+    pub(crate) fn new(
+        db: crate::Db<'db>,
+        name: P<'db, Node<'db>>,
+        postfix: Option<P<'db, Node<'db>>>,
+    ) -> Self {
+        let choice = if let Some(token) = postfix {
+            NameChoice::Indirect(P::new(db, PostfixName { name, token }))
+        } else {
+            NameChoice::Direct(Some(name))
+        };
+        Self(tsrs_core::ptr::FixedLink::new(choice))
+    }
+    #[inline]
+    pub(crate) fn name(&self) -> P<'db, Node<'db>> {
+        match self.0.get() {
+            NameChoice::Direct(name) => name.unwrap(),
+            NameChoice::Indirect(pair) => pair.name,
+        }
+    }
+    #[inline]
+    pub(crate) fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
+        match self.0.get() {
+            NameChoice::Direct(_) => None,
+            NameChoice::Indirect(pair) => Some(pair.token),
+        }
+    }
+}
+
+// A plain type reference fits in the node's payload word. Only a
+// reference with type arguments needs a second record. Preserve an
+// explicit empty list as well as its source range and identity.
+pub struct TypeReferenceNode<'db>(
+    tsrs_core::ptr::FixedLink<'db, Node<'db>, ReferenceWithArguments<'db>>,
+);
+
+struct ReferenceWithArguments<'db> {
+    name: P<'db, Node<'db>>,
+    arguments: P<'db, NodeList<'db>>,
+}
+
+type TypeNameLink<'db> = tsrs_core::ptr::PointerPair<'db, Node<'db>, ReferenceWithArguments<'db>>;
+
+impl<'db> TypeReferenceNode<'db> {
+    #[inline]
+    pub(crate) fn new(
+        db: crate::Db<'db>,
+        name: P<'db, Node<'db>>,
+        arguments: Option<P<'db, NodeList<'db>>>,
+    ) -> Self {
+        let link = match arguments {
+            None => TypeNameLink::Direct(Some(name)),
+            Some(arguments) => {
+                TypeNameLink::Indirect(P::new(db, ReferenceWithArguments { name, arguments }))
+            }
+        };
+        Self(tsrs_core::ptr::FixedLink::new(link))
+    }
+    #[inline]
+    pub fn type_name(&self) -> P<'db, Node<'db>> {
+        match self.0.get() {
+            TypeNameLink::Direct(name) => name.unwrap(),
+            TypeNameLink::Indirect(data) => data.name,
+        }
+    }
+    #[inline]
+    pub fn type_arguments(&self) -> Option<P<'db, NodeList<'db>>> {
+        match self.0.get() {
+            TypeNameLink::Direct(_) => None,
+            TypeNameLink::Indirect(data) => Some(data.arguments),
+        }
+    }
+}
+
 // AST Node
 /// A synthetic argument type belongs to one checker. Forks can read the
 /// prefix inherited from their seed, but cannot exchange newly created IDs.
@@ -600,7 +732,7 @@ impl<'db> Node<'db> {
     }
     #[inline]
     pub(crate) fn try_payload<T: NodePayload<'db>>(&self) -> Option<&T> {
-        T::project(&self.slots)
+        T::project(self)
     }
 }
 
@@ -687,8 +819,21 @@ impl<'db> Node<'db> {
     }
     #[inline]
     pub fn set_loc(&self, db: crate::Db<'db>, loc: TextRange) {
-        if self.data_tag() == NodeDataTag::Identifier && loc.end() != self.end() {
-            crate::identifier::check_source_identifier_loc(self, loc);
+        match &self.slots {
+            NodeLinks::Identifier(..) if loc.end() != self.end() => {
+                crate::identifier::check_source_identifier_loc(self, loc);
+            }
+            NodeLinks::StringLiteral(_, _, _, link) if loc.end() != self.end() => {
+                self.resolve_string_literal(link);
+                // Publish the stored value before changing the source end.
+                std::sync::atomic::fence(Ordering::Release);
+            }
+            NodeLinks::NumericLiteral(_, _, _, link) if loc.end() != self.end() => {
+                self.resolve_numeric_literal(link);
+                // Publish the stored value before changing the source end.
+                std::sync::atomic::fence(Ordering::Release);
+            }
+            _ => {}
         }
         self.write_location(db, loc);
     }
@@ -839,8 +984,7 @@ impl<'db> Node<'db> {
         match self.kind() {
             Kind::Identifier => self.as_identifier().text(),
             Kind::PrivateIdentifier => self.as_private_identifier().text(),
-            Kind::StringLiteral => self.as_string_literal().text(),
-            Kind::NumericLiteral => self.as_numeric_literal().text(),
+            Kind::StringLiteral | Kind::NumericLiteral => self.literal_text(),
             Kind::BigIntLiteral => self.as_big_int_literal().text(),
             Kind::MetaProperty => self.as_meta_property().name.text(),
             Kind::NoSubstitutionTemplateLiteral => {
@@ -2218,7 +2362,7 @@ impl<'db> NodeFactory<'db> {
         let value = SourceFile {
             db: self.db,
             handles: OnceLock::new(),
-            declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+            declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
             locals_container_base: LocalsContainerBase {
                 locals: OwnedCell::new(None),
                 next_container: OwnedCell::new(None),
@@ -3351,4 +3495,182 @@ impl NodeFactory<'_> {
         reason = "The factory keeps the same instance API for node construction, hooks and arena lifecycle operations."
     )]
     pub fn release_arenas(&self) {}
+}
+
+// Like identifiers, short literals can borrow a suffix of their source range.
+// Six bits hold the byte length, the seventh remembers a single quote.
+// An escaped string or a normalized number already has its own spelling.
+type LiteralLink<'db, T> = tsrs_core::ptr::DeferredLink<'db, IdentifierSourceData<'db>, T>;
+const SINGLE_QUOTE: u8 = 1 << 6;
+
+impl<'db> ParsedNodeFactory<'_, 'db> {
+    #[inline]
+    pub fn source_literal(
+        &self,
+        source: IdentifierSource<'db>,
+        kind: Kind,
+        text: &'db str,
+        flags: TokenFlags,
+    ) -> P<'db, Node<'db>> {
+        assert!(matches!(kind, Kind::StringLiteral | Kind::NumericLiteral));
+        let string = kind == Kind::StringLiteral;
+        let flags = flags
+            & if string { TokenFlags::StringLiteralFlags } else { TokenFlags::NumericLiteralFlags };
+        tsrs_core::shared_graph!(
+            {
+                let _ = source;
+            },
+            {
+                if text.len() < usize::from(SINGLE_QUOTE)
+                    && (flags.is_empty() || (string && flags == TokenFlags::SingleQuote))
+                    && let Some(file) = source.0
+                    && let Some(end) = self.loc.end().source_offset()
+                    && let Some(end) = (end as usize).checked_sub(usize::from(string))
+                    && end <= file.text.len()
+                    && text.len() <= end
+                    && std::ptr::eq(
+                        file.text.as_ptr().wrapping_add(end - text.len()),
+                        text.as_ptr(),
+                    )
+                {
+                    let factory = self.factory;
+                    factory.text_count.set(factory.text_count.get() + 1);
+                    let tag = text.len() as u8 | if flags.is_empty() { 0 } else { SINGLE_QUOTE };
+                    let markers = OwnedCell::new(tag << 1);
+                    let id = AtomicU32::new(0);
+                    let slots = if string {
+                        NodeLinks::StringLiteral(markers, kind, id, LiteralLink::new(file))
+                    } else {
+                        NodeLinks::NumericLiteral(markers, kind, id, LiteralLink::new(file))
+                    };
+                    let fields = node_fields(self.loc, self.flags);
+                    let wide = fields.loc.get() == WIDE;
+                    let n = Node::from_parts(fields, slots);
+                    let node = factory.local.alloc_dropless(n);
+                    if wide {
+                        node.set_long_location(factory.db, self.loc);
+                    }
+                    return factory.created(node);
+                }
+            }
+        );
+        if string {
+            self.new_string_literal(text, flags)
+        } else {
+            self.new_numeric_literal(text, flags)
+        }
+    }
+}
+
+impl<'db> Node<'db> {
+    #[inline]
+    pub(crate) fn slots(&self) -> &NodeLinks<'db> {
+        &self.slots
+    }
+
+    // Read the end before the slot. A move publishes a complete record
+    // before changing the range, so a new end never selects the old link.
+    #[inline]
+    fn literal_source<T>(
+        &self,
+        link: &LiteralLink<'db, T>,
+        quoted: bool,
+    ) -> Result<&'db T, (crate::Db<'db>, &'db str, TokenFlags)> {
+        let end = self.end();
+        // Acquire pairs with set_loc's Release fence if this read sees the new end.
+        std::sync::atomic::fence(Ordering::Acquire);
+        let file = match link.get() {
+            Ok(record) => return Ok(record),
+            Err(source) => source,
+        };
+        let tag = self.markers() >> 1;
+        let len = usize::from(tag & (SINGLE_QUOTE - 1));
+        let end = end.expect_source("a source literal has an end") as usize - usize::from(quoted);
+        let flags =
+            if tag & SINGLE_QUOTE == 0 { TokenFlags::None } else { TokenFlags::SingleQuote };
+        Err((file.db, &file.text[end - len..end], flags))
+    }
+
+    #[inline]
+    fn literal_text(&self) -> &'db str {
+        match &self.slots {
+            NodeLinks::StringLiteral(_, _, _, link) => match self.literal_source(link, true) {
+                Ok(v) => v.text(),
+                Err((_, text, _)) => text,
+            },
+            NodeLinks::NumericLiteral(_, _, _, link) => match self.literal_source(link, false) {
+                Ok(v) => v.text(),
+                Err((_, text, _)) => text,
+            },
+            _ => unreachable!("expected literal data"),
+        }
+    }
+
+    /// Read literal flags without asking for a separately allocated payload.
+    #[inline]
+    pub fn literal_token_flags(&self) -> TokenFlags {
+        match &self.slots {
+            NodeLinks::StringLiteral(_, _, _, link) => {
+                if let Ok(data) = link.get() {
+                    return data.token_flags();
+                }
+                if self.markers() & (SINGLE_QUOTE << 1) == 0 {
+                    TokenFlags::None
+                } else {
+                    TokenFlags::SingleQuote
+                }
+            }
+            NodeLinks::NumericLiteral(_, _, _, link) => {
+                link.get().map_or(TokenFlags::None, NumericLiteral::token_flags)
+            }
+            _ => self.literal_like_data().expect("expected a literal").token_flags(),
+        }
+    }
+    pub(crate) fn resolve_string_literal(
+        &self,
+        link: &LiteralLink<'db, StringLiteral<'db>>,
+    ) -> &'db StringLiteral<'db> {
+        match self.literal_source(link, true) {
+            Ok(record) => record,
+            Err((db, text, flags)) => tsrs_core::shared_graph!(
+                {
+                    let _ = (db, text, flags);
+                    unreachable!("shared graphs store complete literal records")
+                },
+                link.publish(P::new(
+                    db,
+                    StringLiteral {
+                        literal_like_node_base: LiteralLikeNodeBase {
+                            text,
+                            token_flags: OwnedCell::new(flags)
+                        }
+                    }
+                ))
+            ),
+        }
+    }
+
+    pub(crate) fn resolve_numeric_literal(
+        &self,
+        link: &LiteralLink<'db, NumericLiteral<'db>>,
+    ) -> &'db NumericLiteral<'db> {
+        match self.literal_source(link, false) {
+            Ok(record) => record,
+            Err((db, text, flags)) => tsrs_core::shared_graph!(
+                {
+                    let _ = (db, text, flags);
+                    unreachable!("shared graphs store complete literal records")
+                },
+                link.publish(P::new(
+                    db,
+                    NumericLiteral {
+                        literal_like_node_base: LiteralLikeNodeBase {
+                            text,
+                            token_flags: OwnedCell::new(flags)
+                        }
+                    }
+                ))
+            ),
+        }
+    }
 }

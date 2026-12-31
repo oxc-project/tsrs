@@ -280,13 +280,26 @@ pub fn parse_source_file_embedded<'db>(
     parse_source_file_static(db, opts, source_text, script_kind)
 }
 
+/// Parse the embedded declarations immediately when every deferred list
+/// would be requested before the first checker starts.
+pub fn parse_eager_library<'db>(
+    db: tsrs_ast::Db<'db>,
+    opts: SourceFileParseOptions,
+    source_text: &'static str,
+    script_kind: ScriptKind,
+) -> P<'db, SourceFile<'db>> {
+    parse_with_members(db, opts, source_text, script_kind, None, false)
+}
+
 fn parse_source_file_static<'db>(
     db: tsrs_ast::Db<'db>,
     opts: SourceFileParseOptions,
     source_text: &'db str,
     script_kind: ScriptKind,
 ) -> P<'db, SourceFile<'db>> {
-    parse_with_members(db, opts, source_text, script_kind, None)
+    // Relaxed: the CLI configures lazy parsing before creating parser workers.
+    let defer = LAZY_DTS.load(std::sync::atomic::Ordering::Relaxed);
+    parse_with_members(db, opts, source_text, script_kind, None, defer)
 }
 
 /// A bundled library keeps the outcomes of its isolated member probes
@@ -319,7 +332,7 @@ impl BundledDeclarations {
 
     pub fn parse<'db>(&self, db: tsrs_ast::Db<'db>) -> P<'db, SourceFile<'db>> {
         tsrs_ast::lazylist::set_parse_hook(reparse_lazy_list);
-        parse_with_members(db, self.options.clone(), self.source, self.kind, Some(self))
+        parse_with_members(db, self.options.clone(), self.source, self.kind, Some(self), true)
     }
 }
 
@@ -374,6 +387,7 @@ fn parse_with_members<'db>(
     source_text: &'db str,
     script_kind: ScriptKind,
     library: Option<&BundledDeclarations>,
+    defer: bool,
 ) -> P<'db, SourceFile<'db>> {
     tsrs_core::arena::FileRecords::parse(
         || {
@@ -386,7 +400,7 @@ fn parse_with_members<'db>(
                 return p.parse_json_text();
             }
             p.member_plan = library.map(|library| Box::new(MemberPlan::new(library)));
-            let result = p.parse_source_file_worker(library.is_some());
+            let result = p.parse_source_file_worker(defer);
             if let Some(library) = library
                 && let Some(plan) = p.member_plan
                 && let MemberPlan::Record(records) = *plan
@@ -548,8 +562,7 @@ impl<'db> Parser<'db> {
 }
 
 pub fn is_double_quoted_string<'db>(node: P<'db, Node<'db>>) -> bool {
-    ast::is_string_literal(node)
-        && !node.as_string_literal().token_flags().intersects(TokenFlags::SingleQuote)
+    ast::is_string_literal(node) && !node.literal_token_flags().intersects(TokenFlags::SingleQuote)
 }
 
 impl<'db> Parser<'db> {
@@ -840,8 +853,7 @@ impl<'db> Parser<'db> {
         let is_declaration_file = tspath::is_declaration_file_name(&self.opts.file_name);
         if is_declaration_file {
             self.context_flags |= NodeFlags::Ambient;
-            // Relaxed: set once by the CLI before any program is created.
-            if defer || LAZY_DTS.load(std::sync::atomic::Ordering::Relaxed) {
+            if defer {
                 // Stop retrying nested lists after rejected probes cover a file’s worth of text.
                 self.lazy_budget = self.source_text.len();
             }

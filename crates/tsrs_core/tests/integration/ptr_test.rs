@@ -380,3 +380,27 @@ fn aligned_lists_preserve_the_borrow_even_for_an_empty_subslice() {
         assert!(std::ptr::eq(cell.get().get(), items));
     }
 }
+
+#[test]
+fn array_lists_keep_empty_short_and_long_borrows() {
+    use tsrs_core::{SharedCell, arena::GraphArena, ptr::ArraySlice};
+    let db = &GraphArena::<()>::new(4096);
+    let values = [1u32, 2, 3, 4, 5, 6];
+    let cell = SharedCell::new(ArraySlice::optional(db, None));
+    for items in [
+        &[] as &[u32],
+        &values[1..1],
+        &values[1..2],
+        &values[1..3],
+        &values[1..4],
+        &values[1..5],
+        &values[..],
+    ] {
+        assert!(cell.get().as_option().is_none());
+        cell.set(ArraySlice::optional(db, Some(items)));
+        assert!(std::ptr::eq(cell.get().as_option().unwrap(), items));
+        cell.set(ArraySlice::new(db, items));
+        let old = cell.replace(ArraySlice::default());
+        assert!(std::ptr::eq(old.get(), items));
+    }
+}

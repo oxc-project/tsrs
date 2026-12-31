@@ -12,6 +12,15 @@ use crate::symbol::{Symbol, SymbolTable};
 use crate::tokenflags::TokenFlags;
 use crate::visitor::{ChildVisitor, required_child, required_nilable_child, same_map_nodes};
 
+pub(crate) enum RareDeclaration<'db> {
+    CallExpression(CallExpressionRare<'db>),
+    VariableDeclaration(VariableDeclarationRare<'db>),
+    ImportDeclaration(ImportDeclarationRare<'db>),
+    ImportSpecifier(ImportSpecifierRare<'db>),
+    ParameterDeclaration(ParameterDeclarationRare<'db>),
+    BindingElement(BindingElementRare<'db>),
+}
+
 // ── Base structs ──────────────────────────────────────────────────────────
 
 pub struct IterationStatementBase<'db> {
@@ -24,7 +33,7 @@ pub struct NodeWithTypeArgumentsBase<'db> {
 }
 
 pub struct DeclarationBase<'db> {
-    pub symbol: OwnedCell<Option<P<'db, Symbol<'db>>>>,
+    pub symbol: DeclarationSymbol<'db>,
 }
 
 impl<'db> DeclarationBase<'db> {
@@ -159,8 +168,7 @@ pub struct TemplateLiteralLikeNodeBase<'db> {
 
 pub struct NamedMemberBase<'db> {
     modifiers_base: ModifiersBase<'db>,
-    name: P<'db, Node<'db>>,
-    pub postfix_token: Option<P<'db, Node<'db>>>,
+    name: MemberName<'db>,
 }
 
 pub struct UnionOrIntersectionTypeNodeBase<'db> {
@@ -617,9 +625,12 @@ pub struct VariableDeclaration<'db> {
     declaration_base: DeclarationBase<'db>,
     exportable_base: ExportableBase<'db>,
     pub name: P<'db, Node<'db>>,
-    exclamation_token: Option<P<'db, Node<'db>>>,
     pub(crate) type_: OwnedCell<Option<P<'db, Node<'db>>>>,
     pub(crate) initializer: OwnedCell<Option<P<'db, Node<'db>>>>,
+}
+
+pub(crate) struct VariableDeclarationRare<'db> {
+    exclamation_token: Option<P<'db, Node<'db>>>,
 }
 
 impl<'db> VariableDeclaration<'db> {
@@ -629,7 +640,11 @@ impl<'db> VariableDeclaration<'db> {
     }
     #[inline]
     pub fn exclamation_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.exclamation_token
+        let RareDeclaration::VariableDeclaration(extra) = self.declaration_base.symbol.syntax()?
+        else {
+            unreachable!()
+        };
+        extra.exclamation_token
     }
     #[inline]
     pub fn type_(&self) -> Option<P<'db, Node<'db>>> {
@@ -664,7 +679,6 @@ impl<'db> BindingPattern<'db> {
 }
 
 pub struct ParameterDeclaration<'db> {
-    rare: Option<P<'db, ParameterDeclarationRare<'db>>>,
     declaration_base: DeclarationBase<'db>,
     modifiers_base: ModifiersBase<'db>,
     pub name: P<'db, Node<'db>>,
@@ -672,7 +686,7 @@ pub struct ParameterDeclaration<'db> {
     pub type_: OwnedCell<Option<P<'db, Node<'db>>>>,
 }
 
-struct ParameterDeclarationRare<'db> {
+pub(crate) struct ParameterDeclarationRare<'db> {
     dot_dot_dot_token: Option<P<'db, Node<'db>>>,
     initializer: Option<P<'db, Node<'db>>>,
 }
@@ -680,7 +694,11 @@ struct ParameterDeclarationRare<'db> {
 impl<'db> ParameterDeclaration<'db> {
     #[inline]
     pub fn dot_dot_dot_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.rare?.dot_dot_dot_token
+        let RareDeclaration::ParameterDeclaration(extra) = self.declaration_base.symbol.syntax()?
+        else {
+            unreachable!()
+        };
+        extra.dot_dot_dot_token
     }
     #[inline]
     pub fn name(&self) -> P<'db, Node<'db>> {
@@ -696,7 +714,11 @@ impl<'db> ParameterDeclaration<'db> {
     }
     #[inline]
     pub fn initializer(&self) -> Option<P<'db, Node<'db>>> {
-        self.rare?.initializer
+        let RareDeclaration::ParameterDeclaration(extra) = self.declaration_base.symbol.syntax()?
+        else {
+            unreachable!()
+        };
+        extra.initializer
     }
     #[inline]
     pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
@@ -709,14 +731,13 @@ impl<'db> ParameterDeclaration<'db> {
 }
 
 pub struct BindingElement<'db> {
-    rare: Option<P<'db, BindingElementRare<'db>>>,
     declaration_base: DeclarationBase<'db>,
     exportable_base: ExportableBase<'db>,
     flow_node_base: FlowNodeBase<'db>,
     pub name: Option<P<'db, Node<'db>>>,
 }
 
-struct BindingElementRare<'db> {
+pub(crate) struct BindingElementRare<'db> {
     dot_dot_dot_token: Option<P<'db, Node<'db>>>,
     property_name: Option<P<'db, Node<'db>>>,
     initializer: Option<P<'db, Node<'db>>>,
@@ -725,11 +746,17 @@ struct BindingElementRare<'db> {
 impl<'db> BindingElement<'db> {
     #[inline]
     pub fn dot_dot_dot_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.rare?.dot_dot_dot_token
+        let RareDeclaration::BindingElement(extra) = self.declaration_base.symbol.syntax()? else {
+            unreachable!()
+        };
+        extra.dot_dot_dot_token
     }
     #[inline]
     pub fn property_name(&self) -> Option<P<'db, Node<'db>>> {
-        self.rare?.property_name
+        let RareDeclaration::BindingElement(extra) = self.declaration_base.symbol.syntax()? else {
+            unreachable!()
+        };
+        extra.property_name
     }
     #[inline]
     pub fn name(&self) -> Option<P<'db, Node<'db>>> {
@@ -737,7 +764,10 @@ impl<'db> BindingElement<'db> {
     }
     #[inline]
     pub fn initializer(&self) -> Option<P<'db, Node<'db>>> {
-        self.rare?.initializer
+        let RareDeclaration::BindingElement(extra) = self.declaration_base.symbol.syntax()? else {
+            unreachable!()
+        };
+        extra.initializer
     }
 }
 
@@ -986,11 +1016,11 @@ impl<'db> EnumMember<'db> {
     }
     #[inline]
     pub fn name(&self) -> P<'db, Node<'db>> {
-        self.named_member_base.name
+        self.named_member_base.name.name()
     }
     #[inline]
     pub(crate) fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.named_member_base.postfix_token
+        self.named_member_base.name.postfix_token()
     }
     #[inline]
     fn set_modifiers(&self, value: Option<P<'db, ModifierList<'db>>>) {
@@ -1052,6 +1082,9 @@ pub struct ImportDeclaration<'db> {
     declaration_base: DeclarationBase<'db>,
     pub import_clause: Option<P<'db, Node<'db>>>,
     pub module_specifier: P<'db, Node<'db>>,
+}
+
+pub(crate) struct ImportDeclarationRare<'db> {
     attributes: Option<P<'db, Node<'db>>>,
 }
 
@@ -1066,7 +1099,11 @@ impl<'db> ImportDeclaration<'db> {
     }
     #[inline]
     pub fn attributes(&self) -> Option<P<'db, Node<'db>>> {
-        self.attributes
+        let RareDeclaration::ImportDeclaration(extra) = self.declaration_base.symbol.syntax()?
+        else {
+            unreachable!()
+        };
+        extra.attributes
     }
     #[inline]
     pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
@@ -1311,11 +1348,11 @@ pub struct GetAccessorDeclaration<'db> {
 impl<'db> GetAccessorDeclaration<'db> {
     #[inline]
     pub fn name(&self) -> P<'db, Node<'db>> {
-        self.named_member_base.name
+        self.named_member_base.name.name()
     }
     #[inline]
     pub(crate) fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.named_member_base.postfix_token
+        self.named_member_base.name.postfix_token()
     }
     #[inline]
     pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
@@ -1358,11 +1395,11 @@ pub struct SetAccessorDeclaration<'db> {
 impl<'db> SetAccessorDeclaration<'db> {
     #[inline]
     pub fn name(&self) -> P<'db, Node<'db>> {
-        self.named_member_base.name
+        self.named_member_base.name.name()
     }
     #[inline]
     pub(crate) fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.named_member_base.postfix_token
+        self.named_member_base.name.postfix_token()
     }
     #[inline]
     pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
@@ -1428,11 +1465,11 @@ pub struct MethodSignatureDeclaration<'db> {
 impl<'db> MethodSignatureDeclaration<'db> {
     #[inline]
     pub fn name(&self) -> P<'db, Node<'db>> {
-        self.named_member_base.name
+        self.named_member_base.name.name()
     }
     #[inline]
     pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.named_member_base.postfix_token
+        self.named_member_base.name.postfix_token()
     }
     #[inline]
     pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
@@ -1467,11 +1504,11 @@ pub struct MethodDeclaration<'db> {
 impl<'db> MethodDeclaration<'db> {
     #[inline]
     pub fn name(&self) -> P<'db, Node<'db>> {
-        self.named_member_base.name
+        self.named_member_base.name.name()
     }
     #[inline]
     pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.named_member_base.postfix_token
+        self.named_member_base.name.postfix_token()
     }
     #[inline]
     pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
@@ -1525,11 +1562,11 @@ impl<'db> PropertySignatureDeclaration<'db> {
     }
     #[inline]
     pub fn name(&self) -> P<'db, Node<'db>> {
-        self.named_member_base.name
+        self.named_member_base.name.name()
     }
     #[inline]
     pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.named_member_base.postfix_token
+        self.named_member_base.name.postfix_token()
     }
     #[inline]
     pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
@@ -1559,11 +1596,11 @@ impl<'db> PropertyDeclaration<'db> {
     }
     #[inline]
     pub fn name(&self) -> P<'db, Node<'db>> {
-        self.named_member_base.name
+        self.named_member_base.name.name()
     }
     #[inline]
     pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.named_member_base.postfix_token
+        self.named_member_base.name.postfix_token()
     }
     #[inline]
     pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
@@ -1988,13 +2025,12 @@ impl<'db> ElementAccessExpression<'db> {
 }
 
 pub struct CallExpression<'db> {
-    rare: Option<P<'db, CallExpressionRare<'db>>>,
     declaration_base: DeclarationBase<'db>,
     pub expression: P<'db, Node<'db>>,
     pub arguments: P<'db, NodeList<'db>>,
 }
 
-struct CallExpressionRare<'db> {
+pub(crate) struct CallExpressionRare<'db> {
     question_dot_token: Option<P<'db, Node<'db>>>,
     type_arguments: Option<P<'db, NodeList<'db>>>,
 }
@@ -2006,11 +2042,17 @@ impl<'db> CallExpression<'db> {
     }
     #[inline]
     pub fn question_dot_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.rare?.question_dot_token
+        let RareDeclaration::CallExpression(extra) = self.declaration_base.symbol.syntax()? else {
+            unreachable!()
+        };
+        extra.question_dot_token
     }
     #[inline]
     pub fn type_arguments(&self) -> Option<P<'db, NodeList<'db>>> {
-        self.rare?.type_arguments
+        let RareDeclaration::CallExpression(extra) = self.declaration_base.symbol.syntax()? else {
+            unreachable!()
+        };
+        extra.type_arguments
     }
     #[inline]
     pub fn arguments(&self) -> P<'db, NodeList<'db>> {
@@ -2210,11 +2252,11 @@ impl<'db> PropertyAssignment<'db> {
     }
     #[inline]
     pub fn name(&self) -> P<'db, Node<'db>> {
-        self.named_member_base.name
+        self.named_member_base.name.name()
     }
     #[inline]
     pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.named_member_base.postfix_token
+        self.named_member_base.name.postfix_token()
     }
     #[inline]
     pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
@@ -2249,11 +2291,11 @@ impl<'db> ShorthandPropertyAssignment<'db> {
     }
     #[inline]
     pub fn name(&self) -> P<'db, Node<'db>> {
-        self.named_member_base.name
+        self.named_member_base.name.name()
     }
     #[inline]
     pub fn postfix_token(&self) -> Option<P<'db, Node<'db>>> {
-        self.named_member_base.postfix_token
+        self.named_member_base.name.postfix_token()
     }
     #[inline]
     pub fn modifiers(&self) -> Option<P<'db, ModifierList<'db>>> {
@@ -2428,22 +2470,6 @@ impl<'db> IndexedAccessTypeNode<'db> {
     #[inline]
     pub fn index_type(&self) -> P<'db, Node<'db>> {
         self.index_type
-    }
-}
-
-pub struct TypeReferenceNode<'db> {
-    node_with_type_arguments_base: NodeWithTypeArgumentsBase<'db>,
-    pub type_name: P<'db, Node<'db>>,
-}
-
-impl<'db> TypeReferenceNode<'db> {
-    #[inline]
-    pub fn type_name(&self) -> P<'db, Node<'db>> {
-        self.type_name
-    }
-    #[inline]
-    pub fn type_arguments(&self) -> Option<P<'db, NodeList<'db>>> {
-        self.node_with_type_arguments_base.type_arguments
     }
 }
 
@@ -3713,8 +3739,11 @@ pub struct ImportSpecifier<'db> {
     declaration_base: DeclarationBase<'db>,
     exportable_base: ExportableBase<'db>,
     pub is_type_only: bool,
-    property_name: Option<P<'db, Node<'db>>>,
     name: P<'db, Node<'db>>,
+}
+
+pub(crate) struct ImportSpecifierRare<'db> {
+    property_name: Option<P<'db, Node<'db>>>,
 }
 
 impl<'db> ImportSpecifier<'db> {
@@ -3724,7 +3753,10 @@ impl<'db> ImportSpecifier<'db> {
     }
     #[inline]
     pub fn property_name(&self) -> Option<P<'db, Node<'db>>> {
-        self.property_name
+        let RareDeclaration::ImportSpecifier(extra) = self.declaration_base.symbol.syntax()? else {
+            unreachable!()
+        };
+        extra.property_name
     }
     #[inline]
     pub fn name(&self) -> P<'db, Node<'db>> {
@@ -4524,8 +4556,18 @@ pub enum NodeLinks<'db> {
     ),
     OmittedExpression(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, &'db OmittedExpression),
     KeywordExpression(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, KeywordExpression<'db>),
-    StringLiteral(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, &'db StringLiteral<'db>),
-    NumericLiteral(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, &'db NumericLiteral<'db>),
+    StringLiteral(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::DeferredLink<'db, crate::IdentifierSourceData<'db>, StringLiteral<'db>>,
+    ),
+    NumericLiteral(
+        OwnedCell<u8>,
+        Kind,
+        std::sync::atomic::AtomicU32,
+        tsrs_core::ptr::DeferredLink<'db, crate::IdentifierSourceData<'db>, NumericLiteral<'db>>,
+    ),
     BigIntLiteral(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, &'db BigIntLiteral<'db>),
     RegularExpressionLiteral(
         OwnedCell<u8>,
@@ -4662,12 +4704,7 @@ pub enum NodeLinks<'db> {
         std::sync::atomic::AtomicU32,
         &'db IndexedAccessTypeNode<'db>,
     ),
-    TypeReferenceNode(
-        OwnedCell<u8>,
-        Kind,
-        std::sync::atomic::AtomicU32,
-        &'db TypeReferenceNode<'db>,
-    ),
+    TypeReferenceNode(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, TypeReferenceNode<'db>),
     ExpressionWithTypeArguments(
         OwnedCell<u8>,
         Kind,
@@ -5721,9 +5758,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
                         (
                             (
                                 (
-                                    tsrs_core::arena::Records<
-                                        NodeAlloc<'db, TypeReferenceNode<'db>>,
-                                    >,
+                                    tsrs_core::arena::Records<Node<'db>>,
                                     tsrs_core::arena::Records<
                                         NodeAlloc<'db, ExpressionWithTypeArguments<'db>>,
                                     >
@@ -6024,7 +6059,7 @@ pub type NodeBlocks<'db> = tsrs_core::shared_graph!(
 );
 
 pub(crate) trait NodePayload<'db>: Sized + Send + Sync + 'db {
-    fn project<'s>(slots: &'s NodeLinks<'db>) -> Option<&'s Self>;
+    fn project<'s>(node: &'s Node<'db>) -> Option<&'s Self>;
     fn allocate(
         self,
         db: crate::Db<'db>,
@@ -6038,8 +6073,8 @@ macro_rules! inline_payload {
         ($name:ident<$lt:lifetime>, $($side:tt),+) => {
             impl<'db> NodePayload<'db> for $name<'db> {
                 #[inline]
-                fn project<'s>(slots:&'s NodeLinks<'db>) -> Option<&'s Self> {
-                    if let NodeLinks::$name(_, _, _, data) = slots {Some(data)} else {None}
+                fn project<'s>(node:&'s Node<'db>) -> Option<&'s Self> {
+                    if let NodeLinks::$name(_, _, _, data) = node.slots() {Some(data)} else {None}
                 }
                 #[inline]
                 fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
@@ -6055,16 +6090,23 @@ macro_rules! inline_payload {
         };
     }
 macro_rules! payload {
-        ($name:ident $(<$lt:lifetime>)?, $($side:tt),+) => {
+        (@get $node:ident, $data:ident) => { *$data };
+        (@get $node:ident, $data:ident, $resolve:ident) => { $node.$resolve($data) };
+        (@store $data:ident) => { $data };
+        (@store $data:ident, $resolve:ident) => { tsrs_core::ptr::DeferredLink::resolved($data) };
+        ($name:ident $(<$lt:lifetime>)?, $($side:tt),+ $(; $resolve:ident)?) => {
             impl<'db> NodePayload<'db> for $name $(<$lt>)? {
                 #[inline]
-                fn project<'s>(slots:&'s NodeLinks<'db>) -> Option<&'s Self> {
-                    if let NodeLinks::$name(_, _, _, data) = slots {Some(*data)} else {None}
+                fn project<'s>(node:&'s Node<'db>) -> Option<&'s Self> {
+                    match node.slots() {
+                       NodeLinks::$name(_, _, _, data) => Some(payload!(@get node, data $(, $resolve)?)),
+                       _=>None
+                    }
                 }
                 #[inline]
                 fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
-                    let header=|data|Node::from_parts(fields, NodeLinks::$name(OwnedCell::new(markers),kind,Default::default(),data));
+                    let header=|data|Node::from_parts(fields, NodeLinks::$name(OwnedCell::new(markers),kind,Default::default(),payload!(@store data $(, $resolve)?)));
                     tsrs_core::shared_graph!(
                         NodeAlloc::<Self>::allocate(&crate::storage::nodes(db)$(.split().$side)+,self,header),
                         NodeAlloc::<Self>::allocate_local(local,self,header)
@@ -6141,8 +6183,8 @@ payload!(SemicolonClassElement<'db>, 0, 1, 0, 1, 0, 0, 1);
 payload!(ClassStaticBlockDeclaration<'db>, 0, 1, 0, 1, 0, 1, 0, 0);
 payload!(OmittedExpression, 0, 1, 0, 1, 0, 1, 0, 1);
 inline_payload!(KeywordExpression<'db>, 0, 1, 0, 1, 0, 1, 1);
-payload!(StringLiteral<'db>, 0, 1, 0, 1, 1, 0, 0, 0);
-payload!(NumericLiteral<'db>, 0, 1, 0, 1, 1, 0, 0, 1);
+payload!(StringLiteral<'db>, 0, 1, 0, 1, 1, 0, 0, 0; resolve_string_literal);
+payload!(NumericLiteral<'db>, 0, 1, 0, 1, 1, 0, 0, 1; resolve_numeric_literal);
 payload!(BigIntLiteral<'db>, 0, 1, 0, 1, 1, 0, 1);
 payload!(RegularExpressionLiteral<'db>, 0, 1, 0, 1, 1, 1, 0, 0);
 payload!(NoSubstitutionTemplateLiteral<'db>, 0, 1, 0, 1, 1, 1, 0, 1);
@@ -6184,7 +6226,7 @@ payload!(TypeOperatorNode<'db>, 1, 0, 0, 0, 1, 0, 1);
 inline_payload!(InferTypeNode<'db>, 1, 0, 0, 0, 1, 1, 0, 0);
 inline_payload!(ArrayTypeNode<'db>, 1, 0, 0, 0, 1, 1, 0, 1);
 payload!(IndexedAccessTypeNode<'db>, 1, 0, 0, 0, 1, 1, 1);
-payload!(TypeReferenceNode<'db>, 1, 0, 0, 1, 0, 0, 0, 0);
+inline_payload!(TypeReferenceNode<'db>, 1, 0, 0, 1, 0, 0, 0, 0);
 payload!(ExpressionWithTypeArguments<'db>, 1, 0, 0, 1, 0, 0, 0, 1);
 inline_payload!(LiteralTypeNode<'db>, 1, 0, 0, 1, 0, 0, 1);
 payload!(ThisTypeNode, 1, 0, 0, 1, 0, 1, 0, 0);
@@ -8928,22 +8970,13 @@ mod projection {
                 ParameterDeclaration => name,
                 InterfaceDeclaration => name,
                 TypeAliasDeclaration => name,
-                EnumMember => named_member_base.name,
                 EnumDeclaration => name,
                 NamespaceImport => name,
                 NamespaceExportDeclaration => name,
                 NamespaceExport => name,
                 ExportSpecifier => name,
-                GetAccessorDeclaration => named_member_base.name,
-                SetAccessorDeclaration => named_member_base.name,
-                MethodSignatureDeclaration => named_member_base.name,
-                MethodDeclaration => named_member_base.name,
-                PropertySignatureDeclaration => named_member_base.name,
-                PropertyDeclaration => named_member_base.name,
                 PropertyAccessExpression => name,
                 MetaProperty => name,
-                PropertyAssignment => named_member_base.name,
-                ShorthandPropertyAssignment => named_member_base.name,
                 NamedTupleMember => name,
                 JsxNamespacedName => name,
                 JsxAttribute => name,
@@ -8957,21 +8990,35 @@ mod projection {
             .copied()
             .or_else(|| {
                 project!(self,
-                    BindingElement => name,
-                    FunctionDeclaration => name,
-                    ClassDeclaration => class_like_base.name,
-                    ClassExpression => class_like_base.name,
-                    FunctionExpression => name,
-                    ImportAttribute => name,
-                    JSDocCallbackTag => name,
-                    JSDocTypedefTag => name,
-                    ImportClause => name,
-                    JSDocLink => name,
-                    JSDocLinkPlain => name,
-                    JSDocLinkCode => name,
+                    EnumMember => named_member_base.name,
+                    GetAccessorDeclaration => named_member_base.name,
+                    SetAccessorDeclaration => named_member_base.name,
+                    MethodSignatureDeclaration => named_member_base.name,
+                    MethodDeclaration => named_member_base.name,
+                    PropertySignatureDeclaration => named_member_base.name,
+                    PropertyDeclaration => named_member_base.name,
+                    PropertyAssignment => named_member_base.name,
+                    ShorthandPropertyAssignment => named_member_base.name,
                 )
-                .copied()
-                .flatten()
+                .map(MemberName::name)
+                .or_else(|| {
+                    project!(self,
+                        BindingElement => name,
+                        FunctionDeclaration => name,
+                        ClassDeclaration => class_like_base.name,
+                        ClassExpression => class_like_base.name,
+                        FunctionExpression => name,
+                        ImportAttribute => name,
+                        JSDocCallbackTag => name,
+                        JSDocTypedefTag => name,
+                        ImportClause => name,
+                        JSDocLink => name,
+                        JSDocLinkPlain => name,
+                        JSDocLinkCode => name,
+                    )
+                    .copied()
+                    .flatten()
+                })
             })
         }
 
@@ -9357,7 +9404,7 @@ impl<'db> NodeFactory<'db> {
                             raw_text: "",
                             template_flags: TokenFlags::None,
                         },
-                        declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                        declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                     },
                     0,
                     loc,
@@ -10157,10 +10204,20 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::VariableDeclaration,
             VariableDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if exclamation_token.is_some() {
+                        DeclarationSymbol::with_syntax(
+                            self.db,
+                            RareDeclaration::VariableDeclaration(VariableDeclarationRare {
+                                exclamation_token,
+                            }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 name,
-                exclamation_token,
                 type_: OwnedCell::new(type_node),
                 initializer: OwnedCell::new(initializer),
             },
@@ -10254,19 +10311,23 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::Parameter,
             ParameterDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if dot_dot_dot_token.is_some() || initializer.is_some() {
+                        DeclarationSymbol::with_syntax(
+                            self.db,
+                            RareDeclaration::ParameterDeclaration(ParameterDeclarationRare {
+                                dot_dot_dot_token,
+                                initializer,
+                            }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 name,
                 question_token: OwnedCell::new(question_token),
                 type_: OwnedCell::new(type_node),
-                rare: if dot_dot_dot_token.is_some() || initializer.is_some() {
-                    Some(P::new(
-                        self.db,
-                        ParameterDeclarationRare { dot_dot_dot_token, initializer },
-                    ))
-                } else {
-                    None
-                },
             },
         )
     }
@@ -10315,21 +10376,26 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::BindingElement,
             BindingElement {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if dot_dot_dot_token.is_some()
+                        || property_name.is_some()
+                        || initializer.is_some()
+                    {
+                        DeclarationSymbol::with_syntax(
+                            self.db,
+                            RareDeclaration::BindingElement(BindingElementRare {
+                                dot_dot_dot_token,
+                                property_name,
+                                initializer,
+                            }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 name,
-                rare: if dot_dot_dot_token.is_some()
-                    || property_name.is_some()
-                    || initializer.is_some()
-                {
-                    Some(P::new(
-                        self.db,
-                        BindingElementRare { dot_dot_dot_token, property_name, initializer },
-                    ))
-                } else {
-                    None
-                },
             },
         )
     }
@@ -10365,7 +10431,7 @@ impl<'db> NodeFactory<'db> {
             Kind::MissingDeclaration,
             MissingDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
             },
         )
@@ -10398,7 +10464,7 @@ impl<'db> NodeFactory<'db> {
             Kind::FunctionDeclaration,
             FunctionDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 function_like_base: FunctionLikeBase {
@@ -10470,7 +10536,7 @@ impl<'db> NodeFactory<'db> {
             Kind::ClassDeclaration,
             ClassDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 class_like_base: ClassLikeBase {
                     exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
@@ -10529,7 +10595,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ClassExpression,
             ClassExpression {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 class_like_base: ClassLikeBase {
                     exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
@@ -10610,7 +10676,7 @@ impl<'db> NodeFactory<'db> {
             Kind::InterfaceDeclaration,
             InterfaceDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 name,
@@ -10663,7 +10729,7 @@ impl<'db> NodeFactory<'db> {
             Kind::TypeAliasDeclaration,
             TypeAliasDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 locals_container_base: LocalsContainerBase {
@@ -10688,7 +10754,7 @@ impl<'db> NodeFactory<'db> {
             Kind::JSTypeAliasDeclaration,
             TypeAliasDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 locals_container_base: LocalsContainerBase {
@@ -10738,11 +10804,10 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::EnumMember,
             EnumMember {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 named_member_base: NamedMemberBase {
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(None) },
-                    name,
-                    postfix_token: None,
+                    name: MemberName::new(self.db, name, None),
                 },
                 initializer,
             },
@@ -10772,7 +10837,7 @@ impl<'db> NodeFactory<'db> {
             Kind::EnumDeclaration,
             EnumDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 name,
@@ -10828,7 +10893,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::NotEmittedTypeElement,
             NotEmittedTypeElement {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
             },
         )
     }
@@ -10845,10 +10910,20 @@ impl<'db> NodeFactory<'db> {
             ImportDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if attributes.is_some() {
+                        DeclarationSymbol::with_syntax(
+                            self.db,
+                            RareDeclaration::ImportDeclaration(ImportDeclarationRare {
+                                attributes,
+                            }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 import_clause,
                 module_specifier,
-                attributes,
             },
         )
     }
@@ -10865,10 +10940,20 @@ impl<'db> NodeFactory<'db> {
             ImportDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if attributes.is_some() {
+                        DeclarationSymbol::with_syntax(
+                            self.db,
+                            RareDeclaration::ImportDeclaration(ImportDeclarationRare {
+                                attributes,
+                            }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 import_clause,
                 module_specifier,
-                attributes,
             },
         )
     }
@@ -10930,7 +11015,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::NamespaceImport,
             NamespaceImport {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 name,
             },
@@ -10976,7 +11061,7 @@ impl<'db> NodeFactory<'db> {
             Kind::ExportAssignment,
             ExportAssignment {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 is_export_equals,
                 type_: OwnedCell::new(type_node),
@@ -11017,7 +11102,7 @@ impl<'db> NodeFactory<'db> {
             Kind::NamespaceExportDeclaration,
             NamespaceExportDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 name,
             },
@@ -11041,7 +11126,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::NamespaceExport,
             NamespaceExport {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 name,
             },
         )
@@ -11084,7 +11169,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ExportSpecifier,
             ExportSpecifier {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 is_type_only,
                 property_name,
@@ -11123,7 +11208,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::CallSignature,
             CallSignatureDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 function_like_base: FunctionLikeBase {
                     locals_container_base: LocalsContainerBase {
                         locals: OwnedCell::new(None),
@@ -11168,7 +11253,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ConstructSignature,
             ConstructSignatureDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 function_like_base: FunctionLikeBase {
                     locals_container_base: LocalsContainerBase {
                         locals: OwnedCell::new(None),
@@ -11216,7 +11301,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::Constructor,
             ConstructorDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 function_like_base: FunctionLikeBase {
                     locals_container_base: LocalsContainerBase {
@@ -11285,11 +11370,10 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::GetAccessor,
             GetAccessorDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 named_member_base: NamedMemberBase {
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                    name,
-                    postfix_token: None,
+                    name: MemberName::new(self.db, name, None),
                 },
                 function_like_base: FunctionLikeBase {
                     locals_container_base: LocalsContainerBase {
@@ -11361,11 +11445,10 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::SetAccessor,
             SetAccessorDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 named_member_base: NamedMemberBase {
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                    name,
-                    postfix_token: None,
+                    name: MemberName::new(self.db, name, None),
                 },
                 function_like_base: FunctionLikeBase {
                     locals_container_base: LocalsContainerBase {
@@ -11433,7 +11516,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::IndexSignature,
             IndexSignatureDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 function_like_base: FunctionLikeBase {
                     locals_container_base: LocalsContainerBase {
@@ -11482,11 +11565,10 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::MethodSignature,
             MethodSignatureDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 named_member_base: NamedMemberBase {
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                    name,
-                    postfix_token,
+                    name: MemberName::new(self.db, name, postfix_token),
                 },
                 function_like_base: FunctionLikeBase {
                     locals_container_base: LocalsContainerBase {
@@ -11551,11 +11633,10 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::MethodDeclaration,
             MethodDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 named_member_base: NamedMemberBase {
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                    name,
-                    postfix_token,
+                    name: MemberName::new(self.db, name, postfix_token),
                 },
                 function_like_base: FunctionLikeBase {
                     locals_container_base: LocalsContainerBase {
@@ -11627,11 +11708,10 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::PropertySignature,
             PropertySignatureDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 named_member_base: NamedMemberBase {
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                    name,
-                    postfix_token,
+                    name: MemberName::new(self.db, name, postfix_token),
                 },
                 type_: OwnedCell::new(type_node),
                 initializer,
@@ -11681,11 +11761,10 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::PropertyDeclaration,
             PropertyDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 named_member_base: NamedMemberBase {
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                    name,
-                    postfix_token,
+                    name: MemberName::new(self.db, name, postfix_token),
                 },
                 type_: OwnedCell::new(type_node),
                 initializer: OwnedCell::new(initializer),
@@ -11728,7 +11807,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::SemicolonClassElement,
             SemicolonClassElement {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
             },
         )
     }
@@ -11741,7 +11820,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ClassStaticBlockDeclaration,
             ClassStaticBlockDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 locals_container_base: LocalsContainerBase {
                     locals: OwnedCell::new(None),
@@ -11876,7 +11955,7 @@ impl<'db> NodeFactory<'db> {
                     raw_text: "",
                     template_flags: template_flags & TokenFlags::TemplateLiteralLikeFlags,
                 },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
             },
         )
     }
@@ -11892,7 +11971,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::BinaryExpression,
             BinaryExpression {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 left,
                 type_: OwnedCell::new(type_node),
@@ -12005,7 +12084,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ArrowFunction,
             ArrowFunction {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 function_like_base: FunctionLikeBase {
                     locals_container_base: LocalsContainerBase {
@@ -12079,7 +12158,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::FunctionExpression,
             FunctionExpression {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 function_like_base: FunctionLikeBase {
                     locals_container_base: LocalsContainerBase {
@@ -12333,14 +12412,21 @@ impl<'db> NodeFactory<'db> {
         let node = self.new_node(
             Kind::CallExpression,
             CallExpression {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if question_dot_token.is_some() || type_arguments.is_some() {
+                        DeclarationSymbol::with_syntax(
+                            self.db,
+                            RareDeclaration::CallExpression(CallExpressionRare {
+                                question_dot_token,
+                                type_arguments,
+                            }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 expression,
                 arguments,
-                rare: if question_dot_token.is_some() || type_arguments.is_some() {
-                    Some(P::new(self.db, CallExpressionRare { question_dot_token, type_arguments }))
-                } else {
-                    None
-                },
             },
         );
         node.flags.set(node.flags.get() | (flags & NodeFlags::OptionalChain));
@@ -12616,7 +12702,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ObjectLiteralExpression,
             ObjectLiteralExpression {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 properties,
                 multi_line,
             },
@@ -12644,7 +12730,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::SpreadAssignment,
             SpreadAssignment {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 expression,
             },
         )
@@ -12673,11 +12759,10 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::PropertyAssignment,
             PropertyAssignment {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 named_member_base: NamedMemberBase {
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                    name,
-                    postfix_token,
+                    name: MemberName::new(self.db, name, postfix_token),
                 },
                 type_: OwnedCell::new(type_node),
                 initializer: OwnedCell::new(initializer),
@@ -12728,11 +12813,10 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ShorthandPropertyAssignment,
             ShorthandPropertyAssignment {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 named_member_base: NamedMemberBase {
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                    name,
-                    postfix_token,
+                    name: MemberName::new(self.db, name, postfix_token),
                 },
                 type_: OwnedCell::new(type_node),
                 equals_token,
@@ -13054,10 +13138,7 @@ impl<'db> NodeFactory<'db> {
     ) -> P<'db, Node<'db>> {
         self.new_node(
             Kind::TypeReference,
-            TypeReferenceNode {
-                node_with_type_arguments_base: NodeWithTypeArgumentsBase { type_arguments },
-                type_name,
-            },
+            TypeReferenceNode::new(self.db, type_name, type_arguments),
         )
     }
 
@@ -13252,7 +13333,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::MappedType,
             MappedTypeNode {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 locals_container_base: LocalsContainerBase {
                     locals: OwnedCell::new(None),
                     next_container: OwnedCell::new(None),
@@ -13305,7 +13386,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::TypeLiteral,
             TypeLiteralNode {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 members,
             },
         )
@@ -13349,7 +13430,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::NamedTupleMember,
             NamedTupleMember {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 dot_dot_dot_token,
                 name,
                 question_token,
@@ -13438,7 +13519,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::FunctionType,
             FunctionTypeNode {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(None) },
                 function_like_base: FunctionLikeBase {
                     locals_container_base: LocalsContainerBase {
@@ -13485,7 +13566,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ConstructorType,
             ConstructorTypeNode {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 function_like_base: FunctionLikeBase {
                     locals_container_base: LocalsContainerBase {
@@ -13729,7 +13810,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::JsxAttributes,
             JsxAttributes {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 properties,
             },
         )
@@ -13883,7 +13964,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::JsxAttribute,
             JsxAttribute {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 name,
                 initializer,
             },
@@ -13907,7 +13988,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::JsxSpreadAttribute,
             JsxSpreadAttribute {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 expression,
             },
         )
@@ -14751,7 +14832,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::JSDocSignature,
             JSDocSignature {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 type_parameters,
                 parameters,
                 type_: type_node,
@@ -14808,7 +14889,7 @@ impl<'db> NodeFactory<'db> {
             Kind::ModuleDeclaration,
             ModuleDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 locals_container_base: LocalsContainerBase {
@@ -14863,7 +14944,7 @@ impl<'db> NodeFactory<'db> {
             Kind::ImportEqualsDeclaration,
             ImportEqualsDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 is_type_only,
@@ -14908,7 +14989,7 @@ impl<'db> NodeFactory<'db> {
             Kind::ExportDeclaration,
             ExportDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 is_type_only,
                 export_clause,
@@ -15009,7 +15090,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ImportClause,
             ImportClause {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 phase_modifier: OwnedCell::new(phase_modifier),
                 name,
@@ -15048,10 +15129,18 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::ImportSpecifier,
             ImportSpecifier {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if property_name.is_some() {
+                        DeclarationSymbol::with_syntax(
+                            self.db,
+                            RareDeclaration::ImportSpecifier(ImportSpecifierRare { property_name }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 is_type_only,
-                property_name,
                 name,
             },
         )
@@ -15172,7 +15261,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::TypeParameter,
             TypeParameterDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 name,
                 constraint,
@@ -15249,7 +15338,7 @@ impl<'db> NodeFactory<'db> {
         self.new_node(
             Kind::JSDocTypeLiteral,
             JSDocTypeLiteral {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 jsdoc_property_tags,
                 is_array_type,
             },
@@ -15493,10 +15582,20 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::VariableDeclaration,
             VariableDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if exclamation_token.is_some() {
+                        DeclarationSymbol::with_syntax(
+                            self.factory.db,
+                            RareDeclaration::VariableDeclaration(VariableDeclarationRare {
+                                exclamation_token,
+                            }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 name,
-                exclamation_token,
                 type_: OwnedCell::new(type_node),
                 initializer: OwnedCell::new(initializer),
             },
@@ -15544,19 +15643,23 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::Parameter,
             ParameterDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if dot_dot_dot_token.is_some() || initializer.is_some() {
+                        DeclarationSymbol::with_syntax(
+                            self.factory.db,
+                            RareDeclaration::ParameterDeclaration(ParameterDeclarationRare {
+                                dot_dot_dot_token,
+                                initializer,
+                            }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 name,
                 question_token: OwnedCell::new(question_token),
                 type_: OwnedCell::new(type_node),
-                rare: if dot_dot_dot_token.is_some() || initializer.is_some() {
-                    Some(P::new(
-                        self.factory.db,
-                        ParameterDeclarationRare { dot_dot_dot_token, initializer },
-                    ))
-                } else {
-                    None
-                },
             },
             0,
             self.loc,
@@ -15582,10 +15685,20 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
             ImportDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if attributes.is_some() {
+                        DeclarationSymbol::with_syntax(
+                            self.factory.db,
+                            RareDeclaration::ImportDeclaration(ImportDeclarationRare {
+                                attributes,
+                            }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 import_clause,
                 module_specifier,
-                attributes,
             },
             0,
             self.loc,
@@ -15611,10 +15724,20 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
             ImportDeclaration {
                 flow_node_base: FlowNodeBase { flow_node: FlowSlot::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if attributes.is_some() {
+                        DeclarationSymbol::with_syntax(
+                            self.factory.db,
+                            RareDeclaration::ImportDeclaration(ImportDeclarationRare {
+                                attributes,
+                            }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 import_clause,
                 module_specifier,
-                attributes,
             },
             0,
             self.loc,
@@ -15771,7 +15894,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
                     raw_text: "",
                     template_flags: template_flags & TokenFlags::TemplateLiteralLikeFlags,
                 },
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
             },
             0,
             self.loc,
@@ -15792,7 +15915,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::BinaryExpression,
             BinaryExpression {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 left,
                 type_: OwnedCell::new(type_node),
@@ -15850,17 +15973,21 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::CallExpression,
             CallExpression {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if question_dot_token.is_some() || type_arguments.is_some() {
+                        DeclarationSymbol::with_syntax(
+                            self.factory.db,
+                            RareDeclaration::CallExpression(CallExpressionRare {
+                                question_dot_token,
+                                type_arguments,
+                            }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 expression,
                 arguments,
-                rare: if question_dot_token.is_some() || type_arguments.is_some() {
-                    Some(P::new(
-                        self.factory.db,
-                        CallExpressionRare { question_dot_token, type_arguments },
-                    ))
-                } else {
-                    None
-                },
             },
             0,
             self.loc,
@@ -15918,7 +16045,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::ObjectLiteralExpression,
             ObjectLiteralExpression {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 properties,
                 multi_line,
             },
@@ -15945,11 +16072,10 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::PropertyAssignment,
             PropertyAssignment {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 named_member_base: NamedMemberBase {
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                    name,
-                    postfix_token,
+                    name: MemberName::new(self.factory.db, name, postfix_token),
                 },
                 type_: OwnedCell::new(type_node),
                 initializer: OwnedCell::new(initializer),
@@ -15978,11 +16104,10 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::ShorthandPropertyAssignment,
             ShorthandPropertyAssignment {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 named_member_base: NamedMemberBase {
                     modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
-                    name,
-                    postfix_token,
+                    name: MemberName::new(self.factory.db, name, postfix_token),
                 },
                 type_: OwnedCell::new(type_node),
                 equals_token,
@@ -16047,10 +16172,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
     ) -> P<'db, Node<'db>> {
         let (node, payload) = self.factory.new_node_at(
             Kind::TypeReference,
-            TypeReferenceNode {
-                node_with_type_arguments_base: NodeWithTypeArgumentsBase { type_arguments },
-                type_name,
-            },
+            TypeReferenceNode::new(self.factory.db, type_name, type_arguments),
             0,
             self.loc,
             self.flags,
@@ -16111,7 +16233,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::ImportClause,
             ImportClause {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 phase_modifier: OwnedCell::new(phase_modifier),
                 name,
@@ -16138,10 +16260,18 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::ImportSpecifier,
             ImportSpecifier {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase {
+                    symbol: if property_name.is_some() {
+                        DeclarationSymbol::with_syntax(
+                            self.factory.db,
+                            RareDeclaration::ImportSpecifier(ImportSpecifierRare { property_name }),
+                        )
+                    } else {
+                        DeclarationSymbol::default()
+                    },
+                },
                 exportable_base: ExportableBase { local_symbol: OwnedCell::new(None) },
                 is_type_only,
-                property_name,
                 name,
             },
             0,
@@ -16167,7 +16297,7 @@ impl<'db> ParsedNodeFactory<'_, 'db> {
         let (node, payload) = self.factory.new_node_at(
             Kind::TypeParameter,
             TypeParameterDeclaration {
-                declaration_base: DeclarationBase { symbol: OwnedCell::new(None) },
+                declaration_base: DeclarationBase { symbol: DeclarationSymbol::default() },
                 modifiers_base: ModifiersBase { modifiers: OwnedCell::new(modifiers) },
                 name,
                 constraint,

@@ -973,7 +973,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:815
     fn transform_type_reference(&self, input: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
         self.check_entity_name_visibility(
-            input.as_type_reference_node().type_name,
+            input.as_type_reference_node().type_name(),
             self.enclosing_declaration.get(),
         );
         self.visitor().visit_each_child(Some(input))

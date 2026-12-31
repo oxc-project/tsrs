@@ -105,3 +105,64 @@ where
         cell.0.store(self);
     }
 }
+
+/// A file borrow that can be replaced once by the record it describes.
+///
+/// Concurrent readers can race to construct a record. Only the winner's
+/// handle is observable, including for subsequent writes to that record.
+pub struct DeferredLink<'a, A, B>(<PointerPair<'a, A, B> as crate::frozen::SharedValue>::Storage);
+impl<'a, A, B> DeferredLink<'a, A, B> {
+    #[inline]
+    pub fn new(source: ArenaPtr<'a, A>) -> Self {
+        use crate::frozen::SharedValue;
+        Self(PointerPair::<A, B>::Direct(Some(source)).store_new())
+    }
+
+    #[inline]
+    pub fn resolved(record: &'a B) -> Self {
+        use crate::frozen::SharedValue;
+        Self(Packed::from(Selection::<A, B>::Indirect(record)).store_new())
+    }
+    #[inline]
+    pub fn get(&self) -> Result<&'a B, ArenaPtr<'a, A>> {
+        use crate::frozen::SharedValue;
+        match PointerPair::load_from(&self.0) {
+            PointerPair::Indirect(p) => Ok(p.into_ref()),
+            PointerPair::Direct(p) => Err(p.expect("missing source")),
+        }
+    }
+
+    pub fn publish(&self, record: ArenaPtr<'a, B>) -> &'a B {
+        #[cfg(feature = "shared-graph")]
+        assert!(!crate::sharedgraph::frozen(self), "direct write to a frozen seed cell");
+        let result =
+            self.0.0.fetch_update::<_, false>(|current| {
+                match PointerPair::<A, B>::unpack(current) {
+                    PointerPair::Direct(_) => Some(PointerPair::<A, B>::Indirect(record).pack()),
+                    PointerPair::Indirect(_) => None,
+                }
+            });
+        match result {
+            Ok(_) => record.into_ref(),
+            Err(current) => match PointerPair::unpack(current) {
+                PointerPair::Indirect(winner) => winner.into_ref(),
+                PointerPair::Direct(_) => unreachable!("source link did not advance"),
+            },
+        }
+    }
+}
+
+/// A one-word immutable choice of two borrowed records.
+pub struct FixedLink<'a, A, B>(Packed<'a, A, B>);
+
+impl<'a, A, B> FixedLink<'a, A, B> {
+    #[inline]
+    pub fn new(value: PointerPair<'a, A, B>) -> Self {
+        Self(value.pack())
+    }
+
+    #[inline]
+    pub fn get(&self) -> PointerPair<'a, A, B> {
+        PointerPair::unpack(self.0)
+    }
+}

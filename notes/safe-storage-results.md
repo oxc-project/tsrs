@@ -911,3 +911,55 @@ That version alone used 0.20% less peak memory, retired 2.16% more
 instructions and took 2.58% longer at the median. The binary had ten
 out-of-line copies of `NodeLinks::variant`, compared with zero in
 the control. I left those extra variants out.
+
+### Source literals, optional syntax and sparse member lookup
+
+Short string and numeric literals can use the end of their source range
+and a length in the header when the original spelling matches. Access to
+the mutable payload, or moving the end of the range, publishes a complete
+record first. Concurrent readers use the same winning record. Frozen
+seeds start with the record so each checker can overlay its own writes.
+
+A plain type reference fits in the header. Declarations with optional
+syntax keep it beside the binding when needed. Short checker lists borrow
+arrays of the appropriate length. Member lookup can cache the first three
+entries of a larger layout before allocating all its slots. Full
+enumeration still fills the slots in their original order. In fast mode
+a CLI invocation expecting parallel checks parses bundled libraries up
+front, since parallel checkers normally force those lists anyway.
+
+I compared six builds in normal mode on the same machine, with the
+release settings above, one warmup per mode, four interleaved repetitions
+for single-checker instructions and six with the default checker count
+for RSS and wall time. All 360 runs agreed on output and exit status.
+Giving source literals their own node variants cost 3.00% more
+instructions than `5b35a8c3d` on the median project. Using the same
+variant for both forms instead saved 2.20% relative to that experiment
+and reduced instructions on all five projects.
+
+The table compares the complete change with `5b35a8c3d`. Peak RSS fell
+in 29 of the 30 pairs. The median changes were −3.07% peak RSS, +1.29%
+instructions and +0.46% elapsed time. The CPU cost was largest on VS Code.
+The source includes a Clippy simplification of a token flag getter and
+formatting and comment changes made after starting the release build.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.09 → 72.04 (+2.79%) | 2471.6 → 2395.7 (-3.07%) | 2878.7 → 2920.5 (+1.45%) |
+| xstate-main | 5.37 → 5.44 (+1.23%) | 257.0 → 252.8 (-1.64%) | 256.8 → 258.5 (+0.66%) |
+| webpack | 9.18 → 9.33 (+1.67%) | 387.5 → 375.8 (-3.02%) | 390.7 → 392.5 (+0.46%) |
+| mikro-orm | 53.23 → 53.91 (+1.29%) | 1619.1 → 1560.7 (-3.60%) | 2152.5 → 2102.5 (-2.32%) |
+| drizzle-orm | 5.44 → 5.40 (-0.72%) | 445.6 → 427.5 (-4.08%) | 282.6 → 281.3 (-0.46%) |
+
+Against the original compiler at `9cb24ea7c20d` in that same run,
+the median changes were −0.59% instructions, +21.03% peak RSS and
++7.43% wall time. VS Code's single-checker peak was also substantially
+higher, so checker concurrency alone cannot account for the difference.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 72.00 → 72.04 (+0.07%) | 1711.8 → 2395.7 (+39.95%) | 2648.1 → 2920.5 (+10.29%) |
+| xstate-main | 5.57 → 5.44 (-2.35%) | 208.9 → 252.8 (+21.03%) | 240.6 → 258.5 (+7.43%) |
+| webpack | 9.39 → 9.33 (-0.59%) | 345.0 → 375.8 (+8.92%) | 363.4 → 392.5 (+8.00%) |
+| mikro-orm | 55.52 → 53.91 (-2.90%) | 1384.0 → 1560.7 (+12.77%) | 1995.5 → 2102.5 (+5.36%) |
+| drizzle-orm | 5.41 → 5.40 (-0.17%) | 349.2 → 427.5 (+22.42%) | 262.8 → 281.3 (+7.03%) |

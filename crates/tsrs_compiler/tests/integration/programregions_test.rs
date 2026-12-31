@@ -217,3 +217,39 @@ fn unwinding_root_parse_releases_its_loader_and_restores_the_outer_parse() {
     });
     assert_eq!(Arc::strong_count(&outer), 1);
 }
+
+#[test]
+fn bound_declarations_borrow_immutable_list_entries() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let file = tsrs_parser::parse_source_file(
+        db,
+        tsrs_ast::SourceFileParseOptions { file_name: "/input.ts".into(), ..Default::default() },
+        "const a = 1, b = 2; const obj = { first: a, second: b }; var c = 0; var c = 3;",
+        tsrs_core::ScriptKind::TS,
+    );
+    tsrs_binder::bind_source_file(file);
+    let declarations = |i: usize| {
+        file.statements.nodes()[i]
+            .as_variable_statement()
+            .declaration_list()
+            .as_variable_declaration_list()
+            .declarations()
+            .nodes()
+    };
+    let properties = declarations(1)[0].initializer().unwrap().properties();
+    for group in [declarations(0), properties] {
+        assert_eq!(group.len(), 2);
+        for slot in group {
+            let symbol = slot.symbol().unwrap();
+            let seen = symbol.declarations();
+            assert_eq!(seen, std::slice::from_ref(slot));
+            assert!(std::ptr::eq(seen.as_ptr(), slot));
+            assert_eq!(symbol.value_declaration(), Some(*slot));
+        }
+    }
+    // A merge must keep both syntax lists intact.
+    let c = file.locals().unwrap().lookup("c").unwrap();
+    assert_eq!(c.declarations(), &[declarations(2)[0], declarations(3)[0]]);
+    assert_eq!(declarations(2).len(), 1);
+    assert_eq!(declarations(3).len(), 1);
+}

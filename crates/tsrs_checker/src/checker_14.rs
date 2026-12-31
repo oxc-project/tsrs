@@ -1628,7 +1628,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             )),
             Kind::NamedTupleMember => self
                 .get_entity_name_for_decorator_metadata(Some(node.as_named_tuple_member().type_)),
-            Kind::TypeReference => Some(node.as_type_reference_node().type_name),
+            Kind::TypeReference => Some(node.as_type_reference_node().type_name()),
             _ => None,
         }
     }

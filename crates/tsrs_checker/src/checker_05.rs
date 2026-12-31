@@ -195,7 +195,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         let first_base = base_types[0];
         if first_base.flags().intersects(TypeFlags::Intersection) {
-            let types = first_base.as_intersection_type().types;
+            let types = first_base.as_intersection_type().types();
             let (mixin_flags, _) = self.find_mixins(types);
             if first_base.types().iter().enumerate().any(|(i, &intersection_member)| {
                 // We want to ignore mixin ctors

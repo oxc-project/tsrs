@@ -541,7 +541,7 @@ fn perform_compilation<'db>(
     // interfaces, classes and type literals in declaration files are parsed and bound on first use.
     if testing.is_none() && declaration_files_unchecked(config) && tsrs_compiler::lazy_dts_allowed()
     {
-        tsrs_compiler::enable_lazy_dts();
+        tsrs_compiler::enable_cli_lazy_dts(&options);
     }
     // tsrs-only (notes/design-shared-results.md): a one-shot `--fast` compilation's checkers share finished top-level
     // variable types, unless `TSRS_SHARED_RESULTS=0`.

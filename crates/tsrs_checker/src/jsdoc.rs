@@ -132,7 +132,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 let source_type_node = tag.class_name();
                 let source_type = self.get_type_from_type_node(source_type_node);
                 let source_name = get_last_identifier_of_entity_name(
-                    source_type_node.as_type_reference_node().type_name,
+                    source_type_node.as_type_reference_node().type_name(),
                 );
                 let base_expression = base_type_node.expression().unwrap();
                 if ast::is_entity_name_expression(base_expression) {

@@ -3174,7 +3174,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     }
                     ot
                 }
-                _ => u.types,
+                _ => u.types(),
             }
         };
         if dist_types.len() < 8 {
@@ -4364,7 +4364,7 @@ pub(crate) fn get_non_distributed_type_parameter<'db: 'cx, 'cx>(
 // checker.go:23477
 fn is_simple_identifier_type_reference<'db>(node: P<'db, Node<'db>>) -> bool {
     is_type_reference_node(node)
-        && is_identifier(node.as_type_reference_node().type_name)
+        && is_identifier(node.as_type_reference_node().type_name())
         && node.type_argument_list().is_none()
 }
 
@@ -4385,7 +4385,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             && is_type_reference_node(node)
             && !is_heritage_type_reference(node)
         {
-            let type_name = node.as_type_reference_node().type_name;
+            let type_name = node.as_type_reference_node().type_name();
             if is_identifier(type_name) {
                 let type_args = node.type_arguments();
                 match type_name.text() {
@@ -4682,7 +4682,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let type_name = match symbol {
                 Some(symbol) => self.symbol_to_string(symbol),
                 None => tsrs_scanner::declaration_name_to_string(Some(
-                    node.as_type_reference_node().type_name,
+                    node.as_type_reference_node().type_name(),
                 )),
             };
             self.error(Some(node), &diagnostics::TYPE_0_IS_NOT_GENERIC, &[&type_name]);

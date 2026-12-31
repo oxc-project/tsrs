@@ -691,3 +691,155 @@ fn optional_access_keeps_its_token_across_flow_writes() {
         }
     }
 }
+
+#[test]
+fn source_literals_preserve_text_through_moves_clones_and_concurrent_reads() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let f = NodeFactory::fresh(db);
+    let source = "  'é🍁'  123";
+    let file = IdentifierSource::new(db, source);
+    let end = source.find("  123").unwrap();
+    let first = f.parsed(TextRange::new(0, end as u32), NodeFlags::None).source_literal(
+        file,
+        Kind::StringLiteral,
+        &source[3..end - 1],
+        TokenFlags::SingleQuote,
+    );
+    let number = f
+        .parsed(TextRange::new(end as u32, source.len() as u32), NodeFlags::None)
+        .source_literal(file, Kind::NumericLiteral, &source[end + 2..], TokenFlags::None);
+    assert_eq!(first.text(), "é🍁");
+    assert_eq!(number.text(), "123");
+    assert_eq!(first.data_tag(), NodeDataTag::StringLiteral);
+    assert_eq!(first.literal_token_flags(), TokenFlags::SingleQuote);
+    assert_eq!(number.literal_token_flags(), TokenFlags::None);
+    assert_eq!(number.data_tag(), NodeDataTag::NumericLiteral);
+    if !tsrs_core::NO_THREADS {
+        let barrier = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            let readers = [(); 4].map(|()| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    let literal = first.into_ref().as_string_literal();
+                    assert_eq!(literal.text(), "é🍁");
+                    literal
+                })
+            });
+            for reader in readers {
+                assert!(std::ptr::eq(reader.join().unwrap(), first.as_string_literal()));
+            }
+        });
+    }
+    let copy = first.clone_node(&f);
+    first.as_string_literal().literal_like_node_base.token_flags.set(TokenFlags::None);
+    assert_eq!(copy.as_string_literal().token_flags(), TokenFlags::SingleQuote);
+    assert_eq!(first.literal_token_flags(), TokenFlags::None);
+    assert_eq!(copy.text(), "é🍁");
+    number.set_loc(db, TextRange::synthetic());
+    assert_eq!(number.text(), "123");
+    assert_eq!(number.as_numeric_literal().text(), "123");
+
+    let n = f.parsed(TextRange::new(0, 3), NodeFlags::None).source_literal(
+        file,
+        Kind::NumericLiteral,
+        "100",
+        TokenFlags::Scientific,
+    );
+    assert_eq!(n.text(), "100");
+    assert_eq!(n.as_numeric_literal().token_flags(), TokenFlags::Scientific);
+    let escaped = f.parsed(TextRange::new(0, end as u32), NodeFlags::None).source_literal(
+        file,
+        Kind::StringLiteral,
+        "λ",
+        TokenFlags::UnicodeEscape,
+    );
+    assert_eq!(escaped.text(), "λ");
+    assert_eq!(escaped.as_string_literal().token_flags(), TokenFlags::UnicodeEscape);
+}
+
+// A binding does not consume a call's optional token or its type arguments.
+#[test]
+fn binding_preserves_optional_declaration_fields() {
+    let db = &FileStorage::new(8192);
+    let f = NodeFactory::fresh(db);
+    let name = f.new_identifier("x");
+    let dot = f.new_token(Kind::QuestionDotToken);
+    let rest = f.new_token(Kind::DotDotDotToken);
+    let args = f.new_node_list(vec![name]);
+    let call = f.new_call_expression(name, Some(dot), Some(args), args, NodeFlags::OptionalChain);
+    let plain = f.new_call_expression(name, None, None, args, NodeFlags::None);
+    let parameter = f.new_parameter_declaration(None, Some(rest), name, None, None, Some(plain));
+    let binding = f.new_binding_element(None, Some(name), Some(name), Some(plain));
+    let bang = f.new_token(Kind::ExclamationToken);
+    let variable = f.new_variable_declaration(name, Some(bang), None, None);
+    let property = f.new_identifier("imported");
+    let specifier = f.new_import_specifier(false, Some(property), name);
+    let attributes = f.new_import_attributes(Kind::WithKeyword, f.new_node_list(vec![]), false);
+    let module = f.new_string_literal("pkg", TokenFlags::None);
+    let import = f.new_import_declaration(None, None, module, Some(attributes));
+    let symbol = Symbol::new(db, SymbolFlags::Property, "x");
+    for next in [Some(symbol), None, Some(symbol)] {
+        for node in [plain, call, parameter, binding, variable, specifier, import] {
+            let data = node.declaration_data().unwrap();
+            data.set_symbol(next);
+            assert_eq!(data.symbol(), next);
+        }
+        assert_eq!(call.as_call_expression().question_dot_token(), Some(dot));
+        assert_eq!(call.as_call_expression().type_arguments(), Some(args));
+        assert_eq!(plain.as_call_expression().question_dot_token(), None);
+        assert_eq!(plain.as_call_expression().type_arguments(), None);
+        assert_eq!(parameter.as_parameter_declaration().dot_dot_dot_token(), Some(rest));
+        assert_eq!(parameter.as_parameter_declaration().initializer(), Some(plain));
+        assert_eq!(binding.as_binding_element().property_name(), Some(name));
+        assert_eq!(binding.as_binding_element().initializer(), Some(plain));
+        assert_eq!(variable.as_variable_declaration().exclamation_token(), Some(bang));
+        assert_eq!(specifier.as_import_specifier().property_name(), Some(property));
+        assert_eq!(import.as_import_declaration().attributes(), Some(attributes));
+    }
+}
+
+#[test]
+fn member_name_and_postfix_survive_modifier_replacement() {
+    let db = &FileStorage::new(8192);
+    let f = NodeFactory::fresh(db);
+    let name = f.new_identifier("member");
+    let value = f.new_identifier("value");
+    let modifiers = f.new_modifier_list(vec![f.new_token(Kind::ReadonlyKeyword)]);
+    let question = f.new_token(Kind::QuestionToken);
+    let bang = f.new_token(Kind::ExclamationToken);
+    for token in [None, Some(question), Some(bang)] {
+        let property = f.new_property_assignment(None, name, token, None, value);
+        for next in [Some(modifiers), None] {
+            property.set_modifiers(next);
+            assert_eq!(property.modifiers(), next);
+            assert_eq!(property.name(), Some(name));
+            assert_eq!(property.postfix_token(), token);
+            assert_eq!(property.as_property_assignment().name(), name);
+            let copy = property.clone_node(&f);
+            assert_eq!(copy.name(), Some(name));
+            assert_eq!(copy.postfix_token(), token);
+        }
+    }
+}
+
+#[test]
+fn type_reference_preserves_arguments_and_order() {
+    let db = &FileStorage::new(8192);
+    let f = NodeFactory::fresh(db);
+    let name = f.new_identifier("Item");
+    let arg = f.new_identifier("T");
+    let empty = f.new_node_list(vec![]);
+    let args = f.new_node_list(vec![arg]);
+    let plain = f.new_type_reference_node(name, None);
+    for list in [None, Some(empty), Some(args)] {
+        let reference = f.update_type_reference_node(plain, name, list);
+        assert_eq!(plain == reference, list.is_none());
+        assert_eq!(reference, f.update_type_reference_node(reference, name, list));
+        for node in [reference, reference.clone_node(&f)] {
+            assert_eq!(node.as_type_reference_node().type_name(), name);
+            assert_eq!(node.as_type_reference_node().type_arguments(), list);
+            let children = if list == Some(args) { vec![name, arg] } else { vec![name] };
+            assert_eq!(node.iter_children(), children);
+        }
+    }
+}

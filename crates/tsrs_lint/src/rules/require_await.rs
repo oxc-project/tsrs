@@ -85,7 +85,7 @@ fn needs_preceding_semicolon<'db>(
 }
 
 fn is_type_reference_named(type_ref: &ast::TypeReferenceNode<'_>, name: &str) -> bool {
-    let tn = type_ref.type_name;
+    let tn = type_ref.type_name();
     if tn.kind() == Kind::Identifier {
         return tn.text() == name;
     }
@@ -129,7 +129,7 @@ fn build_remove_async_fixes<'db>(
         return fixes;
     };
     let type_ref = return_type.as_type_reference_node();
-    let type_name = type_ref.type_name;
+    let type_name = type_ref.type_name();
     let type_name_start = scanner::get_token_pos_of_node(type_name, source_file, false);
     if is_generator && is_type_reference_named(type_ref, "AsyncGenerator") {
         fixes.push(Fix {

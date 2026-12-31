@@ -105,14 +105,32 @@ pub fn lazy_dts_allowed() -> bool {
 /// runner, to check that forcing every list gives the same baselines). Never in the language server or the
 /// API.
 pub fn enable_lazy_dts() {
+    configure_lazy_dts(false);
+}
+
+/// Parallel CLI checks normally force the bundled libraries before checking.
+/// The final count depends on the files. If it drops to one, the libraries
+/// are still valid and the compiler has only done extra parsing up front.
+pub fn enable_cli_lazy_dts(options: &tsrs_core::CompilerOptions) {
+    let shared = crate::checkerpool::checker_count_upper_bound(options, false) > 1
+        && std::env::var_os("TSRS_LAZY_DTS_SHARED").is_none_or(|v| v != "0");
+    configure_lazy_dts(shared);
+}
+
+fn configure_lazy_dts(eager_bundled: bool) {
     tsrs_parser::enable_lazy_dts();
     tsrs_binder::enable_lazy_dts();
     // Relaxed: see `LAZY_DTS`.
-    LAZY_DTS.store(true, std::sync::atomic::Ordering::Relaxed);
+    LAZY_DTS.store(if eager_bundled { 2 } else { 1 }, std::sync::atomic::Ordering::Relaxed);
 }
 
 // Relaxed (stores and loads): set by the CLI before the program is created.
-static LAZY_DTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAZY_DTS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub(crate) fn eager_bundled_libraries() -> bool {
+    // Relaxed: see LAZY_DTS. This flag selects a parsing strategy.
+    LAZY_DTS.load(std::sync::atomic::Ordering::Relaxed) == 2
+}
 
 /// Before the checkers of a multi-checker pass are created: parses and binds, in parallel on the worker pool,
 /// the lazy member lists that every checker asks for at the start, so that the checkers do not wait for one
@@ -134,7 +152,7 @@ pub(crate) fn force_shared_lists<'db>(program: &crate::program::Program<'db>) {
     use rayon::prelude::*;
 
     // Relaxed: see `LAZY_DTS`.
-    if !LAZY_DTS.load(std::sync::atomic::Ordering::Relaxed) {
+    if LAZY_DTS.load(std::sync::atomic::Ordering::Relaxed) == 0 {
         return;
     }
     let mut lists: Vec<P<'db, tsrs_ast::lazylist::LazyNodeList<'db>>> = Vec::new();

@@ -2639,10 +2639,12 @@ impl<'db> Parser<'db> {
         let token_flags = self.scanner.token_flags();
         let kind = self.token;
         self.next_token();
+        let source = self.identifier_source;
         let parsed = self.parsed_node(pos);
         match kind {
-            Kind::StringLiteral => parsed.new_string_literal(text, token_flags),
-            Kind::NumericLiteral => parsed.new_numeric_literal(text, token_flags),
+            Kind::StringLiteral | Kind::NumericLiteral => {
+                parsed.source_literal(source, kind, text, token_flags)
+            }
             Kind::BigIntLiteral => parsed.new_big_int_literal(text, token_flags),
             Kind::RegularExpressionLiteral => {
                 parsed.new_regular_expression_literal(text, token_flags)
@@ -4010,7 +4012,9 @@ impl<'db> Parser<'db> {
 // If true, we should abort parsing an error function.
 fn type_has_arrow_function_blocking_parse_error<'db>(node: P<'db, Node<'db>>) -> bool {
     match node.kind() {
-        Kind::TypeReference => ast::node_is_missing(Some(node.as_type_reference_node().type_name)),
+        Kind::TypeReference => {
+            ast::node_is_missing(Some(node.as_type_reference_node().type_name()))
+        }
         Kind::FunctionType | Kind::ConstructorType => {
             node.function_like_data()
                 .unwrap()

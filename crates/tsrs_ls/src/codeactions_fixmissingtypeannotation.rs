@@ -1482,7 +1482,7 @@ impl<'db, 'cx> IsolatedDeclarationsFixer<'db, 'cx, '_> {
                         .new_node_list(node_type_args[..cutoff].to_vec());
                     type_node = self.change_tracker.node_factory.update_type_reference_node(
                         type_node,
-                        type_node.as_type_reference_node().type_name,
+                        type_node.as_type_reference_node().type_name(),
                         Some(trimmed_args),
                     );
                 }

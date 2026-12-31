@@ -194,7 +194,11 @@ impl<'db> CompilerHost<'db> for CompilerHostImpl<'db> {
         // bytes, same `&'static str` the identifiers point into, so nothing downstream changes.
         if let Some(text) = tsrs_vfs::bundled::embedded_file(&opts.file_name) {
             return Some(tsrs_core::festats::timed(tsrs_core::festats::Cat::Parse, || {
-                tsrs_parser::parse_source_file_embedded(db, opts, text, script_kind)
+                if crate::fileregions::eager_bundled_libraries() {
+                    tsrs_parser::parse_eager_library(db, opts, text, script_kind)
+                } else {
+                    tsrs_parser::parse_source_file_embedded(db, opts, text, script_kind)
+                }
             }));
         }
         let text = tsrs_core::festats::timed(tsrs_core::festats::Cat::Read, || {

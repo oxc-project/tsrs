@@ -880,7 +880,7 @@ impl<'db> Parser<'db> {
                         && let Some(source_type_arguments) = source.type_arguments()
                         && target.expression.kind() != Kind::NullKeyword
                         && (!ast::is_entity_name_expression(target.expression)
-                            || is_same_entity_name(target.expression, source.type_name))
+                            || is_same_entity_name(target.expression, source.type_name()))
                     {
                         self.set_reparsed_type_arguments(target_node, source_type_arguments);
                     }

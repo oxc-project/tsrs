@@ -14,7 +14,7 @@ use crate::flow::FlowNode;
 /// A shared descriptor allocated with the source file. The parser can also
 /// run without one, for example when parsing an isolated entity name.
 #[derive(Clone, Copy, Default)]
-pub struct IdentifierSource<'db>(Option<Text<'db>>);
+pub struct IdentifierSource<'db>(pub(crate) Option<Text<'db>>);
 
 impl<'db> tsrs_core::frozen::SharedValue for IdentifierSource<'db> {
     type Storage = tsrs_core::SharedCell<Option<Text<'db>>>;
@@ -48,8 +48,8 @@ const FIXED_END_LIMIT: usize = (1 << 17) - 1;
 // so rebinding one name never changes the meaning of an earlier view.
 #[doc(hidden)]
 pub struct IdentifierSourceData<'db> {
-    text: &'db str,
-    db: crate::Db<'db>,
+    pub(crate) text: &'db str,
+    pub(crate) db: crate::Db<'db>,
     recent: tsrs_core::SharedCell<Option<P<'db, Binding<'db>>>>,
 }
 

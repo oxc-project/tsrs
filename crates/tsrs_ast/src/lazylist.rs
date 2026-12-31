@@ -79,7 +79,8 @@ pub struct LazyNodeList<'db> {
 pub type ParseHook =
     for<'db> fn(&LazyNodeList<'db>, P<'db, SourceFile<'db>>) -> &'db [P<'db, Node<'db>>];
 /// Binds the members of a lazy list with its recorded binder state (the binder hook).
-pub type BindHook = for<'db> fn(&LazyNodeList<'db>, P<'db, SourceFile<'db>>, &[P<'db, Node<'db>>]);
+pub type BindHook =
+    for<'db> fn(&LazyNodeList<'db>, P<'db, SourceFile<'db>>, &'db [P<'db, Node<'db>>]);
 
 static PARSE_HOOK: OnceLock<ParseHook> = OnceLock::new();
 static BIND_HOOK: OnceLock<BindHook> = OnceLock::new();
@@ -178,7 +179,7 @@ impl<'db> LazyNodeList<'db> {
 
     /// Binder (while the file is bound, in a state the record cannot replay): parse the list now; the caller binds it
     /// right where it is, as if it had never been lazy.
-    pub fn parse_now(&self, file: P<'db, SourceFile<'db>>) -> &[P<'db, Node<'db>>] {
+    pub fn parse_now(&self, file: P<'db, SourceFile<'db>>) -> &'db [P<'db, Node<'db>>] {
         let nodes = (PARSE_HOOK.get().expect("lazy list parse hook"))(self, file);
         self.nodes.set(nodes).expect("lazy list already parsed");
         // Release: pairs with the Acquire loads of readers (the program is also shared only after binding).

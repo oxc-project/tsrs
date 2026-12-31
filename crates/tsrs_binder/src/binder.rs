@@ -88,6 +88,7 @@ struct Binder<'db> {
 
     /// Unused slots for one-element `symbol.declarations` slices. The arena aligns most allocations to 8 bytes, so
     /// a slice that holds a single 4-byte handle would waste as much again.
+    list_entry: Option<&'db P<'db, Node<'db>>>,
     single_declarations: &'db [OnceCell<P<'db, Node<'db>>>],
 }
 
@@ -156,10 +157,10 @@ pub fn enable_lazy_dts() {
 fn bind_lazy_list<'db>(
     record: &LazyNodeList<'db>,
     file: P<'db, SourceFile<'db>>,
-    nodes: &[P<'db, Node<'db>>],
+    nodes: &'db [P<'db, Node<'db>>],
 ) {
     let ctx = record.bind_context().expect("a deferred list's binder state");
-    Binder::new_for_lazy_list(file, &ctx).bind_each(nodes);
+    Binder::new_for_lazy_list(file, &ctx).bind_declarations(nodes);
 }
 
 fn new_flow_node_value<'db>(
@@ -228,11 +229,19 @@ impl<'db> Binder<'db> {
             expando_assignments: Vec::new(),
             bind_diagnostics,
             seen_common_js_module_indicator: false,
+            list_entry: None,
             single_declarations: &[],
         }
     }
 
     fn new_single_declaration(&mut self, declaration: P<'db, Node<'db>>) -> &'db P<'db, Node<'db>> {
+        // Only borrow an immutable syntax list slot naming this very declaration.
+        // Merging a symbol replaces its slice and leaves this list untouched.
+        if let Some(slot) = self.list_entry
+            && *slot == declaration
+        {
+            return slot;
+        }
         if self.single_declarations.is_empty() {
             const {
                 assert!(std::mem::size_of::<OnceCell<P<Node>>>() == std::mem::size_of::<P<Node>>());
@@ -2758,7 +2767,7 @@ impl<'db> Binder<'db> {
             && !self.in_assignment_pattern;
         if !plain {
             let nodes = record.parse_now(self.file);
-            self.bind_each(nodes);
+            self.bind_declarations(nodes);
             return;
         }
         let ctx = P::new(
@@ -2790,7 +2799,7 @@ impl<'db> Binder<'db> {
             let next = ctx
                 .last_container
                 .and_then(|c| c.locals_container_data().unwrap().next_container.get());
-            b.bind_each(nodes);
+            b.bind_declarations(nodes);
             if b.last_container != ctx.last_container
                 && let Some(last) = b.last_container
             {
@@ -2806,7 +2815,36 @@ impl<'db> Binder<'db> {
     }
 
     fn bind_each_child(&mut self, node: P<'db, Node<'db>>) {
-        node.for_each_child(&mut |child| self.bind(child));
+        // These visitors consist of just the one list, in source order.
+        match node.kind() {
+            Kind::ObjectLiteralExpression => {
+                self.bind_declarations(node.as_object_literal_expression().properties().nodes());
+            }
+            Kind::VariableDeclarationList => {
+                self.bind_declarations(node.as_variable_declaration_list().declarations().nodes());
+            }
+            Kind::NamedImports => {
+                self.bind_declarations(node.as_named_imports().elements().nodes());
+            }
+            Kind::ArrayBindingPattern | Kind::ObjectBindingPattern => {
+                self.bind_declarations(node.as_binding_pattern().elements().nodes());
+            }
+            Kind::TypeLiteral => {
+                self.bind_declarations(node.as_type_literal_node().members().nodes());
+            }
+            _ => {
+                node.for_each_child(&mut |child| self.bind(child));
+            }
+        }
+    }
+
+    fn bind_declarations(&mut self, nodes: &'db [P<'db, Node<'db>>]) {
+        let previous = self.list_entry;
+        for slot in nodes {
+            self.list_entry = Some(slot);
+            self.bind(*slot);
+        }
+        self.list_entry = previous;
     }
 
     fn bind_each(&mut self, nodes: &[P<'db, Node<'db>>]) {

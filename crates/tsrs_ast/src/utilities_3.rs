@@ -674,8 +674,7 @@ pub fn compare_node_positions<'db>(
 }
 
 pub fn is_unterminated_literal<'db>(node: P<'db, Node<'db>>) -> bool {
-    is_literal_kind(node.kind())
-        && node.literal_like_data().unwrap().token_flags().intersects(TokenFlags::Unterminated)
+    is_literal_kind(node.kind()) && node.literal_token_flags().intersects(TokenFlags::Unterminated)
         || is_template_literal_kind(node.kind())
             && node
                 .template_literal_like_data()

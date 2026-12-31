@@ -60,9 +60,9 @@ const SURFACE = [
     ["","field","IfStatement","flow_node_base"],
     ["","field","ImportAttributes","multi_line"],
     ["","field","ImportClause","declaration_base exportable_base"],
-    ["","field","ImportDeclaration","attributes declaration_base flow_node_base modifiers_base"],
+    ["","field","ImportDeclaration","declaration_base flow_node_base modifiers_base"],
     ["","field","ImportEqualsDeclaration","declaration_base exportable_base flow_node_base modifiers_base"],
-    ["","field","ImportSpecifier","declaration_base exportable_base name property_name"],
+    ["","field","ImportSpecifier","declaration_base exportable_base name"],
     ["","field","ImportTypeNode","node_with_type_arguments_base"],
     ["","field","IndexSignatureDeclaration","declaration_base modifiers_base"],
     ["","field","InterfaceDeclaration","declaration_base exportable_base flow_node_base modifiers_base"],
@@ -128,8 +128,7 @@ const SURFACE = [
     ["","field","TypeLiteralNode","declaration_base"],
     ["","field","TypeParameterDeclaration","declaration_base modifiers_base"],
     ["","field","TypeQueryNode","node_with_type_arguments_base"],
-    ["","field","TypeReferenceNode","node_with_type_arguments_base"],
-    ["","field","VariableDeclaration","declaration_base exclamation_token exportable_base"],
+    ["","field","VariableDeclaration","declaration_base exportable_base"],
     ["","field","VariableStatement","flow_node_base modifiers_base"],
     ["","field","WhileStatement","iteration_statement_base"],
     ["","field","WithStatement","flow_node_base"],
@@ -567,10 +566,13 @@ interface Field {
     member: MemberInfo;
 }
 
-// Group infrequent, immutable optional fields behind a typed handle. A
-// single field fits in the same space as the handle, so keep it inline.
+// The declaration symbol also stores an optional syntax record.
+// No extra word is needed when all of these immutable fields are absent.
 const RARE_FIELDS = new Map<string, string[]>([
     ["CallExpression", ["QuestionDotToken", "TypeArguments"]],
+    ["VariableDeclaration", ["ExclamationToken"]],
+    ["ImportDeclaration", ["Attributes"]],
+    ["ImportSpecifier", ["PropertyName"]],
     ["ParameterDeclaration", ["DotDotDotToken", "Initializer"]],
     ["BindingElement", ["DotDotDotToken", "PropertyName", "Initializer"]],
 ]);
@@ -772,6 +774,8 @@ function accessToken(f: Field): boolean {
 }
 
 function fieldDecl(f: Field): string {
+    if (f.owner === "DeclarationBase" && f.name === "Symbol") return "DeclarationSymbol<'db>";
+    if (f.owner === "NamedMemberBase" && f.rust === "name") return "MemberName<'db>";
     if (f.owner === "FlowNodeBase" && f.name === "FlowNode") return "FlowSlot<'db>";
     return f.cell ? `OwnedCell<${f.ty}>` : f.ty;
 }
@@ -840,6 +844,10 @@ function needsStorage(l: Layout): boolean {
 }
 
 function genBaseStructs() {
+    w("pub(crate) enum RareDeclaration<'db> {");
+    for (const name of RARE_FIELDS.keys()) w(`    ${name}(${name}Rare<'db>),`);
+    w("}");
+    w();
     w("// ── Base structs ──────────────────────────────────────────────────────────");
     w();
     for (const b of api.bases()) {
@@ -847,7 +855,10 @@ function genBaseStructs() {
         const l = baseLayout(b.key);
         w(`pub struct ${b.key}<'db> {`);        if (needsStorage(l)) w("    pub(crate) db: crate::Db<'db>,");
         for (const e of l.embeds) w(`    pub ${snake(e)}: ${e}<'db>,`);
-        for (const f of l.fields) w(`    pub ${f.rust}: ${fieldDecl(f)},`);
+        for (const f of l.fields) {
+            if (f.owner === "NamedMemberBase" && f.rust === "postfix_token") continue;
+            w(`    pub ${f.rust}: ${fieldDecl(f)},`);
+        }
         w("}");
         w();
         genGetters(l);
@@ -863,7 +874,14 @@ function genGetters(l: Layout) {
         w(`    #[inline]`);
         w(`    pub fn ${fnName}(&self) -> ${f.ty} {`);
         if (accessToken(f)) w("        self.flow_node_base.flow_node.token()");
-        else if (f.rare) w(`        self.rare?.${f.rust}`);
+        else if (f.rare) {
+            w(`        let RareDeclaration::${l.name}(extra) = self.declaration_base.symbol.syntax()? else { unreachable!() };`);
+            w(`        extra.${f.rust}`);
+        }
+        else if (f.owner === "NamedMemberBase" && (f.rust === "name" || f.rust === "postfix_token")) {
+            const base = basePath(l, "NamedMemberBase")!;
+            w(`        self.${base}.name.${f.rust}()`);
+        }
         else w(`        self.${f.path}${f.cell ? ".get()" : ""}`);
         w(`    }`);
         if (f.cell) {
@@ -878,6 +896,7 @@ function genGetters(l: Layout) {
 }
 
 function genStruct(node: NodeType) {
+    if (node.name === "TypeReferenceNode") return; // one-word representation in ast.rs
     if (HAND_WRITTEN_DATA.has(node.name)) return;
     const l = layouts.get(node.name)!;
     if (isEmptyLayout(l)) {
@@ -888,13 +907,13 @@ function genStruct(node: NodeType) {
     }
     const rare = l.fields.filter(f => f.rare);
     w(`pub struct ${node.name}<'db> {`);    if (needsStorage(l)) w("    pub(crate) db: crate::Db<'db>,");
-    if (rare.length > 0) w(`    rare: Option<P<'db, ${node.name}Rare<'db>>>,`);
+    if (rare.length && !l.embeds.includes("DeclarationBase")) throw new Error("optional fields require a declaration");
     for (const e of l.embeds) w(`    pub ${snake(e)}: ${e}<'db>,`);
     for (const f of l.fields) if (!f.rare && !accessToken(f)) w(`    pub ${f.rust}: ${fieldDecl(f)},`);
     w("}");
     w();
     if (rare.length > 0) {
-        w(`struct ${node.name}Rare<'db> {`);
+        w(`pub(crate) struct ${node.name}Rare<'db> {`);
         for (const f of rare) w(`    ${f.rust}: ${fieldDecl(f)},`);
         w("}");
         w();
@@ -905,9 +924,17 @@ function genStruct(node: NodeType) {
 // Builds the struct literal for a layout, pulling values from factory params by Go field name.
 function structLiteral(l: Layout, values: Map<string, string>, indent: string, db = "self.db"): string {
     if (isEmptyLayout(l)) return l.name;
+    if (l.name === "TypeReferenceNode") {
+        return `TypeReferenceNode::new(${db}, ${values.get("TypeName")}, ${values.get("TypeArguments")})`;
+    }
     const lines: string[] = [`${l.name} {`];
     if (needsStorage(l)) lines.push(`${indent}    db: ${db},`);
     for (const e of l.embeds) {
+        if (e === "DeclarationBase" && RARE_FIELDS.has(l.name)) {
+            const rare = rareLiteral(l, values, indent + "    ")!;
+            lines.push(`${indent}    declaration_base: DeclarationBase { symbol: if ${rare.cond} { DeclarationSymbol::with_syntax(${db}, RareDeclaration::${l.name}(${rare.lit})) } else { DeclarationSymbol::default() } },`);
+            continue;
+        }
         if (e === "FlowNodeBase" && l.fields.some(accessToken)) {
             const token = values.get("QuestionDotToken") ?? "None";
             lines.push(`${indent}    flow_node_base: FlowNodeBase { flow_node: FlowSlot::access(${db}, ${token}) },`);
@@ -917,6 +944,20 @@ function structLiteral(l: Layout, values: Map<string, string>, indent: string, d
     }
     for (const f of l.fields) {
         if (f.rare || accessToken(f)) continue;
+        if (l.name === "DeclarationBase" && f.name === "Symbol") {
+            if (values.has(f.name)) throw new Error("unexpected symbol in constructor");
+            lines.push(`${indent}    symbol: DeclarationSymbol::default(),`);
+            continue;
+        }
+        if (l.name === "NamedMemberBase") {
+            if (f.rust === "postfix_token") continue;
+            if (f.rust === "name") {
+                const name = values.get(f.name)!;
+                const token = values.get("PostfixToken") ?? "None";
+                lines.push(`${indent}    name: MemberName::new(${db}, ${name}, ${token}),`);
+                continue;
+            }
+        }
         if (l.name === "FlowNodeBase" && f.name === "FlowNode") {
             if (values.has(f.name)) throw new Error("unexpected flow in constructor");
             lines.push(`${indent}    flow_node: FlowSlot::default(),`);
@@ -926,8 +967,6 @@ function structLiteral(l: Layout, values: Map<string, string>, indent: string, d
         const value = f.cell ? `OwnedCell::new(${v})` : v;
         lines.push(value === f.rust ? `${indent}    ${f.rust},` : `${indent}    ${f.rust}: ${value},`);
     }
-    const rare = rareLiteral(l, values, indent + "    ");
-    if (rare) lines.push(`${indent}    rare: if ${rare.cond} { Some(P::new(${db}, ${rare.lit})) } else { None },`);
     lines.push(`${indent}}`);
     return lines.join("\n");
 }
@@ -1245,7 +1284,7 @@ const EXTRA_DATA = ["FlowSwitchClauseData", "FlowReduceLabelData"];
 // Embed a single-word payload in the place a larger payload keeps its link.
 // Entries here are layout choices, independent of the TypeScript schema.
 const inlineData = new Set([
-    "Identifier", "KeywordExpression", "VariableDeclarationList", "NamedImports",
+    "Identifier", "TypeReferenceNode", "KeywordExpression", "VariableDeclarationList", "NamedImports",
     "AwaitExpression", "UnionTypeNode", "LiteralTypeNode", "ArrayTypeNode",
     "ParenthesizedExpression", "BindingPattern", "Decorator", "NonNullExpression",
     "SpreadElement", "TypeOfExpression", "ComputedPropertyName", "TupleTypeNode",
@@ -1278,6 +1317,7 @@ function genNodeDataEnum() {
     w("}");
     w();
     const tags = [...nodes.map(n => n.name), ...EXTRA_DATA];
+    const sourceLiterals = ["StringLiteral", "NumericLiteral"];
     // Split the record types evenly to keep both writer paths and Rust's type depth short.
     const paths = new Map<string, number[]>();
     function blocks(names: string[], path: number[] = []): string {
@@ -1296,7 +1336,9 @@ function genNodeDataEnum() {
     w("pub enum NodeLinks<'db> {");
     for (const name of tags) {
         const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
-        const slot = inlineData.has(name) ? `${name}${suffix}` : `&'db ${name}${suffix}`;
+        const slot = sourceLiterals.includes(name)
+            ? `tsrs_core::ptr::DeferredLink<'db, crate::IdentifierSourceData<'db>, ${name}<'db>>`
+            : inlineData.has(name) ? `${name}${suffix}` : `&'db ${name}${suffix}`;
         w(`    ${name}(OwnedCell<u8>, Kind, std::sync::atomic::AtomicU32, ${slot}),`);
     }
     w("}");
@@ -1310,7 +1352,9 @@ function genNodeDataEnum() {
     w("    #[inline]");
     w("    pub(crate) fn variant(&self) -> NodeDataTag {");
     w("        match self {");
-    for (const name of tags) w(`            Self::${name}(..) => NodeDataTag::${name},`);
+    for (const name of tags) {
+        w(`            Self::${name}(..) => NodeDataTag::${name},`);
+    }
     w("        }");
     w("    }");
     w("}");
@@ -1318,15 +1362,15 @@ function genNodeDataEnum() {
     pub type NodeBlocks<'db> = tsrs_core::shared_graph!(storage ${blocks(tags)});
 
     pub(crate) trait NodePayload<'db>: Sized + Send + Sync + 'db {
-        fn project<'s>(slots:&'s NodeLinks<'db>) -> Option<&'s Self>;
+        fn project<'s>(node:&'s Node<'db>) -> Option<&'s Self>;
         fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self);
     }
     macro_rules! inline_payload {
         ($name:ident<$lt:lifetime>, $($side:tt),+) => {
             impl<'db> NodePayload<'db> for $name<'db> {
                 #[inline]
-                fn project<'s>(slots:&'s NodeLinks<'db>) -> Option<&'s Self> {
-                    if let NodeLinks::$name(_, _, _, data) = slots {Some(data)} else {None}
+                fn project<'s>(node:&'s Node<'db>) -> Option<&'s Self> {
+                    if let NodeLinks::$name(_, _, _, data) = node.slots() {Some(data)} else {None}
                 }
                 #[inline]
                 fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
@@ -1342,16 +1386,23 @@ function genNodeDataEnum() {
         };
     }
     macro_rules! payload {
-        ($name:ident $(<$lt:lifetime>)?, $($side:tt),+) => {
+        (@get $node:ident, $data:ident) => { *$data };
+        (@get $node:ident, $data:ident, $resolve:ident) => { $node.$resolve($data) };
+        (@store $data:ident) => { $data };
+        (@store $data:ident, $resolve:ident) => { tsrs_core::ptr::DeferredLink::resolved($data) };
+        ($name:ident $(<$lt:lifetime>)?, $($side:tt),+ $(; $resolve:ident)?) => {
             impl<'db> NodePayload<'db> for $name $(<$lt>)? {
                 #[inline]
-                fn project<'s>(slots:&'s NodeLinks<'db>) -> Option<&'s Self> {
-                    if let NodeLinks::$name(_, _, _, data) = slots {Some(*data)} else {None}
+                fn project<'s>(node:&'s Node<'db>) -> Option<&'s Self> {
+                    match node.slots() {
+                       NodeLinks::$name(_, _, _, data) => Some(payload!(@get node, data $(, $resolve)?)),
+                       _=>None
+                    }
                 }
                 #[inline]
                 fn allocate(self, db: crate::Db<'db>, local: &'db tsrs_core::arena::RecordArena, kind:Kind, markers:u8, fields: NodeFields) -> (P<'db, Node<'db>>, &'db Self) {
                     let _ = (db, local);
-                    let header=|data|Node::from_parts(fields, NodeLinks::$name(OwnedCell::new(markers),kind,Default::default(),data));
+                    let header=|data|Node::from_parts(fields, NodeLinks::$name(OwnedCell::new(markers),kind,Default::default(),payload!(@store data $(, $resolve)?)));
                     tsrs_core::shared_graph!(
                         NodeAlloc::<Self>::allocate(&crate::storage::nodes(db)$(.split().$side)+,self,header),
                         NodeAlloc::<Self>::allocate_local(local,self,header)
@@ -1363,7 +1414,8 @@ function genNodeDataEnum() {
     for (const [name, path] of paths) {
         const suffix = layouts.has(name) && isEmptyLayout(layouts.get(name)!) ? "" : "<'db>";
         const method = inlineData.has(name) ? "inline_payload" : "payload";
-        w(`${method}!(${name}${suffix}, ${path.join(", ")});`);
+        const source = sourceLiterals.includes(name) ? `; resolve_${snake(name)}` : "";
+        w(`${method}!(${name}${suffix}, ${path.join(", ")}${source});`);
     }
     w();
 }
@@ -1501,9 +1553,11 @@ function genNodeImpl() {
     });
     w(`        #[inline]`);
     w(`        pub fn name(&self) -> Option<P<'db, Node<'db>>> {`);
-    fieldTable(names.filter(n => !n.optional).map(n => [n.name, n.path]), ".copied().or_else(|| {");
+    const member = "named_member_base.name";
+    fieldTable(names.filter(n => !n.optional && n.path !== member).map(n => [n.name, n.path]), ".copied().or_else(|| {");
+    fieldTable(names.filter(n => n.path === member).map(n => [n.name, n.path]), ".map(MemberName::name).or_else(|| {");
     fieldTable(names.filter(n => n.optional).map(n => [n.name, n.path]), ".copied().flatten()");
-    w(`            })`);
+    w(`            })})`);
     w(`        }`);
     w();
     w(`        #[inline]`);

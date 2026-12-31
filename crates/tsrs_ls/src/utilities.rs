@@ -896,13 +896,13 @@ pub fn get_adjusted_location<'db>(
             && let Some(constraint) = parent.as_type_parameter_declaration().constraint
             && constraint.kind() == Kind::TypeReference
         {
-            return constraint.as_type_reference_node().type_name;
+            return constraint.as_type_reference_node().type_name();
         }
         // ... T /**/extends [|U|] ? ...
         if parent.kind() == Kind::ConditionalType {
             let extends_type = parent.as_conditional_type_node().extends_type;
             if extends_type.kind() == Kind::TypeReference {
-                return extends_type.as_type_reference_node().type_name;
+                return extends_type.as_type_reference_node().type_name();
             }
         }
     }
@@ -924,7 +924,7 @@ pub fn get_adjusted_location<'db>(
         && let Some(parent_type) = parent.type_node()
         && parent_type.kind() == Kind::TypeReference
     {
-        return parent_type.as_type_reference_node().type_name;
+        return parent_type.as_type_reference_node().type_name();
     }
     // /**/readonly [|name|][]
     if node.kind() == Kind::ReadonlyKeyword
@@ -934,7 +934,7 @@ pub fn get_adjusted_location<'db>(
         && parent_type.kind() == Kind::ArrayType
         && parent_type.as_array_type_node().element_type.kind() == Kind::TypeReference
     {
-        return parent_type.as_array_type_node().element_type.as_type_reference_node().type_name;
+        return parent_type.as_array_type_node().element_type.as_type_reference_node().type_name();
     }
 
     if !for_rename {
@@ -977,7 +977,7 @@ pub fn get_adjusted_location<'db>(
             && let Some(as_expr_type) = parent.type_node()
             && as_expr_type.kind() == Kind::TypeReference
         {
-            return as_expr_type.as_type_reference_node().type_name;
+            return as_expr_type.as_type_reference_node().type_name();
         }
 
         // for (... /**/in [|name|])

@@ -1271,12 +1271,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if ast::is_type_reference_node(node) && !node.flags().intersects(NodeFlags::JSDoc) {
             let data = node.as_type_reference_node();
             if let Some(type_arguments) = node.type_argument_list()
-                && data.type_name.end() != type_arguments.pos()
+                && data.type_name().end() != type_arguments.pos()
             {
                 // If there was a token between the type name and the type arguments, check if it was a DotToken
                 let source_file = ast::get_source_file_of_node(node).unwrap();
                 let type_name_end =
-                    data.type_name.end().expect_source("parsed nodes have source positions");
+                    data.type_name().end().expect_source("parsed nodes have source positions");
                 if tsrs_scanner::scan_token_at_position(source_file, type_name_end)
                     == Kind::DotToken
                 {
@@ -1424,7 +1424,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             }
             Kind::PropertyAccessExpression => return node.name(),
             Kind::TypeReference => {
-                let type_name = node.as_type_reference_node().type_name;
+                let type_name = node.as_type_reference_node().type_name();
                 if ast::is_qualified_name(type_name) {
                     return Some(type_name.as_qualified_name().right);
                 }

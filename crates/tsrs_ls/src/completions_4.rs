@@ -1534,7 +1534,7 @@ fn type_node_to_expression<'db>(
 ) -> Option<P<'db, Node<'db>>> {
     match type_node.kind() {
         Kind::TypeReference => {
-            let type_name = type_node.as_type_reference_node().type_name;
+            let type_name = type_node.as_type_reference_node().type_name();
             Some(entity_name_to_expression(type_name, factory))
         }
         Kind::IndexedAccessType => {

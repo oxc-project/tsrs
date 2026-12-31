@@ -109,6 +109,7 @@ checker_records! {
         types::DeferredReference<'db,'cx>,
         types::ConditionalRoot<'db,'cx>,
         types::MemberSlot<'db>,
+        types::SparseMemberSlots<'db>,
     ],
     [
         types::payload::Block<'db,'cx, types::IntrinsicType<'db,'cx>>,
@@ -149,12 +150,12 @@ impl<'db: 'cx, 'cx> MapperPool<'db, 'cx> {
 }
 
 /// A checker list usually has zero or one element. Its elements are handles
-/// or aligned slots. Keep the existing element address for a singleton.
-pub struct ListCell<'a, T: 'a>(tsrs_core::SharedCell<tsrs_core::ptr::AlignedSlice<'a, T>>);
+/// or aligned slots. Up to three elements borrow their original slots directly.
+pub struct ListCell<'a, T: 'a>(tsrs_core::SharedCell<tsrs_core::ptr::ArraySlice<'a, T>>);
 impl<'a, T> ListCell<'a, T> {
     #[inline]
     pub fn new(db: &'a tsrs_core::arena::Graph<impl Sized>, items: &'a [T]) -> Self {
-        Self(tsrs_core::SharedCell::new(tsrs_core::ptr::AlignedSlice::new(db, items)))
+        Self(tsrs_core::SharedCell::new(tsrs_core::ptr::ArraySlice::new(db, items)))
     }
     #[inline]
     pub fn get(&self) -> &'a [T] {
@@ -162,7 +163,7 @@ impl<'a, T> ListCell<'a, T> {
     }
     #[inline]
     pub fn set(&self, db: &'a tsrs_core::arena::Graph<impl Sized>, items: &'a [T]) {
-        self.0.set(tsrs_core::ptr::AlignedSlice::new(db, items));
+        self.0.set(tsrs_core::ptr::ArraySlice::new(db, items));
     }
 }
 impl<T> Default for ListCell<'_, T> {
@@ -170,7 +171,7 @@ impl<T> Default for ListCell<'_, T> {
         Self(tsrs_core::SharedCell::default())
     }
 }
-pub struct OptionListCell<'a, T: 'a>(tsrs_core::SharedCell<tsrs_core::ptr::AlignedSlice<'a, T>>);
+pub struct OptionListCell<'a, T: 'a>(tsrs_core::SharedCell<tsrs_core::ptr::ArraySlice<'a, T>>);
 impl<'a, T> OptionListCell<'a, T> {
     #[inline]
     pub(crate) fn get(&self) -> Option<&'a [T]> {
@@ -178,7 +179,7 @@ impl<'a, T> OptionListCell<'a, T> {
     }
     #[inline]
     pub(crate) fn set(&self, db: &'a tsrs_core::arena::Graph<impl Sized>, items: Option<&'a [T]>) {
-        self.0.set(tsrs_core::ptr::AlignedSlice::optional(db, items));
+        self.0.set(tsrs_core::ptr::ArraySlice::optional(db, items));
     }
 }
 impl<T> Default for OptionListCell<'_, T> {
@@ -188,15 +189,15 @@ impl<T> Default for OptionListCell<'_, T> {
 }
 /// A list whose writes to a frozen address go to the overlay.
 pub struct OvOptionListCell<'db, T: 'db>(
-    tsrs_core::sharedgraph::OvCell<tsrs_core::ptr::AlignedSlice<'db, T>>,
+    tsrs_core::sharedgraph::OvCell<tsrs_core::ptr::ArraySlice<'db, T>>,
 );
 
 impl<'db, T> OvOptionListCell<'db, T> {
     #[inline]
     pub(crate) fn new(db: &'db tsrs_core::arena::Graph<impl Sized>, s: Option<&'db [T]>) -> Self {
-        OvOptionListCell(tsrs_core::sharedgraph::OvCell::new(
-            tsrs_core::ptr::AlignedSlice::optional(db, s),
-        ))
+        OvOptionListCell(tsrs_core::sharedgraph::OvCell::new(tsrs_core::ptr::ArraySlice::optional(
+            db, s,
+        )))
     }
     #[inline]
     pub(crate) fn get(&self) -> Option<&'db [T]> {
@@ -207,14 +208,12 @@ impl<'db, T> OvOptionListCell<'db, T> {
     where
         T: Sync,
     {
-        self.0.set(tsrs_core::ptr::AlignedSlice::optional(db, s));
+        self.0.set(tsrs_core::ptr::ArraySlice::optional(db, s));
     }
 }
 
 impl<T> Default for OvOptionListCell<'_, T> {
     fn default() -> Self {
-        OvOptionListCell(tsrs_core::sharedgraph::OvCell::new(
-            tsrs_core::ptr::AlignedSlice::default(),
-        ))
+        OvOptionListCell(tsrs_core::sharedgraph::OvCell::new(tsrs_core::ptr::ArraySlice::default()))
     }
 }

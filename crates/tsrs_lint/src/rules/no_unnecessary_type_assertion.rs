@@ -41,7 +41,7 @@ fn is_literal<'cx>(ty: P<'cx, Type<'_, 'cx>>) -> bool {
 }
 fn is_const_assertion<'db>(node: P<'db, Node<'db>>) -> bool {
     node.kind() == Kind::TypeReference && {
-        let name = node.as_type_reference_node().type_name;
+        let name = node.as_type_reference_node().type_name();
         name.kind() == Kind::Identifier && name.text() == "const"
     }
 }

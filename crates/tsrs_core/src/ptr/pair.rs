@@ -34,7 +34,7 @@ impl<A, B> Default for PointerPair<'_, A, B> {
     }
 }
 
-pub type PointerSlice<'a, T> = AlignedSlice<'a, ArenaPtr<'a, T>>;
+pub type PointerSlice<'a, T> = ArraySlice<'a, ArenaPtr<'a, T>>;
 
 /// A list of values with at least two-byte alignment.
 /// Borrow an existing singleton slot and reserve a descriptor only for longer lists.
@@ -189,6 +189,166 @@ impl<'a, T> ShortPointerList<'a, T> {
     #[inline]
     pub fn set(&self, values: &'a [ArenaPtr<'a, T>]) {
         self.0.set(Self::pack(values));
+    }
+}
+
+/// A borrowed list whose elements are aligned to at least four bytes.
+///
+/// The common lengths use the two tag bits in a pointer. A descriptor
+/// preserves longer lengths and empty subslices with a backing address.
+pub struct ArraySlice<'a, T>(ArraySlots<'a, T>);
+
+#[derive(enum_ptr::EnumPtr)]
+#[enum_ptr(copy)]
+#[repr(C, usize)]
+pub enum ArraySlots<'a, T> {
+    One(Option<&'a T>),
+    Pair(&'a [T; 2]),
+    Triple(&'a [T; 3]),
+    Many(&'a &'a [T]),
+}
+impl<T> Copy for ArraySlots<'_, T> {}
+impl<T> Clone for ArraySlots<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Clone for ArraySlice<'_, T> {
+    #[inline]
+    fn clone(&self) -> Self {
+        Self(self.0)
+    }
+}
+impl<T> Default for ArraySlice<'_, T> {
+    #[inline]
+    fn default() -> Self {
+        Self(ArraySlots::One(None))
+    }
+}
+impl<'a, T> ArraySlice<'a, T> {
+    #[inline]
+    pub fn single(item: &'a T) -> Self {
+        Self(ArraySlots::One(Some(item)))
+    }
+    #[inline]
+    pub fn new(db: &'a crate::arena::Graph<impl Sized>, items: &'a [T]) -> Self {
+        if items.is_empty() && std::ptr::eq(items, &[] as &[T]) {
+            return Self::default();
+        }
+        Self::some(db, items)
+    }
+    #[inline]
+    fn some(db: &'a crate::arena::Graph<impl Sized>, items: &'a [T]) -> Self {
+        Self(match items {
+            [only] => ArraySlots::One(Some(only)),
+            pair @ [_, _] => ArraySlots::Pair(pair.try_into().unwrap()),
+            triple @ [_, _, _] => ArraySlots::Triple(triple.try_into().unwrap()),
+            [] if std::ptr::eq(items, &[] as &[T]) => ArraySlots::Many(const { &(&[] as &[T]) }),
+            _ => ArraySlots::Many(db.local().alloc_ref_dropless(items)),
+        })
+    }
+    #[inline]
+    pub fn optional(db: &'a crate::arena::Graph<impl Sized>, items: Option<&'a [T]>) -> Self {
+        items.map_or_else(Self::default, |s| Self::some(db, s))
+    }
+    #[inline]
+    pub fn as_option(&self) -> Option<&'a [T]> {
+        match self.0 {
+            ArraySlots::One(slot) => slot.map(std::slice::from_ref),
+            ArraySlots::Pair(pair) => Some(pair),
+            ArraySlots::Triple(triple) => Some(triple),
+            ArraySlots::Many(list) => Some(*list),
+        }
+    }
+    #[inline]
+    pub fn get(&self) -> &'a [T] {
+        self.as_option().unwrap_or_default()
+    }
+    #[inline]
+    #[cfg(target_pointer_width = "64")]
+    pub fn is_long(&self) -> bool {
+        let items = self.get();
+        items.len() > usize::from(u16::MAX) || items.as_ptr().addr() >> 48 != 0
+    }
+}
+type ArrayWord<'a, T> = enum_ptr::Compact<ArraySlots<'a, T>>;
+impl<'a, T> crate::frozen::SharedValue for ArraySlice<'a, T> {
+    type Storage = <ArrayWord<'a, T> as crate::frozen::SharedValue>::Storage;
+    #[inline]
+    fn store_new(self) -> Self::Storage {
+        ArrayWord::from(self.0).store_new()
+    }
+    #[inline]
+    fn load_from(cell: &Self::Storage) -> Self {
+        Self(ArrayWord::load_from(cell).extract())
+    }
+    #[inline]
+    fn swap_into(self, cell: &Self::Storage) -> Self {
+        Self(ArrayWord::from(self.0).swap_into(cell).extract())
+    }
+    #[inline]
+    fn store_into(self, cell: &Self::Storage) {
+        ArrayWord::from(self.0).store_into(cell);
+    }
+}
+impl<T> PartialEq for ArraySlice<'_, T> {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        match (self.as_option(), other.as_option()) {
+            (None, None) => true,
+            (Some(a), Some(b)) => std::ptr::eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+/// A union stores two elements inline. For the next three lengths a
+/// borrowed array carries its length in the variant, down to 32-bit hosts.
+pub struct LongerList<'a, T>(enum_ptr::Compact<LongerSlots<'a, T>>);
+
+#[derive(enum_ptr::EnumPtr)]
+#[enum_ptr(copy)]
+#[repr(C, usize)]
+enum LongerSlots<'a, T> {
+    Three(&'a [ArenaPtr<'a, T>; 3]),
+    Four(&'a [ArenaPtr<'a, T>; 4]),
+    Five(&'a [ArenaPtr<'a, T>; 5]),
+    List(&'a &'a [ArenaPtr<'a, T>]),
+}
+impl<T> Copy for LongerSlots<'_, T> {}
+impl<T> Clone for LongerSlots<'_, T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<T> Default for LongerList<'_, T> {
+    fn default() -> Self {
+        Self(LongerSlots::List(const { &(&[] as &[_]) }).into())
+    }
+}
+impl<'a, T> LongerList<'a, T> {
+    pub fn new(db: &'a crate::arena::Graph<impl Sized>, values: &'a [ArenaPtr<'a, T>]) -> Self
+    where
+        T: Sync,
+    {
+        Self(
+            match values.len() {
+                3 => LongerSlots::Three(values.try_into().unwrap()),
+                4 => LongerSlots::Four(values.try_into().unwrap()),
+                5 => LongerSlots::Five(values.try_into().unwrap()),
+                _ => LongerSlots::List(db.local().alloc_ref_dropless(values)),
+            }
+            .into(),
+        )
+    }
+    #[inline]
+    pub fn get(&self) -> &'a [ArenaPtr<'a, T>] {
+        match self.0.extract() {
+            LongerSlots::Three(p) => p,
+            LongerSlots::Four(p) => p,
+            LongerSlots::Five(p) => p,
+            LongerSlots::List(p) => p,
+        }
     }
 }
 

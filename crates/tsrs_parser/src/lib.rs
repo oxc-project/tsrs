@@ -10,8 +10,9 @@ mod types;
 mod utilities;
 
 pub use parser_1::{
-    BundledDeclarations, enable_lazy_dts, parse_isolated_entity_name, parse_source_file,
-    parse_source_file_embedded, parse_source_file_keep_text, parse_source_file_owned,
+    BundledDeclarations, enable_lazy_dts, parse_eager_library, parse_isolated_entity_name,
+    parse_source_file, parse_source_file_embedded, parse_source_file_keep_text,
+    parse_source_file_owned,
 };
 pub(crate) use parser_1::{Parser, ParsingContext};
 pub(crate) use types::ParseFlags;

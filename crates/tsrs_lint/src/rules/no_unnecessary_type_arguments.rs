@@ -256,7 +256,7 @@ impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnnecessaryTypeA
                 let reference = node.as_type_reference_node();
                 (
                     reference.type_arguments(),
-                    type_parameters_from_type(context, node, reference.type_name),
+                    type_parameters_from_type(context, node, reference.type_name()),
                 )
             }
             Listener::Enter(Kind::CallExpression) => (

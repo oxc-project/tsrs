@@ -261,7 +261,7 @@ pub fn get_heritage_elements<'db>(node: P<'db, Node<'db>>, kind: Kind) -> &'db [
 // GetHeritageClauseElementName returns the expression or type name of a heritage clause element.
 pub fn get_heritage_clause_element_name<'db>(node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
     if is_type_reference_node(node) {
-        return node.as_type_reference_node().type_name;
+        return node.as_type_reference_node().type_name();
     }
     node.as_expression_with_type_arguments().expression
 }
@@ -272,7 +272,7 @@ pub fn is_name_of_heritage_clause_type_reference<'db>(mut node: P<'db, Node<'db>
     }
     let parent = node.parent().unwrap();
     is_type_reference_node(parent)
-        && parent.as_type_reference_node().type_name == node
+        && parent.as_type_reference_node().type_name() == node
         && is_heritage_clause(parent.parent().unwrap())
 }
 
@@ -1243,8 +1243,8 @@ pub fn is_const_assertion<'db>(node: P<'db, Node<'db>>) -> bool {
 pub fn is_const_type_reference<'db>(node: P<'db, Node<'db>>) -> bool {
     is_type_reference_node(node)
         && node.type_arguments().is_empty()
-        && is_identifier(node.as_type_reference_node().type_name)
-        && node.as_type_reference_node().type_name.text() == "const"
+        && is_identifier(node.as_type_reference_node().type_name())
+        && node.as_type_reference_node().type_name().text() == "const"
 }
 
 pub fn is_global_source_file<'db>(node: P<'db, Node<'db>>) -> bool {

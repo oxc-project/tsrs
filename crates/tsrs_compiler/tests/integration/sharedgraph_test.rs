@@ -90,7 +90,13 @@ fn lazy_member_slots_are_local_to_each_fork() {
             "interface Pair<T> { (arg: T): void; ready: T; pending: T }
          declare const pair: Pair<string>;
          interface Empty<T> {}
-         declare const empty: Empty<string>;",
+         declare const empty: Empty<string>;
+         interface Many<T> {
+             a: T; b: T; c: T; d: T; e: T; f: T; g: T; h: T;
+             i: T; j: T; k: T; l: T; m: T; n: T; o: T; p: T;
+             q: T; r: T; s: T; t: T; u: T; v: T; w: T; x: T;
+         }
+         declare const many: Many<number>;",
         )];
         let program = bind_program(db, &Context::default(), files);
         let file = program.get_source_file("/pair.ts").unwrap();
@@ -107,7 +113,7 @@ fn lazy_member_slots_are_local_to_each_fork() {
 
         // Resolve just one member so the seed owns a partially filled slot array.
         let region = tsrs_core::arena::Region::new_scratch(1 << 20);
-        let (seed, pair, ready, empty) = {
+        let (seed, pair, ready, empty, many, last) = {
             let _scope = region.enter();
             set_seed_thread(true);
             let mut seed = tsrs_checker::new_checker(&db.checker, program.checker_host());
@@ -116,10 +122,12 @@ fn lazy_member_slots_are_local_to_each_fork() {
             let pair = seed.get_type_from_type_node(annotation(1));
             let ready = seed.get_property_of_type(pair, "ready").unwrap();
             let empty = seed.get_type_from_type_node(annotation(3));
+            let many = seed.get_type_from_type_node(annotation(5));
+            let last = seed.get_property_of_type(many, "x").unwrap();
             assert_eq!(seed.get_properties_of_type(empty), []);
             seed.seed_mode = false;
             set_seed_thread(false);
-            (seed, pair, ready, empty)
+            (seed, pair, ready, empty, many, last)
         };
         drop(region);
         let mut seed = seed.freeze_seed();
@@ -139,13 +147,27 @@ fn lazy_member_slots_are_local_to_each_fork() {
             assert!(properties.contains(&pending));
             assert!(std::ptr::eq(properties, fork.get_properties_of_type(pair)));
             assert_eq!(fork.get_properties_of_type(empty), []);
-            pending
+
+            // The seed owns a sparse cache. Resolve two more entries, then
+            // promote it on the fourth lookup, independently in each fork.
+            assert_eq!(fork.get_property_of_type(many, "x"), Some(last));
+            let middle = fork.get_property_of_type(many, "j").unwrap();
+            let first = fork.get_property_of_type(many, "a").unwrap();
+            assert_eq!(fork.get_property_of_type(many, "j"), Some(middle));
+            let fourth = fork.get_property_of_type(many, "p").unwrap();
+            let all = fork.get_properties_of_type(many);
+            assert_eq!(all.len(), 24);
+            assert_eq!([all[0], all[9], all[15], all[23]], [first, middle, fourth, last]);
+            (pending, middle, first, fourth)
         };
         let mut first = Checker::fork(&mut seed);
         let mut second = Checker::fork(&mut seed);
         let a = lookup(&mut first);
         let b = lookup(&mut second);
-        assert_ne!(a, b, "a fork reused another fork's instantiated member");
+        assert_ne!(a.0, b.0);
+        assert_ne!(a.1, b.1);
+        assert_ne!(a.2, b.2);
+        assert_ne!(a.3, b.3);
         assert_eq!(lookup(&mut first), a);
         assert_eq!(lookup(&mut second), b);
     }

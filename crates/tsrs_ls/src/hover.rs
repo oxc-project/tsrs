@@ -557,7 +557,7 @@ pub fn get_documentation_from_declaration<'db>(
                     Kind::JSDocAugmentsTag => {
                         write_optional_entity_name(
                             &mut b,
-                            Some(tag.class_name().as_type_reference_node().type_name),
+                            Some(tag.class_name().as_type_reference_node().type_name()),
                         );
                     }
                     Kind::JSDocTemplateTag => {

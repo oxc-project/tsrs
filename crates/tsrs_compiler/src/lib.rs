@@ -39,8 +39,8 @@ pub use fileloader::{
     content_mapper_project_error_diagnostic,
 };
 pub use fileregions::{
-    LeafMode, LeafSettings, enable as enable_file_regions, enable_lazy_dts, lazy_dts_allowed,
-    leaf_settings_from_env, stats_report as leaf_stats_report,
+    LeafMode, LeafSettings, enable as enable_file_regions, enable_cli_lazy_dts, enable_lazy_dts,
+    lazy_dts_allowed, leaf_settings_from_env, stats_report as leaf_stats_report,
 };
 pub use host::{
     CompilerHost, TraceFn, WatchLibraries, get_content_mapped_source_files_with,

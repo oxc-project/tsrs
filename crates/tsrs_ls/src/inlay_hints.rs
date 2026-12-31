@@ -640,7 +640,7 @@ impl<'db> LabelPartsBuilder<'db, '_, '_, '_> {
                 }
             }
             Kind::TypeReference => {
-                self.visit_for_display_parts(Some(node.as_type_reference_node().type_name));
+                self.visit_for_display_parts(Some(node.as_type_reference_node().type_name()));
                 if !node.type_arguments().is_empty() {
                     self.parts.push(part("<"));
                     self.visit_display_part_list(node.type_arguments(), ",");

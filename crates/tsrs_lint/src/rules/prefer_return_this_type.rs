@@ -19,7 +19,7 @@ fn try_get_name_in_type_node<'db>(
 ) -> Option<P<'db, Node<'db>>> {
     let node = ast::skip_parentheses(node);
     if node.kind() == Kind::TypeReference {
-        let type_name = node.as_type_reference_node().type_name;
+        let type_name = node.as_type_reference_node().type_name();
         if type_name.kind() == Kind::Identifier && type_name.text() == name {
             return Some(node);
         }

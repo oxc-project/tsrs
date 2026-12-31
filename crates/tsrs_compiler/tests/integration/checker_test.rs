@@ -450,7 +450,7 @@ fn identifier_symbols_are_shared_for_one_builder_request() {
                 None,
             )
             .unwrap();
-        let identifier = reference.as_type_reference_node().type_name;
+        let identifier = reference.as_type_reference_node().type_name();
         let symbols = weak.upgrade().expect("builder lost the request map");
         assert_eq!(symbols.borrow().get(&identifier), Some(&entry));
     }
@@ -567,9 +567,9 @@ export declare class C implements NS.Bar { b: string }",
 
     // Names within a type reference should get the declared type of the referenced symbol.
     let cases = [
-        (foo_reference.as_type_reference_node().type_name, foo_type),
-        (bar_reference.as_type_reference_node().type_name, bar_type),
-        (bar_reference.as_type_reference_node().type_name.as_qualified_name().right, bar_type),
+        (foo_reference.as_type_reference_node().type_name(), foo_type),
+        (bar_reference.as_type_reference_node().type_name(), bar_type),
+        (bar_reference.as_type_reference_node().type_name().as_qualified_name().right, bar_type),
         (implements_name, bar_type),
         (implements_name.as_qualified_name().right, bar_type),
     ];

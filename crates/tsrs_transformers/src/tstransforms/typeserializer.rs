@@ -444,7 +444,7 @@ impl<'db: 'cx, 'cx> MetadataSerializer<'db, 'cx> {
      * @param node The type reference node.
      */
     fn serialize_type_reference_node(&self, node: P<'db, Node<'db>>) -> P<'db, Node<'db>> {
-        let type_name = node.as_type_reference_node().type_name;
+        let type_name = node.as_type_reference_node().type_name();
         let c = self.c.get();
         let serial_scope = c.current_name_scope.or(c.current_lexical_scope);
         let kind = self.resolver.get_type_reference_serialization_kind(

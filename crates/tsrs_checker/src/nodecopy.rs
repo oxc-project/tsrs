@@ -775,7 +775,7 @@ impl<'db: 'cx, 'cx> ExistingNodeTree<'db, 'cx, '_> {
             // in JS, should we enable that.
             return None;
         }
-        let type_name = node.as_type_reference_node().type_name;
+        let type_name = node.as_type_reference_node().type_name();
         let (introduces_error, new_name, _) = self.track_existing_entity_name(c, type_name, None);
         if introduces_error {
             let type_arguments = self.visitor(c).visit_nodes(node.type_argument_list());
@@ -913,8 +913,8 @@ impl<'db: 'cx, 'cx> ExistingNodeTree<'db, 'cx, '_> {
         // End JSDoc handling
 
         if ast::is_type_reference_node(node)
-            && ast::is_identifier(node.as_type_reference_node().type_name)
-            && node.as_type_reference_node().type_name.as_identifier().text() == ""
+            && ast::is_identifier(node.as_type_reference_node().type_name())
+            && node.as_type_reference_node().type_name().as_identifier().text() == ""
         {
             let replacement = factory.new_keyword_type_node(Kind::AnyKeyword);
             b.e.set_original(replacement, node);

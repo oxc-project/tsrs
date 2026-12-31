@@ -1917,16 +1917,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
             let current_kind: DeclarationMeaning = match prop_kind {
                 Kind::ShorthandPropertyAssignment | Kind::PropertyAssignment => {
-                    let common_prop = if prop_kind == Kind::ShorthandPropertyAssignment {
-                        &prop.as_shorthand_property_assignment().named_member_base
-                    } else {
-                        &prop.as_property_assignment().named_member_base
-                    };
+                    let postfix_token = prop.postfix_token();
 
                     // Grammar checking for computedPropertyName and shorthandPropertyAssignment
-                    self.check_grammar_for_invalid_exclamation_token(common_prop.postfix_token, &diagnostics::A_DEFINITE_ASSIGNMENT_ASSERTION_IS_NOT_PERMITTED_IN_THIS_CONTEXT);
+                    self.check_grammar_for_invalid_exclamation_token(postfix_token, &diagnostics::A_DEFINITE_ASSIGNMENT_ASSERTION_IS_NOT_PERMITTED_IN_THIS_CONTEXT);
                     self.check_grammar_for_invalid_question_mark(
-                        common_prop.postfix_token,
+                        postfix_token,
                         &diagnostics::AN_OBJECT_MEMBER_CANNOT_BE_DECLARED_OPTIONAL,
                     );
 
@@ -2446,13 +2442,13 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
                 let method_decl = node.as_method_declaration();
                 if self.check_grammar_for_invalid_question_mark(
-                    method_decl.named_member_base.postfix_token,
+                    method_decl.postfix_token(),
                     &diagnostics::AN_OBJECT_MEMBER_CANNOT_BE_DECLARED_OPTIONAL,
                 ) {
                     return true;
                 }
                 if self.check_grammar_for_invalid_exclamation_token(
-                    method_decl.named_member_base.postfix_token,
+                    method_decl.postfix_token(),
                     &diagnostics::A_DEFINITE_ASSIGNMENT_ASSERTION_IS_NOT_PERMITTED_IN_THIS_CONTEXT,
                 ) {
                     return true;
@@ -3208,7 +3204,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
         if is_property_declaration(node) {
             let prop_decl = node.as_property_declaration();
-            let postfix_token = prop_decl.named_member_base.postfix_token;
+            let postfix_token = prop_decl.postfix_token();
             if let Some(postfix_token) = postfix_token
                 && postfix_token.kind() == Kind::ExclamationToken
             {
@@ -3426,17 +3422,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // grammarchecks.go:2059
     pub(crate) fn check_grammar_numeric_literal(&mut self, node: P<'db, Node<'db>>) {
         let node_text = scanner::get_text_of_node(node);
-        let numeric_literal = node.as_numeric_literal();
 
         // Realism (size) checking
         // We should test against `getTextOfNode(node)` rather than `node.text`, because `node.text` for large numeric literals can contain "."
         // e.g. `node.text` for numeric literal `1100000000000000000000` is `1.1e21`.
         let is_fractional = node_text.contains('.');
-        let is_scientific = numeric_literal
-            .literal_like_node_base
-            .token_flags
-            .get()
-            .intersects(TokenFlags::Scientific);
+        let is_scientific = node.literal_token_flags().intersects(TokenFlags::Scientific);
 
         // Scientific notation (e.g. 2e54 and 1e00000000010) can't be converted to bigint
         // Fractional numbers (e.g. 9000000000000000.001) are inherently imprecise anyway
@@ -3449,7 +3440,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         // 1) when `node` represents an integer <= 2 ** 53 - 1, `node.text` is its exact string representation and thus `value` precisely represents the integer.
         // 2) otherwise, although `node.text` may be imprecise string representation, its mathematical value and consequently `value` cannot be less than 2 ** 53,
         //    thus the result of the predicate won't be affected.
-        let value = jsnum::from_string(numeric_literal.literal_like_node_base.text());
+        let value = jsnum::from_string(node.text());
         if value <= jsnum::MAX_SAFE_INTEGER {
             return;
         }

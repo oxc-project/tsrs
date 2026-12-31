@@ -1866,12 +1866,12 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
         data
     }
     #[inline]
-    pub fn as_union_type(&self) -> &UnionType<'db, 'cx> {
+    pub fn as_union_type(&self) -> &'cx UnionType<'db, 'cx> {
         let TypeLinks::Union(_, _, data) = self.links else { panic!("expected UnionType") };
         data
     }
     #[inline]
-    pub fn as_intersection_type(&self) -> &IntersectionType<'db, 'cx> {
+    pub fn as_intersection_type(&self) -> &'cx IntersectionType<'db, 'cx> {
         let TypeLinks::Intersection(_, _, data) = self.links else {
             panic!("expected IntersectionType")
         };
@@ -1937,7 +1937,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
         self.try_as_interface_type().expect("as_interface_type: wrong type data")
     }
     #[inline]
-    pub fn as_union_or_intersection_type(&self) -> &UnionOrIntersectionType<'db, 'cx> {
+    pub fn as_union_or_intersection_type(&self) -> &'cx UnionOrIntersectionType<'db, 'cx> {
         self.try_as_union_or_intersection_type()
             .expect("as_union_or_intersection_type: wrong type data")
     }
@@ -2002,7 +2002,9 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
         })
     }
     #[inline]
-    pub fn try_as_union_or_intersection_type(&self) -> Option<&UnionOrIntersectionType<'db, 'cx>> {
+    pub fn try_as_union_or_intersection_type(
+        &self,
+    ) -> Option<&'cx UnionOrIntersectionType<'db, 'cx>> {
         Some(match self.links {
             TypeLinks::Union(_, _, data) => data,
             TypeLinks::Intersection(_, _, data) => data,
@@ -2054,8 +2056,8 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     #[inline]
     pub fn types(&self) -> &'cx [P<'cx, Type<'db, 'cx>>] {
         match self.links {
-            TypeLinks::Union(_, _, data) => data.types,
-            TypeLinks::Intersection(_, _, data) => data.types,
+            TypeLinks::Union(_, _, data) => data.types(),
+            TypeLinks::Intersection(_, _, data) => data.types(),
             TypeLinks::TemplateLiteral(_, _, data) => data.types,
             _ => panic!("Unhandled case in Type.Types"),
         }
@@ -2199,7 +2201,7 @@ impl<'db: 'cx, 'cx> TypeExt<'db, 'cx> for P<'cx, Type<'db, 'cx>> {
     #[inline]
     fn distributed_iter(self) -> DistributedIter<'db, 'cx> {
         if self.flags.intersects(TypeFlags::Union) {
-            return DistributedIter { one: None, many: self.as_union_type().types.iter() };
+            return DistributedIter { one: None, many: self.as_union_type().types().iter() };
         }
         let one = (!self.flags.intersects(TypeFlags::Never)).then_some(self);
         DistributedIter { one, many: [].iter() }
@@ -2208,7 +2210,7 @@ impl<'db: 'cx, 'cx> TypeExt<'db, 'cx> for P<'cx, Type<'db, 'cx>> {
     #[inline]
     fn distributed(self) -> Vec<P<'cx, Type<'db, 'cx>>> {
         if self.flags.intersects(TypeFlags::Union) {
-            return self.as_union_type().types.to_vec();
+            return self.as_union_type().types().to_vec();
         }
         if self.flags.intersects(TypeFlags::Never) {
             return Vec::new();
@@ -2744,29 +2746,32 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         index: usize,
         symbol: P<'db, Symbol<'db>>,
     ) -> Option<P<'db, Symbol<'db>>> {
-        let slot = &lazy.get_slots(self.db)[index];
-        slot.get().or_else(|| self.fill_lazy_slot(lazy, index, symbol, slot))
+        if let Some(hit) = lazy.cached_member(index) {
+            return Some(hit);
+        }
+        let member = self.resolve_lazy_slot(lazy, index, symbol);
+        // Resolution can recursively enumerate the same layout. Use its
+        // current storage even if a sparse cache was promoted by that call.
+        lazy.cache_member(self.db, index, member);
+        member
     }
 
-    fn fill_lazy_slot(
+    fn resolve_lazy_slot(
         &mut self,
         lazy: P<'cx, LazyState<'db, 'cx>>,
         index: usize,
         symbol: P<'db, Symbol<'db>>,
-        slot: &MemberSlot<'db>,
     ) -> Option<P<'db, Symbol<'db>>> {
         let layout = lazy.layout;
         let declared = layout.declared as usize;
-        let member = if index < declared {
+        if index < declared {
             let symbol_count = self.symbol_count;
             let member = self.instantiate_symbol(symbol, lazy.mapper);
             self.layout_member_symbols_created += u64::from(self.symbol_count - symbol_count);
             Some(member)
         } else {
             self.get_inherited_layout_member(lazy, layout.inherited[index - declared], symbol)
-        };
-        slot.set(member);
-        member
+        }
     }
 
     // types.go:1194
@@ -2790,7 +2795,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 if slot.get().is_some() {
                     continue;
                 }
-                self.fill_lazy_slot(lazy, index, lazy.layout.members.symbol_at(index), slot);
+                slot.set(self.resolve_lazy_slot(lazy, index, lazy.layout.members.symbol_at(index)));
                 // Resolving a base can replace this layout. Its successor
                 // can have different indices and must supply the entire list.
                 if reference.lazy() != Some(lazy) {
@@ -2826,7 +2831,7 @@ pub(crate) fn peek_member_hashed<'db: 'cx, 'cx>(
     let Some(index) = lazy.layout.members.index_of_hashed(key) else {
         return Some(None);
     };
-    lazy.slots().and_then(|slots| slots[index].get()).map(Some)
+    lazy.cached_member(index).map(Some)
 }
 
 // types.go:1204
@@ -3044,16 +3049,57 @@ impl<'db: 'cx, 'cx> TypeReference<'db, 'cx> {
 
 pub(crate) type MemberSlot<'db> = OvCell<Option<P<'db, Symbol<'db>>>>;
 
+// A lookup on a generic interface often asks for only a few members.
+// Keep three indices (one-based so zero means vacant) and their results
+// until a fourth lookup or full enumeration needs the dense array.
+#[derive(Default)]
+pub(crate) struct SparseMemberSlots<'db> {
+    indices: [OvCell<u16>; 3],
+    symbols: [MemberSlot<'db>; 3],
+}
+
+type MemberCache<'db, 'cx> = tsrs_core::ptr::PointerTriple<
+    'cx,
+    &'cx [MemberSlot<'db>],
+    SparseMemberSlots<'db>,
+    MemberSlot<'db>,
+>;
+
+impl<'db> SparseMemberSlots<'db> {
+    #[inline]
+    fn lookup(&self, index: usize) -> Option<P<'db, Symbol<'db>>> {
+        for (i, key) in self.indices.iter().enumerate() {
+            if usize::from(key.get()) == index + 1 {
+                return self.symbols[i].get();
+            }
+        }
+        None
+    }
+    #[inline]
+    fn insert(&self, index: usize, value: Option<P<'db, Symbol<'db>>>) -> bool {
+        let key = u16::try_from(index + 1).expect("sparse member index");
+        for (i, entry) in self.indices.iter().enumerate() {
+            let old = entry.get();
+            if old == 0 || old == key {
+                self.symbols[i].set(value);
+                if old == 0 {
+                    entry.set(key);
+                }
+                return true;
+            }
+        }
+        false
+    }
+}
+
 /// Go `LazyState`.
 pub struct LazyState<'db, 'cx> {
     pub(crate) layout: P<'cx, MemberLayout<'db, 'cx>>,
     mapper: Option<P<'cx, TypeMapper<'db, 'cx>>>,
     pub(crate) base_types: ThinSlice<'cx, P<'cx, Type<'db, 'cx>>>,
-    // Go fills `t.properties` slot by slot; here the slots live in the state, and `t.properties` is set from them
-    // once all are filled (`Checker::get_properties`). Allocated on first use, like Go's list.
-    // The overlay identifies frozen cells by their addresses. Keep the slots
-    // themselves in the arena, including any left empty when a seed is frozen.
-    slots: crate::storage::OvOptionListCell<'cx, MemberSlot<'db>>,
+    // A fork can promote a partially filled seed cache without changing
+    // any other fork's indices, members or view of the slot array.
+    slots: OvExact<MemberCache<'db, 'cx>>,
 }
 
 #[cfg(target_pointer_width = "64")]
@@ -3082,26 +3128,64 @@ impl<'db: 'cx, 'cx> LazyState<'db, 'cx> {
             layout,
             mapper,
             base_types: ThinSlice::new(&db.data, base_types),
-            slots: crate::storage::OvOptionListCell::default(),
+            slots: OvExact::default(),
         }
     }
 
     #[inline]
-    fn slots(&self) -> Option<&[MemberSlot<'db>]> {
-        self.slots.get()
+    fn cached_member(&self, index: usize) -> Option<P<'db, Symbol<'db>>> {
+        match self.slots.get() {
+            MemberCache::First(slots) => slots?.into_ref()[index].get(),
+            MemberCache::Second(hits) => hits.lookup(index),
+            MemberCache::Third(slot) => slot.into_ref().get(),
+        }
     }
 
-    /// Go allocates `t.properties` with a nil slot per member on first use; the slots are kept in the lazy state
-    /// here, and `Checker::get_properties` stores the filled list in `t.properties`.
-    pub(crate) fn get_slots(&self, db: crate::CheckerDb<'db, 'cx>) -> &[MemberSlot<'db>] {
-        self.slots().unwrap_or_else(|| {
-            // Each slot must be inside the graph so writes in a fork use
-            // its overlay even when the seed has already allocated this array.
-            let slots = <MemberSlot<'db> as crate::storage::CheckerRecord<'db, 'cx>>::writer(db)
-                .alloc_empty_slots(self.layout.members.len());
-            self.slots.set(&db.data, Some(slots));
-            slots
-        })
+    pub(crate) fn cache_member(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        index: usize,
+        member: Option<P<'db, Symbol<'db>>>,
+    ) {
+        match self.slots.get() {
+            MemberCache::First(None)
+                if (16..=usize::from(u16::MAX)).contains(&self.layout.members.len()) =>
+            {
+                let hits = db.record(SparseMemberSlots::default());
+                assert!(hits.insert(index, member));
+                self.slots.set(MemberCache::Second(hits));
+            }
+            MemberCache::Second(hits) if hits.insert(index, member) => {}
+            _ => self.get_slots(db)[index].set(member),
+        }
+    }
+
+    /// Enumeration installs the permanent array before resolving any
+    /// missing member. A recursive lookup can fill it in place.
+    fn get_slots(&self, db: crate::CheckerDb<'db, 'cx>) -> &'cx [MemberSlot<'db>] {
+        let hits = match self.slots.get() {
+            MemberCache::First(Some(slots)) => return slots.into_ref(),
+            MemberCache::First(None) => None,
+            MemberCache::Second(hits) => Some(hits),
+            MemberCache::Third(slot) => return std::slice::from_ref(slot.into_ref()),
+        };
+        let count = self.layout.members.len();
+        if count == 1 {
+            let slot = db.record(MemberSlot::default());
+            self.slots.set(MemberCache::Third(slot));
+            return std::slice::from_ref(slot.into_ref());
+        }
+        let slots = <MemberSlot<'db> as crate::storage::CheckerRecord<'db, 'cx>>::writer(db)
+            .alloc_empty_slots(count);
+        if let Some(hits) = hits {
+            for (index, slot) in hits.indices.iter().zip(&hits.symbols) {
+                if let Some(i) = usize::from(index.get()).checked_sub(1) {
+                    slots[i].set(slot.get());
+                }
+            }
+        }
+        self.slots.set(MemberCache::First(Some(P::new(&db.data, slots))));
+        slots
     }
 }
 
@@ -3493,7 +3577,7 @@ embeds!(EvolvingArrayType, object_type, ObjectType);
 #[repr(C)]
 pub struct UnionOrIntersectionType<'db, 'cx> {
     structured_type: StructuredType<'db, 'cx>,
-    pub(crate) types: &'cx [P<'cx, Type<'db, 'cx>>],
+    constituents: Constituents<'db, 'cx>,
     rare: OvExact<TypeTail<'db, 'cx>>,
 }
 embeds!(UnionOrIntersectionType, structured_type, StructuredType);
@@ -3551,14 +3635,37 @@ impl<'db: 'cx, 'cx> std::ops::Deref for PresentTail<'db, 'cx> {
     }
 }
 
+// The invalid null address of the first element leaves the second
+// word available for the longer list's descriptor.
+enum Constituents<'db, 'cx> {
+    Pair([P<'cx, Type<'db, 'cx>>; 2]),
+    List(tsrs_core::ptr::LongerList<'cx, Type<'db, 'cx>>),
+}
+impl Default for Constituents<'_, '_> {
+    fn default() -> Self {
+        Self::List(tsrs_core::ptr::LongerList::default())
+    }
+}
+
 impl<'db: 'cx, 'cx> UnionOrIntersectionType<'db, 'cx> {
     fn new(db: crate::CheckerDb<'db, 'cx>, types: &[P<'cx, Type<'db, 'cx>>]) -> Self {
-        Self { types: alloc_slice(&db.data, types), ..Self::default() }
+        let constituents = match types {
+            [a, b] => Constituents::Pair([*a, *b]),
+            [] => Constituents::default(),
+            _ => Constituents::List(tsrs_core::ptr::LongerList::new(
+                &db.data,
+                alloc_slice(&db.data, types),
+            )),
+        };
+        Self { constituents, ..Self::default() }
     }
 
     #[inline]
-    pub fn types(&self) -> &'cx [P<'cx, Type<'db, 'cx>>] {
-        self.types
+    pub fn types(&self) -> &[P<'cx, Type<'db, 'cx>>] {
+        match &self.constituents {
+            Constituents::Pair(pair) => pair,
+            Constituents::List(list) => list.get(),
+        }
     }
     #[inline]
     fn rare(&self) -> Option<PresentTail<'db, 'cx>> {
@@ -4122,12 +4229,19 @@ impl<'db: 'cx, 'cx> ConditionalRoot<'db, 'cx> {
 // is requested. A frozen seed and its forks can fill different slots.
 #[derive(Default)]
 pub(crate) struct ConditionalResults<'db, 'cx> {
+    pub(crate) combined_mapper: Option<P<'cx, TypeMapper<'db, 'cx>>>,
     pub(crate) resolved_true_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
     pub(crate) resolved_false_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
     pub(crate) resolved_inferred_true_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>, // The `trueType` instantiated with the `combinedMapper`, if present
     pub(crate) resolved_default_constraint: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
     pub(crate) resolved_constraint_of_distributive: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
 }
+
+// Until a branch or constraint is requested, this word holds the
+// combined mapper directly. A fork may create its own result record
+// even when the seed already has a mapper.
+type BranchCache<'db, 'cx> =
+    tsrs_core::ptr::PointerPair<'cx, TypeMapper<'db, 'cx>, ConditionalResults<'db, 'cx>>;
 
 #[derive(Default)]
 #[repr(C)]
@@ -4136,16 +4250,18 @@ pub struct ConditionalType<'db, 'cx> {
     pub(crate) root: Option<P<'cx, ConditionalRoot<'db, 'cx>>>,
     pub(crate) check_type: Option<P<'cx, Type<'db, 'cx>>>,
     pub(crate) extends_type: Option<P<'cx, Type<'db, 'cx>>>,
-    results: OvCell<Option<P<'cx, ConditionalResults<'db, 'cx>>>>,
+    results: OvExact<BranchCache<'db, 'cx>>,
     pub(crate) mapper: MapperCell<'db, 'cx>,
-    pub(crate) combined_mapper: MapperCell<'db, 'cx>,
 }
 embeds!(ConditionalType, constrained_type, ConstrainedType);
 
 impl<'db: 'cx, 'cx> ConditionalType<'db, 'cx> {
     #[inline]
     pub(crate) fn cached_results(&self) -> Option<P<'cx, ConditionalResults<'db, 'cx>>> {
-        self.results.get()
+        match self.results.get() {
+            BranchCache::Direct(_) => None,
+            BranchCache::Indirect(results) => Some(results),
+        }
     }
 
     #[inline]
@@ -4153,12 +4269,13 @@ impl<'db: 'cx, 'cx> ConditionalType<'db, 'cx> {
         &self,
         db: crate::CheckerDb<'db, 'cx>,
     ) -> P<'cx, ConditionalResults<'db, 'cx>> {
-        if let Some(results) = self.results.get() {
-            return results;
-        }
+        let combined_mapper = match self.results.get() {
+            BranchCache::Direct(mapper) => mapper,
+            BranchCache::Indirect(results) => return results,
+        };
         // Publish the empty record before any recursive query.
-        let results = db.record(ConditionalResults::default());
-        self.results.set(Some(results));
+        let results = db.record(ConditionalResults { combined_mapper, ..Default::default() });
+        self.results.set(BranchCache::Indirect(results));
         results
     }
 
@@ -4166,8 +4283,15 @@ impl<'db: 'cx, 'cx> ConditionalType<'db, 'cx> {
         root: P<'cx, ConditionalRoot<'db, 'cx>>,
         check_type: P<'cx, Type<'db, 'cx>>,
         extends_type: P<'cx, Type<'db, 'cx>>,
+        mapper: Option<P<'cx, TypeMapper<'db, 'cx>>>,
+        combined_mapper: Option<P<'cx, TypeMapper<'db, 'cx>>>,
     ) -> Self {
+        if let Some(m) = combined_mapper {
+            escape_mapper(m);
+        }
         Self {
+            mapper: MapperCell::new(mapper),
+            results: OvExact::new(BranchCache::Direct(combined_mapper)),
             root: Some(root),
             check_type: Some(check_type),
             extends_type: Some(extends_type),

@@ -1759,8 +1759,8 @@ fn is_object_or_object_array_type_reference<'db>(node: P<'db, Node<'db>>) -> boo
         _ => {
             if ast::is_type_reference_node(node) {
                 let ref_ = node.as_type_reference_node();
-                return ast::is_identifier(ref_.type_name)
-                    && ref_.type_name.text() == "Object"
+                return ast::is_identifier(ref_.type_name())
+                    && ref_.type_name().text() == "Object"
                     && ref_.type_arguments().is_none();
             }
             false

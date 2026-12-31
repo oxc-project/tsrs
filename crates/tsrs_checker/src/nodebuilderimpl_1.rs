@@ -275,7 +275,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
             );
         } else if is_type_reference_node(root) {
             let type_ref = root.as_type_reference_node();
-            let mut type_name: P<'db, Node<'db>> = type_ref.type_name;
+            let mut type_name: P<'db, Node<'db>> = type_ref.type_name();
             if self.ctx().flags.get().intersects(Flags::UseInstantiationExpressions)
                 && let Some(type_arguments) = root.type_argument_list()
                 && !type_arguments.nodes().is_empty()
@@ -305,7 +305,7 @@ pub(crate) fn get_last_identifier<'db>(name: P<'db, Node<'db>>) -> P<'db, Node<'
 
 // nodebuilderimpl.go:329
 fn get_access_stack<'db>(ref_: P<'db, Node<'db>>) -> Vec<P<'db, Node<'db>>> {
-    let mut state: P<'db, Node<'db>> = ref_.as_type_reference_node().type_name;
+    let mut state: P<'db, Node<'db>> = ref_.as_type_reference_node().type_name();
     let mut ids: Vec<P<'db, Node<'db>>> = vec![];
     while !is_identifier(state) {
         let entity = state.as_qualified_name();
@@ -447,7 +447,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
                     && is_identifier_type_reference(type_node)
                 {
                     seen_names.add(
-                        type_node.as_type_reference_node().type_name.text(),
+                        type_node.as_type_reference_node().type_name().text(),
                         SeenName { t, i: result.len() - 1 },
                     );
                 }
@@ -510,7 +510,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
 
 // nodebuilderimpl.go:463
 fn is_identifier_type_reference<'db>(node: P<'db, Node<'db>>) -> bool {
-    is_type_reference_node(node) && is_identifier(node.as_type_reference_node().type_name)
+    is_type_reference_node(node) && is_identifier(node.as_type_reference_node().type_name())
 }
 
 // nodebuilderimpl.go:467
@@ -934,7 +934,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
             let (is_type_of, qualifier) = if is_parenthesized_type_node(access) {
                 (true, access.as_parenthesized_type_node().type_.as_type_query_node().expr_name)
             } else {
-                (is_type_of, access.as_type_reference_node().type_name)
+                (is_type_of, access.as_type_reference_node().type_name())
             };
             let mut rebuilt = self.f.new_import_type_node(
                 is_type_of,
@@ -2378,7 +2378,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
                         new_type_variable
                             .unwrap()
                             .as_type_reference_node()
-                            .type_name
+                            .type_name()
                             .clone_node(&self.f),
                         original_constraint_node,
                         None,
@@ -2396,7 +2396,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
             let constraint_type = c.get_constraint_type_from_mapped_type(t);
             let check_type = self.type_to_type_node(c, Some(constraint_type)).unwrap();
             let name =
-                new_type_variable.unwrap().as_type_reference_node().type_name.clone_node(&self.f);
+                new_type_variable.unwrap().as_type_reference_node().type_name().clone_node(&self.f);
             let modifiers_type = c.get_modifiers_type_from_mapped_type(t);
             let modifiers_type_node = self.type_to_type_node(c, Some(modifiers_type)).unwrap();
             return self.f.new_conditional_type_node(

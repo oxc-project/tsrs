@@ -282,8 +282,8 @@ fn are_nodes_structurally_equal<'db>(a: P<'db, Node<'db>>, b: P<'db, Node<'db>>)
             are_nodes_structurally_equal(a.expression().unwrap(), b.expression().unwrap())
         }
         Kind::TypeReference => are_nodes_structurally_equal(
-            a.as_type_reference_node().type_name,
-            b.as_type_reference_node().type_name,
+            a.as_type_reference_node().type_name(),
+            b.as_type_reference_node().type_name(),
         ),
         Kind::QualifiedName => {
             let a = a.as_qualified_name();

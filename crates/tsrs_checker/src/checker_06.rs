@@ -118,7 +118,7 @@ fn get_instantiated_type_part<'db: 'cx, 'cx>(
     } else if t.flags().intersects(TypeFlags::Union) {
         return c.map_type(t, |c, t| Some(get_instantiated_type(c, st, t))).unwrap();
     } else if t.flags().intersects(TypeFlags::Intersection) {
-        let types = t.as_intersection_type().types;
+        let types = t.as_intersection_type().types();
         let mapped = tsrs_core::same_map(types, |t| {
             get_instantiated_type_part(c, st, has_signatures, has_applicable_signature, *t)
         });
@@ -1958,7 +1958,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 }
             }
             Kind::TypeReference => {
-                return Some(node.as_type_reference_node().type_name);
+                return Some(node.as_type_reference_node().type_name());
             }
             Kind::ExpressionWithTypeArguments
                 if ast::is_entity_name_expression(node.expression().unwrap()) =>

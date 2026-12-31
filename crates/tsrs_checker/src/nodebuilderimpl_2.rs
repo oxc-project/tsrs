@@ -2014,7 +2014,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
             // On the other hand,
             // checkType extends infer T extends checkType ? T extends extendsType<T> ? trueType<T> : falseType<T> : never;
             // may also work with `infer ... extends ...` in, but would produce declarations only compatible with the latest TS.
-            let new_id = new_type_variable.as_type_reference_node().type_name.clone_node(&self.f);
+            let new_id = new_type_variable.as_type_reference_node().type_name().clone_node(&self.f);
             let synthetic_extends_node = self.f.new_infer_type_node(
                 self.f.new_type_parameter_declaration(None, new_id, None, None, None),
             );
@@ -2661,7 +2661,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
                         self.mark_symbol_name_literal(self.new_string_literal(c, member_name));
                     return Some(self.f.new_indexed_access_type_node(
                         self.f.new_type_query_node(
-                            parent_name.as_type_reference_node().type_name,
+                            parent_name.as_type_reference_node().type_name(),
                             None,
                         ),
                         self.f.new_literal_type_node(lit),

@@ -11,7 +11,7 @@ use super::parts::PartHashes;
 use crate::protocol::{self, MessageType};
 
 /// Changes with the format of the file. What the diagnostics in it mean is covered by the build info's `tsrsVersion`.
-const MAGIC: &[u8; 8] = b"tsrlint2";
+const MAGIC: &[u8; 8] = b"tsrlint3";
 
 /// A diagnostic frame without its file path, which depends on where the project is.
 #[derive(Clone, Debug, PartialEq, Eq)]

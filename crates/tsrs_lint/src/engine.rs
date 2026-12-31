@@ -599,14 +599,16 @@ fn run_in_region(
         discover_programs(&file_configs, cwd, host, request_region);
     let shared = Arc::clone(&host.shared);
     let programs: Vec<(String, Vec<(String, bool)>)> = programs.into_iter().collect();
+    let mut program_root_counts: Vec<usize> = Vec::with_capacity(programs.len());
     let configs: Vec<Mutex<Option<ParsedCommandLine>>> = programs
         .iter()
-        .map(|(config_path, _)| {
+        .map(|(config_path, files)| {
             let key =
                 tspath::to_path(config_path, &host.cwd, host.fs.use_case_sensitive_file_names());
             let config = config_cache.remove(&key).flatten().filter(|config| {
                 config.config_name() == tspath::get_normalized_absolute_path(config_path, &host.cwd)
             });
+            program_root_counts.push(config.as_ref().map_or(files.len(), |c| c.file_names().len()));
             Mutex::new(config)
         })
         .collect();
@@ -641,7 +643,8 @@ fn run_in_region(
     } else {
         None
     };
-    let (workers, order, per_program) = schedule_programs(&programs);
+    let (workers, order, per_program) =
+        schedule_programs(&programs, &program_root_counts, host.incremental.is_some());
     let next = AtomicUsize::new(0);
     let linted: Vec<Mutex<Option<Linted>>> = programs.iter().map(|_| Mutex::new(None)).collect();
     // What a worker allocates outside its programs' loader regions, such as a tsconfig whose discovery parse it
@@ -760,13 +763,17 @@ fn run_in_region(
 type Linted = (Result<(), String>, Vec<u8>, BTreeMap<String, (u64, u64)>, Vec<String>);
 
 const SHARED_POOL_MIN_PARALLEL_ROUND: usize = 128;
+const LARGE_PROGRAM_PARALLEL_LOAD_MIN: usize = 1024;
 const MAX_PROGRAM_THREADS: usize = 32;
 
 #[derive(Clone, Copy)]
 struct ProgramConcurrency {
     checkers: Option<i64>,
-    /// Set in multi-program requests, where a program held to one checker also loads and binds on one thread.
+    /// Set in multi-program requests, where a small program held to one checker also loads and binds on one thread.
     multi_program: bool,
+    /// In `--incremental` multi-program requests, large programs (>= `LARGE_PROGRAM_PARALLEL_LOAD_MIN` roots)
+    /// scheduled with one checker still load and bind in parallel.
+    allow_parallel_load: bool,
     min_parallel_round_files: usize,
 }
 
@@ -779,7 +786,10 @@ impl ProgramConcurrency {
             (Some(scheduled), Some(configured)) => Some(scheduled.min(configured)),
             (scheduled, _) => scheduled,
         };
-        let single_threaded = if self.multi_program && checkers.is_some_and(|n| n <= 1) {
+        let single_threaded = if self.multi_program
+            && !self.allow_parallel_load
+            && checkers.is_some_and(|n| n <= 1)
+        {
             Tristate::True
         } else {
             Tristate::Unknown
@@ -794,12 +804,15 @@ impl ProgramConcurrency {
 /// without oversubscribing the machine or serializing on `RAYON_NUM_THREADS`.
 fn schedule_programs(
     programs: &[(String, Vec<(String, bool)>)],
+    program_root_counts: &[usize],
+    incremental: bool,
 ) -> (usize, Vec<usize>, Vec<ProgramConcurrency>) {
     let explicit = rayon_num_threads();
     if programs.len() <= 1 {
         let concurrency = ProgramConcurrency {
             checkers: explicit.map(|n| n as i64),
             multi_program: false,
+            allow_parallel_load: false,
             min_parallel_round_files: 2,
         };
         return (1, (0..programs.len()).collect(), vec![concurrency; programs.len()]);
@@ -815,11 +828,13 @@ fn schedule_programs(
 
     let per_program = programs
         .iter()
-        .map(|(_, files)| {
+        .enumerate()
+        .map(|(i, (_, files))| {
             if budget <= 1 {
                 return ProgramConcurrency {
                     checkers: Some(1),
                     multi_program: true,
+                    allow_parallel_load: false,
                     min_parallel_round_files: 2,
                 };
             }
@@ -833,6 +848,9 @@ fn schedule_programs(
             ProgramConcurrency {
                 checkers: Some(checkers as i64),
                 multi_program: true,
+                allow_parallel_load: incremental
+                    && checkers == 1
+                    && program_root_counts[i] >= LARGE_PROGRAM_PARALLEL_LOAD_MIN,
                 min_parallel_round_files: if shared_pool_contended {
                     SHARED_POOL_MIN_PARALLEL_ROUND
                 } else {
@@ -942,8 +960,9 @@ fn lint_program(
         return Ok(());
     }
     let session = incremental.and_then(|settings| {
-        incremental::Session::open(settings, &mut config, payload, options, &host.cwd)
+        incremental::Session::open(settings, &mut config, payload, options, &host.cwd, files.len())
     });
+    let root_file_count = config.file_names().len();
     let program = create_program(
         config,
         Arc::clone(fs),
@@ -952,7 +971,12 @@ fn lint_program(
         true,
         concurrency,
         // The signatures that an incremental run stores are computed from the trees, after the files are linted.
-        if session.is_some() {
+        // In `--incremental` mode, leaf regions also only free files that `run_program` lints, so creating per-file
+        // regions when a sparse program skips caching and lints fewer than 1/16 of its roots wastes VM mappings
+        // without freeing them early.
+        if session.is_some()
+            || (incremental.is_some() && files.len().saturating_mul(16) < root_file_count)
+        {
             tsrs_compiler::LeafMode::Off
         } else {
             tsrs_compiler::fileregions::enabled_mode()
@@ -1071,6 +1095,7 @@ fn lint_unmatched(
     let unmatched_concurrency = ProgramConcurrency {
         checkers: rayon_num_threads().map(|n| n as i64),
         multi_program: false,
+        allow_parallel_load: false,
         min_parallel_round_files: 2,
     };
     let program = create_program(

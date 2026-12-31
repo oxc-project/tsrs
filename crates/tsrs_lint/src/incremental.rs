@@ -84,6 +84,13 @@ struct Stored {
     cache: Cache,
 }
 
+enum Loaded {
+    Missing,
+    Unusable,
+    Incompatible,
+    Valid(Box<Stored>),
+}
+
 /// The incremental run of one tsconfig program.
 pub(crate) struct Session {
     config_name: String,
@@ -91,7 +98,7 @@ pub(crate) struct Session {
     root: String,
     build_info_file: PathBuf,
     cache_file: PathBuf,
-    stored: Option<JoinHandle<Option<Stored>>>,
+    stored: Option<JoinHandle<Loaded>>,
     /// What the client asked for besides rules, for `ProgramFacts::fingerprint`.
     request: String,
     /// `--fix` or `--fix-suggestions`: a report must come with its edits, which are not stored.
@@ -100,6 +107,48 @@ pub(crate) struct Session {
     saves: bool,
     /// Whether a rule option names a package, which is one by the name in its `package.json`.
     names_packages: bool,
+    /// Number of root files in the tsconfig.
+    root_file_count: usize,
+    /// Whether this request is a tiny partial subset of a large tsconfig that should not create a new cache.
+    sparse: bool,
+}
+
+/// Minimum tsconfig root file count before skipping cache creation for tiny partial requests.
+const MIN_ROOTS_TO_SKIP_CACHE: usize = 512;
+/// Skip creating a brand-new cache when the tsconfig has more than this many root files per requested file:
+/// reading, hashing, and validating the full program costs more than linting the few requested files cold.
+const MAX_ROOTS_TO_REQUESTED_RATIO: usize = 64;
+
+fn is_sparse_partial_request(requested_count: usize, root_file_count: usize) -> bool {
+    root_file_count >= MIN_ROOTS_TO_SKIP_CACHE
+        && requested_count.saturating_mul(MAX_ROOTS_TO_REQUESTED_RATIO) < root_file_count
+}
+
+fn load_stored(cache_file: &FilePath, build_info_file: &FilePath) -> Loaded {
+    let cache = match std::fs::read(cache_file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Loaded::Missing,
+        Err(_) => return Loaded::Unusable,
+    };
+    let Ok(build_info) = std::fs::read_to_string(build_info_file) else {
+        return Loaded::Unusable;
+    };
+    let Some(cache) = Cache::decode(&cache, &build_info) else {
+        return Loaded::Unusable;
+    };
+    let Ok(build_info) = BuildInfo::unmarshal_with_canonical_diagnostics(&build_info, true) else {
+        // `Cache::decode` already verified magic, checksum, and the 128-bit hash of `build_info`,
+        // so valid JSON rejected here belongs to another diagnostic policy (e.g. `TSRS_FAST=0`).
+        return if json::unmarshal(&build_info).is_ok() {
+            Loaded::Incompatible
+        } else {
+            Loaded::Unusable
+        };
+    };
+    if !has_valid_ids(&build_info) {
+        return Loaded::Unusable;
+    }
+    Loaded::Valid(Box::new(Stored { build_info, cache }))
 }
 
 impl Session {
@@ -111,6 +160,7 @@ impl Session {
         payload: &Payload,
         options: Options,
         cwd: &str,
+        requested_count: usize,
     ) -> Option<Session> {
         let compiler_options = config.compiler_options()?;
         // A mapper's reports depend on more than the program's files. `composite` with `"incremental": false` is an
@@ -123,24 +173,36 @@ impl Session {
         let config_name = config.config_name().to_owned();
         let root = tspath::get_directory_path(&config_name);
         let stem = file_stem(&config_name, cwd);
+        let build_info_file = settings.directory.join(format!("{stem}.tsbuildinfo"));
+        let cache_file = settings.directory.join(format!("{stem}.lintcache"));
+        let root_file_count = config.file_names().len();
+        let sparse = is_sparse_partial_request(requested_count, root_file_count);
+        // An overlapping superset tsconfig (such as a monorepo root config) may own only a handful of requested
+        // files while loading thousands of others. When no cache exists yet, skip incremental bookkeeping so the
+        // run avoids writing/validating a huge cache for a tiny subset.
+        if sparse && !cache_file.exists() {
+            return None;
+        }
         config.parsed_config.compiler_options = Some(P::new(CompilerOptions {
             incremental: Tristate::True,
             // The build info names files relative to this name, wherever it is kept.
             ts_build_info_file: tspath::combine_paths(&root, &["tsrs-lint.tsbuildinfo"]),
             ..(*compiler_options).clone()
         }));
-        let build_info_file = settings.directory.join(format!("{stem}.tsbuildinfo"));
-        let cache_file = settings.directory.join(format!("{stem}.lintcache"));
+        let saves = payload.source_overrides.is_empty();
         // Read while the program loads.
         let stored = {
             let (build_info_file, cache_file) = (build_info_file.clone(), cache_file.clone());
             Some(std::thread::spawn(move || {
-                let cache = std::fs::read(cache_file).ok()?;
-                let build_info = std::fs::read_to_string(build_info_file).ok()?;
-                let cache = Cache::decode(&cache, &build_info)?;
-                let build_info =
-                    BuildInfo::unmarshal_with_canonical_diagnostics(&build_info, true).ok()?;
-                Some(Stored { build_info, cache })
+                let loaded = load_stored(&cache_file, &build_info_file);
+                // Remove unreadable or old-format caches right after classifying them on sparse runs so future
+                // sparse runs do not keep reading and rejecting them, without waiting until after program load.
+                // Valid caches with a policy or fingerprint mismatch are left intact.
+                if matches!(loaded, Loaded::Unusable) && saves && sparse {
+                    let _ = std::fs::remove_file(&cache_file);
+                    let _ = std::fs::remove_file(&build_info_file);
+                }
+                loaded
             }))
         };
         Some(Session {
@@ -158,12 +220,14 @@ impl Session {
                 tsrs_core::fast::enabled()
             ),
             fixes: options.fix || options.fix_suggestions,
-            saves: payload.source_overrides.is_empty(),
+            saves,
             names_packages: payload
                 .configs
                 .iter()
                 .flat_map(|config| &config.rules)
                 .any(|rule| names_package(&rule.options)),
+            root_file_count,
+            sparse,
         })
     }
 
@@ -181,8 +245,29 @@ impl Session {
             self.report_stats(files.len(), files.len());
             return Ok(Outcome::Done);
         };
+        let skip_new_cache =
+            self.sparse || is_sparse_partial_request(files.len(), self.root_file_count);
+        let loaded =
+            self.stored.take().and_then(|stored| stored.join().ok()).unwrap_or(Loaded::Missing);
+        let stored = match loaded {
+            Loaded::Valid(stored) => Some(*stored),
+            Loaded::Unusable => {
+                // `Session::open` already removes unusable caches when `self.sparse`; only handle the case where
+                // candidate filtering turns a non-sparse request into a sparse one.
+                if self.saves && !self.sparse && skip_new_cache {
+                    let _ = std::fs::remove_file(&self.cache_file);
+                    let _ = std::fs::remove_file(&self.build_info_file);
+                }
+                None
+            }
+            Loaded::Missing | Loaded::Incompatible => None,
+        };
+        if stored.is_none() && (!self.saves || skip_new_cache) {
+            run(files, writer)?;
+            self.report_stats(files.len(), files.len());
+            return Ok(Outcome::Done);
+        }
         let facts = ProgramFacts::new(program, &self.root, &self.request, self.names_packages);
-        let stored = self.stored.take().and_then(|stored| stored.join().ok()).flatten();
         let old = stored
             .filter(|stored| stored.cache.fingerprint == facts.fingerprint)
             .and_then(|stored| OldState::new(stored, program));
@@ -192,6 +277,7 @@ impl Session {
             writer.write_all(&output).map_err(|error| error.to_string())?;
             self.report_stats(files.len(), files.len());
             if self.saves
+                && !skip_new_cache
                 && let Some(frames) = frames_by_file(&output, program, files)
             {
                 // Created only now: a full run checks with the checkers as it finds them without `--incremental`.
@@ -342,7 +428,7 @@ impl Session {
         mut entries: FxHashMap<Path, Entry>,
     ) {
         let snapshot = state.snapshot;
-        update_signatures(program, &self.root, &snapshot, facts, affected, &mut parts);
+        update_signatures(program, &self.root, &snapshot, facts, affected, &entries, &mut parts);
         // The build info only has to tell the next run what changes affect: the results are in the cache. Every file is
         // up to date with the program now, and a file without results is linted when it is asked for.
         for file in program.get_source_files() {
@@ -372,7 +458,7 @@ impl Session {
                 let targets = targets.iter().filter_map(|path| index_of.get(path).copied());
                 cache.reach.push((index as u32, targets.collect()));
             }
-            if !file.ambient_module_names().is_empty() {
+            if declares_ambient_module(*file) {
                 cache.ambient.push(index as u32);
             }
             if let Some(parts) = parts.remove(file.path()) {
@@ -546,12 +632,34 @@ impl ProgramFacts {
             let module = program.get_resolved_module_from_module_specifier(file, specifier)?;
             module_file(program, module.resolved_file_name)
         };
+        // Exact ambient module names shadow resolved package files (`try_find_ambient_module` runs first in the
+        // checker), so any augmentation matching one must conservatively invalidate every file (`reach = []`).
+        let ambient_module_names: FxHashSet<&str> = program
+            .get_source_files()
+            .iter()
+            .flat_map(|&file| {
+                let top_level = (!ast::is_external_or_common_js_module(file))
+                    .then(|| {
+                        file.statements()
+                            .nodes()
+                            .iter()
+                            .copied()
+                            .filter(|&statement| ast::is_module_with_string_literal_name(statement))
+                            .filter_map(|statement| statement.name().map(|name| name.text()))
+                    })
+                    .into_iter()
+                    .flatten();
+                file.ambient_module_names().iter().copied().chain(top_level)
+            })
+            .collect();
         let augmentations_with_alias: FxHashSet<P<SourceFile>> = program
             .get_source_files()
             .iter()
             .flat_map(|&file| file.module_augmentations().iter().map(move |&name| (file, name)))
             .filter(|(_, name)| {
-                ast::is_string_literal(*name) && name.parent().is_some_and(has_alias)
+                ast::is_string_literal(*name)
+                    && !ambient_module_names.contains(name.text())
+                    && name.parent().is_some_and(has_alias)
             })
             .filter_map(|(file, name)| resolve(file, name))
             .collect();
@@ -565,7 +673,12 @@ impl ProgramFacts {
                 .module_augmentations()
                 .iter()
                 .filter(|name| ast::is_string_literal(**name))
-                .map(|&name| Some((resolve(file, name)?, name.parent()?)))
+                .map(|&name| {
+                    if ambient_module_names.contains(name.text()) {
+                        return None;
+                    }
+                    Some((resolve(file, name)?, name.parent()?))
+                })
                 .collect();
             // `export as namespace` makes a global name.
             let is_global = |node: &P<Node>| node.kind() == Kind::NamespaceExportDeclaration;
@@ -605,8 +718,15 @@ impl ProgramFacts {
             }
             (file, of_file)
         };
-        let files: Vec<_> = tsrs_compiler::worker_pool()
-            .install(|| program.get_source_files().par_iter().map(of_file).collect());
+        // Avoid entering the shared worker pool for small/medium programs so their fast metadata pass does not
+        // contend with another program's loader on `worker_pool()`.
+        let files: Vec<_> = if program.single_threaded() || program.get_source_files().len() < 4096
+        {
+            program.get_source_files().iter().map(of_file).collect()
+        } else {
+            tsrs_compiler::worker_pool()
+                .install(|| program.get_source_files().par_iter().map(of_file).collect())
+        };
 
         let mut facts = ProgramFacts {
             fingerprint: 0,
@@ -807,13 +927,93 @@ fn has_valid_ids(build_info: &BuildInfo) -> bool {
         && build_info.affected_files_pending_emit.is_empty()
 }
 
+/// Whether `file` declares an ambient module (including pattern ambient modules or top-level string-literal modules).
+pub(super) fn declares_ambient_module(file: P<SourceFile>) -> bool {
+    !file.ambient_module_names().is_empty()
+        || !file.pattern_ambient_modules().is_empty()
+        || (!ast::is_external_or_common_js_module(file)
+            && file
+                .statements()
+                .nodes()
+                .iter()
+                .any(|&statement| ast::is_module_with_string_literal_name(statement)))
+}
+
 /// The state of `program`, with the changes since `old`.
 fn new_state(
     program: &'static Program,
     old: Option<P<tsrs_incremental::Program>>,
 ) -> P<tsrs_incremental::Program> {
     let host = tsrs_incremental::create_host(Arc::clone(program.host()));
-    tsrs_incremental::new_program(program, old, host, None, false)
+    tsrs_incremental::new_program_without_ambient_references(program, old, host)
+}
+
+/// The files that any cached entry can depend on (directly, transitively through references or JS imports,
+/// or via global scope, ambient modules, or module augmentations).
+fn needed_for_entries(
+    program: &Program,
+    snapshot: &Snapshot,
+    facts: &ProgramFacts,
+    entries: &FxHashMap<Path, Entry>,
+) -> FxHashSet<Path> {
+    let mut needed: FxHashSet<Path> = FxHashSet::default();
+    let mut queue: Vec<Path> = Vec::new();
+    let enqueue = |path: &Path, needed: &mut FxHashSet<Path>, queue: &mut Vec<Path>| {
+        if needed.insert(path.clone()) {
+            queue.push(path.clone());
+        }
+    };
+    #[expect(clippy::iter_over_hash_type, reason = "set membership does not depend on order")]
+    for path in entries.keys() {
+        enqueue(path, &mut needed, &mut queue);
+    }
+    for &file in program.get_source_files() {
+        let path = file.path();
+        if declares_ambient_module(file)
+            || facts.reach.get(path).is_some_and(Vec::is_empty)
+            || snapshot.file_infos.load(path).is_some_and(|info| info.affects_global_scope)
+        {
+            enqueue(path, &mut needed, &mut queue);
+        }
+    }
+    let mut augmented_by: FxHashMap<&Path, Vec<&Path>> = FxHashMap::default();
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "order of augmenters does not affect set reachability"
+    )]
+    for (augmenter, targets) in &facts.reach {
+        for target in targets {
+            augmented_by.entry(target).or_default().push(augmenter);
+        }
+    }
+    let mut js_imports: FxHashMap<&Path, Vec<&Path>> = FxHashMap::default();
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "order of imports does not affect set reachability"
+    )]
+    for (module, scripts) in &facts.importing_scripts {
+        for script in scripts {
+            js_imports.entry(script).or_default().push(module);
+        }
+    }
+    while let Some(path) = queue.pop() {
+        if let Some(refs) = snapshot.referenced_map.get_references(&path) {
+            for dep in refs.iter() {
+                enqueue(dep, &mut needed, &mut queue);
+            }
+        }
+        if let Some(imports) = js_imports.get(&path) {
+            for dep in imports {
+                enqueue(dep, &mut needed, &mut queue);
+            }
+        }
+        if let Some(augmenters) = augmented_by.get(&path) {
+            for aug in augmenters {
+                enqueue(aug, &mut needed, &mut queue);
+            }
+        }
+    }
+    needed
 }
 
 /// Puts the signatures in the snapshot, and the hashes of the names in `parts`, that the next run compares with.
@@ -823,6 +1023,7 @@ fn update_signatures(
     snapshot: &Snapshot,
     facts: &ProgramFacts,
     affected: Affected,
+    entries: &FxHashMap<Path, Entry>,
     parts: &mut FxHashMap<Path, PartHashes>,
 ) {
     let mut outdated: Vec<P<SourceFile>> = program.get_source_files().to_vec();
@@ -836,10 +1037,16 @@ fn update_signatures(
                     .is_some_and(|info| info.signature == info.version))
     });
     let mut shapes = affected.shapes;
-    let missing = outdated
+    let needed = (!outdated.is_empty() && !entries.is_empty())
+        .then(|| needed_for_entries(program, snapshot, facts, entries));
+    let missing: Vec<P<SourceFile>> = outdated
         .iter()
         .copied()
-        .filter(|&file| facts.is_visible(file) && !shapes.contains_key(&file))
+        .filter(|&file| {
+            facts.is_visible(file)
+                && !shapes.contains_key(&file)
+                && needed.as_ref().is_some_and(|needed| needed.contains(file.path()))
+        })
         .collect();
     shapes.extend(shape::shapes(program, root, missing));
     for file in outdated {

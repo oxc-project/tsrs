@@ -16,7 +16,7 @@ use crate::emit::{
 };
 use crate::emitfileshandler::emit_files;
 use crate::host::Host;
-use crate::programtosnapshot::program_to_snapshot;
+use crate::programtosnapshot::{program_to_snapshot, program_to_snapshot_with_options};
 use crate::snapshot::{DiagnosticsOrBuildInfoDiagnosticsWithFileName, Snapshot};
 use crate::snapshottobuildinfo::snapshot_to_build_info;
 
@@ -71,6 +71,25 @@ pub fn new_program(
         host: Some(host),
         testing_data,
         nested_emit_now: nested_emit_now.filter(|_| program.options().diagnostics_enabled()),
+        nested_emit: Mutex::new(NestedEmitState::default()),
+    })
+}
+
+/// Like [`new_program`], without adding every ambient-module declaring file to every file's `referenced_map`.
+///
+/// For callers (`tsrs_lint`) that track ambient-module files separately and invalidate the program when one changes.
+pub fn new_program_without_ambient_references(
+    program: &'static CompilerProgram,
+    old_program: Option<P<Program>>,
+    host: Box<dyn Host + Send + Sync>,
+) -> P<Program> {
+    let snapshot = program_to_snapshot_with_options(program, old_program, false, false);
+    P::new_recycled(Program {
+        snapshot,
+        program: Some(program),
+        host: Some(host),
+        testing_data: None,
+        nested_emit_now: None,
         nested_emit: Mutex::new(NestedEmitState::default()),
     })
 }

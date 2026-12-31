@@ -20,7 +20,7 @@ use super::parts::{
     Different, Name, Names, declared_names, is_in_order, name_of, stands_for_all_names, used_names,
 };
 use super::shape::{self, Shape, module_file};
-use super::{OldState, ProgramFacts, has_shape};
+use super::{OldState, ProgramFacts, declares_ambient_module, has_shape};
 
 /// What a change since the old state affects.
 #[derive(Default)]
@@ -162,9 +162,12 @@ fn reached_files(
                 let reached = reach.into_iter().flatten().flatten();
                 next.extend(reached.map(|path| (path.clone(), Names::All)));
             }
-            let has_ambient_modules = old.ambient.contains(&path)
-                || file.is_some_and(|file| !file.ambient_module_names().is_empty());
-            for effect in augmentations.that_name(file, &names, has_ambient_modules) {
+            let has_ambient_modules =
+                old.ambient.contains(&path) || file.is_some_and(declares_ambient_module);
+            if has_ambient_modules {
+                return None;
+            }
+            for effect in augmentations.that_name(file, &names) {
                 match effect {
                     Effect::EveryFile => return None,
                     Effect::Modules(modules) => {
@@ -175,13 +178,12 @@ fn reached_files(
 
             for path in facts.referring_files(&snapshot.referenced_map, &path) {
                 let referring_file = source_file(&path);
-                let uses_names = has_ambient_modules
-                    || match (referring_file, file) {
-                        (Some(referring), Some(file)) => {
-                            used_names(program, referring, file).has_one_of(&names)
-                        }
-                        _ => true,
-                    };
+                let uses_names = match (referring_file, file) {
+                    (Some(referring), Some(file)) => {
+                        used_names(program, referring, file).has_one_of(&names)
+                    }
+                    _ => true,
+                };
                 if !uses_names {
                     continue;
                 }
@@ -189,7 +191,7 @@ fn reached_files(
                     Some(file) if !facts.is_visible(file) => {}
                     // It names only global declarations.
                     Some(file) if file.is_declaration_file() && file.imports().is_empty() => {}
-                    Some(file) if has_shape(file) && !has_ambient_modules => referring.push(file),
+                    Some(file) if has_shape(file) => referring.push(file),
                     _ => next.push((path.clone(), Names::All)),
                 }
                 affected.insert(path);
@@ -243,8 +245,7 @@ fn reached_files(
                 info.declares_interface != Some(false)
                     && (info.affects_global_scope
                         || augmented.contains(path)
-                        || source_file(path)
-                            .is_some_and(|file| !file.ambient_module_names().is_empty()))
+                        || source_file(path).is_some_and(declares_ambient_module))
             })
         };
         affected.extend(snapshot.file_order.iter().filter(|path| shares_interface(path)).cloned());
@@ -261,8 +262,6 @@ fn sorted(mut files: Vec<P<SourceFile>>) -> Vec<P<SourceFile>> {
 /// What the augmentations of the program change when a module that they name looks different.
 struct Augmentations<'a> {
     by_module: FxHashMap<P<SourceFile>, Vec<(Names, Effect<'a>)>>,
-    /// Those that name an ambient module.
-    of_ambient_modules: Vec<Effect<'a>>,
 }
 
 #[derive(Clone, Copy)]
@@ -273,8 +272,7 @@ enum Effect<'a> {
 
 impl<'a> Augmentations<'a> {
     fn new(program: &Program, facts: &'a ProgramFacts) -> Augmentations<'a> {
-        let mut augmentations =
-            Augmentations { by_module: FxHashMap::default(), of_ambient_modules: Vec::new() };
+        let mut augmentations = Augmentations { by_module: FxHashMap::default() };
         for &file in program.get_source_files() {
             let (global, others): (Vec<P<Node>>, Vec<P<Node>>) = file
                 .module_augmentations()
@@ -301,9 +299,6 @@ impl<'a> Augmentations<'a> {
                 for (module, names) in names.modules {
                     augmentations.by_module.entry(module).or_default().push((names, effect));
                 }
-                if names.has_ambient_module {
-                    augmentations.of_ambient_modules.push(effect);
-                }
             }
         }
         augmentations
@@ -313,16 +308,12 @@ impl<'a> Augmentations<'a> {
         &self,
         file: Option<P<SourceFile>>,
         different: &Names,
-        has_ambient_modules: bool,
     ) -> impl Iterator<Item = Effect<'a>> {
-        let of_ambient_modules =
-            self.of_ambient_modules.iter().filter(move |_| has_ambient_modules);
         file.and_then(|file| self.by_module.get(&file))
             .into_iter()
             .flatten()
             .filter(|(names, _)| names.has_one_of(different))
             .map(|(_, effect)| effect)
-            .chain(of_ambient_modules)
             .copied()
     }
 }
@@ -336,7 +327,6 @@ struct Named<'a> {
     augmented: Option<P<SourceFile>>,
     /// With the file itself, whose declarations another file can add to.
     modules: FxHashMap<P<SourceFile>, Names>,
-    has_ambient_module: bool,
     seen: FxHashSet<P<Symbol>>,
 }
 
@@ -347,7 +337,6 @@ impl Named<'_> {
             file,
             augmented: None,
             modules: FxHashMap::default(),
-            has_ambient_module: false,
             seen: FxHashSet::default(),
         }
     }
@@ -433,12 +422,11 @@ impl Named<'_> {
             self.add(self.file, None);
             return;
         };
-        match self.resolve(specifier) {
-            Some(module) => self.add(
+        if let Some(module) = self.resolve(specifier) {
+            self.add(
                 module,
                 name.filter(|&name| !stands_for_all_names(self.program, module, name)),
-            ),
-            None => self.has_ambient_module = true,
+            );
         }
     }
 

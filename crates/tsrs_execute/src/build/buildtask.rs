@@ -597,6 +597,36 @@ impl BuildTask {
         });
     }
 
+    // tsrs-only (watch mode): frees what `replace_watch_program` would free on the task's next build, which it does not
+    // have: an edit of its config replaced the task, or its project left the graph.
+    pub(crate) fn free_watch_program(&self, orchestrator: &Orchestrator) {
+        let program = self.watch_program.lock().unwrap().take();
+        let full_build = self.watch_full_build.lock().unwrap().take();
+        let incremental = self.watch_incremental.lock().unwrap().take();
+        if program.is_none() && full_build.is_none() && incremental.is_none() {
+            return;
+        }
+        orchestrator.freer.run(move || {
+            // Without a region (the test harness) the snapshot is kept, as in `compile_and_emit`.
+            if let Some((incremental, Some(diagnostics))) = incremental {
+                // SAFETY: the task's kept state, taken above. The signature job, which reads it too, does not run
+                // during a cycle, and the next one starts from the tasks of the new graph.
+                unsafe { tsrs_incremental::Program::drop_replaced(incremental) };
+                drop(diagnostics);
+            }
+            if let Some(program) = program {
+                // SAFETY: only the task held it, and the cycle that built it has reported.
+                unsafe { tsrs_compiler::free_program(program) };
+            }
+            if let Some(full_build) = full_build {
+                // SAFETY: as in `replace_watch_program`; the last program that shared this data was freed above.
+                unsafe { full_build.shared.free() };
+                // Last: the program and the shared data above point into them.
+                drop(full_build.regions);
+            }
+        });
+    }
+
     // tsrs-only (Go's GC; `Orchestrator::frees_built_programs`): frees the program the task just built, its checkers
     // (their regions) and its snapshot's heap, once nothing reads them: its outputs and build info are written, its
     // report takes only the text, statistics and diagnostics already collected, and downstream programs read this
@@ -635,7 +665,7 @@ impl BuildTask {
     }
 
     // tsrs-only (watch mode): adds the files the task's program, its last full build's processed-file data and the
-    // diagnostics its snapshot keeps refer to (`Orchestrator::free_unreachable_watch_files`).
+    // diagnostics its snapshot keeps refer to (`Orchestrator::free_unreachable_watch_data`).
     pub(crate) fn add_live_watch_files(&self, live: &mut rustc_hash::FxHashSet<usize>) {
         if let Some(program) = *self.watch_program.lock().unwrap() {
             live.extend(program.get_source_files().iter().map(|f| f.addr()));
@@ -650,6 +680,20 @@ impl BuildTask {
                 live.insert(f.addr());
             });
         }
+    }
+
+    // tsrs-only (watch mode): whether a program of the task refers to `config`, which it knows by `path`: a program keeps
+    // the configs it was built with, its own and its references', until the task is built again.
+    pub(crate) fn programs_use_config(&self, path: &Path, config: P<ParsedCommandLine>) -> bool {
+        let result = self.result.lock().unwrap().as_ref().and_then(|r| r.program);
+        [
+            self.watch_program(),
+            self.watch_incremental_program().and_then(|p| p.compiler_program()),
+            result.and_then(|p| p.compiler_program()),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|program| program.uses_config(path, config))
     }
 
     // tsrs-only (watch mode): the program `kept` was made from, when `kept`, the incremental program of the task's last

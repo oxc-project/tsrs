@@ -8,12 +8,18 @@ const CHILD: &str = "TSRS_ISOLATED_TEST";
 /// Returns whether the caller should run its body. In the child process it returns true; otherwise it runs `test`
 /// (its full name, as `--exact` takes it) alone in a child process, asserts that it passed and returns false.
 pub fn in_child(test: &str) -> bool {
+    in_child_with_env(test, &[])
+}
+
+/// `in_child`, with `env` set in the child process.
+pub fn in_child_with_env(test: &str, env: &[(&str, &str)]) -> bool {
     if std::env::var_os(CHILD).is_some_and(|name| name == test) {
         return true;
     }
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", test, "--nocapture", "--test-threads=1"])
         .env(CHILD, test)
+        .envs(env.iter().copied())
         .output()
         .unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);

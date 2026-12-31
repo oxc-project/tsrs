@@ -30,7 +30,7 @@ fn get_instantiated_signatures<'db: 'cx, 'cx>(
             return c.get_signature_instantiation(
                 *sig,
                 &type_argument_types,
-                ast::is_in_js_file(sig.declaration.get()),
+                ast::is_in_js_file(sig.declaration()),
                 &[],
             );
         }
@@ -85,7 +85,7 @@ fn get_instantiated_type_part<'db: 'cx, 'cx>(
                 t.symbol().is_some(),
                 "Instantiation expression source type must have a symbol"
             );
-            symbol.set_declarations_static(c.db.config, t.symbol().unwrap().declarations());
+            symbol.copy_declarations_from(c.db.config, t.symbol().unwrap());
             let result = c.new_object_type(
                 ObjectFlags::Anonymous | ObjectFlags::InstantiationExpressionType,
                 Some(symbol),

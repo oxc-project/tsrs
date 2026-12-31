@@ -160,6 +160,57 @@ impl<'db> Symbol<'db> {
         s
     }
 
+    /// Snapshot a member for a transient object literal property.
+    ///
+    /// The name and declaration slice are immutable. Parent and value
+    /// declaration updates must stay local to the new symbol.
+    #[inline]
+    pub fn new_property_in(
+        db: crate::Db<'db>,
+        batches: &SymbolBatches<'db>,
+        member: P<'db, Symbol<'db>>,
+        check_flags: CheckFlags,
+    ) -> P<'db, Symbol<'db>> {
+        assert_eq!(
+            check_flags.bits() & LAYOUT_MASK,
+            0,
+            "check flags overlap the symbol layout tags"
+        );
+        let owner = member.origin.source();
+        let source = &owner.data;
+        let first = owner.header.origin.checks.get() & TAG_VALUE_FIRST;
+        let (parent, other_value) = match source.target.get() {
+            Target::Direct(parent) => (parent, None),
+            Target::Indirect(tables) => (
+                tables.parent.get(),
+                if first == 0 { tables.value_declaration.get() } else { None },
+            ),
+        };
+        let data = SymbolData {
+            name: source.name,
+            declarations: OwnedCell::new(source.declarations.get()),
+            target: OwnedCell::new(Target::Direct(parent)),
+        };
+        #[cfg(target_pointer_width = "64")]
+        let key = member.origin.key & !SymbolMapEntry::PROXY;
+        #[cfg(target_pointer_width = "32")]
+        let key = 0;
+        let block = Self::owner_block(
+            member.flags() | SymbolFlags::Property | SymbolFlags::Transient,
+            data,
+            check_flags.bits() | first,
+            key,
+        );
+        let symbol =
+            Self::publish(batches.owners.alloc(block, || crate::storage::symbols(db).split().0));
+        if tsrs_core::sharedgraph::on_seed_thread() {
+            crate::get_symbol_id(symbol);
+        }
+        if other_value.is_some() {
+            symbol.set_value_declaration(db, other_value);
+        }
+        symbol
+    }
     /// Construct a binder symbol with its first declaration and parent already
     /// installed. A new symbol cannot have lazy members or a prior value.
     pub fn new_declared(
@@ -438,15 +489,25 @@ impl<'db> Symbol<'db> {
         db: crate::Db<'db>,
         declarations: &'db [P<'db, Node<'db>>],
     ) {
+        self.replace_declarations(db, PointerSlice::new(db, declarations));
+    }
+    /// Copy the current immutable list, including its descriptor. Either
+    /// symbol can later replace its declarations independently.
+    #[inline]
+    pub fn copy_declarations_from(&self, db: crate::Db<'db>, source: P<'db, Symbol<'db>>) {
+        self.replace_declarations(db, source.declaration_storage());
+    }
+    #[inline]
+    fn replace_declarations(&self, db: crate::Db<'db>, declarations: PointerSlice<'db, Node<'db>>) {
         let data = self.data();
         if self.value_first() {
             let value_declaration = data.declarations.get().get()[0];
-            if declarations.first() != Some(&value_declaration) {
+            if declarations.get().first() != Some(&value_declaration) {
                 self.mark_first(false);
                 self.tables_for_write(db).value_declaration.set(Some(value_declaration));
             }
         }
-        data.declarations.set(PointerSlice::new(db, declarations));
+        data.declarations.set(declarations);
     }
     /// Go `append(symbol.Declarations, declarations...)`.
     pub fn append_declarations(&self, db: crate::Db<'db>, declarations: &[P<'db, Node<'db>>]) {
@@ -1417,6 +1478,19 @@ pub struct HashedName<'a> {
 }
 
 impl<'a> HashedName<'a> {
+    // A table uses the low 31 bits for both its index and its filter. These
+    // keys stay inside the table so callers of hash() still see all 32 bits.
+    #[inline]
+    fn for_table(name: &'a str, symbol: P<'a, Symbol<'a>>) -> Self {
+        #[cfg(target_pointer_width = "64")]
+        if same_text(name, symbol.name()) {
+            return Self { name, hash: symbol.origin.key };
+        }
+        #[cfg(target_pointer_width = "32")]
+        let _ = symbol;
+        Self::new(name)
+    }
+
     #[inline]
     pub fn new(name: &'a str) -> HashedName<'a> {
         HashedName { name, hash: hash_name(name) }
@@ -1607,7 +1681,7 @@ impl<'db> SymbolTable<'db> {
         {
             let mut map = table.get().0.borrow_mut();
             for (name, symbol) in entries {
-                let _ = map.insert(db, HashedName::new(name), symbol, true);
+                let _ = map.insert(db, HashedName::for_table(name, symbol), symbol, true);
             }
         }
         table
@@ -1660,7 +1734,7 @@ impl<'db> SymbolTable<'db> {
         name: &'db str,
         symbol: P<'db, Symbol<'db>>,
     ) -> Result<usize, (usize, P<'db, Symbol<'db>>)> {
-        self.0.borrow_mut().insert(db, HashedName::new(name), symbol, false)
+        self.0.borrow_mut().insert(db, HashedName::for_table(name, symbol), symbol, false)
     }
 
     /// A copy of the table as a value (shared graph: a checker's copy of a frozen table held inline).
@@ -1707,7 +1781,7 @@ impl<'db> SymbolTable<'db> {
 
     #[inline]
     pub fn set(&self, db: crate::Db<'db>, name: &'db str, symbol: P<'db, Symbol<'db>>) {
-        let _ = self.0.borrow_mut().insert(db, HashedName::new(name), symbol, true);
+        let _ = self.0.borrow_mut().insert(db, HashedName::for_table(name, symbol), symbol, true);
     }
 
     /// Cache a property under a previously hashed lookup key. Recursive calls

@@ -4244,7 +4244,7 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
         report_errors: bool,
     ) -> bool {
         let (Some(source_declaration), Some(target_declaration)) =
-            (source_signature.declaration.get(), target_signature.declaration.get())
+            (source_signature.declaration(), target_signature.declaration())
         else {
             return true;
         };

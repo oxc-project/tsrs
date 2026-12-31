@@ -827,3 +827,87 @@ the diagnostic worker change.
 | webpack | 9.12 → 9.21 (+1.03%) | 437.3 → 437.1 (-0.04%) | 384.9 → 394.8 (+2.57%) |
 | mikro-orm | 52.89 → 53.02 (+0.25%) | 1701.7 → 1691.7 (-0.59%) | 2671.6 → 2639.9 (-1.19%) |
 | drizzle-orm | 5.21 → 5.22 (+0.08%) | 461.6 → 457.0 (-1.00%) | 330.1 → 329.3 (-0.24%) |
+
+### Short syntax lists, checker records and direct substitutions
+
+On 64-bit hosts a node list now occupies 16 bytes, down from 24. Lists
+of up to five nodes borrow their original slots. A longer list has a
+separate descriptor. Missing lists, empty subslices and deferred lists
+remain distinguishable. Signatures use 48 bytes instead of 56. An
+instantiation can read its declaration from its immediate target. A
+nested instantiation keeps a copy so the lookup takes at most one hop.
+A type reference uses 32 bytes instead of 40. String literal types
+borrow their spelling directly, and conditional types allocate their
+five cache slots on the first write.
+
+The scanner classifies pairs of ASCII bytes in full blocks. The checker
+can reuse a symbol's name hash, copy a declaration list descriptor when
+it creates a property, and skip initializing absent aliases. It reads
+mapper targets only after a source matches. A merge of two direct
+substitutions can take the same path as a single substitution.
+
+I measured two groups separately against `72953cbf8` in fast mode. The
+first includes the changes to signatures, type references, literal types
+and conditional types. The second includes the shorter node lists,
+scanner, symbol and mapper changes and alias initialization. Each build
+ran once to warm up, then three times with a single checker for
+instructions and six times with the default count for RSS and elapsed
+time. All 330 invocations across six builds agreed on exit status,
+output and diagnostics within each project and mode.
+
+The first group reduced median peak RSS on four projects. Across the
+five projects the median change was −0.81% in RSS, +0.18% in instructions
+and less than 0.01% in elapsed time.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 68.70 → 68.79 (+0.13%) | 2760.0 → 2737.5 (-0.81%) | 1645.6 → 1606.1 (-2.40%) |
+| xstate-main | 5.23 → 5.22 (-0.09%) | 291.7 → 290.2 (-0.50%) | 172.3 → 172.3 (-0.00%) |
+| webpack | 8.94 → 8.96 (+0.18%) | 543.1 → 536.3 (-1.26%) | 222.2 → 223.2 (+0.47%) |
+| mikro-orm | 34.92 → 35.14 (+0.65%) | 1834.0 → 1810.3 (-1.29%) | 960.5 → 962.3 (+0.18%) |
+| drizzle-orm | 5.19 → 5.39 (+3.80%) | 609.1 → 628.3 (+3.16%) | 220.8 → 217.4 (-1.56%) |
+
+The second group also reduced peak RSS on four projects. The median
+changes were −0.62% in RSS, +0.33% in instructions and −2.66% in elapsed
+time. Drizzle used more memory with both groups. Repetitions on this
+project vary by tens of MiB even for the same executable.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 68.70 → 69.64 (+1.37%) | 2760.0 → 2734.3 (-0.93%) | 1645.6 → 1601.9 (-2.66%) |
+| xstate-main | 5.23 → 5.24 (+0.29%) | 291.7 → 289.9 (-0.62%) | 172.3 → 168.6 (-2.18%) |
+| webpack | 8.94 → 8.97 (+0.33%) | 543.1 → 538.0 (-0.94%) | 222.2 → 215.6 (-2.96%) |
+| mikro-orm | 34.92 → 35.27 (+1.01%) | 1834.0 → 1826.7 (-0.40%) | 960.5 → 946.8 (-1.43%) |
+| drizzle-orm | 5.19 → 5.20 (+0.16%) | 609.1 → 626.9 (+2.93%) | 220.8 → 212.0 (-3.98%) |
+
+Two separate experiments traded too much CPU work for smaller records.
+A 24-byte type header encoded common object flag combinations in a table.
+Median peak RSS fell 0.87%, instructions rose 9.62% and elapsed time rose
+4.65%. An eight-way tagged link for 16-byte symbol instances lowered RSS
+by 0.74% and elapsed time by 0.16%, with 2.47% more instructions. Both
+experiments raised instruction counts on all five projects.
+
+In another 330-run fast-mode comparison, the build with both groups
+also included the diagnostic worker change from `0bf02d292`. The control
+was again `72953cbf8`. All outputs, diagnostic counts and exit codes
+matched by project and checker count. Peak RSS fell on four projects
+and in all six pairs on VS Code and XState. The median changes were
+−1.13% for peak RSS, +0.73% for instructions and +1.77% for elapsed
+time. The timing result from the second group did not repeat in this
+combination.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 68.54 → 68.82 (+0.40%) | 2761.1 → 2714.2 (-1.70%) | 1580.9 → 1635.2 (+3.44%) |
+| xstate-main | 5.21 → 5.26 (+0.97%) | 291.7 → 288.6 (-1.04%) | 162.1 → 162.7 (+0.37%) |
+| webpack | 8.95 → 8.99 (+0.45%) | 544.0 → 533.1 (-2.00%) | 216.9 → 220.7 (+1.77%) |
+| mikro-orm | 34.83 → 35.22 (+1.10%) | 1829.0 → 1808.3 (-1.13%) | 1034.4 → 1071.2 (+3.56%) |
+| drizzle-orm | 5.35 → 5.39 (+0.73%) | 630.5 → 632.2 (+0.26%) | 461.7 → 411.9 (-10.80%) |
+
+I also tried giving source-backed string and numeric literals extra
+variants in the node enum. This forced the compiler to translate
+between storage variants and syntax data tags on unrelated nodes.
+That version alone used 0.20% less peak memory, retired 2.16% more
+instructions and took 2.58% longer at the median. The binary had ten
+out-of-line copies of `NodeLinks::variant`, compared with zero in
+the control. I left those extra variants out.

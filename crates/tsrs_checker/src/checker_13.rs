@@ -268,7 +268,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             t.set_object_flags(t.object_flags() | ObjectFlags::NonNullableUnion);
         }
         t.as_union_type().set_origin(self.db, origin);
-        t.set_alias(self.db, alias.alias(self.db));
+        t.init_alias(self.db, alias.alias(self.db));
         self.union_types.insert(key, t);
         t
     }
@@ -1093,7 +1093,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     TypeFlags::Nullable, /*excludeKinds*/
                 );
                 r = self.new_intersection_type(object_flags | propagated, type_set);
-                r.set_alias(self.db, alias.alias(self.db));
+                r.init_alias(self.db, alias.alias(self.db));
             }
             // tsrs-only: not cached when a TS2590 was reported below (a split, a restart or an inner intersection
             // returned the error type; `too_complex_since`).
@@ -3176,7 +3176,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 return Some(t);
             }
             let t = self.new_indexed_access_type(object_type, index_type, persistent_access_flags);
-            t.set_alias(self.db, alias.alias(self.db));
+            t.init_alias(self.db, alias.alias(self.db));
             self.indexed_access_types.insert(key, t);
             return Some(t);
         }

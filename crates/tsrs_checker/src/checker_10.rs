@@ -93,7 +93,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     Some(alloc_slice(&self.db.data, inferred_type_parameters)),
                 );
                 let new_return_type = self.get_or_create_type_from_signature(new_return_signature);
-                new_return_type.as_object_type().mapper.set(instantiated_signature.mapper.get());
+                new_return_type
+                    .as_object_type()
+                    .mapper
+                    .set(self.db, instantiated_signature.mapper.get());
                 let new_instantiated_signature = self.clone_signature(instantiated_signature);
                 new_instantiated_signature.resolved_return_type.set(Some(new_return_type));
                 return new_instantiated_signature;
@@ -110,7 +113,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> P<'cx, Signature<'db, 'cx>> {
         let result = self.new_signature(
             sig.flags.get() & SignatureFlags::PropagatingFlags,
-            sig.declaration.get(),
+            sig.declaration(),
             sig.type_parameters(),
             sig.this_parameter(),
             sig.parameters.get(),
@@ -121,7 +124,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if sig.type_parameters_option().is_some_and(<[_]>::is_empty) {
             result.set_type_parameters(self.db, Some(&[]));
         }
-        result.target.set(sig.target.get());
+        if let Some(target) = sig.target() {
+            result.inherit_target(self.db, target);
+        }
         result.mapper.set(sig.mapper.get());
         result.set_composite(self.db, sig.composite());
         result
@@ -240,7 +245,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         // will result in a different declaration kind.
         if sig.isolated_signature_type().is_none() {
             let mut kind = Kind::Unknown;
-            if let Some(declaration) = sig.declaration.get() {
+            if let Some(declaration) = sig.declaration() {
                 kind = declaration.kind();
             }
             // If declaration is undefined, it is likely to be the signature of the default constructor.
@@ -250,7 +255,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 || kind == Kind::ConstructorType;
 
             let mut symbol = None;
-            if let Some(declaration) = sig.declaration.get() {
+            if let Some(declaration) = sig.declaration() {
                 symbol = declaration.symbol();
             }
             let t = self
@@ -330,7 +335,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         self.get_signature_instantiation(
             signature,
             &type_arguments,
-            ast::is_in_js_file(signature.declaration.get()),
+            ast::is_in_js_file(signature.declaration()),
             &[], /*inferredTypeParameters*/
         )
     }
@@ -440,7 +445,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         self.get_signature_instantiation(
             signature,
             &inferred,
-            ast::is_in_js_file(contextual_signature.declaration.get()),
+            ast::is_in_js_file(contextual_signature.declaration()),
             &[], /*inferredTypeParameters*/
         )
     }
@@ -1219,7 +1224,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return self.error_type;
         }
         let mut t;
-        if let Some(target) = sig.target.get() {
+        if let Some(target) = sig.target() {
             let target_return_type = self.get_return_type_of_signature(target);
             t = self.instantiate_type(target_return_type, sig.mapper.get());
         } else if let Some(composite) = sig.composite() {
@@ -1234,7 +1239,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             );
             t = self.instantiate_type(combined, sig.mapper.get());
         } else {
-            let declaration = sig.declaration.get().unwrap();
+            let declaration = sig.declaration().unwrap();
             let annotated = self.get_return_type_from_annotation(declaration);
             t = match annotated {
                 Some(annotated) => annotated,
@@ -1255,7 +1260,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             t = self.get_optional_type(t, false /*isProperty*/);
         }
         if !self.pop_type_resolution() {
-            if let Some(declaration) = sig.declaration.get() {
+            if let Some(declaration) = sig.declaration() {
                 let type_node = declaration.type_node();
                 if let Some(type_node) = type_node {
                     self.error(
@@ -2225,7 +2230,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let parameters = self.instantiate_symbols(sig.parameters.get(), m);
         let result = self.new_signature_with_type_parameters(
             sig.flags.get() & SignatureFlags::PropagatingFlags,
-            sig.declaration.get(),
+            sig.declaration(),
             fresh_type_parameters,
             this_parameter,
             &parameters,
@@ -2233,7 +2238,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             None, /*resolvedTypePredicate*/
             sig.min_argument_count(),
         );
-        result.target.set(Some(sig));
+        result.inherit_target(self.db, sig);
         result.mapper.set(Some(m));
         result
     }
@@ -2779,7 +2784,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if let Some(modifiers_prop) = modifiers_prop {
             late_flag = modifiers_prop.check_flags() & CheckFlags::Late;
         }
-        let prop = self.new_mapped_symbol(
+        let prop = self.new_symbol_ex(
             SymbolFlags::Property
                 | if is_optional { SymbolFlags::Optional } else { SymbolFlags::None },
             if prop_name_type.flags().intersects(TypeFlags::StringLiteral)
@@ -2789,8 +2794,6 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             } else {
                 alloc_str(self.db.config, prop_name)
             },
-        );
-        prop.set_check_flags(
             late_flag
                 | CheckFlags::Mapped
                 | if is_readonly { CheckFlags::Readonly } else { CheckFlags::None }
@@ -2801,7 +2804,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             ValueSymbolLinks::mapped(self.db, t, prop_name_type, key_type, modifiers_prop),
         );
         if should_link_prop_declarations && let Some(modifiers_prop) = modifiers_prop {
-            prop.set_declarations_static(self.db.config, modifiers_prop.declarations());
+            prop.copy_declarations_from(self.db.config, modifiers_prop);
         }
         prop
     }
@@ -3499,7 +3502,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         let mut flags = (left.flags.get() | right.flags.get())
             & (SignatureFlags::PropagatingFlags & !SignatureFlags::HasRestParameter);
-        let declaration = left.declaration.get();
+        let declaration = left.declaration();
         let params =
             self.combine_union_or_intersection_parameters(left, right, param_mapper, is_union);
         let last_param = params.last().copied();

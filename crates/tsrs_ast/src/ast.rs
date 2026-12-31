@@ -255,10 +255,9 @@ pub(crate) fn clone_node<'db>(
 
 // NodeList
 
-// A null slice data pointer leaves room for the lazy record in the
-// other word. The source range stays inline for all three cases.
+// The source range stays inline for present, missing and lazy lists.
 pub struct NodeList<'db> {
-    nodes: Result<&'db [P<'db, Node<'db>>], Option<P<'db, crate::lazylist::LazyNodeList<'db>>>>,
+    nodes: tsrs_core::ptr::PointerList<'db, Node<'db>, crate::lazylist::LazyNodeList<'db>>,
     location: NodeListLocation,
 }
 
@@ -306,7 +305,7 @@ impl std::ops::Deref for NodeList<'_> {
 }
 
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<NodeList>() == 8 + 2 * size_of::<usize>());
+    assert!(std::mem::size_of::<NodeList>() == 16);
 };
 
 impl<'db> NodeFactory<'db> {
@@ -362,7 +361,7 @@ impl<'db> NodeFactory<'db> {
         record: Option<P<'db, crate::lazylist::LazyNodeList<'db>>>,
     ) -> P<'db, NodeList<'db>> {
         let location = NodeListLocation { loc: LocationCell::new(loc) };
-        let nodes = Err(record);
+        let nodes = tsrs_core::ptr::PointerList::deferred(record);
         crate::store_local(self.db, self.local, NodeList { nodes, location })
     }
 }
@@ -371,16 +370,16 @@ impl<'db> NodeList<'db> {
     /// A list value (callers allocate it with `P::new`); `nodes()` returns `nodes` (same slice).
     #[inline]
     pub fn new(
-        _db: crate::Db<'db>,
+        db: crate::Db<'db>,
         loc: TextRange,
         nodes: &'db [P<'db, Node<'db>>],
     ) -> NodeList<'db> {
         let location = NodeListLocation { loc: LocationCell::new(loc) };
-        NodeList { nodes: Ok(nodes), location }
+        NodeList { nodes: tsrs_core::ptr::PointerList::new(db, nodes), location }
     }
     #[inline]
     pub fn nodes(&self) -> &'db [P<'db, Node<'db>>] {
-        match self.nodes {
+        match self.nodes.get() {
             Ok(nodes) => nodes,
             Err(Some(record)) => record.force_nodes(),
             Err(None) => &[],
@@ -390,7 +389,7 @@ impl<'db> NodeList<'db> {
     /// The record of a list made by `new_lazy_node_list`, even after forcing.
     #[inline]
     pub fn lazy_record(&self) -> Option<P<'db, crate::lazylist::LazyNodeList<'db>>> {
-        self.nodes.err().flatten()
+        self.nodes.get().err().flatten()
     }
     #[inline]
     pub fn loc(&self) -> TextRange {
@@ -414,7 +413,7 @@ impl<'db> NodeList<'db> {
 
     /// Empty lists written in the source are present, even at a zero-width location.
     pub fn is_missing(&self) -> bool {
-        matches!(self.nodes, Err(None))
+        matches!(self.nodes.get(), Err(None))
     }
 
     pub fn clone_list(&self, f: &NodeFactory<'db>) -> P<'db, NodeList<'db>> {

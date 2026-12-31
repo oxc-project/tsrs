@@ -237,10 +237,10 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
     #[inline]
     fn map_fixed<const N: usize>(
         sources: &[P<'cx, Type<'db, 'cx>>; N],
-        targets: &[P<'cx, Type<'db, 'cx>>; N],
+        targets: impl FnOnce() -> &'cx [P<'cx, Type<'db, 'cx>>; N],
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        sources.iter().position(|&s| s == t).map_or(t, |i| targets[i])
+        sources.iter().position(|&s| s == t).map_or(t, |i| targets()[i])
     }
 
     /// Keep just a single substitution in the recursive caller. Longer maps
@@ -251,19 +251,48 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
         c: &mut Checker<'db, 'cx>,
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        if let SimpleMap(source) = self.head.get() {
+        let head = self.head.get();
+        if let SimpleMap(source) = head {
             return if source == t { self.target() } else { t };
         }
-        self.map_other(c, t)
+        self.map_other(head, c, t)
+    }
+
+    // A merge of two direct substitutions is itself a direct substitution.
+    // A composite may need another instantiation if the first step maps t.
+    // Limit the lookahead to one level so a cached result never needs an
+    // unbounded walk before the active-mapper lookup.
+    #[inline]
+    pub(crate) fn map_direct(&self, t: P<'cx, Type<'db, 'cx>>) -> Option<P<'cx, Type<'db, 'cx>>> {
+        let head = self.head.get();
+        match head {
+            MergedMap(m) => {
+                let first = m.map_leaf(m.head.get(), t)?;
+                let second = self.second();
+                second.map_leaf(second.head.get(), first)
+            }
+            CompositeMap(m) => {
+                if m.map_leaf(m.head.get(), t)? != t {
+                    return None;
+                }
+                let second = self.second();
+                second.map_leaf(second.head.get(), t)
+            }
+            _ => self.map_leaf(head, t),
+        }
     }
 
     // These cases can neither read the checker stack nor invoke a user of the mapper.
     #[inline]
-    pub(crate) fn map_direct(&self, t: P<'cx, Type<'db, 'cx>>) -> Option<P<'cx, Type<'db, 'cx>>> {
-        match self.head.get() {
+    fn map_leaf(
+        &self,
+        head: MapperHead<'db, 'cx>,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> Option<P<'cx, Type<'db, 'cx>>> {
+        match head {
             SimpleMap(source) => Some(if t == source { self.target() } else { t }),
-            PairMap(p) => Some(Self::map_fixed(p.array(), self.pair_targets(), t)),
-            TripleMap(p) => Some(Self::map_fixed(p.array(), self.triple_targets(), t)),
+            PairMap(p) => Some(Self::map_fixed(p.array(), || self.pair_targets(), t)),
+            TripleMap(p) => Some(Self::map_fixed(p.array(), || self.triple_targets(), t)),
             ConditionalMap(slots) => Some(slots.map(t)),
             _ => None,
         }
@@ -311,13 +340,14 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
     #[inline(never)]
     fn map_other(
         &self,
+        head: MapperHead<'db, 'cx>,
         c: &mut Checker<'db, 'cx>,
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        match self.head.get() {
+        match head {
             SimpleMap(_) => unreachable!(),
-            PairMap(p) => Self::map_fixed(p.array(), self.pair_targets(), t),
-            TripleMap(p) => Self::map_fixed(p.array(), self.triple_targets(), t),
+            PairMap(p) => Self::map_fixed(p.array(), || self.pair_targets(), t),
+            TripleMap(p) => Self::map_fixed(p.array(), || self.triple_targets(), t),
             ConditionalMap(slots) => slots.map(t),
             RareMap(p) => match *p {
                 ExtraMapper::Array { sources, targets } => {
@@ -387,8 +417,8 @@ impl<'db: 'cx, 'cx> TypeMapper<'db, 'cx> {
     pub fn map_known(&self, t: P<'cx, Type<'db, 'cx>>) -> Option<P<'cx, Type<'db, 'cx>>> {
         match self.head.get() {
             SimpleMap(source) => Some(if t == source { self.target() } else { t }),
-            PairMap(p) => Some(Self::map_fixed(p.array(), self.pair_targets(), t)),
-            TripleMap(p) => Some(Self::map_fixed(p.array(), self.triple_targets(), t)),
+            PairMap(p) => Some(Self::map_fixed(p.array(), || self.pair_targets(), t)),
+            TripleMap(p) => Some(Self::map_fixed(p.array(), || self.triple_targets(), t)),
             ConditionalMap(slots) => Some(slots.map(t)),
             RareMap(p) => match *p {
                 ExtraMapper::Array { sources, targets } => {

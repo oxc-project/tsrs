@@ -4214,7 +4214,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if self.get_type_predicate_of_signature(sig).is_some() {
             return true;
         }
-        match sig.declaration.get() {
+        match sig.declaration() {
             Some(declaration) => {
                 let return_type =
                     self.get_return_type_from_annotation(declaration).unwrap_or(self.unknown_type);

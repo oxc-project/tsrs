@@ -1386,8 +1386,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             if has_synthetic_default {
                 let anonymous_symbol =
                     self.new_symbol(SymbolFlags::TypeLiteral, INTERNAL_SYMBOL_NAME_TYPE);
-                anonymous_symbol
-                    .set_declarations_static(self.db.config, original_symbol.declarations());
+                anonymous_symbol.copy_declarations_from(self.db.config, original_symbol);
                 let default_containing_object = self.create_default_property_wrapper_for_module(
                     symbol,
                     Some(original_symbol),
@@ -1478,7 +1477,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             && let Some(original_symbol) = original_symbol
         {
             let s = self.new_symbol(SymbolFlags::ObjectLiteral, INTERNAL_SYMBOL_NAME_OBJECT);
-            s.set_declarations_static(self.db.config, original_symbol.declarations());
+            s.copy_declarations_from(self.db.config, original_symbol);
             anonymous_symbol = Some(s);
         }
         self.new_anonymous_type(anonymous_symbol, Some(member_table), &[], &[], &[])
@@ -1503,7 +1502,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         reference_parent: P<'db, Node<'db>>,
     ) -> P<'db, Symbol<'db>> {
         let result = self.new_symbol(symbol.flags(), symbol.name());
-        result.set_declarations_static(self.db.config, symbol.declarations());
+        result.copy_declarations_from(self.db.config, symbol);
         result.set_value_declaration(self.db.config, symbol.value_declaration());
         result.set_members(self.db.config, symbol.members().map(|m| m.clone_table(self.db.config)));
         result.set_exports(self.db.config, symbol.exports().map(|e| e.clone_table(self.db.config)));

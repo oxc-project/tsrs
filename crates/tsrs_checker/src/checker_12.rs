@@ -168,7 +168,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let mut error_type = self.error_types.get(&key);
             if error_type.is_none() {
                 let t = self.new_intrinsic_type(TypeFlags::Any, "error");
-                t.set_alias(self.db, Some(alias));
+                t.init_alias(self.db, Some(alias));
                 self.error_types.insert(key, t);
                 error_type = Some(t);
             }
@@ -1343,7 +1343,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if self.type_node_links[links].resolved_type.get().is_none() {
             let t = self.new_object_type(ObjectFlags::Mapped, node.symbol());
             t.as_mapped_type().declaration.set(Some(node));
-            t.set_alias(self.db, self.get_alias_for_type_node(node));
+            t.init_alias(self.db, self.get_alias_for_type_node(node));
             self.type_node_links[links].resolved_type.set(Some(t));
             // Eagerly resolve the constraint type which forces an error if the constraint type circularly
             // references itself through one or more type aliases.
@@ -1673,12 +1673,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             }
             // Return a deferred type for a check that is neither definitely true nor definitely false
             result = self.new_conditional_type(root, mapper, combined_mapper);
-            if alias.is_some() {
-                result.set_alias(self.db, alias);
-            } else {
-                let instantiated_alias = self.instantiate_type_alias(root.alias, mapper);
-                result.set_alias(self.db, instantiated_alias);
-            }
+            let alias = alias.or_else(|| self.instantiate_type_alias(root.alias, mapper));
+            result.init_alias(self.db, alias);
             break;
         }
         if let Some(mut extra_types) = extra_types {
@@ -1858,12 +1854,16 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         let d = t.as_conditional_type();
-        if d.resolved_true_type.get().is_none() {
-            let true_type_node = d.root.unwrap().node.unwrap().as_conditional_type_node().true_type;
-            let true_type = self.get_type_from_type_node(true_type_node);
-            d.resolved_true_type.set(Some(self.instantiate_type(true_type, d.mapper.get())));
+        let results = d.results(self.db);
+        let slot = &results.resolved_true_type;
+        if let Some(result) = slot.get() {
+            return result;
         }
-        d.resolved_true_type.get().unwrap()
+        let node = d.root.unwrap().node.unwrap().as_conditional_type_node().true_type;
+        let branch = self.get_type_from_type_node(node);
+        let result = self.instantiate_type(branch, d.mapper.get());
+        slot.set(Some(result));
+        result
     }
 
     // checker.go:25017
@@ -1872,13 +1872,16 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         let d = t.as_conditional_type();
-        if d.resolved_false_type.get().is_none() {
-            let false_type_node =
-                d.root.unwrap().node.unwrap().as_conditional_type_node().false_type;
-            let false_type = self.get_type_from_type_node(false_type_node);
-            d.resolved_false_type.set(Some(self.instantiate_type(false_type, d.mapper.get())));
+        let results = d.results(self.db);
+        let slot = &results.resolved_false_type;
+        if let Some(result) = slot.get() {
+            return result;
         }
-        d.resolved_false_type.get().unwrap()
+        let node = d.root.unwrap().node.unwrap().as_conditional_type_node().false_type;
+        let branch = self.get_type_from_type_node(node);
+        let result = self.instantiate_type(branch, d.mapper.get());
+        slot.set(Some(result));
+        result
     }
 
     // checker.go:25025
@@ -1887,19 +1890,20 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         let d = t.as_conditional_type();
-        if d.resolved_inferred_true_type.get().is_none() {
-            if d.combined_mapper.get().is_some() {
-                let true_type_node =
-                    d.root.unwrap().node.unwrap().as_conditional_type_node().true_type;
-                let true_type = self.get_type_from_type_node(true_type_node);
-                d.resolved_inferred_true_type
-                    .set(Some(self.instantiate_type(true_type, d.combined_mapper.get())));
-            } else {
-                d.resolved_inferred_true_type
-                    .set(Some(self.get_true_type_from_conditional_type(t)));
-            }
+        let results = d.results(self.db);
+        let slot = &results.resolved_inferred_true_type;
+        if let Some(result) = slot.get() {
+            return result;
         }
-        d.resolved_inferred_true_type.get().unwrap()
+        let result = if d.combined_mapper.get().is_some() {
+            let node = d.root.unwrap().node.unwrap().as_conditional_type_node().true_type;
+            let branch = self.get_type_from_type_node(node);
+            self.instantiate_type(branch, d.combined_mapper.get())
+        } else {
+            self.get_true_type_from_conditional_type(t)
+        };
+        slot.set(Some(result));
+        result
     }
 
     // checker.go:25037
@@ -2804,13 +2808,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         value: Option<LiteralValue<'db>>,
         regular_type: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        let data = LiteralType::new(self.db.config, value);
+        let data = LiteralType::new(self.db, value, regular_type);
         let t = self.new_type(flags, ObjectFlags::None, data);
-        let data = t.as_literal_type();
-        if regular_type.is_some() {
-            data.regular_link().set(regular_type);
-        } else {
-            data.regular_link().set(Some(t));
+        if regular_type.is_none() {
+            t.as_literal_type().initialize(t);
         }
         t
     }
@@ -2957,16 +2958,16 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 a.type_arguments.set(&self.db.data, alloc_vec(&self.db.data, type_arguments));
             }
         }
-        let t = self.new_type(
+        let t = self.new_named_type(
             TypeFlags::Object,
             ObjectFlags::Reference,
+            target.symbol(),
             TypeReference::deferred(self.db, node),
         );
-        t.set_symbol(self.db, target.symbol());
-        t.set_alias(self.db, alias);
+        t.init_alias(self.db, alias);
         let d = t.as_type_reference();
         d.target.set(Some(target));
-        d.mapper.set(mapper);
+        d.mapper.set(self.db, mapper);
         t
     }
 
@@ -3187,7 +3188,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             });
         sig.id.set(SignatureId(self.signature_count));
         sig.flags.set(flags);
-        sig.declaration.set(declaration);
+        sig.set_declaration(self.db, declaration);
         sig.set_type_parameters(self.db, (!type_parameters.is_empty()).then_some(type_parameters));
         sig.parameters.set(&self.db.data, alloc_slice(&self.db.data, parameters));
         sig.set_this_parameter(self.db, this_parameter);

@@ -494,7 +494,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             source.name(),
             source.check_flags() & CheckFlags::Readonly,
         );
-        symbol.set_declarations_static(self.db.config, source.declarations());
+        symbol.copy_declarations_from(self.db.config, source);
         symbol.set_parent(source.parent());
         symbol.set_value_declaration(self.db.config, source.value_declaration());
         let links = self.value_symbol_links.ensure(symbol);
@@ -2828,19 +2828,17 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if alias.is_none() {
             alias = self.instantiate_type_alias(t.alias(), Some(m));
         }
-        result.set_alias(self.db, alias);
-        if let Some(alias) = alias
-            && !alias.type_arguments().is_empty()
-        {
-            let propagating = Self::get_propagating_flags_of_types(
-                result.alias().unwrap().type_arguments(),
-                TypeFlags::None,
-            );
-            result.set_object_flags(result.object_flags_lazy() | propagating);
+        if let Some(alias) = alias {
+            result.init_alias(self.db, Some(alias));
+            let arguments = alias.type_arguments();
+            if !arguments.is_empty() {
+                let propagating = Self::get_propagating_flags_of_types(arguments, TypeFlags::None);
+                result.set_object_flags(result.object_flags_lazy() | propagating);
+            }
         }
         let d = result.as_object_type();
         d.target.set(Some(t));
-        d.mapper.set(Some(m));
+        d.mapper.set(self.db, Some(m));
         result
     }
 
@@ -4139,7 +4137,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 self.type_node_links[links].resolved_type.set(Some(self.empty_type_literal_type));
             } else {
                 let t = self.new_object_type(ObjectFlags::Anonymous, node.symbol());
-                t.set_alias(self.db, alias);
+                t.init_alias(self.db, alias);
                 self.type_node_links[links].resolved_type.set(Some(t));
             }
         }

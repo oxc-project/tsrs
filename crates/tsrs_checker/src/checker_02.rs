@@ -2389,7 +2389,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                         Some(signature)
                     }
                 }) {
-                    let error_node = signature.declaration.get();
+                    let error_node = signature.declaration();
                     self.error(error_node, &diagnostics::THIS_OVERLOAD_SIGNATURE_IS_NOT_COMPATIBLE_WITH_ITS_IMPLEMENTATION_SIGNATURE, &[])
                         .add_related_info(create_diagnostic_for_node(self.db, Some(body_declaration), &diagnostics::THE_IMPLEMENTATION_SIGNATURE_IS_DECLARED_HERE, &[]));
                 }

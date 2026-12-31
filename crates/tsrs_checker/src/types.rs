@@ -2086,12 +2086,16 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
     }
 
     #[inline]
-    pub(crate) fn set_alias(
+    pub(crate) fn init_alias(
         &self,
         db: crate::CheckerDb<'db, 'cx>,
         alias: Option<P<'cx, TypeAlias<'db, 'cx>>>,
     ) {
-        self.names.set(&db.data, self.symbol(), alias);
+        // Newly allocated types start without an alias. Most stay that way.
+        debug_assert!(self.alias().is_none());
+        if let Some(alias) = alias {
+            self.names.set(&db.data, self.symbol(), Some(alias));
+        }
     }
 
     #[inline]
@@ -2281,80 +2285,88 @@ pub enum LiteralValue<'db> {
     BigInt(jsnum::PseudoBigInt<'db>),
 }
 
-// The regular link lives with its literal. The fresh link is written through the checker overlay.
-type RegularLink<'db, 'cx> = tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>;
-
-#[repr(u8)]
-enum LiteralRecord<'db, 'cx> {
-    Computed(RegularLink<'db, 'cx>),
-    String(RegularLink<'db, 'cx>, tsrs_core::PackedStr<'db>),
-    Number(RegularLink<'db, 'cx>, jsnum::Number),
-    Boolean(RegularLink<'db, 'cx>, bool),
-    BigInt(bool, RegularLink<'db, 'cx>, tsrs_core::PackedStr<'db>),
+// A borrowed string and a number fit in two words. The string's data
+// pointer gives the number variant a niche. Neither needs another
+// allocation for a slice descriptor, even when we create a fresh type.
+#[derive(Clone, Copy)]
+enum LiteralRecord<'db> {
+    String(&'db str),
+    Number(jsnum::Number),
 }
 
-impl Default for LiteralRecord<'_, '_> {
-    fn default() -> Self {
-        Self::Computed(RegularLink::default())
-    }
+type RegularLink<'db, 'cx> =
+    tsrs_core::ptr::PointerPair<'cx, Type<'db, 'cx>, OtherLiteral<'db, 'cx>>;
+
+pub(crate) struct OtherLiteral<'db, 'cx> {
+    regular: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>,
+    value: Option<LiteralValue<'db>>,
 }
 
-#[derive(Default)]
 #[repr(C)]
 pub struct LiteralType<'db, 'cx> {
     pub(crate) fresh_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
-    record: LiteralRecord<'db, 'cx>,
+    regular: tsrs_core::SharedCell<RegularLink<'db, 'cx>>,
+    record: LiteralRecord<'db>,
 }
 
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
     assert!(size_of::<LiteralType>() == if usize::BITS == 32 { 24 } else { 32 });
 };
 
+impl Default for LiteralType<'_, '_> {
+    fn default() -> Self {
+        Self {
+            fresh_type: OvCell::default(),
+            regular: tsrs_core::SharedCell::default(),
+            record: LiteralRecord::String(""),
+        }
+    }
+}
+
 impl<'db: 'cx, 'cx> LiteralType<'db, 'cx> {
     #[inline]
-    pub(crate) fn new(db: tsrs_tsoptions::ConfigDb<'db>, value: Option<LiteralValue<'db>>) -> Self {
-        let link = RegularLink::default();
+    pub(crate) fn new(
+        db: crate::CheckerDb<'db, 'cx>,
+        value: Option<LiteralValue<'db>>,
+        regular: Option<P<'cx, Type<'db, 'cx>>>,
+    ) -> Self {
         let record = match value {
-            None => LiteralRecord::Computed(link),
-            Some(LiteralValue::String(s)) => {
-                LiteralRecord::String(link, tsrs_core::PackedStr::new(db, s))
+            Some(LiteralValue::String(s)) => LiteralRecord::String(s),
+            Some(LiteralValue::Number(n)) => LiteralRecord::Number(n),
+            _ => {
+                return Self {
+                    regular: tsrs_core::SharedCell::new(RegularLink::Indirect(db.record(
+                        OtherLiteral { regular: tsrs_core::SharedCell::new(regular), value },
+                    ))),
+                    ..Default::default()
+                };
             }
-            Some(LiteralValue::Number(n)) => LiteralRecord::Number(link, n),
-            Some(LiteralValue::Boolean(b)) => LiteralRecord::Boolean(link, b),
-            Some(LiteralValue::BigInt(n)) => LiteralRecord::BigInt(
-                n.negative,
-                link,
-                tsrs_core::PackedStr::new(db, n.base10_value),
-            ),
         };
-        Self { record, ..Default::default() }
+        Self {
+            record,
+            regular: tsrs_core::SharedCell::new(RegularLink::Direct(regular)),
+            fresh_type: OvCell::default(),
+        }
     }
 
     #[inline]
-    pub(crate) fn regular_link(&self) -> &RegularLink<'db, 'cx> {
-        match &self.record {
-            LiteralRecord::Computed(link)
-            | LiteralRecord::String(link, _)
-            | LiteralRecord::Number(link, _)
-            | LiteralRecord::Boolean(link, _)
-            | LiteralRecord::BigInt(_, link, _) => link,
+    pub(crate) fn initialize(&self, own: P<'cx, Type<'db, 'cx>>) {
+        match self.regular.get() {
+            RegularLink::Direct(_) => self.regular.set(RegularLink::Direct(Some(own))),
+            RegularLink::Indirect(data) => data.regular.set(Some(own)),
         }
     }
 
     #[inline]
     pub fn value(&self) -> Option<LiteralValue<'db>> {
-        Some(match self.record {
-            LiteralRecord::Computed(_) => return None,
-            LiteralRecord::String(_, ref value) => LiteralValue::String(value.as_str()),
-            LiteralRecord::Number(_, value) => LiteralValue::Number(value),
-            LiteralRecord::Boolean(_, value) => LiteralValue::Boolean(value),
-            LiteralRecord::BigInt(negative, _, ref base10_value) => {
-                LiteralValue::BigInt(jsnum::PseudoBigInt {
-                    negative,
-                    base10_value: base10_value.as_str(),
-                })
-            }
-        })
+        match self.regular.get() {
+            RegularLink::Indirect(data) => data.value,
+            RegularLink::Direct(None) => None,
+            RegularLink::Direct(Some(_)) => Some(match self.record {
+                LiteralRecord::String(s) => LiteralValue::String(s),
+                LiteralRecord::Number(n) => LiteralValue::Number(n),
+            }),
+        }
     }
 
     /// Compare stored values without materializing the whole literal enum for numeric pairs.
@@ -2373,7 +2385,10 @@ impl<'db: 'cx, 'cx> LiteralType<'db, 'cx> {
     }
     #[inline]
     pub fn regular_type(&self) -> Option<P<'cx, Type<'db, 'cx>>> {
-        self.regular_link().get()
+        match self.regular.get() {
+            RegularLink::Direct(regular) => regular,
+            RegularLink::Indirect(data) => data.regular.get(),
+        }
     }
 }
 
@@ -2875,11 +2890,11 @@ pub(crate) fn get_lazy_state<'db: 'cx, 'cx>(
 pub struct ObjectType<'db, 'cx> {
     structured_type: StructuredType<'db, 'cx>,
     pub(crate) target: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>, // Target of instantiated type
-    pub(crate) mapper: MapperCell<'db, 'cx>, // Type mapper for instantiated type
-                                             // Go's `instantiations` map is used only by the targets of instantiations: generic interfaces and tuples keep
-                                             // it in `InterfaceType`, other object types (declared anonymous and mapped types, deferred type references) in
-                                             // `Checker::object_type_instantiations`, so the millions of instantiated object types and references do not
-                                             // carry it.
+    pub(crate) mapper: ObjectMapper<'db, 'cx>, // Type mapper for instantiated type
+                                               // Go's `instantiations` map is used only by the targets of instantiations: generic interfaces and tuples keep
+                                               // it in `InterfaceType`, other object types (declared anonymous and mapped types, deferred type references) in
+                                               // `Checker::object_type_instantiations`, so the millions of instantiated object types and references do not
+                                               // carry it.
 }
 embeds!(ObjectType, structured_type, StructuredType);
 
@@ -2889,42 +2904,107 @@ embeds!(ObjectType, structured_type, StructuredType);
 #[repr(C)]
 pub struct TypeReference<'db, 'cx> {
     object_type: ObjectType<'db, 'cx>,
-    layout: OvCell<ReferenceLayout<'db, 'cx>>,
     pub(crate) resolved_type_arguments:
         crate::storage::OvOptionListCell<'cx, P<'cx, Type<'db, 'cx>>>, // nil = not computed (Go tests against nil)
 }
 embeds!(TypeReference, object_type, ObjectType);
 
-// Ordinary instantiations need only the lazy member state. Deferred
-// references retain their syntax as well. In a frozen graph the immutable
-// node is shared and each checker can still set its own lazy state.
-type ReferenceLayout<'db, 'cx> =
-    tsrs_core::ptr::PointerPair<'cx, LazyState<'db, 'cx>, DeferredReference<'db, 'cx>>;
+// Object instantiations use a mapper. Ordinary references need only
+// their lazy layout. A deferred reference can retain both and its node.
+// A fork of the frozen graph can publish its own layout in either case.
+type ObjectLink<'db, 'cx> = tsrs_core::ptr::PointerTriple<
+    'cx,
+    LazyState<'db, 'cx>,
+    TypeMapper<'db, 'cx>,
+    DeferredReference<'db, 'cx>,
+>;
+
+#[derive(Default)]
+pub(crate) struct ObjectMapper<'db, 'cx>(OvExact<ObjectLink<'db, 'cx>>);
 pub(crate) struct DeferredReference<'db, 'cx> {
-    node: P<'db, Node<'db>>,
+    node: Option<P<'db, Node<'db>>>,
+    mapper: MapperCell<'db, 'cx>,
     lazy: OvCell<Option<P<'cx, LazyState<'db, 'cx>>>>,
+}
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(size_of::<ObjectType>() == 3 * size_of::<usize>());
+    assert!(size_of::<TypeReference>() == 4 * size_of::<usize>());
+};
+
+impl<'db: 'cx, 'cx> ObjectMapper<'db, 'cx> {
+    #[inline]
+    pub(crate) fn get(&self) -> Option<P<'cx, TypeMapper<'db, 'cx>>> {
+        match self.0.get() {
+            ObjectLink::First(_) => None,
+            ObjectLink::Second(m) => Some(m),
+            ObjectLink::Third(d) => d.mapper.get(),
+        }
+    }
+
+    pub(crate) fn set(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        mapper: Option<P<'cx, TypeMapper<'db, 'cx>>>,
+    ) {
+        match self.0.get() {
+            ObjectLink::Third(d) => d.mapper.set(mapper),
+            ObjectLink::First(Some(state)) => {
+                if let Some(m) = mapper {
+                    self.set_pair(db, state, m);
+                }
+            }
+            _ => {
+                if let Some(m) = mapper {
+                    escape_mapper(m);
+                    self.0.set(ObjectLink::Second(m));
+                } else {
+                    self.0.set(ObjectLink::default());
+                }
+            }
+        }
+    }
+
+    #[cold]
+    fn set_pair(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        state: P<'cx, LazyState<'db, 'cx>>,
+        mapper: P<'cx, TypeMapper<'db, 'cx>>,
+    ) {
+        self.0.set(ObjectLink::Third(db.record(DeferredReference {
+            node: None,
+            mapper: MapperCell::new(Some(mapper)),
+            lazy: OvCell::new(Some(state)),
+        })));
+    }
 }
 
 impl<'db: 'cx, 'cx> TypeReference<'db, 'cx> {
     #[inline]
     pub(crate) fn node(&self) -> Option<P<'db, Node<'db>>> {
-        match self.layout.get() {
-            ReferenceLayout::Direct(_) => None,
-            ReferenceLayout::Indirect(d) => Some(d.node),
+        match self.mapper.0.get() {
+            ObjectLink::Third(d) => d.node,
+            _ => None,
         }
     }
     #[inline]
     pub(crate) fn lazy(&self) -> Option<P<'cx, LazyState<'db, 'cx>>> {
-        match self.layout.get() {
-            ReferenceLayout::Direct(lazy) => lazy,
-            ReferenceLayout::Indirect(d) => d.lazy.get(),
+        match self.mapper.0.get() {
+            ObjectLink::First(lazy) => lazy,
+            ObjectLink::Second(_) => None,
+            ObjectLink::Third(d) => d.lazy.get(),
         }
     }
     #[inline]
-    pub(crate) fn set_lazy(&self, state: P<'cx, LazyState<'db, 'cx>>) {
-        match self.layout.get() {
-            ReferenceLayout::Direct(_) => self.layout.set(ReferenceLayout::Direct(Some(state))),
-            ReferenceLayout::Indirect(d) => d.lazy.set(Some(state)),
+    pub(crate) fn set_lazy(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        state: P<'cx, LazyState<'db, 'cx>>,
+    ) {
+        match self.mapper.0.get() {
+            ObjectLink::First(_) => self.mapper.0.set(ObjectLink::First(Some(state))),
+            ObjectLink::Second(m) => self.mapper.set_pair(db, state, m),
+            ObjectLink::Third(d) => d.lazy.set(Some(state)),
         }
     }
     /// Non-deferred references are published with the complete cache key.
@@ -2943,13 +3023,22 @@ impl<'db: 'cx, 'cx> TypeReference<'db, 'cx> {
                 &db.data,
                 Some(alloc_slice(&db.data, arguments)),
             ),
-            ..Default::default()
         }
     }
 
     pub(crate) fn deferred(db: crate::CheckerDb<'db, 'cx>, node: P<'db, Node<'db>>) -> Self {
-        let deferred = db.record(DeferredReference { node, lazy: OvCell::default() });
-        Self { layout: OvCell::new(ReferenceLayout::Indirect(deferred)), ..Self::default() }
+        let deferred = db.record(DeferredReference {
+            node: Some(node),
+            mapper: MapperCell::default(),
+            lazy: OvCell::default(),
+        });
+        Self {
+            object_type: ObjectType {
+                mapper: ObjectMapper(OvExact::new(ObjectLink::Third(deferred))),
+                ..ObjectType::default()
+            },
+            ..Self::default()
+        }
     }
 }
 
@@ -4028,6 +4117,18 @@ impl<'db: 'cx, 'cx> ConditionalRoot<'db, 'cx> {
     }
 }
 
+// Instantiating a conditional type often needs only the test and its bound.
+// Allocate the result slots together when the first branch or constraint
+// is requested. A frozen seed and its forks can fill different slots.
+#[derive(Default)]
+pub(crate) struct ConditionalResults<'db, 'cx> {
+    pub(crate) resolved_true_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
+    pub(crate) resolved_false_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
+    pub(crate) resolved_inferred_true_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>, // The `trueType` instantiated with the `combinedMapper`, if present
+    pub(crate) resolved_default_constraint: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
+    pub(crate) resolved_constraint_of_distributive: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
+}
+
 #[derive(Default)]
 #[repr(C)]
 pub struct ConditionalType<'db, 'cx> {
@@ -4035,17 +4136,32 @@ pub struct ConditionalType<'db, 'cx> {
     pub(crate) root: Option<P<'cx, ConditionalRoot<'db, 'cx>>>,
     pub(crate) check_type: Option<P<'cx, Type<'db, 'cx>>>,
     pub(crate) extends_type: Option<P<'cx, Type<'db, 'cx>>>,
-    pub(crate) resolved_true_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
-    pub(crate) resolved_false_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
-    pub(crate) resolved_inferred_true_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>, // The `trueType` instantiated with the `combinedMapper`, if present
-    pub(crate) resolved_default_constraint: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
-    pub(crate) resolved_constraint_of_distributive: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
+    results: OvCell<Option<P<'cx, ConditionalResults<'db, 'cx>>>>,
     pub(crate) mapper: MapperCell<'db, 'cx>,
     pub(crate) combined_mapper: MapperCell<'db, 'cx>,
 }
 embeds!(ConditionalType, constrained_type, ConstrainedType);
 
 impl<'db: 'cx, 'cx> ConditionalType<'db, 'cx> {
+    #[inline]
+    pub(crate) fn cached_results(&self) -> Option<P<'cx, ConditionalResults<'db, 'cx>>> {
+        self.results.get()
+    }
+
+    #[inline]
+    pub(crate) fn results(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+    ) -> P<'cx, ConditionalResults<'db, 'cx>> {
+        if let Some(results) = self.results.get() {
+            return results;
+        }
+        // Publish the empty record before any recursive query.
+        let results = db.record(ConditionalResults::default());
+        self.results.set(Some(results));
+        results
+    }
+
     pub(crate) fn new(
         root: P<'cx, ConditionalRoot<'db, 'cx>>,
         check_type: P<'cx, Type<'db, 'cx>>,
@@ -4114,10 +4230,9 @@ pub struct Signature<'db, 'cx> {
     // the resolved arity plus one, with zero for unknown and 127 for the
     // full-width tail. The high bit caches the no-predicate sentinel.
     resolution: OvExact<u8>,
-    pub(crate) declaration: tsrs_core::SharedCell<Option<P<'db, Node<'db>>>>,
+    origin: tsrs_core::ptr::SparsePair<'db, 'cx, Node<'db>, Signature<'db, 'cx>>,
     pub(crate) parameters: crate::storage::ListCell<'cx, P<'db, Symbol<'db>>>,
     pub resolved_return_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
-    pub(crate) target: tsrs_core::SharedCell<Option<P<'cx, Signature<'db, 'cx>>>>,
     pub(crate) mapper: MapperCell<'db, 'cx>,
     // Type parameters, `thisParameter`, `isolatedSignatureType`, `composite` and a resolved type predicate other
     // than the checker's `noTypePredicate` live in a tail allocated on the first non-nil write.
@@ -4128,11 +4243,11 @@ pub struct Signature<'db, 'cx> {
 
 #[cfg(target_pointer_width = "64")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<Signature>() == 56);
+    assert!(std::mem::size_of::<Signature>() == 48);
 };
 #[cfg(target_pointer_width = "32")]
 const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
-    assert!(std::mem::size_of::<Signature>() == 32);
+    assert!(std::mem::size_of::<Signature>() == 28);
 };
 
 #[derive(Default)]
@@ -4197,11 +4312,33 @@ impl<'db: 'cx, 'cx> Signature<'db, 'cx> {
     }
     #[inline]
     pub fn declaration(&self) -> Option<P<'db, Node<'db>>> {
-        self.declaration.get()
+        self.origin.first().or_else(|| self.origin.second()?.origin.first())
     }
     #[inline]
     pub fn target(&self) -> Option<P<'cx, Signature<'db, 'cx>>> {
-        self.target.get()
+        self.origin.second()
+    }
+
+    // A signature inherits its target's declaration when instantiated.
+    // Keep the immediate target but copy the declaration on another
+    // instantiation so the lookup always follows at most one link.
+    #[inline]
+    pub(crate) fn inherit_target(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        target: P<'cx, Signature<'db, 'cx>>,
+    ) {
+        debug_assert_eq!(self.declaration(), target.declaration());
+        let declaration = target.target().and_then(|_| target.declaration());
+        self.origin.set(&db.data, declaration, Some(target));
+    }
+    #[inline]
+    pub(crate) fn set_declaration(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        declaration: Option<P<'db, Node<'db>>>,
+    ) {
+        self.origin.set(&db.data, declaration, None);
     }
     #[inline]
     fn rare_for_write(&self, db: crate::CheckerDb<'db, 'cx>) -> P<'cx, SignatureRare<'db, 'cx>> {

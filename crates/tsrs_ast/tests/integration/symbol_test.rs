@@ -664,3 +664,60 @@ fn checker_batches_keep_instances_and_long_names_live_across_refills() {
     assert_eq!(last.declarations(), &[node]);
     assert_eq!(last.check_flags(), CheckFlags::Instantiated | CheckFlags::Late);
 }
+
+#[test]
+fn copying_declarations_keeps_a_snapshot_and_the_receivers_value() {
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let factory = NodeFactory::fresh(db);
+    let first = factory.new_identifier("first");
+    let second = factory.new_identifier("second");
+    let source = Symbol::new(db, SymbolFlags::Property, "original");
+    let target = Symbol::new(db, SymbolFlags::Property, "copy");
+    let declarations = tsrs_core::alloc_vec(db, vec![first; 65536]);
+    source.set_declarations_static(db, declarations);
+    let before = db.local().used_bytes();
+    target.copy_declarations_from(db, source);
+    assert_eq!(db.local().used_bytes(), before);
+    assert!(std::ptr::eq(target.declarations(), declarations));
+    target.set_value_declaration(db, Some(first));
+    source.set_declarations(db, &[second]);
+    assert!(std::ptr::eq(target.declarations(), declarations));
+    target.copy_declarations_from(db, source);
+    assert_eq!(target.declarations(), &[second]);
+    assert_eq!(target.value_declaration(), Some(first));
+    assert_eq!(source.value_declaration(), None);
+}
+
+#[test]
+fn property_copies_only_the_members_declarations_parent_and_value() {
+    let db = &FileStorage::new(8192);
+    let factory = NodeFactory::fresh(db);
+    let first = factory.new_identifier("a");
+    let second = factory.new_identifier("b");
+    let owner = Symbol::new(db, SymbolFlags::Method, "m");
+    let member = Symbol::new_shared_data(db, owner);
+    let parent = Symbol::new(db, SymbolFlags::Class, "C");
+    let batches = SymbolBatches::default();
+    member.set_parent(Some(parent));
+    owner.set_declarations(db, &[first, second]);
+    for value in [Some(first), Some(second), None, Some(first)] {
+        owner.set_value_declaration(db, value);
+        let property = Symbol::new_property_in(db, &batches, member, CheckFlags::Readonly);
+        assert!(!property.shares_data());
+        assert_eq!(
+            property.flags(),
+            SymbolFlags::Method | SymbolFlags::Property | SymbolFlags::Transient
+        );
+        assert_eq!(property.name(), "m");
+        assert_eq!(property.check_flags(), CheckFlags::Readonly);
+        assert_eq!(property.parent(), Some(parent));
+        assert_eq!(property.value_declaration(), value);
+        assert!(std::ptr::eq(property.declarations(), owner.declarations()));
+        property.set_parent(None);
+        property.set_declarations(db, &[]);
+        assert_eq!(owner.parent(), Some(parent));
+        assert_eq!(owner.value_declaration(), value);
+        assert_eq!(owner.declarations(), &[first, second]);
+        assert_eq!(property.value_declaration(), value);
+    }
+}

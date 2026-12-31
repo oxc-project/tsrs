@@ -2005,7 +2005,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 prop.name(),
                 check_flags,
             );
-            inferred_prop.set_declarations_static(self.db.config, prop.declarations());
+            inferred_prop.copy_declarations_from(self.db.config, prop);
             let name_type = self.value_symbol_links.get(prop).name_type();
             self.value_symbol_links.get(inferred_prop).set_name_type(self.db, name_type);
             let links = self.reverse_mapped_symbol_links.ensure(inferred_prop);
@@ -2223,7 +2223,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 self.new_symbol(SymbolFlags::Property, alloc_str(self.db.config, name));
             self.value_symbol_links.get(literal_prop).resolved_type.set(Some(self.any_type));
             if let Some(symbol) = t.symbol() {
-                literal_prop.set_declarations_static(self.db.config, symbol.declarations());
+                literal_prop.copy_declarations_from(self.db.config, symbol);
                 literal_prop.set_value_declaration(self.db.config, symbol.value_declaration());
             }
             members.set(self.db.config, literal_prop.name(), literal_prop);

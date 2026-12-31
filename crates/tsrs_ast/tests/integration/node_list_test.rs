@@ -23,13 +23,13 @@ fn missing_and_present_empty_lists_stay_distinct_when_cloned() {
 }
 
 #[test]
-fn long_and_empty_slices_keep_their_identity_without_a_lazy_record() {
+fn all_slice_lengths_keep_their_identity_without_a_lazy_record() {
     let db = &tsrs_ast::FileStorage::new(8192);
 
     let factory = NodeFactory::fresh(db);
     let item = factory.new_identifier("item");
     let storage = alloc_vec(db, vec![item; 65_536]);
-    for nodes in [storage, &storage[1..1]] {
+    for nodes in std::iter::once(storage).chain((0..=8).map(|len| &storage[1..][..len])) {
         let list = factory.new_node_list_from_static(nodes);
         assert!(list.lazy_record().is_none());
         assert!(std::ptr::eq(list.nodes(), nodes));

@@ -76,15 +76,18 @@ fn ascii_identifier_boundaries() {
     let storage = TokenStorage::default();
     for (prefix, kind) in [("", Kind::Identifier), ("#", Kind::PrivateIdentifier)] {
         // The scanner consumes the first letter before scanning 32-byte batches.
-        for len in [1, 32, 33, 34, 65] {
+        for len in [1, 2, 3, 30, 31, 32, 33, 34, 63, 64, 65, 66] {
             let name = format!("{prefix}{}", "a".repeat(len));
             for (suffix, value) in [("", ""), ("π", "π"), (r"\u03c0", "π")] {
-                let source = format!("{name}{suffix};");
-                let mut scanner = storage.scanner(&source);
-                assert_eq!(scanner.scan(), kind, "{source}");
-                assert_eq!(scanner.token_value(), format!("{name}{value}"), "{source}");
-                assert_eq!(scanner.token_end() as usize, source.len() - 1, "{source}");
-                assert_eq!(scanner.scan(), Kind::SemicolonToken, "{source}");
+                // A short name can land either in the tail or in a full batch.
+                for padding in ["", "                                "] {
+                    let source = format!("{name}{suffix};{padding}");
+                    let mut scanner = storage.scanner(&source);
+                    assert_eq!(scanner.scan(), kind, "{source}");
+                    assert_eq!(scanner.token_value(), format!("{name}{value}"), "{source}");
+                    assert_eq!(scanner.token_end() as usize, name.len() + suffix.len(), "{source}");
+                    assert_eq!(scanner.scan(), Kind::SemicolonToken, "{source}");
+                }
             }
             let text = format!("{name}π");
             let mut scanner = storage.scanner("");

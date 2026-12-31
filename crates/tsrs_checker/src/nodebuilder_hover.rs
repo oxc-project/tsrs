@@ -526,7 +526,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
             let mut private_protected = ModifierFlags::None;
             private_protected =
                 signatures.iter().fold(private_protected, |mut private_protected, sig| {
-                    if let Some(declaration) = sig.declaration.get() {
+                    if let Some(declaration) = sig.declaration() {
                         private_protected |= declaration.modifier_flags()
                             & (ModifierFlags::Private | ModifierFlags::Protected);
                     }

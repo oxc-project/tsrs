@@ -59,7 +59,7 @@ impl<'a, 'b, A, B, C, D> PackedPair<'a, 'b, A, B, C, D> {
 #[derive(enum_ptr::EnumPtr)]
 #[enum_ptr(copy)]
 #[repr(C, usize)]
-enum First<'a, 'b, A, C, D> {
+pub enum First<'a, 'b, A, C, D> {
     Primary(Option<&'a A>),
     Secondary(Option<&'b C>),
     Indirect(&'b D),
@@ -492,5 +492,64 @@ impl<'a, T: Sync, const N: usize> P<'a, FixedArray<'a, T, N>> {
         {
             self.into_ref()
         }
+    }
+}
+
+/// One of three arena records. Two low tag bits require four-byte alignment.
+pub enum PointerTriple<'a, A, B, C> {
+    First(Option<P<'a, A>>),
+    Second(P<'a, B>),
+    Third(P<'a, C>),
+}
+impl<A, B, C> Copy for PointerTriple<'_, A, B, C> {}
+impl<A, B, C> Clone for PointerTriple<'_, A, B, C> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+impl<A, B, C> Default for PointerTriple<'_, A, B, C> {
+    fn default() -> Self {
+        Self::First(None)
+    }
+}
+type TripleBits<'a, A, B, C> = enum_ptr::Compact<First<'a, 'a, A, B, C>>;
+
+impl<'a, A, B, C> PointerTriple<'a, A, B, C> {
+    #[inline]
+    fn pack(self) -> TripleBits<'a, A, B, C> {
+        match self {
+            Self::First(p) => First::Primary(p.map(P::into_ref)),
+            Self::Second(p) => First::Secondary(Some(p.into_ref())),
+            Self::Third(p) => First::Indirect(p.into_ref()),
+        }
+        .into()
+    }
+    #[inline]
+    fn unpack(bits: TripleBits<'a, A, B, C>) -> Self {
+        match bits.extract() {
+            First::Primary(p) => Self::First(p.map(super::ArenaPtr)),
+            First::Secondary(Some(p)) => Self::Second(super::ArenaPtr(p)),
+            First::Secondary(None) => unreachable!(),
+            First::Indirect(p) => Self::Third(super::ArenaPtr(p)),
+        }
+    }
+}
+impl<'a, A, B, C> crate::frozen::SharedValue for PointerTriple<'a, A, B, C> {
+    type Storage = <TripleBits<'a, A, B, C> as crate::frozen::SharedValue>::Storage;
+    #[inline]
+    fn store_new(self) -> Self::Storage {
+        self.pack().store_new()
+    }
+    #[inline]
+    fn load_from(cell: &Self::Storage) -> Self {
+        Self::unpack(TripleBits::load_from(cell))
+    }
+    #[inline]
+    fn swap_into(self, cell: &Self::Storage) -> Self {
+        Self::unpack(self.pack().swap_into(cell))
+    }
+    #[inline]
+    fn store_into(self, cell: &Self::Storage) {
+        self.pack().store_into(cell);
     }
 }

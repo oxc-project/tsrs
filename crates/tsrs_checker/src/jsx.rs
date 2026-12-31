@@ -1182,7 +1182,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     object_flags |= expr_type.object_flags() & ObjectFlags::PropagatingFlags;
                     let attribute_symbol =
                         self.new_symbol(SymbolFlags::Property | member.flags(), member.name());
-                    attribute_symbol.set_declarations_static(self.db.config, member.declarations());
+                    attribute_symbol.copy_declarations_from(self.db.config, member);
                     attribute_symbol.set_parent(member.parent());
                     if member.value_declaration().is_some() {
                         attribute_symbol

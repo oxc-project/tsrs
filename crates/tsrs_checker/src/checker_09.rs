@@ -293,24 +293,25 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         &mut self,
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
-        let d = t.as_conditional_type();
-        if d.resolved_default_constraint.get().is_none() {
-            // An `any` branch of a conditional type would normally be viral - specifically, without special handling here,
-            // a conditional type with a single branch of type `any` would be assignable to anything, since it's constraint would simplify to
-            // just `any`. This result is _usually_ unwanted - so instead here we elide an `any` branch from the constraint type,
-            // in effect treating `any` like `never` rather than `unknown` in this location.
-            let true_constraint = self.get_inferred_true_type_from_conditional_type(t);
-            let false_constraint = self.get_false_type_from_conditional_type(t);
-            if is_type_any(Some(true_constraint)) {
-                d.resolved_default_constraint.set(Some(false_constraint));
-            } else if is_type_any(Some(false_constraint)) {
-                d.resolved_default_constraint.set(Some(true_constraint));
-            } else {
-                let u = self.get_union_type(&[true_constraint, false_constraint]);
-                d.resolved_default_constraint.set(Some(u));
-            }
+        let results = t.as_conditional_type().results(self.db);
+        if let Some(cached) = results.resolved_default_constraint.get() {
+            return cached;
         }
-        d.resolved_default_constraint.get().unwrap()
+        // An `any` branch of a conditional type would normally be viral - specifically, without special handling here,
+        // a conditional type with a single branch of type `any` would be assignable to anything, since it's constraint would simplify to
+        // just `any`. This result is _usually_ unwanted - so instead here we elide an `any` branch from the constraint type,
+        // in effect treating `any` like `never` rather than `unknown` in this location.
+        let true_constraint = self.get_inferred_true_type_from_conditional_type(t);
+        let false_constraint = self.get_false_type_from_conditional_type(t);
+        let result = if is_type_any(Some(true_constraint)) {
+            false_constraint
+        } else if is_type_any(Some(false_constraint)) {
+            true_constraint
+        } else {
+            self.get_union_type(&[true_constraint, false_constraint])
+        };
+        results.resolved_default_constraint.set(Some(result));
+        result
     }
 
     // checker.go:17608
@@ -319,51 +320,51 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         t: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let d = t.as_conditional_type();
-        if d.resolved_constraint_of_distributive.get().is_none() {
-            // Check if we have a conditional type of the form 'T extends U ? X : Y', where T is a constrained
-            // type parameter. If so, create an instantiation of the conditional type where T is replaced
-            // with its constraint. We do this because if the constraint is a union type it will be distributed
-            // over the conditional type and possibly reduced. For example, 'T extends undefined ? never : T'
-            // removes 'undefined' from T.
-            // We skip returning a distributive constraint for a restrictive instantiation of a conditional type
-            // as the constraint for all type params (check type included) have been replace with `unknown`, which
-            // is going to produce even more false positive/negative results than the distribute constraint already does.
-            // Please note: the distributive constraint is a kludge for emulating what a negated type could to do filter
-            // a union - once negated types exist and are applied to the conditional false branch, this "constraint"
-            // likely doesn't need to exist.
-            let root = d.root.unwrap();
-            if root.is_distributive
-                && self.cached_types.get(CachedTypeKey {
-                    kind: CachedTypeKind::RestrictiveInstantiation,
-                    type_id: t.id,
-                }) != Some(t)
+        let results = d.results(self.db);
+        let slot = &results.resolved_constraint_of_distributive;
+        if let Some(cached) = slot.get() {
+            return (cached != self.no_constraint_type).then_some(cached);
+        }
+        // Check if we have a conditional type of the form 'T extends U ? X : Y', where T is a constrained
+        // type parameter. If so, create an instantiation of the conditional type where T is replaced
+        // with its constraint. We do this because if the constraint is a union type it will be distributed
+        // over the conditional type and possibly reduced. For example, 'T extends undefined ? never : T'
+        // removes 'undefined' from T.
+        // We skip returning a distributive constraint for a restrictive instantiation of a conditional type
+        // as the constraint for all type params (check type included) have been replace with `unknown`, which
+        // is going to produce even more false positive/negative results than the distribute constraint already does.
+        // Please note: the distributive constraint is a kludge for emulating what a negated type could to do filter
+        // a union - once negated types exist and are applied to the conditional false branch, this "constraint"
+        // likely doesn't need to exist.
+        let root = d.root.unwrap();
+        if root.is_distributive
+            && self.cached_types.get(CachedTypeKey {
+                kind: CachedTypeKind::RestrictiveInstantiation,
+                type_id: t.id,
+            }) != Some(t)
+        {
+            let check_type = d.check_type.unwrap();
+            let mut constraint = Some(self.get_simplified_type(check_type, false /*writing*/));
+            if constraint == Some(check_type) {
+                constraint = self.get_constraint_of_type(constraint.unwrap());
+            }
+            if let Some(constraint) = constraint
+                && constraint != check_type
             {
-                let check_type = d.check_type.unwrap();
-                let mut constraint = Some(self.get_simplified_type(check_type, false /*writing*/));
-                if constraint == Some(check_type) {
-                    constraint = self.get_constraint_of_type(constraint.unwrap());
-                }
-                if let Some(constraint) = constraint
-                    && constraint != check_type
-                {
-                    let mapper = InstantiationMapper::prepend(
-                        &self.pool,
-                        root.check_type.unwrap(),
-                        constraint,
-                        d.mapper.get(),
-                    );
-                    let instantiated = mapper.constraint(self, t);
-                    if !instantiated.flags().intersects(TypeFlags::Never) {
-                        d.resolved_constraint_of_distributive.set(Some(instantiated));
-                        return Some(instantiated);
-                    }
+                let mapper = InstantiationMapper::prepend(
+                    &self.pool,
+                    root.check_type.unwrap(),
+                    constraint,
+                    d.mapper.get(),
+                );
+                let instantiated = mapper.constraint(self, t);
+                if !instantiated.flags().intersects(TypeFlags::Never) {
+                    slot.set(Some(instantiated));
+                    return Some(instantiated);
                 }
             }
-            d.resolved_constraint_of_distributive.set(Some(self.no_constraint_type));
         }
-        if d.resolved_constraint_of_distributive.get() != Some(self.no_constraint_type) {
-            return d.resolved_constraint_of_distributive.get();
-        }
+        slot.set(Some(self.no_constraint_type));
         None
     }
 
@@ -3876,7 +3877,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         );
         let lazy_state =
             self.db.record(LazyState::new(self.db, layout, mapper, instantiated_base_types));
-        t.as_type_reference().set_lazy(lazy_state);
+        t.as_type_reference().set_lazy(self.db, lazy_state);
         self.propagate_resolved_declared_members();
         self.resolving_object_type_stack.pop();
     }

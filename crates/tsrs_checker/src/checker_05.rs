@@ -3112,7 +3112,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 },
             )),
         );
-        result.target.set(None);
+        result.set_declaration(self.db, sig.declaration());
         result.mapper.set(None);
         result
     }

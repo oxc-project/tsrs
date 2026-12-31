@@ -895,11 +895,15 @@ impl<'text> Scanner<'text> {
         let (batches, tail) = text.as_chunks::<32>();
         let mut scanned = 0;
         for batch in batches {
-            for (i, &byte) in batch.iter().enumerate() {
-                let class = IDENTIFIER_BYTES[byte as usize];
-                if class != IdentifierByte::Part {
-                    self.state.pos += (scanned + i) as u32;
-                    return class == IdentifierByte::End;
+            // Both byte classifications can proceed before the first branch.
+            // Only a leading identifier byte permits the second byte to end the run.
+            for (i, &[a, b]) in batch.as_chunks::<2>().0.iter().enumerate() {
+                let first = IDENTIFIER_BYTES[a as usize];
+                let second = IDENTIFIER_BYTES[b as usize];
+                if first as u8 | second as u8 != IdentifierByte::Part as u8 {
+                    let next = first == IdentifierByte::Part;
+                    self.state.pos += (scanned + 2 * i + usize::from(next)) as u32;
+                    return (if next { second } else { first }) == IdentifierByte::End;
                 }
             }
             scanned += batch.len();

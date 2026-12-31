@@ -565,11 +565,11 @@ pub use link::TaggedLink;
 mod packed_pair;
 pub use packed_pair::{
     FixedArray, FlaggedPointer, LinkChoice, MarkedChoice, PackedLink, PackedPair, PairValue,
-    PointerChoice, PointerVariants, SparsePair,
+    PointerChoice, PointerTriple, PointerVariants, SparsePair,
 };
 #[forbid(unsafe_code)]
 mod pair;
-pub use pair::{AlignedSlice, PointerPair, PointerSlice, ShortPointerList};
+pub use pair::{AlignedSlice, PointerList, PointerPair, PointerSlice, ShortPointerList};
 
 mod plain;
 

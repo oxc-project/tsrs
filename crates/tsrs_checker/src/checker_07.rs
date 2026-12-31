@@ -678,7 +678,23 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     name_type = Some(computed_name_type);
                 }
                 let member_symbol = member.unwrap();
-                let prop = if let Some(name_type) = name_type {
+
+                // A contextual lookup can update the member before Go copies its declarations.
+                let snapshot = name_type.is_none() && !contextual_type_has_pattern;
+                let prop = if snapshot {
+                    self.symbol_count += 1;
+                    crate::sitecount::hit("symbol", "");
+                    let prop = Symbol::new_property_in(
+                        self.db.config,
+                        &self.batches.symbols,
+                        member_symbol,
+                        check_flags,
+                    );
+                    if self.seed_mode {
+                        ast::get_symbol_id(prop);
+                    }
+                    prop
+                } else if let Some(name_type) = name_type {
                     self.new_symbol_ex(
                         SymbolFlags::Property | member_symbol.flags(),
                         store_property_name(
@@ -694,10 +710,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                         check_flags,
                     )
                 };
-                let links = self.value_symbol_links.ensure(prop);
+                let links = ValueSymbolLinks::resolved(t);
                 if name_type.is_some() {
-                    self.value_symbol_links[links].set_name_type(self.db, name_type);
+                    links.set_name_type(self.db, name_type);
                 }
+                links.set_target(self.db, Some(member_symbol));
+                self.value_symbol_links.insert_new(prop, links);
                 if in_destructuring_pattern && Self::has_default_value(member_decl) {
                     // If object literal is an assignment pattern and if the assignment pattern specifies a default value
                     // for the property, make the property optional.
@@ -725,11 +743,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                         }
                     }
                 }
-                prop.set_declarations_static(self.db.config, member_symbol.declarations());
-                prop.set_parent(member_symbol.parent());
-                prop.set_value_declaration(self.db.config, member_symbol.value_declaration());
-                self.value_symbol_links[links].resolved_type.set(Some(t));
-                self.value_symbol_links[links].set_target(self.db, Some(member_symbol));
+                if !snapshot {
+                    prop.copy_declarations_from(self.db.config, member_symbol);
+                    prop.set_parent(member_symbol.parent());
+                    prop.set_value_declaration(self.db.config, member_symbol.value_declaration());
+                }
                 member = Some(prop);
                 if let Some(all_properties_table) = &all_properties_table {
                     all_properties_table.set(self.db.config, prop.name(), prop);
@@ -1240,7 +1258,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     );
                     self.value_symbol_links[links].resolved_type.set(Some(resolved_type));
                 }
-                result.set_declarations_static(self.db.config, prop.declarations());
+                result.copy_declarations_from(self.db.config, prop);
                 let name_type = self.value_symbol_links.get(prop).name_type();
                 self.value_symbol_links[links].set_name_type(self.db, name_type);
                 self.value_symbol_links[links].set_origin(self.db, prop);
@@ -1296,7 +1314,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let resolved_type = self.get_type_of_symbol(prop);
             self.value_symbol_links[links].resolved_type.set(Some(resolved_type));
         }
-        result.set_declarations_static(self.db.config, prop.declarations());
+        result.copy_declarations_from(self.db.config, prop);
         let name_type = self.value_symbol_links.get(prop).name_type();
         self.value_symbol_links[links].set_name_type(self.db, name_type);
         self.value_symbol_links[links].set_origin(self.db, prop);
@@ -2861,7 +2879,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     pub(crate) fn clone_symbol(&mut self, symbol: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
         let result = self.new_symbol(symbol.flags(), symbol.name());
         // Force reallocation if anything is ever appended to declarations
-        result.set_declarations_static(self.db.config, symbol.declarations());
+        result.copy_declarations_from(self.db.config, symbol);
         result.set_parent(symbol.parent());
         result.set_value_declaration(self.db.config, symbol.value_declaration());
         result.set_members(self.db.config, symbol.members().map(|m| m.clone_table(self.db.config)));
@@ -3217,7 +3235,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             if self.alias_symbol_links[links].immediate_target.get().is_none() {
                 let symbol = self
                     .new_symbol(SymbolFlags::FunctionScopedVariable, node.name().unwrap().text());
-                symbol.set_declarations_static(self.db.config, alias.declarations());
+                symbol.copy_declarations_from(self.db.config, alias);
                 let source_type = self.get_global_abstract_module_source_type();
                 self.value_symbol_links.get(symbol).resolved_type.set(Some(source_type));
                 self.alias_symbol_links[links].immediate_target.set(Some(symbol));

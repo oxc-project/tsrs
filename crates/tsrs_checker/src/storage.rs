@@ -96,7 +96,9 @@ checker_records! {
     ],
     [
         types::Signature<'db,'cx>,
+        types::OtherLiteral<'db,'cx>,
         types::SignatureRare<'db,'cx>,
+        types::ConditionalResults<'db,'cx>,
         types::UnionRare<'db,'cx>,
         types::IntersectionRare<'db,'cx>,
         InferenceInfo<'db,'cx>,

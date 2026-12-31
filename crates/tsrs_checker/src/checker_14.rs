@@ -400,8 +400,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return Some((true_type, self.get_false_type_from_conditional_type(t)));
         }
         let d = t.as_conditional_type();
-        let resolved_true = d.resolved_true_type.get();
-        let resolved_false = d.resolved_false_type.get();
+        let results = d.cached_results();
+        let resolved_true = results.and_then(|r| r.resolved_true_type.get());
+        let resolved_false = results.and_then(|r| r.resolved_false_type.get());
         if let (Some(true_type), Some(false_type)) = (resolved_true, resolved_false) {
             return Some((true_type, false_type));
         }
@@ -455,11 +456,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         raw_true: Option<P<'cx, Type<'db, 'cx>>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         let d = t.as_conditional_type();
-        match (d.resolved_true_type.get(), raw_true) {
+        let results = d.results(self.db);
+        match (results.resolved_true_type.get(), raw_true) {
             (Some(true_type), _) => true_type,
             (None, Some(raw_true)) => {
                 let true_type = self.instantiate_type(raw_true, d.mapper.get());
-                d.resolved_true_type.set(Some(true_type));
+                results.resolved_true_type.set(Some(true_type));
                 true_type
             }
             (None, None) => self.get_true_type_from_conditional_type(t),

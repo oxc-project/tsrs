@@ -151,7 +151,7 @@
       "repo": "https://github.com/date-fns/date-fns.git",
       "commit": "717ce0a807ea4c6b540d015b5c408723175b2838",
       "project": "pkgs/core",
-      "install": "pnpm --pm-on-fail=ignore dlx pnpm@11.22.0 install --frozen-lockfile --ignore-scripts && node_modules/.bin/tsc --build pkgs/tz pkgs/utc pkgs/docs",
+      "install": "pnpm --pm-on-fail=ignore dlx pnpm@11.22.0 install --frozen-lockfile --trust-lockfile --ignore-scripts && node_modules/.bin/tsc --build pkgs/tz pkgs/utc pkgs/docs",
       "overlay": "bench/overlays/date-fns"
     },
     {

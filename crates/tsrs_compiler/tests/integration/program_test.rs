@@ -977,6 +977,8 @@ const RENEW_CHILD: &str = "TSRS_RENEW_CHECKERS_TEST";
 #[test]
 fn renewed_checkers_forget_the_pieces_they_checked() {
     use std::fmt::Write as _;
+    use std::sync::Condvar;
+    use std::time::Duration;
 
     if std::env::var_os(RENEW_CHILD).is_none() {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1001,20 +1003,25 @@ fn renewed_checkers_forget_the_pieces_they_checked() {
         assert_eq!(splits, 2 * programs, "{stdout}{stderr}");
         return;
     }
+    // The owner takes a piece that the other checker does not start in time, which a busy machine can cause. Each
+    // attempt's file is longer, up to a limit, so that a checker that starts late still gets its piece. The attempts are
+    // few because their programs are never freed.
     let mut big = String::new();
-    for i in 0..20000 {
-        let _ = writeln!(big, "export declare const v{i}: {{ a: {{ b: number }}; c: [{i}] }};");
-    }
-    let files = [
-        (
-            "/src/tsconfig.json",
-            r#"{"compilerOptions":{"noLib":true,"checkers":2},"files":["big.d.ts","work.ts"]}"#,
-        ),
-        ("/src/big.d.ts", big.as_str()),
-        ("/src/work.ts", "export const w = 1;\n"),
-    ];
-    // The owner takes a piece that the other checker does not start in time, which a busy machine can cause.
-    for _ in 0..50 {
+    for attempt in 0..12 {
+        if attempt < 10 {
+            for i in attempt * 20000..(attempt + 1) * 20000 {
+                let _ =
+                    writeln!(big, "export declare const v{i}: {{ a: {{ b: number }}; c: [{i}] }};");
+            }
+        }
+        let files = [
+            (
+                "/src/tsconfig.json",
+                r#"{"compilerOptions":{"noLib":true,"checkers":2},"files":["big.d.ts","work.ts"]}"#,
+            ),
+            ("/src/big.d.ts", big.as_str()),
+            ("/src/work.ts", "export const w = 1;\n"),
+        ];
         let options = ProgramOptions::new(config_for(&files), host_for(&files));
         let program = new_program(&Context::default(), options).unwrap();
         let type_counts = || {
@@ -1026,12 +1033,23 @@ fn renewed_checkers_forget_the_pieces_they_checked() {
         };
         let check = || {
             let context = Context::default();
+            // Each checker waits at its file until the other is at the other file. Without this, one that is done
+            // could steal the other's file and own both, and a pass with one active checker splits nothing.
+            let (arrived, both_arrived) = (Mutex::new(0), Condvar::new());
             assert!(program.for_each_checker_group_with_post(
                 &context,
                 program.get_source_files(),
                 true,
                 true,
                 |checker, _, file| {
+                    let mut count = arrived.lock().unwrap();
+                    *count += 1;
+                    both_arrived.notify_all();
+                    let (count, wait) = both_arrived
+                        .wait_timeout_while(count, Duration::from_mins(1), |count| *count < 2)
+                        .unwrap();
+                    drop(count);
+                    assert!(!wait.timed_out(), "one checker got both files");
                     program.get_semantic_diagnostics_with_checker(&context, checker, file);
                 },
                 |_, _| {},

@@ -1843,8 +1843,8 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
                 if result != Ternary::FALSE {
                     result &= self.is_related_to(
                         c,
-                        source.as_indexed_access_type().index_type.unwrap(),
-                        target.as_indexed_access_type().index_type.unwrap(),
+                        source.as_indexed_access_type().index_type().unwrap(),
+                        target.as_indexed_access_type().index_type().unwrap(),
                         RecursionFlags::Both,
                         false, /*reportErrors*/
                     );
@@ -2133,8 +2133,8 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
                 if result != Ternary::FALSE {
                     result &= self.is_related_to(
                         c,
-                        source.as_indexed_access_type().index_type.unwrap(),
-                        target.as_indexed_access_type().index_type.unwrap(),
+                        source.as_indexed_access_type().index_type().unwrap(),
+                        target.as_indexed_access_type().index_type().unwrap(),
                         RecursionFlags::Both,
                         report_errors,
                     );
@@ -2150,7 +2150,7 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
             // constraint of T[K] for writing.
             if self.relation == Relation::Assignable || self.relation == Relation::Comparable {
                 let object_type = target.as_indexed_access_type().object_type.unwrap();
-                let index_type = target.as_indexed_access_type().index_type.unwrap();
+                let index_type = target.as_indexed_access_type().index_type().unwrap();
                 let base_object_type = c.get_base_constraint_or_type(object_type);
                 let base_index_type = c.get_base_constraint_or_type(index_type);
                 if !c.is_generic_object_type(base_object_type)
@@ -2202,13 +2202,13 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
                 original_error_chain = None;
             }
         } else if target.flags().intersects(TypeFlags::Index) {
-            let target_type = target.as_index_type().target.unwrap();
+            let target_type = target.as_index_type().target().unwrap();
             // A keyof S is related to a keyof T if T is related to S.
             if source.flags().intersects(TypeFlags::Index) {
                 result = self.is_related_to(
                     c,
                     target_type,
-                    source.as_index_type().target.unwrap(),
+                    source.as_index_type().target().unwrap(),
                     RecursionFlags::Both,
                     false, /*reportErrors*/
                 );
@@ -2241,7 +2241,7 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
                     // related to other types.
                     let index_type = c.get_index_type_ex(
                         constraint,
-                        target.as_index_type().index_flags | IndexFlags::NoReducibleCheck,
+                        target.as_index_type().index_flags() | IndexFlags::NoReducibleCheck,
                     );
                     if self.is_related_to(
                         c,
@@ -2400,7 +2400,7 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
                 if !keys_remapped
                     && template_type.flags().intersects(TypeFlags::IndexedAccess)
                     && template_type.as_indexed_access_type().object_type == Some(source)
-                    && template_type.as_indexed_access_type().index_type
+                    && template_type.as_indexed_access_type().index_type()
                         == Some(c.get_type_parameter_from_mapped_type(target))
                 {
                     return Ternary::TRUE;
@@ -2445,7 +2445,7 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
                             c.extract_types_of_kind(template_type, !TypeFlags::Nullable);
                         if !keys_remapped
                             && non_null_component.flags().intersects(TypeFlags::IndexedAccess)
-                            && non_null_component.as_indexed_access_type().index_type
+                            && non_null_component.as_indexed_access_type().index_type()
                                 == Some(type_parameter)
                         {
                             result = self.is_related_to(
@@ -2543,7 +2543,7 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
                     // For an indexed access type { [P in K]: E}[X], above we have already explored an instantiation of E with X
                     // substituted for P. We also want to explore type { [P in K]: E }[C], where C is the constraint of X.
                     let index_constraint = c.get_constraint_of_type(
-                        source.as_indexed_access_type().index_type.unwrap(),
+                        source.as_indexed_access_type().index_type().unwrap(),
                     );
                     if let Some(index_constraint) = index_constraint {
                         let indexed_access = c.get_indexed_access_type(
@@ -2564,9 +2564,9 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
                 }
             }
         } else if source.flags().intersects(TypeFlags::Index) {
-            let source_index_target = source.as_index_type().target.unwrap();
+            let source_index_target = source.as_index_type().target().unwrap();
             let is_deferred_mapped_index = c
-                .should_defer_index_type(source_index_target, source.as_index_type().index_flags)
+                .should_defer_index_type(source_index_target, source.as_index_type().index_flags())
                 && source_index_target.object_flags().intersects(ObjectFlags::Mapped);
             result = self.is_related_to(
                 c,

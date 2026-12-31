@@ -3230,7 +3230,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         t: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
         if t.flags().intersects(TypeFlags::Index) {
-            let t = self.get_apparent_type(t.as_index_type().target.unwrap());
+            let t = self.get_apparent_type(t.as_index_type().target().unwrap());
             if Self::is_generic_tuple_type(t) {
                 return self.get_known_keys_of_tuple_type(t);
             }

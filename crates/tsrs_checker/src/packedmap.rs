@@ -40,6 +40,47 @@ const _: () = assert!(std::mem::size_of::<PackedSlot<CacheHashKey, P<Type>>>() =
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<PackedSlot<CacheHashKey, P<Type>>>() == 20);
 
+// Without an alias the two full type IDs determine the operation within
+// each table. Keep their order. The hash only selects a bucket.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) struct AccessPair(pub(crate) [crate::TypeId; 2]);
+impl PackedKey for AccessPair {
+    #[inline]
+    fn packed_hash(&self) -> u64 {
+        let pair = u64::from(self.0[0].0) | (u64::from(self.0[1].0) << 32);
+        let hash = pair.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        hash ^ (hash >> 32)
+    }
+}
+
+impl AccessPair {
+    #[inline]
+    fn read(t: P<Type>) -> Self {
+        let data = t.as_indexed_access_type();
+        Self([data.object_type.unwrap().id, data.index_type().unwrap().id])
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct AccessSet<'db, 'cx>(hashbrown::HashTable<P<'cx, Type<'db, 'cx>>>);
+pub(crate) type AccessPairs<'db, 'cx> = [crate::basedmap::Based<AccessSet<'db, 'cx>>; 2];
+
+impl<'db: 'cx, 'cx> crate::basedmap::Based<AccessSet<'db, 'cx>> {
+    #[inline]
+    pub(crate) fn get(&self, key: AccessPair) -> Option<P<'cx, Type<'db, 'cx>>> {
+        let hash = key.packed_hash();
+        let matches = |t: &P<Type>| AccessPair::read(*t) == key;
+        self.own.0.find(hash, matches).or_else(|| self.seed()?.0.find(hash, matches)).copied()
+    }
+    #[inline]
+    pub(crate) fn insert(&mut self, key: AccessPair, value: P<'cx, Type<'db, 'cx>>) {
+        // Construction cannot reenter the checker. This is the exact type
+        // that was missing, including its two immutable operands.
+        debug_assert!(key == AccessPair::read(value));
+        self.own.0.insert_unique(key.packed_hash(), value, |t| AccessPair::read(*t).packed_hash());
+    }
+}
+
 pub struct PackedMap<K, V> {
     table: hashbrown::HashTable<PackedSlot<K, V>>,
 }
@@ -264,7 +305,7 @@ impl<'db: 'cx, 'cx> TypeCaches<'db, 'cx> {
 /// even if a general key happens to have the same high word.
 #[derive(Default)]
 pub struct TypeSetCache<'db, 'cx, const PAIR: u64> {
-    pairs: crate::basedmap::Based<PackedMap<LowWord, P<'cx, Type<'db, 'cx>>>>,
+    pairs: crate::basedmap::Based<PairCache<'db, 'cx, PAIR>>,
     other: crate::basedmap::Based<PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>>,
 }
 
@@ -276,19 +317,77 @@ impl PackedKey for LowWord {
         self.0
     }
 }
-impl<'db, 'cx, const PAIR: u64> TypeSetCache<'db, 'cx, PAIR> {
+// A normal pair already owns the two immutable type IDs used to build
+// the key. Reduction can produce an unrelated result, especially for
+// intersections. Keep those mappings separately under their original key.
+#[derive(Default)]
+struct PairCache<'db, 'cx, const PAIR: u64> {
+    direct: hashbrown::HashTable<P<'cx, Type<'db, 'cx>>>,
+    reduced: PackedMap<LowWord, P<'cx, Type<'db, 'cx>>>,
+}
+
+impl<'db: 'cx, 'cx, const PAIR: u64> PairCache<'db, 'cx, PAIR> {
+    #[inline]
+    fn key(t: P<'cx, Type<'db, 'cx>>) -> Option<u64> {
+        let types = match t.data() {
+            TypeData::Union(u) => u.types(),
+            TypeData::Intersection(i) => i.types(),
+            _ => return None,
+        };
+        let [a, b] = types else { return None };
+        Some(list_key_low(PAIR, u64::from(a.id.0), u64::from(b.id.0)))
+    }
+
+    #[inline]
+    fn get(&self, lo: u64) -> Option<P<'cx, Type<'db, 'cx>>> {
+        self.direct
+            .find(lo, |&t| Self::key(t) == Some(lo))
+            .copied()
+            .or_else(|| self.reduced.get(&LowWord(lo)))
+    }
+
+    #[inline]
+    fn insert(&mut self, lo: u64, value: P<'cx, Type<'db, 'cx>>) {
+        // Replacing a mapping can change which table can represent it.
+        if Self::key(value) != Some(lo) {
+            if let Ok(entry) = self.direct.find_entry(lo, |&t| Self::key(t) == Some(lo)) {
+                entry.remove();
+            }
+            self.reduced.insert(LowWord(lo), value);
+            return;
+        }
+        if !self.reduced.is_empty()
+            && let Ok(entry) =
+                self.reduced.table.find_entry(lo, |slot| ({ slot.key }) == LowWord(lo))
+        {
+            entry.remove();
+        }
+        match self.direct.entry(lo, |&t| Self::key(t) == Some(lo), |&t| Self::key(t).unwrap()) {
+            hashbrown::hash_table::Entry::Occupied(mut slot) => *slot.get_mut() = value,
+            hashbrown::hash_table::Entry::Vacant(slot) => {
+                slot.insert(value);
+            }
+        }
+    }
+}
+
+impl<'db: 'cx, 'cx, const PAIR: u64> TypeSetCache<'db, 'cx, PAIR> {
     #[must_use]
     pub fn fork(&mut self) -> Self {
         Self { pairs: self.pairs.fork(), other: self.other.fork() }
     }
     #[inline]
     pub fn get(&self, key: &CacheHashKey) -> Option<P<'cx, Type<'db, 'cx>>> {
-        if key.hi == PAIR { self.pairs.get(&LowWord(key.lo)) } else { self.other.get(key) }
+        if key.hi == PAIR {
+            self.pairs.own.get(key.lo).or_else(|| self.pairs.seed()?.get(key.lo))
+        } else {
+            self.other.get(key)
+        }
     }
     #[inline]
     pub fn insert(&mut self, key: CacheHashKey, value: P<'cx, Type<'db, 'cx>>) {
         if key.hi == PAIR {
-            self.pairs.insert(LowWord(key.lo), value);
+            self.pairs.own.insert(key.lo, value);
         } else {
             self.other.insert(key, value);
         }

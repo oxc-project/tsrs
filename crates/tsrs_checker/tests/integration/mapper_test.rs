@@ -390,16 +390,20 @@ fn active_mapper_cache_reuses_storage_without_reviving_old_results() {
 }
 
 #[test]
-fn short_mappers_keep_slice_identity_and_copy_temporary_targets() {
+fn array_mappers_keep_slice_identity_and_copy_temporary_targets() {
     let config_storage = tsrs_tsoptions::ConfigStorage::new();
     let db = &tsrs_checker::CheckerStorage::new(&config_storage);
     let a = mapper_type(db, 1);
     let b = mapper_type(db, 2);
     let c = mapper_type(db, 3);
     let other = mapper_type(db, 1);
-    for len in 2..=5 {
-        let sources = db.local_records().alloc_slice(&[a, b, a, c, b][..len]);
-        let targets = db.local_records().alloc_slice(&[b, c, c, a, b][..len]);
+    let mut keys = [a; 33];
+    let mut values = [c; 33];
+    keys[..5].copy_from_slice(&[a, b, a, c, b]);
+    values[..5].copy_from_slice(&[b, c, c, a, b]);
+    for len in (1..=17).chain([32, 33]) {
+        let sources = db.local_records().alloc_slice(&keys[..len]);
+        let targets = db.local_records().alloc_slice(&values[..len]);
         let m = new_array_type_mapper(db, sources, targets);
         let TypeMapperData::Array { sources: xs, targets: ys } = m.data() else {
             panic!("expected array mapper")
@@ -419,7 +423,7 @@ fn short_mappers_keep_slice_identity_and_copy_temporary_targets() {
             assert!(std::ptr::eq(x, sources));
             assert_eq!(y, targets);
             assert_eq!(mapper.map_known(a), Some(b));
-            assert_eq!(mapper.map_known(b), Some(c));
+            assert_eq!(mapper.map_known(b), Some(if len >= 2 { c } else { b }));
             assert_eq!(mapper.map_known(other), Some(other));
             assert_eq!(mapper.map_known(c), Some(if len >= 4 { a } else { c }));
             assert_eq!(mapper.kind(), TypeMapperKind::Array);

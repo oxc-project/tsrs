@@ -756,3 +756,75 @@ fn enumerated_member_slots_keep_each_instantiation_independent() {
         assert_eq!(checker.get_property_of_type(inherited, name), Some(third[index]));
     }
 }
+
+#[test]
+fn conditional_inference_uses_the_current_outer_constraint() {
+    fn run<'db>(db: tsrs_compiler::ProgramDb<'db>) {
+        let program = checker_program(
+            db,
+            "type Select<T, Limit, Fallback> =
+            T extends { value: infer V extends Limit } ? V : Fallback;
+        type PickValue<T, U> = Select<{ value: T }, U, U>;
+        type AsText = PickValue<string, string>;
+        type AsNumber = PickValue<number, number>;
+        type ToText = PickValue<number, string>;
+        type ToNumber = PickValue<string, number>;
+        type Inner<T> = Select<{value: PickValue<T, string>}, string, number>;
+        type Nested = Inner<number>;",
+        );
+        let mut checker = program.get_type_checker(&Context::default());
+        let locals = program.get_source_file("/src/a.ts").unwrap().locals().unwrap();
+        let resolve = |checker: &mut tsrs_checker::Checker<'db, 'db>, name| {
+            checker.get_declared_type_of_symbol_exported(locals.lookup(name).unwrap())
+        };
+        for name in ["AsText", "ToNumber", "ToText", "AsNumber", "Nested"] {
+            let expected = match name {
+                "ToNumber" | "AsNumber" => checker.get_number_type(),
+                _ => checker.get_string_type(),
+            };
+            assert_eq!(resolve(&mut checker, name), expected, "{name}");
+        }
+    }
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    run(&tsrs_compiler::ProgramStorage::new(&config_storage));
+}
+
+#[test]
+fn indexed_access_cache_keeps_order_flags_and_aliases() {
+    use tsrs_checker::{AccessFlags as Flags, AliasArg};
+    fn run(db: tsrs_compiler::ProgramDb<'_>) {
+        let program = checker_program(
+            db,
+            "interface Pair<T, K> { left: T; right: K } type Named = { member: string };",
+        );
+        let mut checker = program.get_type_checker(&Context::default());
+        let locals = program.get_source_file("/src/a.ts").unwrap().locals().unwrap();
+        let pair = checker.get_declared_type_of_symbol_exported(locals.lookup("Pair").unwrap());
+        let named = checker.get_declared_type_of_symbol_exported(locals.lookup("Named").unwrap());
+        let [t, k] = *pair.as_interface_type().local_type_parameters() else {
+            panic!("expected two type parameters")
+        };
+        let alias = AliasArg::Some(named.alias().unwrap());
+        let mut access = |obj, idx, flags, alias| {
+            checker.get_indexed_access_type_or_undefined(obj, idx, flags, None, alias).unwrap()
+        };
+        let plain = access(t, k, Flags::empty(), AliasArg::None);
+        let reversed = access(k, t, Flags::empty(), AliasArg::None);
+        let optional = access(t, k, Flags::IncludeUndefined, AliasArg::None);
+        let aliased = access(t, k, Flags::empty(), alias);
+        assert_ne!(plain, reversed);
+        assert_ne!(plain, optional);
+        assert_ne!(plain, aliased);
+        assert_eq!(plain.alias(), None);
+        assert_eq!(aliased.alias(), named.alias());
+        assert_eq!(access(t, k, Flags::ReportDeprecated, AliasArg::None), plain);
+        assert_eq!(
+            access(t, k, Flags::IncludeUndefined | Flags::ReportDeprecated, AliasArg::None),
+            optional
+        );
+        assert_eq!(access(k, t, Flags::empty(), AliasArg::None), reversed);
+        assert_eq!(access(t, k, Flags::empty(), alias), aliased);
+    }
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    run(&tsrs_compiler::ProgramStorage::new(&config_storage));
+}

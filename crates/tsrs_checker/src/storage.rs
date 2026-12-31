@@ -97,6 +97,7 @@ checker_records! {
     [
         types::Signature<'db,'cx>,
         types::OtherLiteral<'db,'cx>,
+        types::UnionKey<'db,'cx>,
         Type<'db,'cx>,
         types::SignatureRare<'db,'cx>,
         types::ConditionalResults<'db,'cx>,
@@ -111,6 +112,7 @@ checker_records! {
         types::ConditionalRoot<'db,'cx>,
         types::MemberSlot<'db>,
         types::SparseMemberSlots<'db>,
+        TypeMapper<'db,'cx>,
     ],
     [
         types::payload::Block<'db,'cx, types::IntrinsicType<'db,'cx>>,
@@ -141,6 +143,7 @@ checker_records! {
 /// Reusable temporary records of a single checker. A fork starts empty.
 pub struct MapperPool<'db, 'cx> {
     pub(crate) db: CheckerDb<'db, 'cx>,
+    pub(crate) batch: tsrs_core::arena::RecordBatch<'cx, TypeMapper<'db, 'cx>>,
     pub(crate) mappers: [RefCell<Vec<P<'cx, TypeMapper<'db, 'cx>>>>; 4],
     pub(crate) member_arrays: RefCell<Vec<Vec<P<'cx, &'cx [types::MemberSlot<'db>]>>>>,
     pub(crate) inference: RefCell<Vec<Vec<P<'cx, InferenceContext<'db, 'cx>>>>>,
@@ -149,6 +152,7 @@ impl<'db: 'cx, 'cx> MapperPool<'db, 'cx> {
     pub fn new(db: CheckerDb<'db, 'cx>) -> Self {
         Self {
             db,
+            batch: tsrs_core::arena::RecordBatch::default(),
             member_arrays: RefCell::default(),
             mappers: Default::default(),
             inference: RefCell::default(),

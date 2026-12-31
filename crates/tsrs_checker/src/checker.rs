@@ -623,12 +623,14 @@ impl<'db: 'cx, 'cx> InferenceContext<'db, 'cx> {
             rare.inferred_type_parameters.set(&db.data, &[]);
             rare.intra_expression_inference_sites.borrow_mut().clear();
         }
-        // A context may borrow its enclosing call's non-fixing mapper.
+        // A conditional wraps its own non-fixing mapper in a composite.
+        // Recover it before the caller returns the wrapper to its pool.
+        // Never retain a mapper borrowed from an enclosing call.
         for (slot, fixing) in [(&n.mapper, true), (&n.non_fixing_mapper, false)] {
-            if let Some(m) = slot.get()
-                && (!matches!(m.data(), TypeMapperData::Inference { n: owner, fixing: f } if owner == n && fixing == f))
-            {
-                slot.set(None);
+            let Some(mapper) = slot.get() else { continue };
+            let own = TypeMapper::context_mapper(mapper, n, fixing);
+            if own != Some(mapper) {
+                slot.set(own);
             }
         }
         let i = usize::from(class);
@@ -1469,6 +1471,7 @@ pub struct Checker<'db, 'cx> {
         hashbrown::HashMap<PseudoBigInt<'db>, P<'cx, Type<'db, 'cx>>, rustc_hash::FxBuildHasher>,
     pub(crate) enum_literal_types: FxHashMap<EnumLiteralKey<'db>, P<'cx, Type<'db, 'cx>>>,
     pub(crate) enum_nan_literal_types: FxHashMap<P<'db, Symbol<'db>>, P<'cx, Type<'db, 'cx>>>,
+    pub(crate) indexed_access_pairs: crate::packedmap::AccessPairs<'db, 'cx>,
     pub(crate) indexed_access_types:
         crate::basedmap::Based<PackedMap<CacheHashKey, P<'cx, Type<'db, 'cx>>>>,
     /// `get_indexed_access_type_by_union_memoized` (`checker_13.rs`).
@@ -2119,6 +2122,7 @@ pub fn new_checker_with_library<'db: 'cx, 'cx>(
         bigint_literal_types: hashbrown::HashMap::default(),
         enum_literal_types: FxHashMap::default(),
         enum_nan_literal_types: FxHashMap::default(),
+        indexed_access_pairs: Default::default(),
         indexed_access_types: crate::basedmap::Based::default(),
         undefined_assignable_to_union: FxHashMap::default(),
         indexed_access_union_memo: FxHashMap::default(),
@@ -2713,6 +2717,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             bigint_literal_types: base.bigint_literal_types.clone(),
             enum_literal_types: base.enum_literal_types.clone(),
             enum_nan_literal_types: base.enum_nan_literal_types.clone(),
+            indexed_access_pairs: base
+                .indexed_access_pairs
+                .each_mut()
+                .map(crate::basedmap::Based::fork),
             indexed_access_types: base.indexed_access_types.fork(),
             node_file_cache: Vec::new(),
             symbol_sort_keys: Vec::new(),

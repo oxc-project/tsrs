@@ -203,7 +203,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let object_type =
             self.get_simplified_type(t.as_indexed_access_type().object_type.unwrap(), writing);
         let index_type =
-            self.get_simplified_type(t.as_indexed_access_type().index_type.unwrap(), writing);
+            self.get_simplified_type(t.as_indexed_access_type().index_type().unwrap(), writing);
         // T[A | B] -> T[A] | T[B] (reading)
         // T[A | B] -> T[A] & T[B] (writing)
         if let Some(distributed_over_index) =
@@ -253,7 +253,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         {
             let substituted = self.substitute_indexed_mapped_type(
                 object_type,
-                t.as_indexed_access_type().index_type.unwrap(),
+                t.as_indexed_access_type().index_type().unwrap(),
             );
             return self
                 .map_type(substituted, |c, t| Some(c.get_simplified_type(t, writing)))
@@ -481,7 +481,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if t.flags().intersects(TypeFlags::IndexedAccess) {
             let indexed_access = t.as_indexed_access_type();
             let object_type = indexed_access.object_type.unwrap();
-            let index_type = indexed_access.index_type.unwrap();
+            let index_type = indexed_access.index_type().unwrap();
             if Self::actual_type_variable_without_interning(object_type) != Some(object_type)
                 || Self::actual_type_variable_without_interning(index_type) != Some(index_type)
             {
@@ -697,7 +697,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     extended_constraint.filter(|e| e.flags().intersects(TypeFlags::Index))
                 {
                     m.modifiers_type.set(Some(self.instantiate_type(
-                        extended_constraint.as_index_type().target.unwrap(),
+                        extended_constraint.as_index_type().target().unwrap(),
                         m.mapper.get(),
                     )));
                 } else {

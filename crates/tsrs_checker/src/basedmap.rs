@@ -26,6 +26,11 @@ impl<M: Default, K> Default for Based<M, K> {
 }
 
 impl<M: Default, K> Based<M, K> {
+    #[inline]
+    pub(crate) fn seed(&self) -> Option<&M> {
+        self.base.as_deref().filter(|_| tsrs_core::sharedgraph::COMPILED_IN)
+    }
+
     /// Move the seed's table into shared storage once. Each fork starts with
     /// an empty local map and reads through to that immutable table.
     pub(crate) fn fork(&mut self) -> Self {

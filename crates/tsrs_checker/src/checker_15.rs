@@ -2661,8 +2661,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if t.flags().intersects(TypeFlags::IndexedAccess) {
             let indexed_access = t.as_indexed_access_type();
             let object_type = self.get_actual_type_variable(indexed_access.object_type.unwrap());
-            let index_type = self.get_actual_type_variable(indexed_access.index_type.unwrap());
-            if object_type != indexed_access.object_type || index_type != indexed_access.index_type
+            let index_type = self.get_actual_type_variable(indexed_access.index_type().unwrap());
+            if object_type != indexed_access.object_type
+                || index_type != indexed_access.index_type()
             {
                 return Some(
                     self.get_indexed_access_type(object_type.unwrap(), index_type.unwrap()),

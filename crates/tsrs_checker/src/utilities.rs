@@ -910,11 +910,12 @@ fn compare_types_same_flags<'db: 'cx, 'cx>(
             return r;
         }
     } else if flags.intersects(TypeFlags::Index) {
-        let r = compare_types(c, t1.as_index_type().target, t2.as_index_type().target);
+        let r = compare_types(c, t1.as_index_type().target(), t2.as_index_type().target());
         if r != Ordering::Equal {
             return r;
         }
-        let r = t1.as_index_type().index_flags.bits().cmp(&t2.as_index_type().index_flags.bits());
+        let r =
+            t1.as_index_type().index_flags().bits().cmp(&t2.as_index_type().index_flags().bits());
         if r != Ordering::Equal {
             return r;
         }
@@ -929,8 +930,8 @@ fn compare_types_same_flags<'db: 'cx, 'cx>(
         }
         let r = compare_types(
             c,
-            t1.as_indexed_access_type().index_type,
-            t2.as_indexed_access_type().index_type,
+            t1.as_indexed_access_type().index_type(),
+            t2.as_indexed_access_type().index_type(),
         );
         if r != Ordering::Equal {
             return r;

@@ -228,8 +228,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let d = t.as_indexed_access_type();
         let object_type = d.object_type.unwrap();
-        let index_type = d.index_type.unwrap();
-        let access_flags = d.access_flags;
+        let index_type = d.index_type().unwrap();
+        let access_flags = d.access_flags();
         if self.is_mapped_type_generic_indexed_access(t) {
             // For indexed access types of the form { [P in K]: E }[X], where K is non-generic and X is generic,
             // we substitute an instantiation of E where P is replaced with X.
@@ -742,7 +742,7 @@ pub(crate) fn get_alias_key(alias: AliasArg<'_, '_, '_>) -> CacheHashKey {
 }
 
 // checker.go:17848
-pub(crate) fn get_union_key<'db: 'cx, 'cx>(
+pub fn get_union_key<'db: 'cx, 'cx>(
     types: &[P<'cx, Type<'db, 'cx>>],
     origin: Option<P<'cx, Type<'db, 'cx>>>,
     alias: AliasArg<'db, 'cx, '_>,
@@ -841,7 +841,7 @@ const PACKED_CONDITIONAL_KEY_TAG: u64 = 0xc0d7;
 const PACKED_UNION_KEY_TAG: u64 = 0x0b1a;
 const PACKED_INTERSECTION_KEY_TAG: u64 = 0x1a7e;
 
-pub(crate) const UNION_PAIR_HI: u64 = list_key_header(PACKED_UNION_KEY_TAG, 2, false);
+pub const UNION_PAIR_HI: u64 = list_key_header(PACKED_UNION_KEY_TAG, 2, false);
 pub(crate) const INTERSECTION_PAIR_HI: u64 = list_key_header(PACKED_INTERSECTION_KEY_TAG, 2, false);
 
 #[inline]
@@ -868,9 +868,14 @@ fn packed_type_list_key<'db: 'cx, 'cx>(
     }
     let id = |i: usize| types.get(i).map_or(0, |t| u64::from(t.id.0));
     let hi = list_key_header(tag, types.len(), flag) | id(2);
-    let y = ((id(0) | (id(1) << 32)) ^ hi.wrapping_mul(0x9e37_79b9_7f4a_7c15))
+    Some(CacheHashKey { hi, lo: list_key_low(hi, id(0), id(1)) })
+}
+
+#[inline]
+pub(crate) fn list_key_low(hi: u64, first: u64, second: u64) -> u64 {
+    let y = ((first | (second << 32)) ^ hi.wrapping_mul(0x9e37_79b9_7f4a_7c15))
         .wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    Some(CacheHashKey { hi, lo: y ^ (y >> 32) })
+    y ^ (y >> 32)
 }
 
 // checker.go:17910

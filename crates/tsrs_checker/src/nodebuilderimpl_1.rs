@@ -928,7 +928,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
             let mut indices = Vec::new();
             while is_indexed_access_type_node(access) {
                 let indexed = access.as_indexed_access_type_node();
-                indices.push(indexed.index_type);
+                indices.push(indexed.index_type());
                 access = indexed.object_type;
             }
             let (is_type_of, qualifier) = if is_parenthesized_type_node(access) {

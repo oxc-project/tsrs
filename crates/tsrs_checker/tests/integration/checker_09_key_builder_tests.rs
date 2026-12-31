@@ -134,3 +134,51 @@ fn pair_and_general_cache_keys_with_equal_low_words_fork_independently() {
     assert_eq!(right.get(&short), Some(types[0]));
     assert_eq!(right.get(&other), Some(types[3]));
 }
+
+#[test]
+fn pair_cache_replaces_reduced_and_direct_results_after_growth() {
+    use tsrs_checker::packedmap::TypeSetCache;
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let db = &tsrs_checker::CheckerStorage::new(&config);
+    let inputs = types(db, 258);
+    let mut cache = TypeSetCache::<UNION_PAIR_HI>::default();
+    let mut entries = Vec::new();
+    for (i, pair) in inputs.windows(2).enumerate() {
+        let key = get_union_key(pair, None, AliasArg::None);
+        let result = Type::alloc(
+            db,
+            TypeFlags::Union,
+            ObjectFlags::None,
+            TypeId(u32::try_from(i + 1000).unwrap()),
+            UnionType::new(db, pair),
+        );
+        let initial = if i % 2 == 0 { result } else { pair[0] };
+        cache.insert(key, initial);
+        entries.push((key, result, initial));
+    }
+    for &(key, _, initial) in &entries {
+        assert_eq!(cache.get(&key), Some(initial));
+    }
+    for &(key, result, _) in &entries {
+        // A different pair can also be the reduced result. Its two
+        // constituent IDs cannot stand in for the original key.
+        for replacement in [result, inputs[0], result, entries[0].1, inputs[1], result] {
+            cache.insert(key, replacement);
+            assert_eq!(cache.get(&key), Some(replacement));
+        }
+    }
+    for &(key, result, _) in &entries {
+        assert_eq!(cache.get(&key), Some(result));
+    }
+    if tsrs_core::sharedgraph::COMPILED_IN {
+        let mut left = cache.fork();
+        let right = cache.fork();
+        for &(key, result, _) in &entries {
+            left.insert(key, inputs[0]);
+            assert_eq!(left.get(&key), Some(inputs[0]));
+            assert_eq!(right.get(&key), Some(result));
+            left.insert(key, result);
+            assert_eq!(left.get(&key), Some(result));
+        }
+    }
+}

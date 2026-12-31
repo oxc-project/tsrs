@@ -1539,8 +1539,6 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                     let non_fixing_mapper =
                         Self::combine_type_mappers(&self.pool, Some(own), mapper);
                     context.set_non_fixing_mapper(non_fixing_mapper);
-                    // The context no longer holds its own non-fixing mapper, so it is recycled from here.
-                    self.scratch_mappers.push(own);
                     self.scratch_mappers.push(non_fixing_mapper);
                 }
                 if !check_type_deferred {

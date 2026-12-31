@@ -1790,7 +1790,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         m: P<'cx, TypeMapper<'db, 'cx>>,
     ) -> Option<P<'cx, Type<'db, 'cx>>> {
         let d = t.as_indexed_access_type();
-        if !d.access_flags.is_empty()
+        if !d.access_flags().is_empty()
             || !is_tuple_type(object_type)
             || self.compiler_options.no_unchecked_indexed_access == Tristate::True
             || object_type
@@ -1810,8 +1810,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         let is_keyof_object = |u: P<'cx, Type<'db, 'cx>>| {
             u.flags().intersects(TypeFlags::Index)
-                && u.as_index_type().target == d.object_type()
-                && u.as_index_type().index_flags.is_empty()
+                && u.as_index_type().target() == d.object_type()
+                && u.as_index_type().index_flags().is_empty()
         };
         let key = if is_keyof_object(types[0]) {
             types[1]
@@ -2287,7 +2287,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             self.get_indexed_access_type_ex(
                 object_type,
                 index_type,
-                d.access_flags,
+                d.access_flags(),
                 None, /*accessNode*/
                 alias,
             )
@@ -2445,7 +2445,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return self.get_indexed_access_type_ex(
                 object_type,
                 index_type,
-                d.access_flags,
+                d.access_flags(),
                 None, /*accessNode*/
                 alias,
             );

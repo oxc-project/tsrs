@@ -3182,7 +3182,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         // Check if the index type is assignable to 'keyof T' for the object type.
         let object_type = t.as_indexed_access_type().object_type.unwrap();
-        let index_type = t.as_indexed_access_type().index_type.unwrap();
+        let index_type = t.as_indexed_access_type().index_type().unwrap();
         let number_type = self.number_type;
         let has_number_index_info = self.get_index_info_of_type(object_type, number_type).is_some();
         if every_type(self, index_type, |c, t| {

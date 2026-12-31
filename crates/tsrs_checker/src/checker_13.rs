@@ -3170,6 +3170,22 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             }
             // Defer the operation by creating an indexed access type.
             let persistent_access_flags = access_flags & AccessFlags::Persistent;
+            if alias.is_none() {
+                // IncludeUndefined is the only flag that survives construction.
+                // Aliased accesses still use the general key below.
+                const {
+                    assert!(AccessFlags::Persistent.bits() == AccessFlags::IncludeUndefined.bits());
+                }
+                let slot = usize::from(!persistent_access_flags.is_empty());
+                let key = crate::packedmap::AccessPair([object_type.id, index_type.id]);
+                if let Some(t) = self.indexed_access_pairs[slot].get(key) {
+                    return Some(t);
+                }
+                let t =
+                    self.new_indexed_access_type(object_type, index_type, persistent_access_flags);
+                self.indexed_access_pairs[slot].insert(key, t);
+                return Some(t);
+            }
             let key =
                 get_indexed_access_key(object_type, index_type, persistent_access_flags, alias);
             if let Some(t) = self.indexed_access_types.get(&key) {
@@ -4339,7 +4355,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             let indexed = self.get_indexed_access_type_or_undefined(
                 base_object_type,
                 base_index_type,
-                ia.access_flags,
+                ia.access_flags(),
                 None,
                 AliasArg::None,
             );

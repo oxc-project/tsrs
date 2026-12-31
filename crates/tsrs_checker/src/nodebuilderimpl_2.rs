@@ -2961,7 +2961,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
             return self.create_anonymous_type_node(c, t);
         }
         if t.flags().intersects(TypeFlags::Index) {
-            let indexed_type = t.as_index_type().target;
+            let indexed_type = t.as_index_type().target();
             add_approximate_length(self, 6);
             let index_type_node = self.type_to_type_node(c, indexed_type);
             return Some(
@@ -3003,7 +3003,8 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
         if t.flags().intersects(TypeFlags::IndexedAccess) {
             let object_type_node =
                 self.type_to_type_node(c, t.as_indexed_access_type().object_type);
-            let index_type_node = self.type_to_type_node(c, t.as_indexed_access_type().index_type);
+            let index_type_node =
+                self.type_to_type_node(c, t.as_indexed_access_type().index_type());
             add_approximate_length(self, 2);
             return Some(self.f.new_indexed_access_type_node(
                 object_type_node.unwrap(),

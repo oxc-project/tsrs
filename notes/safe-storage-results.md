@@ -1099,3 +1099,113 @@ It preserved unusual flag combinations and larger IDs in an extended
 record. Against `723d18454` it saved 1.03% median peak RSS but increased
 instructions by 4.17% and elapsed time by 4.03%. Both CPU measures
 increased on all five projects. I dropped that layout.
+
+### Reusing mapper storage and deriving keys for pairs of types
+
+The checker can recover the low word of a pair's cache key from the
+two immutable constituent IDs. It does this only when the result
+reproduces the complete original key. A reduction that changes either
+constituent, or returns a non-pair type, can still use the
+ordinary key. Replacing a mapping can move it in either direction.
+An integration case forces both tables to grow and checks replacements
+and shared-graph forks.
+
+On a 64-bit host the body of an indexed access takes 32 bytes, down from
+40, and an index takes 16, down from 24. The persistent flag travels
+with the borrowed type.
+
+Array mappers keep the original source and target slices. The mapper
+already handles lengths two and three directly. For other common lengths
+a typed array reference carries the length, leaving a 24-byte secondary
+record. Unequal or longer arrays still have both original lengths.
+Recycling an inference context can recover its mapper through a
+conditional wrapper when it points back to that same context.
+
+Two screens compared these changes separately with the compiler at
+`723d18454`, before the inline symbol table change. The first gave the
+mapper and type changes a median of −0.76% peak RSS, +0.23% instructions
+and −0.78% elapsed time across five projects. The second gave them
+−0.96%, +0.31% and −0.64%. The pair cache alone in the second comparison
+gave −0.51%, +0.13% and −0.16%. Peak RSS was lower in all five projects
+in each comparison. Timings sometimes moved in opposite directions.
+
+In the eight-build comparison, a dictionary of recent value symbol
+links reduced peak RSS by 0.50% but added 0.80% instructions and took
+0.59% longer. Smaller symbol instances saved 0.85% peak RSS with 1.57%
+more instructions. Caching symbol name descriptors raised median RSS
+by 0.28%. Expanding the direct substitution probe added 0.01% instructions
+and 0.03% peak RSS relative to the shorter probe. Moving the symbol and
+alias out of the type header then added 4.62% instructions and took
+4.81% longer. I discarded these versions.
+
+Moving the resolved member link to the secondary record for unions
+and intersections saved space in the main record. Across three comparisons
+against `ce7ffb2f3`, this version used 0.97%, 1.20% and 1.12% less peak
+memory. It also took 2.60%, 0.79% and 1.30% longer with 0.43%, 0.35% and
+0.39% more instructions. A 512-slot table of recent argument lists
+plus delayed copies of alias arguments used 1.31% less memory against
+the same control. Instructions rose 0.43% and elapsed time increased
+on all five projects. I left those changes out.
+
+Keeping the resolved member link in the main record and retaining
+the other changes lowered peak memory in 30 of 35 pairs in one run
+and 22 of 25 in another. Median peak RSS fell 0.89% and 0.96%.
+Instructions rose 0.07% and 0.03%. Elapsed time increased 0.28% and
+1.59%. The comparisons used three single-checker observations and
+seven or five default-checker observations after warmup. Diagnostics
+and statuses agreed in all 240 and 300 invocations respectively.
+
+Most indexed accesses carry no alias. In a separate instrumented build
+the shares were 88.1% on Drizzle ORM, 99.4% on MikroORM and 99.1% on
+VS Code. The earlier [packed key experiment](perf-icount-round4.md)
+had tried combining several key families. Here a separate table for
+each persistent flag value lets the checker represent an unaliased
+access by its two full operand IDs in order. Aliases still use the
+complete key. The integration case checks operand order, temporary and
+persistent flags and alias identity.
+The table holds a reference to the type. Lookup and growth read
+the IDs from its immutable operands. No extra pair of IDs is stored.
+
+I compared the combined changes with `ce7ffb2f3` twice. Each comparison
+used four release builds in fast mode, one warmup per checker count,
+three single-checker runs and seven default-checker runs per project.
+All 480 invocations matched on output and exit status within their
+respective groups.
+
+In the first comparison the median project used 0.42% less peak RSS
+and 0.12% more instructions. Elapsed time decreased 0.39%. Peak RSS
+was lower in 27 of 35 pairs.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.52 → 70.30 (-0.31%) | 2615.7 → 2607.8 (-0.30%) | 992.7 → 988.9 (-0.39%) |
+| xstate-main | 5.34 → 5.36 (+0.35%) | 277.8 → 274.8 (-1.06%) | 128.6 → 127.9 (-0.60%) |
+| webpack | 9.15 → 9.15 (+0.01%) | 516.7 → 516.1 (-0.11%) | 158.0 → 154.8 (-2.03%) |
+| mikro-orm | 35.77 → 35.81 (+0.12%) | 1702.9 → 1695.8 (-0.42%) | 628.0 → 639.9 (+1.89%) |
+| drizzle-orm | 5.28 → 5.30 (+0.28%) | 591.5 → 573.9 (-2.98%) | 166.1 → 166.5 (+0.19%) |
+
+In the repeat peak RSS fell in 30 of 35 pairs, with a lower median
+on every project. Across the projects the median change was −1.48%
+in peak RSS, −0.12% in instructions and +0.29% in elapsed time.
+The memory savings repeated. The timing differences were mixed,
+with both runs slower on MikroORM and Drizzle ORM.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 70.29 → 70.19 (-0.14%) | 2612.9 → 2607.5 (-0.21%) | 972.3 → 953.6 (-1.92%) |
+| xstate-main | 5.37 → 5.36 (-0.12%) | 278.4 → 274.3 (-1.48%) | 127.4 → 127.6 (+0.15%) |
+| webpack | 9.14 → 9.14 (+0.09%) | 513.1 → 511.4 (-0.34%) | 152.7 → 153.1 (+0.29%) |
+| mikro-orm | 35.78 → 35.73 (-0.14%) | 1725.7 → 1697.0 (-1.66%) | 618.2 → 626.4 (+1.34%) |
+| drizzle-orm | 5.28 → 5.29 (+0.20%) | 597.8 → 579.1 (-3.13%) | 163.3 → 167.4 (+2.50%) |
+
+The repeat also compared these changes with the original compiler
+at `9cb24ea7c20d`. The median project used 0.82% fewer instructions,
+22.80% more peak RSS and 11.07% more time.
+
+| Project | Instructions, billions | Peak RSS, MiB | Elapsed, ms |
+| --- | ---: | ---: | ---: |
+| vscode | 71.34 → 70.19 (-1.61%) | 1876.8 → 2607.5 (+38.94%) | 858.6 → 953.6 (+11.07%) |
+| xstate-main | 5.41 → 5.36 (-0.82%) | 223.4 → 274.3 (+22.80%) | 118.9 → 127.6 (+7.25%) |
+| webpack | 9.19 → 9.14 (-0.55%) | 442.5 → 511.4 (+15.56%) | 138.5 → 153.1 (+10.59%) |
+| mikro-orm | 36.95 → 35.73 (-3.31%) | 1425.0 → 1697.0 (+19.09%) | 554.0 → 626.4 (+13.07%) |
+| drizzle-orm | 5.24 → 5.29 (+0.90%) | 463.8 → 579.1 (+24.87%) | 144.3 → 167.4 (+15.94%) |

@@ -2607,13 +2607,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if name.is_empty() {
             let (key_property_name, constituent_map) = self.compute_key_property_name_and_map(t);
             name = key_property_name;
-            u.set_key_property_name(self.db, name);
-            // An empty map stands for Go's nil map (mapTypesByKeyProperty never returns an empty non-nil map).
-            if constituent_map.is_empty() {
-                u.clear_constituents();
-            } else {
-                u.set_constituents(self.db, constituent_map);
-            }
+            u.set_key_property(self.db, name, constituent_map);
         }
         if name == INTERNAL_SYMBOL_NAME_MISSING { "" } else { name }
     }

@@ -124,6 +124,34 @@ impl<'a, T, U> FlaggedPointer<'a, T, U> {
     }
 }
 
+/// A typed optional borrow and one independent bit. Both values are
+/// immutable, so an object can share them without an atomic load.
+pub struct MarkedPointer<'a, T>(ChoiceBits<'a, T, T>);
+
+impl<T> Default for MarkedPointer<'_, T> {
+    fn default() -> Self {
+        Self::new(None, false)
+    }
+}
+impl<'a, T> MarkedPointer<'a, T> {
+    #[inline]
+    pub fn new(value: Option<P<'a, T>>, marked: bool) -> Self {
+        let choice =
+            if marked { PointerChoice::Second(value) } else { PointerChoice::First(value) };
+        Self(choice.pack())
+    }
+    #[inline]
+    pub fn get(&self) -> Option<P<'a, T>> {
+        match PointerChoice::unpack(self.0) {
+            PointerChoice::First(value) | PointerChoice::Second(value) => value,
+        }
+    }
+    #[inline]
+    pub fn marked(&self) -> bool {
+        matches!(PointerChoice::unpack(self.0), PointerChoice::Second(_))
+    }
+}
+
 /// Either of two optional handles. Unlike a single optional pointer, this
 /// remembers which alternative to initialize even when both are absent.
 pub enum PointerChoice<'a, A, B> {

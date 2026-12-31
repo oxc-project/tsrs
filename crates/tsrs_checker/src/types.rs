@@ -2046,7 +2046,7 @@ impl<'db: 'cx, 'cx> Type<'db, 'cx> {
             return self.as_type_parameter().target.get();
         }
         if flags.intersects(TypeFlags::Index) {
-            return self.as_index_type().target;
+            return self.as_index_type().target();
         }
         if flags.intersects(TypeFlags::StringMapping) {
             return self.as_string_mapping_type().target;
@@ -3661,9 +3661,23 @@ pub(crate) struct UnionRare<'db, 'cx> {
     resolved_reduced_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
     regular_type: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
     origin: tsrs_core::SharedCell<Option<P<'cx, Type<'db, 'cx>>>>, // Denormalized union, intersection, or index type in which union originates
-    key_property_name: OvCell<&'db str>, // Property with unique unit type that exists in every object/intersection in union type
-    constituent_map: GoMap<'cx, P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>>, // Constituents keyed by unit type discriminants
+    key: OvExact<UnionKeyCache<'db, 'cx>>,
 }
+
+// A union usually has no usable discriminant. Keep the initial state
+// (First) distinct from a completed search with no key (Second(None)).
+// A positive result publishes the name and its immutable index together.
+type UnionKeyCache<'db, 'cx> =
+    tsrs_core::ptr::PointerChoice<'cx, UnionKey<'db, 'cx>, UnionKey<'db, 'cx>>;
+
+pub(crate) struct UnionKey<'db, 'cx> {
+    name: &'db str,
+    by_value: FxHashMap<P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>>,
+}
+#[cfg(target_pointer_width = "64")]
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(size_of::<UnionRare>() == 56);
+};
 
 #[derive(Default)]
 #[repr(C)]
@@ -3829,7 +3843,7 @@ const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
 };
 
 impl<'db: 'cx, 'cx> UnionType<'db, 'cx> {
-    pub(crate) fn new(db: crate::CheckerDb<'db, 'cx>, types: &[P<'cx, Type<'db, 'cx>>]) -> Self {
+    pub fn new(db: crate::CheckerDb<'db, 'cx>, types: &[P<'cx, Type<'db, 'cx>>]) -> Self {
         Self { union_or_intersection_type: UnionOrIntersectionType::new(db, types) }
     }
 
@@ -3889,33 +3903,35 @@ impl<'db: 'cx, 'cx> UnionType<'db, 'cx> {
     }
     #[inline]
     pub(crate) fn key_property_name(&self) -> &'db str {
-        self.union_rare().map_or("", |r| r.key_property_name.get())
-    }
-    #[inline]
-    pub(crate) fn set_key_property_name(&self, db: crate::CheckerDb<'db, 'cx>, name: &'db str) {
-        if !name.is_empty() || self.union_rare().is_some() {
-            self.union_rare_for_write(db).key_property_name.set(name);
+        match self.union_rare().map(|r| r.key.get()) {
+            Some(UnionKeyCache::Second(Some(key))) => key.name,
+            Some(UnionKeyCache::Second(None)) => tsrs_ast::INTERNAL_SYMBOL_NAME_MISSING,
+            _ => "",
         }
     }
-    /// Go `t.constituentMap` for reading (nil while there is no tail).
+
+    pub(crate) fn set_key_property(
+        &self,
+        db: crate::CheckerDb<'db, 'cx>,
+        name: &'db str,
+        by_value: FxHashMap<P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>>,
+    ) {
+        let key = if by_value.is_empty() {
+            debug_assert_eq!(name, tsrs_ast::INTERNAL_SYMBOL_NAME_MISSING);
+            None
+        } else {
+            Some(db.record(UnionKey { name, by_value }))
+        };
+        self.union_rare_for_write(db).key.set(UnionKeyCache::Second(key));
+    }
+
     #[inline]
     pub(crate) fn constituent(
         &self,
         key: P<'cx, Type<'db, 'cx>>,
     ) -> Option<P<'cx, Type<'db, 'cx>>> {
-        self.union_rare()?.constituent_map.get(&key)
-    }
-    pub(crate) fn clear_constituents(&self) {
-        if let Some(data) = self.union_rare() {
-            data.constituent_map.set_ref(None);
-        }
-    }
-    pub(crate) fn set_constituents(
-        &self,
-        db: crate::CheckerDb<'db, 'cx>,
-        map: FxHashMap<P<'cx, Type<'db, 'cx>>, P<'cx, Type<'db, 'cx>>>,
-    ) {
-        self.union_rare_for_write(db).constituent_map.assign(db, map);
+        let UnionKeyCache::Second(Some(record)) = self.union_rare()?.key.get() else { return None };
+        record.by_value.get(&key).copied()
     }
 }
 
@@ -4121,19 +4137,27 @@ bitflags! {
 #[repr(C)]
 pub struct IndexType<'db, 'cx> {
     constrained_type: ConstrainedType<'db, 'cx>,
-    pub(crate) target: Option<P<'cx, Type<'db, 'cx>>>,
-    pub(crate) index_flags: IndexFlags,
+    // Only StringsOnly persists on the result of keyof.
+    target: tsrs_core::ptr::MarkedPointer<'cx, Type<'db, 'cx>>,
 }
 embeds!(IndexType, constrained_type, ConstrainedType);
 
 impl<'db: 'cx, 'cx> IndexType<'db, 'cx> {
     pub(crate) fn new(target: P<'cx, Type<'db, 'cx>>, index_flags: IndexFlags) -> Self {
-        Self { target: Some(target), index_flags, ..Default::default() }
+        assert!((index_flags & !IndexFlags::StringsOnly).is_empty());
+        Self {
+            target: tsrs_core::ptr::MarkedPointer::new(Some(target), !index_flags.is_empty()),
+            ..Default::default()
+        }
     }
 
     #[inline]
     pub fn target(&self) -> Option<P<'cx, Type<'db, 'cx>>> {
-        self.target
+        self.target.get()
+    }
+    #[inline]
+    pub(crate) fn index_flags(&self) -> IndexFlags {
+        if self.target.marked() { IndexFlags::StringsOnly } else { IndexFlags::None }
     }
 }
 
@@ -4144,8 +4168,8 @@ impl<'db: 'cx, 'cx> IndexType<'db, 'cx> {
 pub struct IndexedAccessType<'db, 'cx> {
     constrained_type: ConstrainedType<'db, 'cx>,
     pub(crate) object_type: Option<P<'cx, Type<'db, 'cx>>>,
-    pub(crate) index_type: Option<P<'cx, Type<'db, 'cx>>>,
-    pub(crate) access_flags: AccessFlags, // Only includes AccessFlags.Persistent
+    // IncludeUndefined is independent of which type is used as the key.
+    index: tsrs_core::ptr::MarkedPointer<'cx, Type<'db, 'cx>>,
     pub(crate) resolved_constraint: OvCell<Option<P<'cx, Type<'db, 'cx>>>>,
 }
 embeds!(IndexedAccessType, constrained_type, ConstrainedType);
@@ -4156,10 +4180,12 @@ impl<'db: 'cx, 'cx> IndexedAccessType<'db, 'cx> {
         index: P<'cx, Type<'db, 'cx>>,
         access_flags: AccessFlags,
     ) -> Self {
+        const _: () =
+            assert!(AccessFlags::Persistent.bits() == AccessFlags::IncludeUndefined.bits());
+        assert!((access_flags & !AccessFlags::Persistent).is_empty());
         Self {
             object_type: Some(object),
-            index_type: Some(index),
-            access_flags,
+            index: tsrs_core::ptr::MarkedPointer::new(Some(index), !access_flags.is_empty()),
             ..Default::default()
         }
     }
@@ -4170,9 +4196,18 @@ impl<'db: 'cx, 'cx> IndexedAccessType<'db, 'cx> {
     }
     #[inline]
     pub fn index_type(&self) -> Option<P<'cx, Type<'db, 'cx>>> {
-        self.index_type
+        self.index.get()
+    }
+    #[inline]
+    pub(crate) fn access_flags(&self) -> AccessFlags {
+        if self.index.marked() { AccessFlags::IncludeUndefined } else { AccessFlags::None }
     }
 }
+
+const _: () = if !tsrs_core::sharedgraph::COMPILED_IN {
+    assert!(size_of::<IndexType>() == 2 * size_of::<usize>());
+    assert!(size_of::<IndexedAccessType>() == 4 * size_of::<usize>());
+};
 
 #[derive(Default)]
 #[repr(C)]

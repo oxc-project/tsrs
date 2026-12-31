@@ -172,6 +172,8 @@ pub struct NodeBuilderImpl {
 
     // state
     pub(crate) ctx: Cell<Option<P<NodeBuilderContext>>>,
+    /// tsrs-only: how many object types `InternalFlags::ShapeText` has numbered (shapetext.rs).
+    pub(crate) shape_types: Cell<u32>,
 
     // reusable visitor
     /// Go's `cloneBindingNameVisitor` (visit callback `b.cloneBindingName`), kept as its callback: a `NodeVisitor`

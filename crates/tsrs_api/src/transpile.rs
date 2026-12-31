@@ -238,6 +238,7 @@ fn transpile_in_current_region(
             emit_only,
             force_emit: declaration,
             write_file: Some(&write),
+            shape_text: false,
         },
     );
     // Go returns no output for a cancelled emit, and the session reports the context's error.

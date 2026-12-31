@@ -173,6 +173,7 @@ pub mod emitresolver;
 mod nodebuilderscopes;
 mod nodecopy;
 mod pseudotypenodebuilder;
+pub mod shapetext;
 pub(crate) use emitresolver::*;
 pub(crate) mod nodebuilder_hover;
 pub(crate) use nodebuilder_hover::*;

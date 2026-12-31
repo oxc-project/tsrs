@@ -1393,6 +1393,15 @@ impl Program {
         true
     }
 
+    /// tsrs-only: gives `files` fresh checkers. What a checker reports for a file can depend on what it was asked before,
+    /// so one that has printed declarations does not always check a file as a new one does. Nothing may refer to a type,
+    /// symbol or diagnostic of the old checkers.
+    pub fn renew_checkers(&self, files: &[P<SourceFile>]) {
+        if let Some(pool) = self.compiler_checker_pool() {
+            pool.renew_checkers(files);
+        }
+    }
+
     // program.go:615
     // Return a checker for the given file. We may have multiple checkers in concurrent scenarios and this
     // method returns the checker that was tasked with checking the file. Note that it isn't possible to mix

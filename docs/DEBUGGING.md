@@ -510,7 +510,8 @@ A warm run that checks little pays for the file regions without freeing much: no
 thread count (`RAYON_NUM_THREADS`, else the available cores). A leaf is freed after its rules have run, the last
 pass over it, and the checker running them reads it until then (`Checker::set_readable_leaf`). A request that
 reports type errors for a project with declaration output keeps every tree, because the declaration pass reads them
-all. A file the request lists under two names is kept. The linter frees each program when it is done, so a program
+all. A file the request lists under two names is kept, and `--incremental` keeps every tree, because the signatures it
+stores are computed after linting. The linter frees each program when it is done, so a program
 with loader regions keeps its file regions with them instead of in the process-wide table, whose entries would
 outlive the files they are keyed by.
 

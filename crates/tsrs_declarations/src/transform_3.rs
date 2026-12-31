@@ -55,14 +55,7 @@ impl DeclarationTransformer {
         node: P<Node>,
         params: Option<P<NodeList>>,
     ) -> Option<P<NodeList>> {
-        if !self
-            .resolver
-            .get_effective_declaration_flags(
-                self.emit_context().parse_node(Some(node)).unwrap(),
-                ModifierFlags::Private,
-            )
-            .is_empty()
-        {
+        if self.omits_types_of(node) {
             return None;
         }
         let mut type_parameters = self.visitor().visit_nodes(params);
@@ -85,7 +78,7 @@ impl DeclarationTransformer {
                 node,
                 self.enclosing_declaration.get(),
                 DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-                DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                self.internal_flags(),
                 self.tracker.get(),
             )
         {
@@ -101,15 +94,7 @@ impl DeclarationTransformer {
 
     // transform.go:2399
     pub(crate) fn update_param_list(&self, node: P<Node>, params: P<NodeList>) -> P<NodeList> {
-        if !self
-            .resolver
-            .get_effective_declaration_flags(
-                self.emit_context().parse_node(Some(node)).unwrap(),
-                ModifierFlags::Private,
-            )
-            .is_empty()
-            || params.nodes().is_empty()
-        {
+        if self.omits_types_of(node) || params.nodes().is_empty() {
             return self.factory().new_node_list(Vec::new());
         }
         let mut results = Vec::with_capacity(params.nodes().len());
@@ -548,6 +533,10 @@ impl DeclarationTransformer {
         let Some(declaration) = self.resolver.get_referenced_value_declaration(ns) else {
             return;
         };
+        // tsrs-only: an `export as namespace f` of another file. Go dereferences a nil parent for it.
+        if ast::is_source_file(declaration) {
+            return;
+        }
 
         if self.should_strip_internal(Some(declaration)) {
             return;

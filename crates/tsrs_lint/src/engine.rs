@@ -25,6 +25,7 @@ use tsrs_tsoptions::{
 };
 use tsrs_vfs::{FS, bundled, cachedvfs, osvfs, wrapvfs};
 
+use crate::incremental;
 use crate::payload::{ConfiguredRule, Payload};
 use crate::protocol::{self, Diagnostic, MessageType, Range, RuleMessage};
 use crate::rule::{RuleContext, visit_lint_nodes};
@@ -303,11 +304,12 @@ pub struct ConfigHost {
     // The command-line options every tsconfig is parsed with.
     existing_options: Option<CompilerOptions>,
     shared: Arc<Shared>,
+    incremental: Option<incremental::Settings>,
 }
 
 impl ConfigHost {
     pub fn new(fs: Arc<dyn FS>, cwd: String) -> Self {
-        Self { fs, cwd, existing_options: None, shared: Arc::default() }
+        Self { fs, cwd, existing_options: None, shared: Arc::default(), incremental: None }
     }
 }
 
@@ -383,7 +385,18 @@ pub fn run(
     cwd: &str,
     writer: &mut dyn Write,
 ) -> Result<(), String> {
-    run_with_mode(payload, options, cwd, writer, false)
+    run_incremental(payload, options, cwd, None, writer)
+}
+
+/// `run`, reusing the results of the last run (`incremental`) when there are settings for it.
+pub fn run_incremental(
+    payload: &Payload,
+    options: Options,
+    cwd: &str,
+    incremental: Option<incremental::Settings>,
+    writer: &mut dyn Write,
+) -> Result<(), String> {
+    run_with_mode(payload, options, cwd, incremental, writer, false)
 }
 
 /// Runs one headless CLI request whose process exits immediately afterwards, so the final program can skip
@@ -392,15 +405,17 @@ pub(crate) fn run_one_shot(
     payload: &Payload,
     options: Options,
     cwd: &str,
+    incremental: Option<incremental::Settings>,
     writer: &mut dyn Write,
 ) -> Result<(), String> {
-    run_with_mode(payload, options, cwd, writer, true)
+    run_with_mode(payload, options, cwd, incremental, writer, true)
 }
 
 fn run_with_mode(
     payload: &Payload,
     options: Options,
     cwd: &str,
+    incremental: Option<incremental::Settings>,
     writer: &mut dyn Write,
     one_shot: bool,
 ) -> Result<(), String> {
@@ -487,6 +502,7 @@ fn run_with_mode(
         existing_options: options
             .run_external_code
             .then(|| CompilerOptions { run_external_code: Tristate::True, ..Default::default() }),
+        incremental,
         ..ConfigHost::new(Arc::clone(&fs), cwd.into())
     };
     let region = tsrs_core::arena::Region::new_scratch(1 << 20);
@@ -656,6 +672,7 @@ fn run_in_region(
                             files,
                             payload,
                             options,
+                            host.incremental.as_ref(),
                             per_program[index],
                             free_programs,
                             &mut output,
@@ -880,6 +897,7 @@ fn lint_program(
     files: &[(String, bool)],
     payload: &Payload,
     options: Options,
+    incremental: Option<&incremental::Settings>,
     concurrency: ProgramConcurrency,
     free_program: bool,
     writer: &mut dyn Write,
@@ -913,7 +931,7 @@ fn lint_program(
         }
         return Ok(());
     }
-    let config = config.ok_or_else(|| format!("couldn't read tsconfig at {config_path}"))?;
+    let mut config = config.ok_or_else(|| format!("couldn't read tsconfig at {config_path}"))?;
     if !config.errors.is_empty() && !options.suppress_program_diagnostics {
         push_candidates(unmatched);
         if has_direct_files {
@@ -923,6 +941,9 @@ fn lint_program(
         }
         return Ok(());
     }
+    let session = incremental.and_then(|settings| {
+        incremental::Session::open(settings, &mut config, payload, options, &host.cwd)
+    });
     let program = create_program(
         config,
         Arc::clone(fs),
@@ -930,12 +951,21 @@ fn lint_program(
         &host.cwd,
         true,
         concurrency,
+        // The signatures that an incremental run stores are computed from the trees, after the files are linted.
+        if session.is_some() {
+            tsrs_compiler::LeafMode::Off
+        } else {
+            tsrs_compiler::fileregions::enabled_mode()
+        },
         regions.as_ref().map(|r| Arc::clone(&r.loaders)),
         shared,
         false,
     );
     let program_ref = program.program;
+    // A mapper's reports depend on more than the program's files. The mappers can be those of a referenced project.
+    let session = session.filter(|_| program_ref.host().content_mapper_project().is_none());
     let mut program_files = Vec::with_capacity(files.len());
+    let unmatched_before = unmatched.len();
     for (name, candidate) in files {
         if *candidate && program_ref.get_source_file(name).is_none() {
             unmatched.push(name.clone());
@@ -956,7 +986,47 @@ fn lint_program(
         }
         return Ok(());
     }
-    run_program(program_ref, &program_files, payload, options, writer, file_configs, timings)
+    let Some(session) = session else {
+        return run_program(
+            program_ref,
+            &program_files,
+            payload,
+            options,
+            writer,
+            file_configs,
+            timings,
+        );
+    };
+    let mut run_timings = BTreeMap::new();
+    let outcome =
+        session.lint(program_ref, &program_files, file_configs, writer, &mut |files, writer| {
+            let timings = &mut run_timings;
+            run_program(program_ref, files, payload, options, writer, file_configs, timings)
+        })?;
+    if outcome == incremental::Outcome::Done {
+        merge_timings(timings, run_timings);
+        return Ok(());
+    }
+    drop(program);
+    drop(regions);
+    unmatched.truncate(unmatched_before);
+    lint_program(
+        config_path,
+        None,
+        files,
+        payload,
+        options,
+        None,
+        concurrency,
+        free_program,
+        writer,
+        fs,
+        host,
+        shared,
+        file_configs,
+        timings,
+        unmatched,
+    )
 }
 
 fn lint_unmatched(
@@ -1010,6 +1080,7 @@ fn lint_unmatched(
         cwd,
         false,
         unmatched_concurrency,
+        tsrs_compiler::fileregions::enabled_mode(),
         regions.as_ref().map(|r| Arc::clone(&r.loaders)),
         shared,
         keep_non_root_ts_local,
@@ -1024,6 +1095,7 @@ fn create_program(
     request_cwd: &str,
     references: bool,
     concurrency: ProgramConcurrency,
+    leaf_files: tsrs_compiler::LeafMode,
     loader_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     shared: &Arc<Shared>,
     keep_non_root_ts_local: bool,
@@ -1075,7 +1147,7 @@ fn create_program(
     options.use_source_of_project_reference = references;
     options.regions = loader_regions;
     options.borrow_import_names = !free_on_drop;
-    options.leaf_files = tsrs_compiler::fileregions::enabled_mode();
+    options.leaf_files = leaf_files;
     // The checkers' memory goes back with the program (`free_unshared_program`), before the next program's is built.
     options.checker_regions = free_on_drop;
     options.parallel_pool_drop = true;

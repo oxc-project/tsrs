@@ -455,12 +455,7 @@ impl DeclarationTransformer {
 
     // transform.go:1644
     pub(crate) fn ensure_type(&self, node: P<Node>, ignore_private: bool) -> Option<P<Node>> {
-        if !ignore_private
-            && self.resolver.get_effective_declaration_flags(
-                self.emit_context().parse_node(Some(node)).unwrap(),
-                ModifierFlags::Private,
-            ) != ModifierFlags::None
-        {
+        if !ignore_private && self.omits_types_of(node) {
             // Private nodes emit no types (except private parameter properties, whose parameter types are actually visible)
             return None;
         }
@@ -493,7 +488,7 @@ impl DeclarationTransformer {
                     node.type_node().unwrap(),
                     self.enclosing_declaration.get(),
                     js_flags,
-                    DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                    self.internal_flags(),
                     self.tracker.get(),
                 );
                 if res.is_some() {
@@ -524,7 +519,7 @@ impl DeclarationTransformer {
                 node,
                 self.enclosing_declaration.get(),
                 flags,
-                DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                self.internal_flags(),
                 self.tracker.get(),
             )
         } else if ast::is_function_like(node) {
@@ -532,7 +527,7 @@ impl DeclarationTransformer {
                 node,
                 self.enclosing_declaration.get(),
                 flags,
-                DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                self.internal_flags(),
                 self.tracker.get(),
             )
         } else {
@@ -611,7 +606,7 @@ impl DeclarationTransformer {
         // if (isJSDocImportTag(input)) return;
 
         // Elide implementation signatures from overload sets
-        if ast::is_function_like(input) && self.resolver.is_implementation_of_overload(input) {
+        if ast::is_function_like(input) && self.omits_implementation(input) {
             return None;
         }
         let original = self.emit_context().most_original(Some(input)).unwrap();
@@ -876,7 +871,7 @@ impl DeclarationTransformer {
             class_node,
             self.enclosing_declaration.get(),
             DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-            DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+            self.internal_flags(),
             self.tracker.get(),
         );
 
@@ -953,7 +948,7 @@ impl DeclarationTransformer {
                             extends_clause.expression().unwrap(),
                             Some(input),
                             DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-                            DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                            self.internal_flags(),
                             self.tracker.get(),
                         ),
                         None,

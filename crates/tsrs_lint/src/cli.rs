@@ -3,7 +3,7 @@
 
 use std::io::{self, Read, Write};
 
-use crate::{engine, payload, protocol};
+use crate::{engine, incremental, payload, protocol};
 
 /// Runs [`run`] on stdin and stdout on a thread with a large stack (checking recurses deeply), as both binaries do.
 ///
@@ -51,7 +51,8 @@ pub fn main(args: Vec<String>) -> i32 {
     }
 }
 
-/// Parses `headless [--fix] [--fix-suggestions] [--runExternalCode] [--debug timings]`.
+/// Parses `headless [--fix] [--fix-suggestions] [--runExternalCode] [--incremental] [--build-info-dir <directory>]
+/// [--debug timings]`.
 ///
 /// Reads the payload from `input`, lints it from the current directory and writes the frames to `output`. Returns
 /// the exit status.
@@ -80,6 +81,8 @@ fn run_with_mode(
         ..Default::default()
     };
     let mut headless = false;
+    let mut incremental = false;
+    let mut build_info_directory = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -87,6 +90,14 @@ fn run_with_mode(
             "-fix" | "--fix" => options.fix = true,
             "-fix-suggestions" | "--fix-suggestions" => options.fix_suggestions = true,
             "-runExternalCode" | "--runExternalCode" => options.run_external_code = true,
+            "-incremental" | "--incremental" => incremental = true,
+            "-build-info-dir" | "--build-info-dir" => {
+                build_info_directory = args.next();
+                if build_info_directory.is_none() {
+                    eprintln!("--build-info-dir requires a directory");
+                    return 1;
+                }
+            }
             "-debug" | "--debug" => {
                 if args.next().as_deref() == Some("timings") {
                     options.debug_timings = true;
@@ -97,7 +108,7 @@ fn run_with_mode(
             }
             "--help" | "-h" => {
                 eprintln!(
-                    "Usage: tsrs-lint headless [--fix] [--fix-suggestions] [--runExternalCode] [--debug timings]"
+                    "Usage: tsrs-lint headless [--fix] [--fix-suggestions] [--runExternalCode] [--incremental] [--build-info-dir <directory>] [--debug timings]"
                 );
                 return 0;
             }
@@ -118,10 +129,12 @@ fn run_with_mode(
             .map_err(|e| format!("error parsing config: {e}"))?;
         let cwd =
             std::env::current_dir().map_err(|e| format!("error getting current directory: {e}"))?;
+        let cwd = cwd.to_string_lossy();
+        let incremental = incremental::Settings::new(incremental, build_info_directory, &cwd);
         if one_shot {
-            engine::run_one_shot(&payload, options, &cwd.to_string_lossy(), output)
+            engine::run_one_shot(&payload, options, &cwd, incremental, output)
         } else {
-            engine::run(&payload, options, &cwd.to_string_lossy(), output)
+            engine::run_incremental(&payload, options, &cwd, incremental, output)
         }
         .map_err(|e| format!("error running linter: {e}"))
     })();

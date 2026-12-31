@@ -511,6 +511,8 @@ pub struct PoolState {
     // Whether the checker in `owners` has done work on each program file: answered a query for it (get_checker_for_file)
     // or run it in a pass. Stealing leaves such a file to that checker (`pin_touched`).
     touched: Vec<std::sync::atomic::AtomicBool>,
+    // Per checker: whether it has checked pieces of split files (splitcheck.rs), which `owners` does not show.
+    checked_pieces: Vec<std::sync::atomic::AtomicBool>,
     // A checker that sees a file's diagnostics collected can resume publishing (sharedresults.rs).
     collected: Vec<std::sync::atomic::AtomicBool>,
     // The static assignment `owners` started from, for a program that reuses this one (`inherited_associations`).
@@ -1006,6 +1008,10 @@ impl CheckerPoolImpl {
             let collected = std::iter::repeat_with(|| std::sync::atomic::AtomicBool::new(false))
                 .take(associations.len())
                 .collect();
+            let checked_pieces =
+                std::iter::repeat_with(|| std::sync::atomic::AtomicBool::new(false))
+                    .take(checkers.len())
+                    .collect();
             let associations_for_reuse = associations;
             let weights =
                 if self.checker_count > 1 { checked_file_weights(program) } else { Vec::new() };
@@ -1016,6 +1022,7 @@ impl CheckerPoolImpl {
                 file_indices,
                 owners,
                 touched,
+                checked_pieces,
                 collected,
                 associations: associations_for_reuse,
                 weights,
@@ -1365,6 +1372,9 @@ impl CheckerPoolImpl {
                     let piece_start = file_times.then(std::time::Instant::now);
                     let cpu_start = if file_times { thread_cpu_seconds() } else { 0.0 };
                     split.files[s].run_queued_piece(&mut guard, split_ctx.unwrap(), k);
+                    // Relaxed: read by `renew_checkers`, after the work group joined.
+                    state.checked_pieces[checker_idx]
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
                     if let Some(piece_start) = piece_start {
                         record_time(
                             split.files[s].file,
@@ -1522,6 +1532,35 @@ impl CheckerPoolImpl {
             drop(old.checker);
         }
         drop(old.region);
+    }
+
+    /// tsrs-only: replaces the checkers of `files` by fresh ones, without what the old ones reported, and those that
+    /// checked pieces of split files. The next pass can steal and split the files of a fresh checker again.
+    pub(crate) fn renew_checkers(&self, files: &[P<SourceFile>]) {
+        let Some(state) = self.state.get() else { return };
+        let mut slots: Vec<usize> =
+            files.iter().map(|file| state.owner_at(state.file_indices[file])).collect();
+        // Relaxed: the passes that write these have joined.
+        slots.extend((0..state.checkers.len()).filter(|&slot| {
+            state.checked_pieces[slot].swap(false, std::sync::atomic::Ordering::Relaxed)
+        }));
+        slots.sort_unstable();
+        slots.dedup();
+        for (i, touched) in state.touched.iter().enumerate() {
+            if slots.binary_search(&state.owner_at(i)).is_ok() {
+                // Relaxed: read by the next pass, which starts after this.
+                touched.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        run_work_group(self.single_threaded, slots.len(), |i| {
+            let mut slot = state.checkers[slots[i]].0.lock().unwrap();
+            let in_region = slot.region.is_some();
+            let old = std::mem::replace(&mut *slot, SlotChecker::new(self.program, in_region));
+            let scope = old.enter();
+            drop(old.checker);
+            drop(scope);
+            drop(old.region);
+        });
     }
 }
 

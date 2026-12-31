@@ -515,6 +515,7 @@ fn perform_compilation(
         tsrs_compiler::Checker::enable_shared_results_by_default();
     }
     let mut program_options = ProgramOptions::new(config, host);
+    program_options.suggestions = false;
     program_options.leaf_files = leaf_settings.mode;
     program_options.borrow_import_names = testing.is_none();
     // Retiring a checker under `--maxMemory` hands the rest of its queue to a fresh one, which changes what each
@@ -629,6 +630,7 @@ fn perform_incremental_compilation(
     let build_program = || {
         let start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
         let mut program_options = ProgramOptions::new(config, Arc::clone(&host));
+        program_options.suggestions = false;
         if leaf_settings.mode != tsrs_compiler::LeafMode::Off {
             tsrs_compiler::enable_file_regions(leaf_settings, sys.get_current_directory());
             program_options.leaf_files = leaf_settings.mode;

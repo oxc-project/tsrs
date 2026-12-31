@@ -956,6 +956,7 @@ impl BuildTask {
         let program = reused.map_or_else(
             || {
                 let mut program_options = ProgramOptions::new(self.resolved(), compiler_host);
+                program_options.suggestions = false;
                 program_options.canonical_diagnostics = orchestrator.uses_canonical_diagnostics();
                 // Watch mode frees the program when the task builds again (`replace_watch_program`), with the diagnostics
                 // its checkers make: the task's errors are cleared first, and the snapshot that keeps some copies them.

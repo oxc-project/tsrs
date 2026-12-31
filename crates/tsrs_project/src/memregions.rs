@@ -5,7 +5,8 @@
 // - its own region: what `CreateProgram` allocated (the cloned file list and resolution data of a reused program,
 //   or everything a full build allocated on the calling thread);
 // - the base region: the full build's region, shared by every version cloned from it (`UpdateProgram` hands the
-//   shared processed-file data and the symlink cache to the next version);
+//   shared processed-file data to the next version);
+// - a share of the full build's loader regions (`tsrs_compiler::ProgramRegions`), which also hold the symlink cache;
 // - the regions of its source files (each parsed file version has one, see parsecache.rs);
 // - through its checker pool, the checkers' regions.
 //

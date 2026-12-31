@@ -74,6 +74,13 @@ impl<T: FS> FS for WrappedFS<T> {
         self.fs.read_file(path)
     }
 
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        if let Some(rest) = split_path(path) {
+            return embedded_contents(rest).map(|text| text.as_bytes().to_vec());
+        }
+        self.fs.read_file_bytes(path)
+    }
+
     fn directory_exists(&self, path: &str) -> bool {
         if let Some(rest) = split_path(path) {
             return rest == "libs";

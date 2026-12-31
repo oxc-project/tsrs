@@ -48,6 +48,9 @@ impl FS for OutputRecorderFS {
     fn read_file(&self, path: &str) -> Option<String> {
         self.fs.read_file(path)
     }
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.fs.read_file_bytes(path)
+    }
     // recorderfs.go:21
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         self.fs.write_file(path, data)?;

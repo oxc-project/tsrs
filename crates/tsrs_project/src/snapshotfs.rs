@@ -15,7 +15,8 @@ use crate::dirty::{
 };
 use crate::filechange::{FileChangeExpander, FileChangeSummary};
 use crate::overlayfs::{
-    CachedFile, FileHandle, LayeredFileSystem, OverlayMap, ToPath, hash_string_128, new_cached_file,
+    CachedFile, FileContent, FileHandle, LayeredFileSystem, OverlayMap, ToPath, hash_string_128,
+    new_cached_file,
 };
 
 pub trait FileHandleSource {
@@ -27,6 +28,10 @@ pub trait FileSource: FileHandleSource + Send + Sync {
     fn fs(&self) -> &dyn FS;
     fn file_exists(&self, file_name: &str, path: &Path) -> bool;
     fn get_accessible_entries(&self, path: &str) -> Entries;
+    fn read_file_bytes(&self, file_name: &str, path: &Path) -> Option<Vec<u8>> {
+        let _ = path;
+        self.fs().read_file_bytes(file_name)
+    }
 }
 
 pub struct CachedLayeredFileSystem {
@@ -87,6 +92,9 @@ impl FS for CachedLayeredFileSystem {
     }
     fn read_file(&self, path: &str) -> Option<String> {
         self.fs.read_file(path)
+    }
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.fs.read_file_bytes(path)
     }
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         self.fs.write_file(path, data)
@@ -212,6 +220,13 @@ impl FileSource for SnapshotFS {
             |path| self.cache_files.contains_key(path) || self.fs.file_exists(path),
             self.fs.use_case_sensitive_file_names(),
         )
+    }
+
+    fn read_file_bytes(&self, file_name: &str, path: &Path) -> Option<Vec<u8>> {
+        if let Some(file) = self.cache_files.get(path) {
+            return Some(file.content().as_bytes().to_vec());
+        }
+        self.fs.read_file_bytes(file_name)
     }
 }
 
@@ -983,6 +998,15 @@ impl FileSource for SnapshotFSBuilder {
         &*self.fs
     }
 
+    fn read_file_bytes(&self, file_name: &str, path: &Path) -> Option<Vec<u8>> {
+        if let Some(entry) = self.cache_files.load(path) {
+            return self
+                .reload_entry_if_needed(&entry)
+                .map(|file| file.content().as_bytes().to_vec());
+        }
+        self.fs.read_file_bytes(file_name)
+    }
+
     // snapshotfs.go:323
     fn file_exists(&self, file_name: &str, path: &Path) -> bool {
         if self.cache_files.load_clean_with(path, |file| file.matches_disk_text()) == Some(true) {
@@ -1291,6 +1315,12 @@ impl FS for SourceFS {
     // snapshotfs.go:861
     fn read_file(&self, path: &str) -> Option<String> {
         self.get_file(path).map(|fh| fh.content().to_string())
+    }
+
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        let path_key = (self.to_path)(path);
+        self.track_path(path, &path_key);
+        self.source_ref().read_file_bytes(path, &path_key)
     }
 
     // snapshotfs.go:884

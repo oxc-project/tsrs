@@ -130,8 +130,10 @@ impl ExpectedValue for TypeScriptFields {
     }
 }
 
-pub fn parse(data: &str) -> Result<Fields, String> {
-    let value = json::parse(data)?;
+pub fn parse(data: &[u8]) -> Result<Fields, String> {
+    // Go's json.Unmarshal (v2 defaults) rejects invalid UTF-8; Go's vfs ReadFile preserves the raw bytes.
+    let text = std::str::from_utf8(data).map_err(|_| "jsontext: invalid UTF-8".to_string())?;
+    let value = json::parse(text)?;
     let mut parsed = Fields::default();
     let mut type_script: Expected<TypeScriptFields> = Expected::default();
     match &value {

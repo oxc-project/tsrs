@@ -470,6 +470,20 @@ impl FS for OverlayFS {
         self.get_file(file_name).map(|file| file.content().to_string())
     }
 
+    fn read_file_bytes(&self, file_name: &str) -> Option<Vec<u8>> {
+        let path = (self.to_path)(file_name);
+        {
+            let st = self.mu.read().unwrap();
+            if let Some(overlay) = st.overlays.get(&path) {
+                return Some(overlay.content().as_bytes().to_vec());
+            }
+            if st.overlay_directories.contains_key(&path) {
+                return None;
+            }
+        }
+        self.host.fs().read_file_bytes(file_name)
+    }
+
     // overlayfs.go:287
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         self.host.fs().write_file(path, data)

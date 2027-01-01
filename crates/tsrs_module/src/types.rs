@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use bitflags::bitflags;
 use tsrs_ast::Diagnostic;
@@ -12,6 +13,23 @@ use crate::resolver::DiagAndArgs;
 pub trait ResolutionHost: Send + Sync {
     fn fs(&self) -> &dyn FS;
     fn get_current_directory(&self) -> &str;
+}
+
+/// The host of a resolver: borrowed for the resolver's life, or shared with the program that owns it.
+#[derive(Clone)]
+pub enum ResolutionHostRef<'h> {
+    Borrowed(&'h dyn ResolutionHost),
+    Shared(Arc<dyn ResolutionHost>),
+}
+
+impl<'h> std::ops::Deref for ResolutionHostRef<'h> {
+    type Target = dyn ResolutionHost + 'h;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            ResolutionHostRef::Borrowed(host) => *host,
+            ResolutionHostRef::Shared(host) => &**host,
+        }
+    }
 }
 
 pub trait Resolver: Send + Sync {

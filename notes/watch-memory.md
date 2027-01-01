@@ -25,8 +25,7 @@ Before the fix this happened after 16 round trips (about 10 minutes of switching
   (`Program::for_each_diagnostic_file`) are freed. `-b --watch` does the same after each cycle over the host's
   cache and the tasks' programs.
 - The frees run on one thread in queue order (`Freer`), so a file region goes only after the programs that
-  referred to it. This also orders `SharedProgramData::free` after the frees of the programs that shared it, which
-  separate free threads did not guarantee.
+  referred to it. The data programs share (`processed`, the project reference file mapper) goes with the last of them.
 - `arena::enter_owner` / `enter_table_owner`: once any registered region exists, an object of the unregistered
   scratch region entered on this thread (a watch checker's) keeps its lazily filled data in that region, as when no
   region is registered. Before, it went to the thread arena: +0.45 GB over 80 soak cycles.

@@ -136,7 +136,8 @@ pub struct ProcessedFiles {
     // the program is disposed.
     pub(crate) duplicate_source_files: Vec<DuplicateSourceFile>,
     pub(crate) files_by_path: FxHashMap<Path, P<SourceFile>>,
-    pub(crate) project_reference_file_mapper: Option<&'static ProjectReferenceFileMapper>,
+    pub(crate) project_reference_file_mapper: Option<Arc<ProjectReferenceFileMapper>>,
+    pub(crate) dts_faking_host: Option<Arc<dyn module::ResolutionHost>>,
     pub(crate) missing_files: Vec<String>,
     pub(crate) resolved_modules: FxHashMap<Path, ModeAwareCache<P<ResolvedModule>>>,
     pub(crate) type_resolutions_in_file:
@@ -176,20 +177,22 @@ fn add_project_reference_tasks(
     let mut mapper =
         ProjectReferenceFileMapper::new(opts.config, opts.can_use_project_reference_source());
     let resolution_host = resolution_host_for(Arc::clone(host));
-    mapper.loader_host = Some(resolution_host);
     let project_references = opts.config.resolved_project_reference_paths();
     if project_references.is_empty() {
         return ProjectReferenceFileMapperBuilder {
-            mapper: Box::leak(Box::new(mapper)),
+            mapper: Arc::new(mapper),
             host: resolution_host,
+            dts_faking_host: None,
         };
     }
 
     let mut parser = ProjectReferenceParser::new(&**host);
     let mut root_tasks = parser.create_project_reference_parse_tasks(project_references);
     parser.parse(ctx, &mut root_tasks, &mut mapper);
-    let mapper: &'static ProjectReferenceFileMapper = Box::leak(Box::new(mapper));
-    ProjectReferenceFileMapperBuilder { mapper, host: mapper.resolution_host(resolution_host) }
+    let mapper = Arc::new(mapper);
+    let dts_faking_host = mapper.dts_faking_host(&resolution_host);
+    let host = dts_faking_host.clone().unwrap_or(resolution_host);
+    ProjectReferenceFileMapperBuilder { mapper, host, dts_faking_host }
 }
 
 pub(crate) fn process_all_program_files(
@@ -197,25 +200,6 @@ pub(crate) fn process_all_program_files(
     opts: &ProgramOptions,
     single_threaded: bool,
 ) -> Result<(ProcessedFiles, P<module::ResolutionData>, Option<String>), ContextError> {
-    // The mapper (with its resolution hosts) is leaked for the program to own (`SharedProgramData`). If loading
-    // unwinds (a panic while loading, e.g. the module resolver's `Unexpected moduleResolution`, which the API turns
-    // into an error) or is cancelled, no program will own it: free it then. Declared before the resolver and loader,
-    // so it is dropped after them.
-    struct FreeMapperOnUnwind(&'static ProjectReferenceFileMapper, std::cell::Cell<bool>);
-    impl Drop for FreeMapperOnUnwind {
-        fn drop(&mut self) {
-            if std::thread::panicking() || self.1.get() {
-                // SAFETY: loading unwound or was cancelled, so no program was created from this mapper; the resolver
-                // and loader that referred to it were dropped first.
-                unsafe {
-                    crate::program::free_project_reference_file_mapper(
-                        std::ptr::from_ref::<ProjectReferenceFileMapper>(self.0).cast_mut(),
-                    );
-                };
-            }
-        }
-    }
-
     let _regions = crate::programregions::enter(opts.regions.as_deref());
     let compiler_options = opts.config.compiler_options().unwrap();
     let root_files = opts.config.file_names();
@@ -231,13 +215,11 @@ pub(crate) fn process_all_program_files(
     let host = Arc::clone(&opts.host);
     let project_references =
         add_project_reference_tasks(ctx, &opts.program_config(), &host, single_threaded);
-    let free_mapper = FreeMapperOnUnwind(project_references.mapper, std::cell::Cell::new(false));
     if let Some(err) = ctx.err() {
-        free_mapper.1.set(true);
         return Err(err);
     }
     let resolver_options = module::ResolverOptions {
-        host: project_references.host,
+        host: module::ResolutionHostRef::Shared(Arc::clone(&project_references.host)),
         compiler_options,
         typings_location: opts.typings_location.clone(),
         project_name: opts.project_name.clone(),
@@ -371,7 +353,6 @@ pub(crate) fn process_all_program_files(
         },
     );
     if let Some(err) = ctx.err() {
-        free_mapper.1.set(true);
         return Err(err);
     }
 
@@ -381,7 +362,6 @@ pub(crate) fn process_all_program_files(
         || FilesParser::get_processed_files(ctx, &mut loader),
     );
     let Some(processed) = processed else {
-        free_mapper.1.set(true);
         return Err(ctx.err().unwrap_or(ContextError::Canceled));
     };
     let resolution_data = loader.resolver.get_resolution_data();
@@ -529,7 +509,7 @@ impl FileLoader {
 
     fn source_file_parser(&self) -> SourceFileParser<'_> {
         SourceFileParser {
-            project_references: self.project_references.mapper,
+            project_references: &self.project_references.mapper,
             host: &*self.host,
             content_mapper_mu: &self.content_mapper_mu,
         }
@@ -1034,7 +1014,7 @@ pub(crate) fn source_file_meta_data(
     let package_json_scope = resolver
         .get_resolution_data()
         .get()
-        .new_resolver(project_references.host)
+        .new_resolver(&*project_references.host)
         .get_package_scope_for_path(&tspath::get_directory_path_cow(file_name));
     let module_resolution_kind =
         opts.config.compiler_options().unwrap().get_module_resolution_kind();
@@ -1225,7 +1205,7 @@ impl FileLoader {
 impl PrefetchContext<'_> {
     pub(crate) fn source_file_parser(&self) -> SourceFileParser<'_> {
         SourceFileParser {
-            project_references: self.project_references.mapper,
+            project_references: &self.project_references.mapper,
             host: self.host,
             content_mapper_mu: self.content_mapper_mu,
         }

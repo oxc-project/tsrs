@@ -757,13 +757,8 @@ impl Project {
             (Some(old), true) => old.base.clone(),
             _ => region.clone(),
         };
-        let owner = Arc::new(ProgramOwner::new(
-            new_program_result,
-            checker_pool.clone(),
-            region,
-            base,
-            !program_cloned,
-        ));
+        let owner =
+            Arc::new(ProgramOwner::new(new_program_result, checker_pool.clone(), region, base));
         if let Some(pool) = &checker_pool {
             pool.set_owner(Arc::downgrade(&owner));
         }

@@ -1135,7 +1135,7 @@ impl Orchestrator {
                 // full build that shares nothing, and nothing reads it after its task (statistics and diagnostics are
                 // already taken).
                 // SAFETY: see above; no checker handle of it is held.
-                unsafe { tsrs_compiler::free_unshared_program(program.get_program()) };
+                unsafe { tsrs_compiler::free_program(program.get_program()) };
             }
             // In watch mode the task keeps the program as the old state of its next build, which drops it
             // (`BuildTask::compile_and_emit`).

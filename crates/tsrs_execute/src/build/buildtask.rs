@@ -186,11 +186,10 @@ pub struct BuildTask {
 }
 
 // tsrs-only (watch mode): what a task's full build allocated beside its program, which the programs `reuse_program`
-// made from it share (`BuildTask::replace_watch_program`): its processed-file data, the regions of what its file loader
+// made from it share (`BuildTask::replace_watch_program`): the regions of what its file loader
 // allocated (resolutions, include reasons, the processed-file data), and its files, which the processed-file data refers
 // to (`BuildTask::add_live_watch_files`).
 struct WatchFullBuild {
-    shared: tsrs_compiler::SharedProgramData,
     regions: Arc<tsrs_compiler::ProgramRegions>,
     files: Vec<P<tsrs_ast::SourceFile>>,
 }
@@ -573,11 +572,7 @@ impl BuildTask {
     ) {
         *self.watch_incremental.lock().unwrap() = Some((incremental, snapshot_diagnostics));
         let old_full_build = full_build_regions.and_then(|regions| {
-            let full_build = WatchFullBuild {
-                shared: tsrs_compiler::shared_program_data(program),
-                regions,
-                files: program.get_source_files().to_vec(),
-            };
+            let full_build = WatchFullBuild { regions, files: program.get_source_files().to_vec() };
             self.watch_full_build.lock().unwrap().replace(full_build)
         });
         let previous = self.watch_program.lock().unwrap().replace(program);
@@ -588,10 +583,7 @@ impl BuildTask {
             }
             drop(old_snapshot_diagnostics);
             if let Some(old_full_build) = old_full_build {
-                // SAFETY: every program since that full build shared this data, and each was freed when the next one
-                // replaced it (above, for the last one, after the earlier ones); the new full build has its own.
-                unsafe { old_full_build.shared.free() };
-                // Last: the programs and the shared data above point into them.
+                // Last: the programs above point into them.
                 drop(old_full_build.regions);
             }
         });
@@ -619,9 +611,7 @@ impl BuildTask {
                 unsafe { tsrs_compiler::free_program(program) };
             }
             if let Some(full_build) = full_build {
-                // SAFETY: as in `replace_watch_program`; the last program that shared this data was freed above.
-                unsafe { full_build.shared.free() };
-                // Last: the program and the shared data above point into them.
+                // Last: the program above points into them.
                 drop(full_build.regions);
             }
         });
@@ -658,7 +648,7 @@ impl BuildTask {
         unsafe { tsrs_incremental::Program::drop_replaced(program) };
         // SAFETY: a full build (`new_program`; batch builds never reuse a program), so it shares nothing with another
         // version, and no checker handle of it is held once its task is built.
-        unsafe { tsrs_compiler::free_unshared_program(compiler_program) };
+        unsafe { tsrs_compiler::free_program(compiler_program) };
         // The diagnostics were detached in `build_or_clean_project` before this runs, so the loader regions can be
         // dropped regardless of whether any diagnostics were reported.
         drop(regions);

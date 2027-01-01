@@ -34,7 +34,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{self as ast, Kind, Node, SourceFile};
 use tsrs_compiler::Program;
 use tsrs_core::tspath::{self, Path};
-use tsrs_core::{CompilerOptions, P, Tristate, json, json::Value};
+use tsrs_core::{CompilerOptions, P, Pattern, PatternKind, Tristate, json, json::Value};
 use tsrs_incremental::referencemap::ReferenceMap;
 use tsrs_incremental::snapshot::Snapshot;
 use tsrs_incremental::{BuildInfo, BuildInfoReader};
@@ -612,6 +612,11 @@ struct ProgramFacts {
     /// The files that change how files look that do not refer to them, and those files: the modules that a file augments,
     /// in order. An empty list stands for every file.
     reach: FxHashMap<Path, Vec<Path>>,
+    /// The files with a `declare module "name"` that is an augmentation.
+    augmented: FxHashMap<Path, Augmented>,
+    /// Whether an augmentation adds an alias to a module. What is added to that name goes to another module.
+    adds_alias: bool,
+    ambient_modules: AmbientModules,
 }
 
 impl ProgramFacts {
@@ -627,40 +632,23 @@ impl ProgramFacts {
             imported: Vec<P<SourceFile>>,
             implicit: Vec<P<SourceFile>>,
             reach: Option<Vec<Path>>,
+            augmented: Option<Augmented>,
         }
         let resolve = |file: P<SourceFile>, specifier: P<Node>| {
             let module = program.get_resolved_module_from_module_specifier(file, specifier)?;
             module_file(program, module.resolved_file_name)
         };
-        // Exact ambient module names shadow resolved package files (`try_find_ambient_module` runs first in the
-        // checker), so any augmentation matching one must conservatively invalidate every file (`reach = []`).
-        let ambient_module_names: FxHashSet<&str> = program
-            .get_source_files()
-            .iter()
-            .flat_map(|&file| {
-                let top_level = (!ast::is_external_or_common_js_module(file))
-                    .then(|| {
-                        file.statements()
-                            .nodes()
-                            .iter()
-                            .copied()
-                            .filter(|&statement| ast::is_module_with_string_literal_name(statement))
-                            .filter_map(|statement| statement.name().map(|name| name.text()))
-                    })
-                    .into_iter()
-                    .flatten();
-                file.ambient_module_names().iter().copied().chain(top_level)
-            })
-            .collect();
+        let ambient_modules = AmbientModules::new(program, resolve);
+        let mut adds_alias = false;
         let augmentations_with_alias: FxHashSet<P<SourceFile>> = program
             .get_source_files()
             .iter()
             .flat_map(|&file| file.module_augmentations().iter().map(move |&name| (file, name)))
             .filter(|(_, name)| {
-                ast::is_string_literal(*name)
-                    && !ambient_module_names.contains(name.text())
-                    && name.parent().is_some_and(has_alias)
+                ast::is_string_literal(*name) && name.parent().is_some_and(has_alias)
             })
+            .inspect(|_| adds_alias = true)
+            .filter(|(_, name)| !ambient_modules.names.contains(name.text()))
             .filter_map(|(file, name)| resolve(file, name))
             .collect();
         let of_file = |&file: &P<SourceFile>| {
@@ -669,27 +657,26 @@ impl ProgramFacts {
             {
                 of_file.outside = xxh3_64(name.as_bytes());
             }
-            let augmented: Vec<_> = file
-                .module_augmentations()
-                .iter()
-                .filter(|name| ast::is_string_literal(**name))
-                .map(|&name| {
-                    if ambient_module_names.contains(name.text()) {
-                        return None;
-                    }
-                    Some((resolve(file, name)?, name.parent()?))
-                })
+            let augmentations = file.module_augmentations().iter().copied();
+            let augmentations: Vec<_> = augmentations
+                .filter(|&name| ast::is_string_literal(name))
+                .map(|name| (name, resolve(file, name)))
                 .collect();
+            if !augmentations.is_empty() {
+                of_file.augmented = Some(augmented_modules(
+                    program,
+                    &augmentations,
+                    &augmentations_with_alias,
+                    &ambient_modules,
+                ));
+            }
             // `export as namespace` makes a global name.
             let is_global = |node: &P<Node>| node.kind() == Kind::NamespaceExportDeclaration;
             if file.is_declaration_file() && file.statements().nodes().iter().any(is_global) {
                 of_file.reach = Some(Vec::new());
-            } else if !augmented.is_empty() {
-                let modules = augmented.into_iter().collect::<Option<_>>();
-                let modules = modules.and_then(|modules| {
-                    augmented_files(program, modules, &augmentations_with_alias)
-                });
-                of_file.reach = Some(modules.unwrap_or_default());
+            } else if let Some(augmented) = &of_file.augmented {
+                let is_any = augmented.has_ambient || augmented.has_unknown;
+                of_file.reach = Some(if is_any { Vec::new() } else { augmented.files.clone() });
             }
             let Some(modules) = program.get_resolved_modules().get(file.path()) else {
                 return (file, of_file);
@@ -734,6 +721,9 @@ impl ProgramFacts {
             imported: FxHashSet::default(),
             importing_scripts: FxHashMap::default(),
             reach: FxHashMap::default(),
+            augmented: FxHashMap::default(),
+            adds_alias,
+            ambient_modules,
         };
         let mut implicit: FxHashSet<Path> = FxHashSet::default();
         for (file, of_file) in files {
@@ -742,6 +732,9 @@ impl ProgramFacts {
             }
             if let Some(reach) = of_file.reach {
                 facts.reach.insert(file.path().clone(), reach);
+            }
+            if let Some(augmented) = of_file.augmented {
+                facts.augmented.insert(file.path().clone(), augmented);
             }
             if file.is_js() {
                 for module in &of_file.imported {
@@ -797,22 +790,138 @@ impl ProgramFacts {
     }
 }
 
-/// The files whose declarations the augmentations add to: the modules that they name, and where those have the names from
-/// that they only export again. `None` if that can be any file: one of the modules is in `with_alias`, those that an
-/// augmentation adds an alias to.
-fn augmented_files(
+/// Names from the `declare module "name"` statements in `file` that are not augmentations.
+fn ambient_module_names(file: P<SourceFile>) -> impl Iterator<Item = &'static str> {
+    let statements =
+        (!ast::is_external_or_common_js_module(file)).then(|| file.statements().nodes());
+    statements
+        .into_iter()
+        .flatten()
+        .filter(|&&statement| ast::is_module_with_string_literal_name(statement))
+        .filter_map(|statement| statement.name().map(|name| name.text()))
+}
+
+/// The ambient modules of a program.
+struct AmbientModules {
+    names: FxHashSet<&'static str>,
+    /// The patterns in `names`, which contain a `*`.
+    wildcards: Vec<Pattern>,
+    /// The files that ambient modules export from.
+    exported: Vec<P<SourceFile>>,
+}
+
+impl AmbientModules {
+    fn new(
+        program: &Program,
+        resolve: impl Fn(P<SourceFile>, P<Node>) -> Option<P<SourceFile>>,
+    ) -> AmbientModules {
+        let mut modules = AmbientModules {
+            names: FxHashSet::default(),
+            wildcards: Vec::new(),
+            exported: Vec::new(),
+        };
+        for &file in program.get_source_files() {
+            let mut has_modules = false;
+            for name in ambient_module_names(file) {
+                has_modules = true;
+                let pattern = tsrs_core::try_parse_pattern(name);
+                if modules.names.insert(name) && matches!(pattern.kind, PatternKind::Wildcard(_)) {
+                    modules.wildcards.push(pattern);
+                }
+            }
+            if has_modules {
+                let specifiers = file.imports().iter().filter(|&&name| is_exported_from(name));
+                modules.exported.extend(specifiers.filter_map(|&name| resolve(file, name)));
+            }
+        }
+        modules
+    }
+
+    /// Whether `specifier`, which resolves to `target`, stands for an ambient module. An exact name shadows the file, and a
+    /// wildcard shadows it for imports with attributes.
+    fn has(&self, specifier: P<Node>, target: Option<P<SourceFile>>) -> bool {
+        let has_attributes = || {
+            specifier.parent().is_some_and(|parent| match parent.kind() {
+                Kind::ExportDeclaration => parent.as_export_declaration().attributes().is_some(),
+                Kind::ImportDeclaration => parent.as_import_declaration().attributes().is_some(),
+                _ => false,
+            })
+        };
+        let name = specifier.text();
+        self.names.contains(name)
+            || self.wildcards.iter().any(|pattern| pattern.matches(name))
+                && (target.is_none() || has_attributes())
+    }
+
+    /// The ambient modules that can change if the file declaring `name` moves. If two matching wildcards have the same
+    /// prefix before the `*`, the one in the earlier file wins: `*.css` can shadow `*.module.css`.
+    fn overlapping<'a>(&'a self, name: &'static str) -> impl Iterator<Item = &'a str> {
+        let longer = name.split_once('*').into_iter().flat_map(move |(start, end)| {
+            self.wildcards.iter().map(|other| other.text.as_str()).filter(move |&other| {
+                other != name
+                    && other.split_once('*').is_some_and(|(other_start, other_end)| {
+                        start == other_start && other_end.ends_with(end)
+                    })
+            })
+        });
+        std::iter::once(name).chain(longer)
+    }
+}
+
+/// Whether an ambient module can export from the module that `specifier`, in its declaration, names.
+fn is_exported_from(specifier: P<Node>) -> bool {
+    // The statement can give a name from an import to others: `import { A } from 'a'; export { A };`.
+    let exports_import = |&statement: &P<Node>| match statement.kind() {
+        Kind::ExportDeclaration | Kind::ImportEqualsDeclaration => true,
+        Kind::ExportAssignment => statement.as_export_assignment().is_export_equals(),
+        Kind::ModuleDeclaration => has_alias(statement),
+        _ => false,
+    };
+    specifier.parent().is_some_and(|parent| match parent.kind() {
+        Kind::ExportDeclaration | Kind::ExternalModuleReference => true,
+        Kind::ImportDeclaration => {
+            parent.parent().is_some_and(|block| block.statements().iter().any(exports_import))
+        }
+        _ => false,
+    })
+}
+
+/// What the augmentations of a file add to.
+#[derive(Default)]
+struct Augmented {
+    /// The modules that they name, and the files that those, or ambient modules, export from.
+    files: Vec<Path>,
+    /// Whether they add to an ambient module. Files that import one have no reference to it.
+    has_ambient: bool,
+    /// Whether they could add to any other file: a module that they name is not found, or an augmentation adds an alias
+    /// to one of `files`.
+    has_unknown: bool,
+}
+
+/// `with_alias` has the modules that an augmentation adds an alias to.
+fn augmented_modules(
     program: &Program,
-    augmentations: Vec<(P<SourceFile>, P<Node>)>,
+    augmentations: &[(P<Node>, Option<P<SourceFile>>)],
     with_alias: &FxHashSet<P<SourceFile>>,
-) -> Option<Vec<Path>> {
-    let mut paths: Vec<Path> = Vec::new();
+    ambient_modules: &AmbientModules,
+) -> Augmented {
+    let mut augmented = Augmented::default();
     // `None` stands for all names of the module.
     let mut next: Vec<(P<SourceFile>, Option<Name>)> = Vec::new();
-    for (module, block) in augmentations {
-        paths.push(module.path().clone());
-        let statements =
-            block.as_module_declaration().body().filter(|&body| ast::is_module_block(body));
-        for &statement in statements.iter().flat_map(|block| block.statements()) {
+    for &(name, module) in augmentations {
+        let is_ambient = ambient_modules.has(name, module);
+        augmented.has_ambient |= is_ambient;
+        let Some(module) = module.filter(|_| !is_ambient) else {
+            augmented.has_unknown |= !is_ambient;
+            continue;
+        };
+        augmented.files.push(module.path().clone());
+        let body = name.parent().and_then(|block| block.as_module_declaration().body());
+        for &statement in body
+            .filter(|&body| ast::is_module_block(body))
+            .iter()
+            .flat_map(|body| body.statements())
+        {
             match declared_names(statement) {
                 Some(names) => next.extend(names.into_iter().map(|name| (module, Some(name)))),
                 None => next.push((module, None)),
@@ -820,25 +929,33 @@ fn augmented_files(
         }
     }
     let mut seen: FxHashSet<(P<SourceFile>, Option<Name>)> = FxHashSet::default();
-    while let Some((module, name)) = next.pop() {
-        if with_alias.contains(&module) {
-            return None;
+    let mut follows_ambient = false;
+    loop {
+        if augmented.has_ambient && !follows_ambient {
+            follows_ambient = true;
+            for &module in &ambient_modules.exported {
+                augmented.files.push(module.path().clone());
+                next.push((module, None));
+            }
         }
+        let Some((module, name)) = next.pop() else { break };
+        augmented.has_unknown |= with_alias.contains(&module);
         if !seen.insert((module, name)) {
             continue;
         }
         for (specifier, name) in names_from_others(module, name) {
             let resolved = program.get_resolved_module_from_module_specifier(module, specifier);
             let target = resolved.and_then(|to| module_file(program, to.resolved_file_name));
+            augmented.has_ambient |= ambient_modules.has(specifier, target);
             if let Some(target) = target {
-                paths.push(target.path().clone());
+                augmented.files.push(target.path().clone());
                 next.push((target, name));
             }
         }
     }
-    paths.sort_unstable();
-    paths.dedup();
-    Some(paths)
+    augmented.files.sort_unstable();
+    augmented.files.dedup();
+    augmented
 }
 
 /// Whether a [`Shape`] says what other files see of `file`, and not just its text.

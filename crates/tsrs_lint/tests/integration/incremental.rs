@@ -722,6 +722,327 @@ fn a_deleted_ambient_module_is_followed_from_its_old_references() {
     assert_eq!(project.lint().on("src/a.ts"), NONE);
 }
 
+/// An augmentation follows `export from` to the module that declares the name.
+#[test]
+fn an_augmentation_is_followed_into_an_ambient_module() {
+    let augmentation = |result: &str| {
+        format!(
+            "import './api';\ndeclare module './api' {{\n  interface Api {{ extra(): {result} }}\n}}\n"
+        )
+    };
+    for (name, library, from, exported) in [
+        ("star", "'library'", "'library'", "*"),
+        ("named", "'library'", "'library'", "{ Api }"),
+        ("wildcard", "'virtual:*'", "'virtual:api'", "*"),
+        // With attributes, a wildcard wins over the file.
+        ("attributes", "'./*' with { type: 'x' }", "'./use' with { type: 'x' }", "*"),
+    ] {
+        let project = Project::new(
+            &format!("augmented-ambient-{name}"),
+            &["no-floating-promises"],
+            &[
+                (
+                    "src/library.d.ts",
+                    &format!(
+                        "declare module {library} {{\n  export interface Api {{ id: number }}\n}}\n"
+                    ),
+                ),
+                ("src/api.ts", &format!("export {exported} from {from};\n")),
+                ("src/augmentation.ts", &augmentation("void")),
+                (
+                    "src/use.ts",
+                    &format!(
+                        "import type {{ Api }} from {from};\nexport const run = (api: Api) => {{\n  api.extra();\n}};\n"
+                    ),
+                ),
+            ],
+        );
+        assert_eq!(project.lint().on("src/use.ts"), NONE, "{name}");
+        project.write("src/augmentation.ts", &augmentation("Promise<void>"));
+        assert_ne!(project.lint().on("src/use.ts"), NONE, "{name}");
+    }
+}
+
+/// If two files declare overloads of one function, those of the later file come first.
+#[test]
+fn the_order_of_the_files_that_declare_a_module_counts() {
+    let ambient = |name: &str, result: &str| {
+        format!("declare module '{name}' {{\n  export function run(): {result};\n}}\n")
+    };
+    let augmentation = |name: &str, result: &str| {
+        format!(
+            "import '{name}';\ndeclare module '{name}' {{\n  interface Api {{ run(): {result} }}\n}}\n"
+        )
+    };
+    let names_augmentation = |name: &str, result: &str| {
+        format!(
+            "import '{name}';\ndeclare module '{name}' {{\n  namespace Names {{\n    interface Api {{ run(): {result} }}\n  }}\n}}\n"
+        )
+    };
+    let use_function = |name: &str| format!("import {{ run }} from '{name}';\nrun();\n");
+    let use_method = |name: &str| {
+        format!(
+            "import type {{ Api }} from '{name}';\nexport const start = (api: Api) => {{\n  api.run();\n}};\n"
+        )
+    };
+    let interface = "export interface Api { id: number }\n";
+    let (promise, void) = ("Promise<void>", "void");
+    let cases = [
+        (
+            "ambient",
+            "b.d.ts",
+            vec![
+                ("src/a.d.ts", ambient("library", promise)),
+                ("src/b.d.ts", ambient("library", void)),
+                ("src/use.ts", use_function("library")),
+            ],
+        ),
+        (
+            "wildcard",
+            "b.d.ts",
+            vec![
+                ("src/a.d.ts", ambient("virtual:*", promise)),
+                ("src/b.d.ts", ambient("virtual:*", void)),
+                ("src/use.ts", use_function("virtual:library")),
+            ],
+        ),
+        (
+            "augmentation",
+            "b.ts",
+            vec![
+                ("src/a.ts", augmentation("./module", promise)),
+                ("src/b.ts", augmentation("./module", void)),
+                ("src/module.ts", interface.to_owned()),
+                ("src/use.ts", use_method("./module")),
+            ],
+        ),
+        (
+            "augmented-export",
+            "b.ts",
+            vec![
+                ("src/a.ts", augmentation("./index", promise)),
+                ("src/b.ts", augmentation("./module", void)),
+                ("src/index.ts", "export * from './module';\n".to_owned()),
+                ("src/module.ts", interface.to_owned()),
+                ("src/use.ts", use_method("./module")),
+            ],
+        ),
+        (
+            "augmented-ambient",
+            "b.ts",
+            vec![
+                ("src/a.ts", augmentation("library", promise)),
+                ("src/b.ts", augmentation("library", void)),
+                ("src/library.d.ts", format!("declare module 'library' {{\n  {interface}}}\n")),
+                ("src/use.ts", use_method("library")),
+            ],
+        ),
+        (
+            "augmented-export-of-ambient",
+            "b.ts",
+            vec![
+                ("src/a.ts", augmentation("node:library", promise)),
+                ("src/b.ts", augmentation("library", void)),
+                (
+                    "src/library.d.ts",
+                    format!(
+                        "declare module 'library' {{\n  {interface}}}\ndeclare module 'node:library' {{\n  export * from 'library';\n}}\n"
+                    ),
+                ),
+                ("src/use.ts", use_method("library")),
+            ],
+        ),
+        (
+            "augmented-export-of-package",
+            "b.ts",
+            vec![
+                ("node_modules/package/index.d.ts", interface.to_owned()),
+                ("src/a.ts", augmentation("library", promise)),
+                ("src/b.ts", augmentation("package", void)),
+                (
+                    "src/library.d.ts",
+                    "declare module 'library' {\n  export * from 'package';\n}\n".to_owned(),
+                ),
+                ("src/use.ts", use_method("package")),
+            ],
+        ),
+        (
+            "augmented-export-of-import",
+            "b.ts",
+            vec![
+                ("node_modules/package/index.d.ts", interface.to_owned()),
+                ("src/a.ts", augmentation("library", promise)),
+                ("src/b.ts", augmentation("package", void)),
+                (
+                    "src/library.d.ts",
+                    "declare module 'library' {\n  import * as all from 'package';\n  export = all;\n}\n".to_owned(),
+                ),
+                ("src/use.ts", use_method("package")),
+            ],
+        ),
+        (
+            "augmented-wildcard",
+            "b.ts",
+            vec![
+                ("src/a.ts", augmentation("virtual:library", promise)),
+                ("src/b.ts", augmentation("virtual:library", void)),
+                ("src/library.d.ts", format!("declare module 'virtual:*' {{\n  {interface}}}\n")),
+                ("src/use.ts", use_method("virtual:library")),
+            ],
+        ),
+        // `0bridge` gives an interface of `module` another name in `index`, and `a` adds to that.
+        (
+            "augmented-alias",
+            "b.ts",
+            vec![
+                (
+                    "src/0bridge.ts",
+                    "import './index';\nimport * as module from './module';\ndeclare module './index' {\n  namespace Names {\n    export import Api = module.Names.Api;\n  }\n}\n"
+                        .to_owned(),
+                ),
+                ("src/a.ts", names_augmentation("./index", promise)),
+                ("src/b.ts", names_augmentation("./module", void)),
+                ("src/index.ts", "export namespace Names {}\n".to_owned()),
+                ("src/module.ts", format!("export namespace Names {{\n  {interface}}}\n")),
+                (
+                    "src/use.ts",
+                    "import type { Names } from './module';\nexport const start = (api: Names.Api) => {\n  api.run();\n};\n"
+                        .to_owned(),
+                ),
+            ],
+        ),
+        // `a` also affects every file through `export as namespace`.
+        (
+            "augmentation-with-global-name",
+            "b.ts",
+            vec![
+                (
+                    "src/a.d.ts",
+                    format!("export as namespace Library;\n{}", augmentation("./module", promise)),
+                ),
+                ("src/b.ts", augmentation("./module", void)),
+                ("src/module.ts", interface.to_owned()),
+                ("src/use.ts", use_method("./module")),
+            ],
+        ),
+        // If two wildcards match, the earlier one wins. `use` refers to both files in either order.
+        (
+            "overlapping-wildcards",
+            "b.d.ts",
+            vec![
+                ("src/a.d.ts", ambient("virtual:*", void)),
+                (
+                    "src/b.d.ts",
+                    format!("{}{}", ambient("virtual:*.css", promise), ambient("other", void)),
+                ),
+                (
+                    "src/use.ts",
+                    format!(
+                        "import 'other';\nimport 'virtual:b';\n{}",
+                        use_function("virtual:a.css")
+                    ),
+                ),
+            ],
+        ),
+    ];
+    for (name, second, files) in cases {
+        let files: Vec<(&str, &str)> =
+            files.iter().map(|(file, text)| (*file, text.as_str())).collect();
+        let project = Project::new(&format!("order-{name}"), &["no-floating-promises"], &files);
+        project.write("src/0.ts", "export {};\n");
+        assert_eq!(project.lint().on("src/use.ts"), NONE, "{name}");
+        project.write("src/0.ts", &format!("/// <reference path=\"{second}\" />\nexport {{}};\n"));
+        assert_ne!(project.lint().on("src/use.ts"), NONE, "{name}");
+    }
+}
+
+/// Loading files earlier in the same relative order does not change the modules that they add to.
+#[test]
+fn files_that_stay_in_order_are_not_followed() {
+    let project = Project::new(
+        "same-order",
+        &["no-floating-promises"],
+        &[
+            ("src/0.ts", "export {};\n"),
+            (
+                "src/a.ts",
+                "import './module';\ndeclare module './module' {\n  interface Api { a(): void }\n}\n",
+            ),
+            (
+                "src/b.ts",
+                "import './module';\ndeclare module './module' {\n  interface Api { b(): void }\n}\n",
+            ),
+            ("src/first.d.ts", "declare module 'library' {\n  export function run(): void;\n}\n"),
+            ("src/module.ts", "export interface Api { id: number }\n"),
+            ("src/second.d.ts", "declare module 'library' {\n  export function stop(): void;\n}\n"),
+            (
+                "src/use.ts",
+                "import { run } from 'library';\nimport type { Api } from './module';\nexport const start = (api: Api) => {\n  api.a();\n  run();\n};\n",
+            ),
+        ],
+    );
+    project.lint();
+    project.write("src/0.ts", "import './use';\nexport {};\n");
+    // That file, and the three that declare the interface. `use.ts` is not linted.
+    assert_eq!(project.linted(), 4);
+}
+
+/// A change stays small if a wildcard matches the name of a file, or if an ambient module only uses a package.
+#[test]
+fn an_ambient_module_that_an_augmentation_does_not_reach_does_not_count() {
+    let augmentation = |name: &str, result: &str| {
+        format!(
+            "import '{name}';\ndeclare module '{name}' {{\n  interface Api {{ extra(): {result} }}\n}}\n"
+        )
+    };
+    let project = Project::new(
+        "ambient-not-reached",
+        &["no-floating-promises"],
+        &[
+            ("node_modules/package/index.d.ts", "export interface Api { id: number }\n"),
+            ("src/0.ts", "export {};\n"),
+            ("src/a.ts", &augmentation("./module", "void")),
+            ("src/b.ts", &augmentation("environment", "void")),
+            ("src/c.ts", &augmentation("package", "void")),
+            ("src/index.ts", "export * from './module';\n"),
+            ("src/d.ts", &augmentation("./index", "void")),
+            (
+                "src/library.d.ts",
+                "declare module '*';\ndeclare module '*.svg' {\n  import type { Api } from 'package';\n  export const api: Api;\n}\ndeclare module 'environment' {\n  export interface Api { id: number }\n}\n",
+            ),
+            ("src/module.ts", "export interface Api { id: number }\n"),
+            ("src/unrelated.ts", "export const unrelated = 1;\n"),
+        ],
+    );
+    let all = project.linted();
+    project.write("src/d.ts", &augmentation("./index", "number"));
+    assert!(project.linted() < all);
+    project.write("src/0.ts", "import './c';\nexport {};\n");
+    assert!(project.linted() < all);
+}
+
+/// Declaration files often augment packages that are not installed.
+#[test]
+fn the_order_of_augmentations_of_missing_packages_does_not_count() {
+    let augmentation = |name: &str| {
+        format!("export {{}};\ndeclare module '{name}' {{\n  interface Api {{ id: number }}\n}}\n")
+    };
+    let project = Project::new(
+        "missing-packages",
+        &["no-floating-promises"],
+        &[
+            ("src/0.ts", "export {};\n"),
+            ("src/a.d.ts", &augmentation("missing-a")),
+            ("src/b.d.ts", &augmentation("missing-b")),
+            ("src/c.ts", "export const c = 1;\n"),
+        ],
+    );
+    project.lint();
+    project.write("src/0.ts", "/// <reference path=\"b.d.ts\" />\nexport {};\n");
+    // That file, and the two that declare an interface. `c.ts` is not linted.
+    assert_eq!(project.linted(), 3);
+}
+
 #[test]
 fn a_file_that_nothing_imports_has_no_old_signature() {
     let (before, after) = ("export function b(): void {}\n", "export async function b() {}\n");

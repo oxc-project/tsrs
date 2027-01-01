@@ -1216,6 +1216,9 @@ pub struct Checker {
     pub(crate) indexed_access_types: crate::basedmap::Based<PackedMap<CacheHashKey, P<Type>>>,
     /// `is_undefined_assignable_to` (`checker_15.rs`).
     pub(crate) undefined_assignable_to_union: FxHashMap<P<Type>, bool>,
+    /// tsrs-only (`--fast`): `actual_type_variable_without_interning` answers for indexed access types
+    /// (`checker_14.rs`), whose object and index types are fixed when the type is created.
+    pub(crate) actual_type_variable_memo: FxHashMap<P<Type>, Option<P<Type>>>,
     /// `get_indexed_access_type_by_union_memoized` (`checker_13.rs`).
     pub(crate) indexed_access_union_memo: FxHashMap<(P<Type>, P<Type>, u32), Option<P<Type>>>,
     /// tsrs-only (`--fast`): cached `get_index_type` results for mapped and union types with steady-state instantiation cost.
@@ -1814,6 +1817,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         enum_nan_literal_types: FxHashMap::default(),
         indexed_access_types: crate::basedmap::Based::default(),
         undefined_assignable_to_union: FxHashMap::default(),
+        actual_type_variable_memo: FxHashMap::default(),
         indexed_access_union_memo: FxHashMap::default(),
         index_type_memo: FxHashMap::default(),
         generic_mapped_memo: FxHashMap::default(),
@@ -2386,6 +2390,7 @@ impl Checker {
             placed_symbols: Vec::new(),
             last_emit_module_format: None,
             undefined_assignable_to_union: FxHashMap::default(),
+            actual_type_variable_memo: FxHashMap::default(),
             indexed_access_union_memo: FxHashMap::default(),
             index_type_memo: FxHashMap::default(),
             generic_mapped_memo: FxHashMap::default(),

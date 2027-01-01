@@ -80,6 +80,8 @@ pub struct ProgramOptions {
     /// The language server, API, and test runner leave this on; CLI commands that never print suggestions set it to
     /// false so checkers skip suggestion-only work (`Checker::wants_suggestions`).
     pub suggestions: bool,
+    /// Lets each idle loader worker make its partially used allocator pages available to checkers.
+    pub worker_heap_handoff: Option<fn()>,
     /// tsrs-only: whether the type-check pass may retire a checker under `--maxMemory` and go on
     /// with a fresh one (checkerpool.rs `retire_checker`; the CLI's `--noEmit` check, where no later pass needs the
     /// checker that checked a file).
@@ -137,6 +139,7 @@ impl ProgramOptions {
             leaf_files: crate::fileregions::LeafMode::Off,
             borrow_import_names: false,
             suggestions: true,
+            worker_heap_handoff: None,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -171,6 +174,7 @@ impl ProgramOptions {
             leaf_files: crate::fileregions::LeafMode::Off,
             borrow_import_names: false,
             suggestions: config.suggestions,
+            worker_heap_handoff: None,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -321,6 +325,7 @@ pub struct ProgramCore {
     pub tsgo_import_adjacency: OnceLock<Arc<[Vec<usize>]>>,
     // tsrs-only: `ProgramOptions::checker_recycling`.
     pub(crate) checker_recycling: bool,
+    pub(crate) worker_heap_handoff: Option<fn()>,
     canonical_diagnostics: bool,
     // tsrs-only: whether the program has the built-in checker pool (Go `compilerCheckerPool != nil`).
     built_in_pool: bool,
@@ -693,6 +698,7 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<Arc<Program>, 
         tsgo_check_slots: OnceLock::new(),
         tsgo_import_adjacency: OnceLock::new(),
         checker_recycling: opts.checker_recycling,
+        worker_heap_handoff: opts.worker_heap_handoff,
         canonical_diagnostics: opts.canonical_diagnostics,
         built_in_pool: opts.create_checker_pool.is_none(),
         collected_files: OnceLock::new(),
@@ -880,6 +886,7 @@ impl Program {
             tsgo_check_slots: OnceLock::new(),
             tsgo_import_adjacency: OnceLock::new(),
             checker_recycling: false,
+            worker_heap_handoff: None,
             canonical_diagnostics: self.canonical_diagnostics,
             built_in_pool: create_checker_pool.is_none(),
             collected_files: OnceLock::new(),

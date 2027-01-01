@@ -75,6 +75,14 @@ fn mimalloc_collect(force: bool) {
     let _ = force;
 }
 
+#[cfg(not(any(feature = "system-alloc", miri)))]
+fn mimalloc_abandon_pages() {
+    use mimalloc_safe::ffi::{mi_theap_get_default, mi_theap_quiescent_abandon};
+    // SAFETY: the Rayon worker owns this thread heap and the CLI never deletes it or its main heap.
+    // Abandoning pages preserves live blocks and lets the worker allocate again on the same heap.
+    unsafe { mi_theap_quiescent_abandon(mi_theap_get_default()) };
+}
+
 fn main() -> std::process::ExitCode {
     // `std::env::args()` panics on an argument that isn't UTF-8. tsgo keeps the bytes and its diagnostics format them
     // with `strings.ToValidUTF8`, so converting the same way up front prints the same text.
@@ -117,7 +125,10 @@ fn main() -> std::process::ExitCode {
         _ => {}
     }
     #[cfg(not(any(feature = "system-alloc", miri)))]
-    register_mimalloc_heap_policy();
+    {
+        register_mimalloc_heap_policy();
+        execute::set_worker_heap_handoff(mimalloc_abandon_pages);
+    }
     let status =
         signals::run_with_signals(512 << 20, tsc::ExitStatus::NotImplemented as i32, move |ctx| {
             let sys: &'static sys::OsSys = Box::leak(Box::new(sys::new_system()));

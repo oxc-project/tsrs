@@ -1,0 +1,9 @@
+a.ts(31,7): error TS2322: Type '"first" | "last" | "middle"' is not assignable to type '"first" | "middle"'.
+  Type '"last"' is not assignable to type '"first" | "middle"'.
+a.ts(33,1): error TS2322: Type 'boolean' is not assignable to type 'string | number'.
+a.ts(35,7): error TS2322: Type '"first" | "last" | "middle"' is not assignable to type '"first"'.
+  Type '"last"' is not assignable to type '"first"'.
+a.ts(49,7): error TS2322: Type 'true' is not assignable to type 'false'.
+a.ts(52,1): error TS2322: Type 'number' is not assignable to type 'string'.
+a.ts(55,7): error TS2322: Type '1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31 | 32 | 33 | 34 | 35 | 36 | 37 | 38 | 39 | 40' is not assignable to type '1'.
+  Type '2' is not assignable to type '1'.

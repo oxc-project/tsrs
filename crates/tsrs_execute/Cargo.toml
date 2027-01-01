@@ -33,6 +33,9 @@ rustc-hash.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 similar.workspace = true
 tsrs_contentmappertest.workspace = true

@@ -658,10 +658,7 @@ impl EntryVec {
     fn remove(&mut self, i: usize) {
         let len = self.len as usize;
         assert!(i < len, "removal index out of bounds");
-        // SAFETY: `i` < `len`; the entries are `Copy`.
-        unsafe {
-            std::ptr::copy(self.ptr.as_ptr().add(i + 1), self.ptr.as_ptr().add(i), len - i - 1);
-        };
+        self.copy_within(i + 1.., i);
         self.len -= 1;
     }
 }

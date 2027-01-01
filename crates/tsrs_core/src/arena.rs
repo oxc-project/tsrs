@@ -817,9 +817,9 @@ pub(crate) unsafe fn free_block(
         };
         // Taking an entry off changes the list's length, which a checkpoint taken before compares: it must not rewind.
         arena.bump_epoch();
-        // SAFETY: the entry's values were allocated at `addr` and never dropped: every free takes its entries
-        // off the list, no rewind discards a listed value, and the region drops only those that are still on it. Nothing uses them (this function's
-        // contract).
+        // SAFETY: the entry's values were allocated at `addr` and never dropped: every free takes its entries off the
+        // list, no rewind discards a listed value, and the region drops only those that are still on it. Nothing uses
+        // them (this function's contract).
         unsafe { drop(ptr, len) };
     } else {
         arena.bump_epoch();

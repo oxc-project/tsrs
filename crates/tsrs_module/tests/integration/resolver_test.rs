@@ -383,6 +383,31 @@ fn test_generated_dynamic_entrypoint_specifier_resolves_encoded_file() {
     assert_eq!(resolved.resolved_file_name, FILE);
 }
 
+#[test]
+fn test_package_patterns_with_overlapping_prefix_and_trailer() {
+    let fs = vfstest::from_map(
+        [
+            ("/repo/index.ts", ""),
+            ("/repo/package.json", r##"{"imports":{"#a*a":"./specific.ts","#*":"./*.ts"}}"##),
+            ("/repo/a.ts", ""),
+            ("/repo/specific.ts", ""),
+            (
+                "/repo/node_modules/pkg/package.json",
+                r#"{"exports":{"./*/index":"./src/*/index.d.ts"}}"#,
+            ),
+        ],
+        true,
+    );
+    let resolver = new_resolver(ResolverOptions::new(host(fs, "/repo"), bundler_options()));
+    let resolve = |name| {
+        resolver.resolve_module_name(name, "/repo/index.ts", ModuleKind::ES_NEXT, None).unwrap().0
+    };
+
+    assert!(!resolve("pkg/index").is_resolved());
+    assert_eq!(resolve("#a").resolved_file_name, "/repo/a.ts");
+    assert_eq!(resolve("#aa").resolved_file_name, "/repo/specific.ts");
+}
+
 // Regression test for https://github.com/microsoft/TypeScript/tsc/issues/3526.
 //
 // Resolving a node_modules import with a trailing slash (e.g. `pkg/`) must

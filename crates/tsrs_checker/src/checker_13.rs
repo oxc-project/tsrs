@@ -3162,7 +3162,7 @@ impl Checker {
                 if access_flags.intersects(AccessFlags::ReportDeprecated)
                     && let Some(access_node) = access_node
                     && !prop.declarations().is_empty()
-                    && self.is_deprecated_symbol(prop)
+                    && self.is_deprecated_symbol_for_suggestion(prop)
                     && self.is_uncalled_function_reference(access_node, prop)
                 {
                     let deprecated_node;
@@ -4499,6 +4499,9 @@ impl Checker {
         node_for_check_write_only: Option<P<Node>>,
         is_self_type_access: bool,
     ) {
+        if !self.reports_unused {
+            return;
+        }
         if node_for_check_write_only.is_some_and(is_write_only_access)
             && !prop.flags().intersects(SymbolFlags::SetAccessor)
         {

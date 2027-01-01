@@ -1062,10 +1062,7 @@ impl Checker {
         if check_mode == CheckMode::Normal {
             // We can use a cached resolved type if no optionality was included in that type.
             if let Some(symbol) = self.get_symbol_of_declaration(node)
-                && let Some(resolved_type) = self
-                    .value_symbol_links
-                    .try_get_if_id_assigned(symbol)
-                    .and_then(|links| links.resolved_type.get())
+                && let Some(resolved_type) = self.value_symbol_links.resolved_type(symbol)
                 && !(self.strict_null_checks && is_optional_declaration(node))
             {
                 return Some(resolved_type);
@@ -2810,6 +2807,26 @@ impl Checker {
         None
     }
 
+    /// True when `t` is an object type whose resolved member table answers `get_property_of_type` directly without
+    /// apparent-type redirection (including resolved mapped types whose apparent type is `t` itself).
+    #[inline]
+    pub(crate) fn has_plain_member_table(t: P<Type>) -> bool {
+        t.flags() == TypeFlags::Object
+            && t.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
+            && (!t.object_flags().intersects(ObjectFlags::Mapped)
+                || t.as_mapped_type().resolved_apparent_type.get() == Some(t))
+            && !t.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::ValueModule))
+    }
+
+    #[inline]
+    fn has_member_in_plain_table(t: P<Type>, key: HashedName<'_>) -> bool {
+        if let Some(lazy) = get_lazy_state(t) {
+            lazy.layout.members.index_of_hashed(key).is_some()
+        } else {
+            t.as_structured_type().members().is_some_and(|m| m.lookup_hashed(key).is_some())
+        }
+    }
+
     // checker.go:19205
     pub(crate) fn get_properties_of_union_or_intersection_type(
         &mut self,
@@ -2820,6 +2837,7 @@ impl Checker {
             let mut checked: FxHashSet<&'static str> = FxHashSet::default();
             let mut props: Vec<P<Symbol>> = Vec::new();
             let mut types = d.types.get();
+            let is_intersection = t.flags().intersects(TypeFlags::Intersection);
             if t.flags().intersects(TypeFlags::Union) {
                 // Find the constituent type of the union with the fewest properties and no index signature. This type
                 // will be used as the representative for checking properties of the union, as all properties must be
@@ -2842,18 +2860,51 @@ impl Checker {
                     types = std::slice::from_ref(smallest_type);
                 }
             }
-            for &current in types {
-                props.extend(self.get_properties_of_type(current).iter().filter_map(|&prop| {
-                    if checked.insert(prop.name()) {
-                        self.get_property_of_union_or_intersection_type(
-                            t,
-                            prop.name(),
-                            t.flags().intersects(TypeFlags::Intersection), /*skipObjectFunctionPropertyAugment*/
-                        )
-                    } else {
-                        None
+            let mut tables = false;
+            let mut tables_epoch = self.members_reset_epoch;
+            let allow_js = self.compiler_options.get_allow_js();
+            for (idx, &current) in types.iter().enumerate() {
+                let current_props = self.get_properties_of_type(current);
+                for &prop in current_props {
+                    if is_intersection && (!tables || self.members_reset_epoch != tables_epoch) {
+                        tables_epoch = self.members_reset_epoch;
+                        tables = types.iter().all(|&ty| Self::has_plain_member_table(ty));
                     }
-                }));
+                    // Design after FTL TS `is_member_of_one`: an intersection property present in only one
+                    // constituent's resolved member table needs no synthetic combination or `property_cache` entry.
+                    if is_intersection
+                        && tables
+                        && self.members_reset_epoch == tables_epoch
+                        && prop.flags().intersects(SymbolFlags::Value)
+                        && (!allow_js
+                            || !prop.declarations().iter().any(|&decl| is_call_expression(decl)))
+                    {
+                        let name = prop.name();
+                        let key = HashedName::new(name);
+                        if types.iter().enumerate().all(|(j, &other)| {
+                            j == idx || !Self::has_member_in_plain_table(other, key)
+                        }) && d
+                            .property_cache(true)
+                            .is_none_or(|c| c.lookup_hashed(key).is_none())
+                        {
+                            if self.may_be_augment_member(key) || self.members_resolving != 0 {
+                                d.property_cache_for_write(true).set(name, prop);
+                            }
+                            props.push(prop);
+                            continue;
+                        }
+                    }
+                    if checked.insert(prop.name())
+                        && let Some(combined_prop) = self
+                            .get_property_of_union_or_intersection_type(
+                                t,
+                                prop.name(),
+                                is_intersection, /*skipObjectFunctionPropertyAugment*/
+                            )
+                    {
+                        props.push(combined_prop);
+                    }
+                }
             }
             d.set_resolved_properties(Some(alloc_vec(props)));
         }
@@ -3079,11 +3130,7 @@ impl Checker {
     /// relater's walks over a target's properties): `t` must be a plain object type (its own reduced apparent type)
     /// with resolved members and no module symbol, so that `get_property_of_type` answers from its members alone.
     pub(crate) fn resolved_property_source(&self, t: P<Type>) -> Option<ResolvedPropertySource> {
-        if t.flags() != TypeFlags::Object
-            || t.object_flags().intersects(ObjectFlags::Mapped)
-            || !t.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
-            || t.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::ValueModule))
-        {
+        if !Self::has_plain_member_table(t) {
             return None;
         }
         Some(ResolvedPropertySource { t, epoch: self.members_reset_epoch })
@@ -3180,11 +3227,7 @@ impl Checker {
         key: HashedName<'_>,
         skip_object_function_property_augment: bool,
     ) -> Option<Option<P<Symbol>>> {
-        if t.flags() != TypeFlags::Object
-            || t.object_flags().intersects(ObjectFlags::Mapped)
-            || !t.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
-            || t.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::ValueModule))
-        {
+        if !Self::has_plain_member_table(t) {
             return None;
         }
         match self.get_member_hashed(t, key) {

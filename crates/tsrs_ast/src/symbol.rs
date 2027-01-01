@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::hash::BuildHasher;
 use std::sync::atomic::AtomicU32;
 
@@ -21,6 +22,7 @@ use crate::*;
 // Ordinary symbols allocate a header and an inline SymbolData payload. Instantiated symbols allocate
 // only the header and store their ordinary data owner's key in parent_or_tables. The private high bit
 // of check_flags_and_kind selects that layout independently of the semantic flags and symbol id.
+// A symbol that a checker makes has the checker's links in front of the header (`LinksRoom`); the next bit says so.
 
 #[repr(C, align(8))]
 pub struct Symbol {
@@ -45,6 +47,41 @@ struct SymbolWithData {
     data: SymbolData,
 }
 
+/// Room for a checker's links of a symbol that it has made (`ValueSymbolLinks` of `tsrs_checker`), in front of the symbol.
+///
+/// The links are zeros to begin with. The state says from the start whose they are.
+#[repr(C, align(8))]
+pub struct LinksRoom {
+    links: [Cell<u32>; if std::mem::size_of::<Option<P<()>>>() == 4 { 3 } else { 6 }],
+    pub state: AtomicU32,
+}
+
+impl LinksRoom {
+    #[inline]
+    fn new(state: u32) -> LinksRoom {
+        LinksRoom { links: Default::default(), state: AtomicU32::new(state) }
+    }
+}
+
+/// Room for the second kind of links that a member of a mapped type has (`MappedSymbolLinks`). Zeros to begin with.
+#[repr(C, align(8))]
+#[derive(Default)]
+pub struct MappedLinksRoom(
+    [Cell<u32>; if std::mem::size_of::<Option<P<()>>>() == 4 { 2 } else { 4 }],
+);
+
+#[repr(C)]
+struct MemberRoom {
+    mapped: MappedLinksRoom,
+    links: LinksRoom,
+}
+
+#[repr(C)]
+struct BehindLinks<R, T> {
+    room: R,
+    symbol: T,
+}
+
 #[derive(Default)]
 pub struct SymbolTables {
     parent: OwnedCell<Option<P<Symbol>>>,
@@ -58,7 +95,19 @@ pub struct SymbolTables {
 }
 
 pub const SHARED_DATA: u32 = 1 << 31;
-const _: () = assert!(CheckFlags::all().bits() & SHARED_DATA == 0);
+const BEHIND_LINKS: u32 = 1 << 30;
+const BEHIND_MAPPED_LINKS: u32 = 1 << 29;
+/// The bits of `check_flags_and_kind` that tell the layout.
+const LAYOUT: u32 = SHARED_DATA | BEHIND_LINKS | BEHIND_MAPPED_LINKS;
+const _: () = assert!(CheckFlags::all().bits() & LAYOUT == 0);
+const _: () = {
+    use std::mem::offset_of;
+    assert!(offset_of!(BehindLinks<LinksRoom, SymbolWithData>, symbol) == size_of::<LinksRoom>());
+    assert!(offset_of!(BehindLinks<LinksRoom, Symbol>, symbol) == size_of::<LinksRoom>());
+    assert!(offset_of!(BehindLinks<MemberRoom, SymbolWithData>, symbol) == size_of::<MemberRoom>());
+    assert!(offset_of!(MemberRoom, mapped) == 0);
+    assert!(offset_of!(MemberRoom, links) + size_of::<LinksRoom>() == size_of::<MemberRoom>());
+};
 const _: () = assert!(std::mem::offset_of!(SymbolWithData, symbol) == 0);
 const _: () = assert!(std::mem::offset_of!(SymbolWithData, data) == std::mem::size_of::<Symbol>());
 #[cfg(target_pointer_width = "64")]
@@ -78,6 +127,21 @@ const _: () = {
 const TAG_TABLES: u8 = 1;
 /// The value declaration is the first declaration.
 const TAG_VALUE_FIRST: u8 = 2;
+
+impl SymbolWithData {
+    #[inline]
+    fn new(flags: SymbolFlags, layout: u32, name: &'static str) -> SymbolWithData {
+        SymbolWithData {
+            symbol: Symbol {
+                flags: OwnedCell::new(flags),
+                check_flags_and_kind: OwnedCell::new(layout),
+                id: AtomicU32::new(0),
+                parent_or_tables: OwnedCell::new(0),
+            },
+            data: SymbolData { name: OwnedTaggedStrCell::new(name), ..Default::default() },
+        }
+    }
+}
 
 impl Symbol {
     /// Allocates a fresh symbol (Go `&ast.Symbol{Flags: flags, Name: name}`).
@@ -107,38 +171,91 @@ impl Symbol {
     /// An ordinary data owner without an id.
     #[inline]
     fn alloc(flags: SymbolFlags, name: &'static str) -> P<Symbol> {
-        let allocation = P::new(SymbolWithData {
-            symbol: Symbol {
-                flags: OwnedCell::new(flags),
-                check_flags_and_kind: OwnedCell::new(0),
-                id: AtomicU32::new(0),
-                parent_or_tables: OwnedCell::new(0),
-            },
-            data: SymbolData { name: OwnedTaggedStrCell::new(name), ..Default::default() },
-        });
+        let allocation = P::new(SymbolWithData::new(flags, 0, name));
         // SAFETY: SymbolWithData is repr(C) with the 8-aligned Symbol header first.
         unsafe { allocation.cast::<Symbol>() }
+    }
+
+    /// `new` with the links of the checker that makes the symbol in front of it (`links_offset`), `state` in them.
+    #[inline]
+    pub fn new_behind_links(flags: SymbolFlags, name: &'static str, state: u32) -> P<Symbol> {
+        Symbol::alloc_behind(LinksRoom::new(state), flags, BEHIND_LINKS, name)
+    }
+
+    /// `new_behind_links` for a member of a mapped type, with its `MappedLinksRoom` in front of the `LinksRoom`.
+    #[inline]
+    pub fn new_behind_mapped_links(
+        flags: SymbolFlags,
+        name: &'static str,
+        state: u32,
+    ) -> P<Symbol> {
+        let room = MemberRoom { mapped: MappedLinksRoom::default(), links: LinksRoom::new(state) };
+        Symbol::alloc_behind(room, flags, BEHIND_LINKS | BEHIND_MAPPED_LINKS, name)
+    }
+
+    #[inline]
+    fn alloc_behind<R: 'static>(
+        room: R,
+        flags: SymbolFlags,
+        layout: u32,
+        name: &'static str,
+    ) -> P<Symbol> {
+        if tsrs_core::sharedgraph::COMPILED_IN {
+            return Symbol::new(flags, name); // a fork can't write to a symbol of the seed
+        }
+        let symbol = SymbolWithData::new(flags, layout, name);
+        P::from_static(&P::new(BehindLinks { room, symbol }).get().symbol.symbol)
+    }
+
+    /// Where the `MappedLinksRoom` of a symbol of `new_behind_mapped_links` lies, in bytes from the symbol.
+    #[inline]
+    pub fn mapped_links_offset(&self) -> Option<isize> {
+        (self.check_flags_and_kind.get() & BEHIND_MAPPED_LINKS != 0)
+            .then_some(-(std::mem::size_of::<MemberRoom>() as isize))
+    }
+
+    /// Where the `LinksRoom` of a symbol lies, in bytes from the symbol. Only the symbols of the `…_behind_…` functions
+    /// have one.
+    #[inline]
+    pub fn links_offset(&self) -> Option<isize> {
+        (self.check_flags_and_kind.get() & BEHIND_LINKS != 0)
+            .then_some(-(std::mem::size_of::<LinksRoom>() as isize))
     }
 
     /// A transient symbol with its own flags, check flags and id, sharing the source's data.
     /// Go `newSharedDataSymbol` stores the same `symbolData` pointer on both symbols.
     pub fn new_shared_data(source: P<Symbol>) -> P<Symbol> {
+        let s = P::new(Symbol::sharing_data(source, 0));
+        if tsrs_core::sharedgraph::on_seed_thread() {
+            crate::get_symbol_id(s);
+        }
+        s
+    }
+
+    /// `new_shared_data` with the links of the checker that makes the symbol in front of it (`links_offset`), `state` in them.
+    #[inline]
+    pub fn new_shared_data_behind_links(source: P<Symbol>, state: u32) -> P<Symbol> {
+        if tsrs_core::sharedgraph::COMPILED_IN {
+            return Symbol::new_shared_data(source); // as in `new_behind_links`
+        }
+        let symbol = Symbol::sharing_data(source, BEHIND_LINKS);
+        P::from_static(&P::new(BehindLinks { room: LinksRoom::new(state), symbol }).get().symbol)
+    }
+
+    #[inline]
+    fn sharing_data(source: P<Symbol>, layout: u32) -> Symbol {
         let data = if source.shares_data() {
             // SAFETY: a shared symbol stores its live data owner's key here.
             unsafe { P::from_key(source.parent_or_tables.get()) }
         } else {
             source
         };
-        let s = P::new(Symbol {
+        Symbol {
             flags: OwnedCell::new(source.flags() | SymbolFlags::Transient),
-            check_flags_and_kind: OwnedCell::new(SHARED_DATA),
+            check_flags_and_kind: OwnedCell::new(SHARED_DATA | layout),
             id: AtomicU32::new(0),
             parent_or_tables: OwnedCell::new(data.key()),
-        });
-        if tsrs_core::sharedgraph::on_seed_thread() {
-            crate::get_symbol_id(s);
         }
-        s
     }
 
     #[inline]
@@ -150,9 +267,8 @@ impl Symbol {
     #[inline]
     pub fn own_data(&self) -> &SymbolData {
         debug_assert!(!self.shares_data());
-        // SAFETY: only alloc (behind new and new_name_proxy) and new_shared_data construct Symbol. An ordinary
-        // header is the first field of SymbolWithData, whose live payload is at this offset in the same arena
-        // allocation.
+        // SAFETY: only SymbolWithData::new and sharing_data construct Symbol. An ordinary header is the first field of
+        // SymbolWithData, whose live payload is at this offset in the same arena allocation.
         unsafe {
             tsrs_core::ptr::arena_neighbor(
                 self,
@@ -185,13 +301,13 @@ impl Symbol {
     }
     #[inline]
     pub fn check_flags(&self) -> CheckFlags {
-        CheckFlags::from_bits_retain(self.check_flags_and_kind.get() & !SHARED_DATA)
+        CheckFlags::from_bits_retain(self.check_flags_and_kind.get() & !LAYOUT)
     }
     /// Updates semantic check flags without changing the immutable allocation layout.
     #[inline]
     pub fn set_check_flags(&self, flags: CheckFlags) {
-        assert_eq!(flags.bits() & SHARED_DATA, 0, "check flags overlap the symbol layout tag");
-        let kind = self.check_flags_and_kind.get() & SHARED_DATA;
+        assert_eq!(flags.bits() & LAYOUT, 0, "check flags overlap the symbol layout tag");
+        let kind = self.check_flags_and_kind.get() & LAYOUT;
         self.check_flags_and_kind.set(flags.bits() | kind);
     }
     #[inline]

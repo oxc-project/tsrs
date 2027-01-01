@@ -3424,7 +3424,7 @@ impl Checker {
                 // Read-only: no links slot for the 0.96M object literal members on the private monorepo that never get any (the
                 // symbol's id is assigned the same way).
                 let name_type =
-                    self.value_symbol_links.try_get(symbol).and_then(|links| links.name_type());
+                    self.value_symbol_links.try_get(symbol).and_then(ValueSymbolLinks::name_type);
                 return self.get_type_of_property_of_contextual_type_ex(
                     t,
                     symbol.name(),

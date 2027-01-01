@@ -156,6 +156,8 @@ or a changed constraint before revisiting the approach.
   on date-fns and 3-4% on opencode-core, with wrong output. Writing declarations can raise global diagnostics that
   TypeScript never prints; raised that early they were printed and kept the pass that reports the real declaration
   errors from running. Every suite passed; the note has a program that shows it.
+- Links of a checker's own symbols, 2026-12-31 (`notes/perf-links-beside-symbols.md`): the literal type of a property's name in its
+  links, plain fields for mappers.
 - Collection redesign trials on `f9a7c8d6` (`notes/data-structure-redesigns.md`): papaya 0.2.5 and scc 3.8.8
   adapters do not preserve vacant-insertion Clone-panic/lock-poisoning behavior. Papaya also regresses the
   seven-project instruction/RSS screen. A poisoning-compatible parking_lot 0.12.5 adapter adds no consistent

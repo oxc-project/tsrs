@@ -73,6 +73,11 @@ pub struct ProgramOptions {
     /// The one-shot CLI keeps every file's text alive for the lifetime of the resolution maps.
     /// Hosts that can replace files while reusing those maps must leave this off.
     pub borrow_import_names: bool,
+    /// tsrs-only: whether callers may request `get_suggestion_diagnostics`.
+    ///
+    /// The language server, API, and test runner leave this on; CLI commands that never print suggestions set it to
+    /// false so checkers skip suggestion-only work (`Checker::wants_suggestions`).
+    pub suggestions: bool,
     /// tsrs-only: whether the type-check pass may retire a checker under `--maxMemory` and go on
     /// with a fresh one (checkerpool.rs `retire_checker`; the CLI's `--noEmit` check, where no later pass needs the
     /// checker that checked a file).
@@ -129,6 +134,7 @@ impl ProgramOptions {
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
             borrow_import_names: false,
+            suggestions: true,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -162,6 +168,7 @@ impl ProgramOptions {
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
             borrow_import_names: false,
+            suggestions: config.suggestions,
             checker_recycling: false,
             canonical_diagnostics: true,
             checker_regions: false,
@@ -185,6 +192,7 @@ impl ProgramOptions {
             skip_module_resolution: self.skip_module_resolution,
             regions: self.regions.clone(),
             borrow_import_names: self.borrow_import_names && self.regions.is_none(),
+            suggestions: self.suggestions,
             size_load_pool: self.size_load_pool,
         }
     }
@@ -201,6 +209,7 @@ pub struct ProgramConfig {
     pub(crate) regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
     pub(crate) size_load_pool: bool,
     pub(crate) borrow_import_names: bool,
+    pub(crate) suggestions: bool,
 }
 
 impl ProgramConfig {
@@ -542,11 +551,12 @@ impl Program {
 }
 
 // Parsing and binding recurse deeply on large files; Go's goroutine stacks grow on demand, so the
-// worker threads get large stacks. The pool has at most PARSE_THREAD_CAP threads: with the heap on 4 KiB pages
-// (mimalloc `no_thp`, notes/mem-no-thp.md) the parallel parse is bound by page-fault contention, not threads (vscode
-// on 64 vCPUs: 0.124 s at 32 threads, 0.131 s at 64), and every allocating thread keeps its own partly filled
-// allocator pages and arena chunk tail (64 -> 32 threads: -0.09 GiB peak). RAYON_NUM_THREADS still sets the count
-// exactly, as before (single-threaded runs with `node bench/bench.mjs count` use 1).
+// worker threads get large stacks. The pool has at most PARSE_THREAD_CAP threads: when the heap is on 4 KiB pages
+// (small builds, watch/LSP/API, or `TSRS_HUGE_HEAP_PAGES=0`; notes/mem-no-thp.md) parallel parse is bound by
+// page-fault contention, not threads (vscode on 64 vCPUs: 0.124 s at 32 threads, 0.131 s at 64), and every
+// allocating thread keeps its own partly filled allocator pages and arena chunk tail (64 -> 32 threads: -0.09 GiB
+// peak). RAYON_NUM_THREADS still sets the count exactly, as before (single-threaded runs with
+// `node bench/bench.mjs count` use 1).
 const PARSE_THREAD_CAP: usize = 32;
 
 /// Runs worker jobs on the calling thread for threadless targets.

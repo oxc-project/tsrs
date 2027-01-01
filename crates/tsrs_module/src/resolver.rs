@@ -1483,12 +1483,9 @@ impl<'r> ResolutionState<'r> {
 
         if let Some(result) = expanding_keys.into_iter().find_map(|potential_target| {
             if self.features.intersects(NodeResolutionFeatures::ExportsPatternTrailers)
-                && matches_pattern_with_trailer(potential_target, module_name)
+                && let Some(subpath) = match_pattern_with_trailer(potential_target, module_name)
             {
                 let target = &lookup_table[potential_target];
-                let star_pos = potential_target.find('*').unwrap();
-                let subpath = &module_name[potential_target[..star_pos].len()
-                    ..module_name.len() - (potential_target.len() - 1 - star_pos)];
                 return Some(self.load_module_from_target_export_or_import(
                     extensions,
                     module_name,
@@ -3714,14 +3711,13 @@ pub fn last_path_component(path: &str) -> &str {
     &rest[rest.rfind('/').map_or(0, |i| i + 1)..]
 }
 
-fn matches_pattern_with_trailer(target: &str, name: &str) -> bool {
+fn match_pattern_with_trailer<'a>(target: &str, name: &'a str) -> Option<&'a str> {
     if target.ends_with('*') {
-        return false;
+        return None;
     }
-    let Some((before, after)) = target.split_once('*') else {
-        return false;
-    };
-    name.starts_with(before) && name.ends_with(after)
+    let (before, after) = target.split_once('*')?;
+    // Go checks both ends independently and panics when they overlap (#1646).
+    name.strip_prefix(before)?.strip_suffix(after)
 }
 
 /** True if `extension` is one of the supported `extensions`. */

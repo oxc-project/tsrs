@@ -1,3 +1,5 @@
+use smallvec::SmallVec;
+
 use crate::*;
 
 /// tsrs-only (`--fast`): key for `Checker::resolving_alias_memo`.
@@ -762,12 +764,144 @@ impl Checker {
         false
     }
 
+    /// Checks whether two property types whose constituents are all plain string, number or boolean literals
+    /// (all enum literals or all non-enum literals) share a common regular literal. Returns `(known, common)`.
+    fn have_common_literal(&mut self, s: P<Type>, t: P<Type>) -> (bool, bool) {
+        let a_len = if s.flags().intersects(TypeFlags::Union) { s.types().len() } else { 1 };
+        let b_len = if t.flags().intersects(TypeFlags::Union) { t.types().len() } else { 1 };
+        if a_len.saturating_mul(b_len) > 1000 {
+            return (false, false);
+        }
+        let Some(first_a) = s.distributed_iter().next() else {
+            return (false, false);
+        };
+        let of_enum = first_a.flags() & TypeFlags::EnumLiteral;
+        let is_plain = |ty: P<Type>| {
+            ty.flags().intersects(
+                TypeFlags::StringLiteral | TypeFlags::NumberLiteral | TypeFlags::BooleanLiteral,
+            ) && (ty.flags() & TypeFlags::EnumLiteral) == of_enum
+        };
+        if !s.distributed_iter().all(is_plain) || !t.distributed_iter().all(is_plain) {
+            return (false, false);
+        }
+        for x in s.distributed_iter() {
+            let rx = self.get_regular_type_of_literal_type(x);
+            for y in t.distributed_iter() {
+                if rx == self.get_regular_type_of_literal_type(y) {
+                    return (true, true);
+                }
+            }
+        }
+        (true, false)
+    }
+
+    /// Determines directly from constituent property types whether property `name` of an intersection of `types`
+    /// reduces to `never` without creating a synthetic intersection property symbol
+    /// (`create_union_or_intersection_property`). Returns `Some(true)` if it definitely reduces to never,
+    /// `Some(false)` if it definitely does not, or `None` when full synthetic property construction is needed
+    /// (design after FTL TS `reduces_to_never`).
+    fn property_reduces_to_never_direct(&mut self, types: &[P<Type>], name: &str) -> Option<bool> {
+        let key = HashedName::new(name);
+        let mut of: SmallVec<P<Type>, 8> = SmallVec::new();
+        let mut props: SmallVec<P<Symbol>, 8> = SmallVec::new();
+        let mut literal = false;
+        let mut never = false;
+        let mut optional = true;
+        let mut large = false;
+        for &current in types {
+            let prop = if let Some(member) =
+                self.get_value_member_of_resolved_object_type(current, key, true)
+            {
+                member
+            } else {
+                let apparent = self.get_apparent_type(current);
+                if self.is_error_type(apparent) || apparent.flags().intersects(TypeFlags::Never) {
+                    return None;
+                }
+                self.get_property_of_type_ex(apparent, name, true, false)
+            };
+            let Some(prop) = prop else {
+                continue;
+            };
+            if prop
+                .check_flags()
+                .intersects(CheckFlags::NonUniformAndLiteral | CheckFlags::ContainsPrivate)
+            {
+                return None;
+            }
+            if props.contains(&prop) {
+                continue;
+            }
+            props.push(prop);
+            if prop.flags().intersects(SymbolFlags::ClassMember)
+                && !prop.flags().intersects(SymbolFlags::Optional)
+            {
+                optional = false;
+            }
+            if get_declaration_non_public_flags_from_symbol(prop)
+                .intersects(ModifierFlags::Private | ModifierFlags::Protected)
+            {
+                return None;
+            }
+        }
+        // One shared symbol is the property itself: its type is not read, as it can depend on this reduction.
+        if props.len() < 2 {
+            return Some(false);
+        }
+        for prop in props {
+            let ty = self.get_type_of_symbol(prop);
+            if of.last() == Some(&ty) {
+                continue;
+            }
+            of.push(ty);
+            if ty.flags().intersects(TypeFlags::Never) {
+                never = true;
+            } else if is_literal_type(ty) || self.is_pattern_literal_type(ty) {
+                literal = true;
+            }
+            if ty.flags().intersects(TypeFlags::Union) && ty.types().len() > 300 {
+                large = true;
+            }
+        }
+        if of.len() < 2 {
+            return Some(false);
+        }
+        if !literal && !never {
+            return if of.len() > 2 || !large { Some(false) } else { None };
+        }
+        if never || of.iter().any(|t| t.flags().intersects(TypeFlags::Any)) {
+            return None;
+        }
+        let mut variables = 0usize;
+        let mut others: SmallVec<P<Type>, 8> = SmallVec::new();
+        for (i, &ty) in of.iter().enumerate() {
+            if !of[..i].contains(&ty) {
+                if ty.flags().intersects(TypeFlags::TypeParameter | TypeFlags::IndexedAccess) {
+                    variables += 1;
+                } else {
+                    others.push(ty);
+                }
+            }
+        }
+        for i in 1..others.len() {
+            let (known, common) = self.have_common_literal(others[0], others[i]);
+            if known && !common {
+                return if optional { None } else { Some(true) };
+            }
+            if !known || others.len() > 2 {
+                return None;
+            }
+        }
+        if variables > 0 { None } else { Some(false) }
+    }
+
     // checker.go:22220
     fn some_property_reduces_to_never(&mut self, t: P<Type>) -> bool {
+        let types = t.types();
+        let use_direct = !tsrs_core::compat::go_compatible_history();
         // Collect declaration counts for each property across all constituent types of the intersection.
         // A name that occurs in more than one constituent occurs in one other than skipped, so skipped
         // only needs its members looked up, which may not resolve them.
-        let types = t.types();
         let skipped = if self.lazy_members {
             types.iter().position(|&t| {
                 // Mapped types with an `as` clause are not given lazy tables and are resolved
@@ -782,6 +916,74 @@ impl Checker {
         } else {
             None
         };
+        // Fast path for 2-constituent intersections: probe the second constituent's member table directly
+        // from the first constituent's property list in order instead of building a `NameCounts` hash table.
+        if use_direct && types.len() == 2 && skipped.is_none() {
+            let a0 = self.get_reduced_apparent_type(types[0]);
+            let a1 = self.get_reduced_apparent_type(types[1]);
+            if a0 == a1 {
+                return false;
+            }
+            let props0 = self.get_layout_properties_of_reduced_type(a0);
+            let props1 = self.get_layout_properties_of_reduced_type(a1);
+            if props0.is_empty() || props1.is_empty() {
+                return false;
+            }
+            let has_table = |ty: P<Type>| {
+                Self::has_plain_member_table(ty)
+                    && (ty.as_structured_type().members().is_some() || get_lazy_state(ty).is_some())
+            };
+            // The first type's properties in their order, as below: a name that decides must be reached before a later
+            // one has its type read.
+            if has_table(a1) {
+                let epoch = self.members_reset_epoch;
+                let members1 = a1.as_structured_type().members();
+                let lazy1 = get_lazy_state(a1);
+                let members0 = if Self::has_plain_member_table(a0) {
+                    a0.as_structured_type().members()
+                } else {
+                    None
+                };
+                for &prop in props0 {
+                    let name = prop.name();
+                    let present = if self.members_reset_epoch != epoch {
+                        true
+                    } else if let Some(m1) = members1 {
+                        match m1.lookup(name) {
+                            None => false,
+                            Some(sym1)
+                                if members0.is_some()
+                                    && sym1 == prop
+                                    && !prop.check_flags().intersects(CheckFlags::Synthetic) =>
+                            {
+                                false
+                            }
+                            Some(_) => true,
+                        }
+                    } else if let Some(l1) = lazy1 {
+                        l1.layout.members.index_of_hashed(HashedName::new(name)).is_some()
+                    } else {
+                        true
+                    };
+                    if !present {
+                        continue;
+                    }
+                    match self.property_reduces_to_never_direct(types, name) {
+                        Some(true) => return true,
+                        Some(false) => {}
+                        None => {
+                            if let Some(prop) =
+                                self.get_property_of_union_or_intersection_type(t, name, true)
+                                && self.is_never_reduced_property(prop)
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                return false;
+            }
+        }
         // tsrs: the counts are kept in a pooled `NameCounts` (Go's `temporaryPropertyCounts`, indexed by open
         // addressing instead of a map); every constituent's property list is fetched first, in order, as before.
         // When the first constituent is skipped, the first list counted is the next one's, whose names are just
@@ -818,14 +1020,31 @@ impl Checker {
         // Go in the order the properties were found so the combined properties are created in the same order every time.
         let mut result = false;
         for &(prop_name, _, count) in &counts.entries {
-            if count > 1
-                && let Some(prop) = self.get_property_of_union_or_intersection_type(
+            if count > 1 {
+                if use_direct {
+                    match self.property_reduces_to_never_direct(types, prop_name) {
+                        Some(true) => {
+                            result = true;
+                            break;
+                        }
+                        Some(false) => {}
+                        None => {
+                            if let Some(prop) = self.get_property_of_union_or_intersection_type(
+                                t, prop_name, true, /*skipObjectFunctionPropertyAugment*/
+                            ) && self.is_never_reduced_property(prop)
+                            {
+                                result = true;
+                                break;
+                            }
+                        }
+                    }
+                } else if let Some(prop) = self.get_property_of_union_or_intersection_type(
                     t, prop_name, true, /*skipObjectFunctionPropertyAugment*/
-                )
-                && self.is_never_reduced_property(prop)
-            {
-                result = true;
-                break;
+                ) && self.is_never_reduced_property(prop)
+                {
+                    result = true;
+                    break;
+                }
             }
         }
         self.name_counts_pool.push(counts);

@@ -1187,6 +1187,12 @@ pub struct Checker {
     pub(crate) legacy_decorators: bool,
     pub(crate) emit_standard_class_fields: bool,
     pub(crate) strict_null_checks: bool,
+    /// tsrs-only: false in CLI commands that never print suggestion diagnostics.
+    pub(crate) wants_suggestions: bool,
+    /// tsrs-only: whether unreachable code is reported as an error or suggestion.
+    pub(crate) reports_unreachable_code: bool,
+    /// tsrs-only: whether unused names are reported as errors or suggestions.
+    pub(crate) reports_unused: bool,
     pub(crate) strict_function_types: bool,
     pub(crate) strict_bind_call_apply: bool,
     pub(crate) strict_property_initialization: bool,
@@ -1294,8 +1300,7 @@ pub struct Checker {
     pub(crate) jsx_element_links: LinkStore<Node, JsxElementLinks>,
     pub(crate) computed_name_links: LinkStore<Node, ComputedNameNodeLinks>,
     pub(crate) symbol_reference_links: SymbolReferenceLinkStore,
-    pub(crate) value_symbol_links: SymbolArenaLinkStore<ValueSymbolLinks>,
-    pub(crate) mapped_symbol_links: LinkStore<Symbol, MappedSymbolLinks>,
+    pub(crate) value_symbol_links: ValueLinkStore,
     pub(crate) deferred_symbol_links: LinkStore<Symbol, DeferredSymbolLinks>,
     pub(crate) alias_symbol_links: LinkStore<Symbol, AliasSymbolLinks>,
     pub(crate) module_symbol_links: LinkStore<Symbol, ModuleSymbolLinks>,
@@ -1771,6 +1776,15 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         emit_standard_class_fields: compiler_options.get_emit_standard_class_fields(),
         strict_null_checks: compiler_options
             .get_strict_option_value(compiler_options.strict_null_checks),
+        wants_suggestions: program.wants_suggestions(),
+        reports_unreachable_code: match compiler_options.allow_unreachable_code {
+            Tristate::True => false,
+            Tristate::False => true,
+            Tristate::Unknown => program.wants_suggestions(),
+        },
+        reports_unused: compiler_options.no_unused_locals.is_true()
+            || compiler_options.no_unused_parameters.is_true()
+            || program.wants_suggestions(),
         strict_function_types: compiler_options
             .get_strict_option_value(compiler_options.strict_function_types),
         strict_bind_call_apply: compiler_options
@@ -1864,8 +1878,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         jsx_element_links: LinkStore::default(),
         computed_name_links: LinkStore::default(),
         symbol_reference_links: SymbolReferenceLinkStore::default(),
-        value_symbol_links: SymbolArenaLinkStore::default(),
-        mapped_symbol_links: LinkStore::default(),
+        value_symbol_links: ValueLinkStore::default(),
         deferred_symbol_links: LinkStore::default(),
         alias_symbol_links: LinkStore::default(),
         module_symbol_links: LinkStore::default(),
@@ -2346,6 +2359,9 @@ impl Checker {
             legacy_decorators: base.legacy_decorators,
             emit_standard_class_fields: base.emit_standard_class_fields,
             strict_null_checks: base.strict_null_checks,
+            wants_suggestions: base.wants_suggestions,
+            reports_unreachable_code: base.reports_unreachable_code,
+            reports_unused: base.reports_unused,
             strict_function_types: base.strict_function_types,
             strict_bind_call_apply: base.strict_bind_call_apply,
             strict_property_initialization: base.strict_property_initialization,
@@ -2435,7 +2451,6 @@ impl Checker {
             computed_name_links: base.computed_name_links.fork(),
             symbol_reference_links: base.symbol_reference_links.fork(),
             value_symbol_links: base.value_symbol_links.fork(),
-            mapped_symbol_links: base.mapped_symbol_links.fork(),
             deferred_symbol_links: base.deferred_symbol_links.fork(),
             alias_symbol_links: base.alias_symbol_links.fork(),
             module_symbol_links: base.module_symbol_links.fork(),

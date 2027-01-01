@@ -869,7 +869,7 @@ impl Checker {
         if prop.declarations().is_empty() {
             return;
         }
-        if self.is_deprecated_symbol(prop) {
+        if self.is_deprecated_symbol_for_suggestion(prop) {
             let declarations = prop.declarations();
             self.add_deprecated_suggestion(name, declarations, name.text());
         }
@@ -1191,7 +1191,7 @@ impl Checker {
                 }
                 result.set_declarations_static(prop.declarations());
                 links.set_name_type(self.value_symbol_links.get(prop).name_type());
-                self.mapped_symbol_links.get(result).synthetic_origin.set(Some(prop));
+                self.value_symbol_links.mapped(result).synthetic_origin.set(Some(prop));
                 members.set(prop.name(), result);
             }
         }
@@ -1241,7 +1241,7 @@ impl Checker {
         }
         result.set_declarations_static(prop.declarations());
         links.set_name_type(self.value_symbol_links.get(prop).name_type());
-        self.mapped_symbol_links.get(result).synthetic_origin.set(Some(prop));
+        self.value_symbol_links.mapped(result).synthetic_origin.set(Some(prop));
         result
     }
 
@@ -2030,6 +2030,7 @@ impl Checker {
         ctx: &Context,
         source_file: P<SourceFile>,
     ) -> Vec<P<Diagnostic>> {
+        assert!(self.wants_suggestions, "the program was made without suggestions");
         self.get_diagnostics(ctx, source_file, true)
     }
 
@@ -2104,6 +2105,9 @@ impl Checker {
 
     // checker.go:14229
     pub(crate) fn add_suggestion_diagnostic(&mut self, diagnostic: P<Diagnostic>) -> P<Diagnostic> {
+        if !self.wants_suggestions {
+            return diagnostic;
+        }
         self.diagnostic_adds = self.diagnostic_adds.wrapping_add(1);
         // Discard diagnostics created while at the maximum number of recursive TypeToString invocations.
         if self.serialization_level < MAX_SERIALIZATION_LEVEL {
@@ -2142,6 +2146,9 @@ impl Checker {
         message: &'static Message,
         args: &[&dyn Display],
     ) {
+        if !is_error && !self.wants_suggestions {
+            return;
+        }
         self.add_error_or_suggestion(
             is_error,
             new_diagnostic_for_node(location, Some(message), args),
@@ -2171,7 +2178,7 @@ impl Checker {
     pub(crate) fn add_error_or_suggestion(&mut self, is_error: bool, diagnostic: P<Diagnostic>) {
         if is_error {
             self.add_diagnostic(diagnostic);
-        } else {
+        } else if self.wants_suggestions {
             let suggestion = diagnostic.clone_diagnostic();
             suggestion.set_category(diagnostics::Category::Suggestion);
             self.add_suggestion_diagnostic(suggestion);
@@ -2240,6 +2247,19 @@ impl Checker {
         }
     }
 
+    /// `is_deprecated_symbol` for a use of `symbol` that would only emit a suggestion: returns `false` when
+    /// `!wants_suggestions`, while preserving Go-mode parent symbol-id assignment when `go_compatible_history()` is on.
+    #[inline]
+    pub(crate) fn is_deprecated_symbol_for_suggestion(&mut self, symbol: P<Symbol>) -> bool {
+        if self.wants_suggestions {
+            return self.is_deprecated_symbol(symbol);
+        }
+        if tsrs_core::compat::go_compatible_history() && symbol.declarations().len() > 1 {
+            self.get_parent_of_symbol(symbol);
+        }
+        false
+    }
+
     #[inline(never)]
     fn is_deprecated_symbol_multi(
         &mut self,
@@ -2269,26 +2289,39 @@ impl Checker {
     // checker.go:14305
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub fn new_symbol(&mut self, flags: SymbolFlags, name: &'static str) -> P<Symbol> {
+        let links = self.value_symbol_links.state_of_new();
+        self.count_symbol(Symbol::new_behind_links(flags | SymbolFlags::Transient, name, links))
+    }
+
+    /// `new_symbol` for a member of a mapped type, with room for both kinds of its links (`ValueLinkStore::mapped`).
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    pub(crate) fn new_mapped_symbol(
+        &mut self,
+        flags: SymbolFlags,
+        name: &'static str,
+    ) -> P<Symbol> {
+        let links = self.value_symbol_links.state_of_new();
+        let flags = flags | SymbolFlags::Transient;
+        self.count_symbol(Symbol::new_behind_mapped_links(flags, name, links))
+    }
+
+    #[inline]
+    #[cfg_attr(feature = "site-counts", track_caller)]
+    fn count_symbol(&mut self, symbol: P<Symbol>) -> P<Symbol> {
         self.symbol_count += 1;
         crate::sitecount::hit("symbol", "");
-        let s = Symbol::new(flags | SymbolFlags::Transient, name);
         if self.seed_mode {
             // Shared graph: a fork must never write an id into a frozen symbol.
-            ast::get_symbol_id(s);
+            ast::get_symbol_id(symbol);
         }
-        s
+        symbol
     }
 
     // checker.go:14348
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn new_shared_data_symbol(&mut self, symbol: P<Symbol>) -> P<Symbol> {
-        self.symbol_count += 1;
-        crate::sitecount::hit("symbol", "");
-        let result = Symbol::new_shared_data(symbol);
-        if self.seed_mode {
-            ast::get_symbol_id(result);
-        }
-        result
+        let links = self.value_symbol_links.state_of_new();
+        self.count_symbol(Symbol::new_shared_data_behind_links(symbol, links))
     }
 
     // checker.go:14313

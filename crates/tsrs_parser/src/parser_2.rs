@@ -2027,6 +2027,8 @@ impl Parser {
         stop_on_start_of_class_static_block: bool,
     ) -> Option<P<ModifierList>> {
         if !(ast::is_modifier_kind(self.token) || allow_decorators && self.token == Kind::AtToken) {
+            // Go marks and rewinds in `parseAnyContextualModifier`.
+            self.sync_token();
             return None;
         }
         self.parse_modifiers_worker(
@@ -2147,8 +2149,9 @@ impl Parser {
 
     #[inline]
     pub(crate) fn parse_contextual_modifier(&mut self, t: Kind) -> bool {
-        // A nonmatching token would only mark and rewind unchanged parser state.
+        // For a nonmatching token Go only marks and rewinds.
         if self.token != t {
+            self.sync_token();
             return false;
         }
         self.parse_contextual_modifier_worker()
@@ -2165,8 +2168,9 @@ impl Parser {
     }
 
     fn parse_any_contextual_modifier(&mut self) -> bool {
-        // Not a modifier: Go marks and rewinds an unchanged state (a no-op) before returning false.
+        // Not a modifier: Go only marks and rewinds before returning false.
         if !ast::is_modifier_kind(self.token) {
+            self.sync_token();
             return false;
         }
         // `const` is a modifier only before `enum`; a name, `{` or `[` that cannot start `enum` decides it.
@@ -2175,6 +2179,7 @@ impl Parser {
                 b != b'e' && scanner::is_ascii_identifier_start(b) || matches!(b, b'{' | b'[')
             })
         {
+            self.sync_token();
             return false;
         }
         let state = self.mark();

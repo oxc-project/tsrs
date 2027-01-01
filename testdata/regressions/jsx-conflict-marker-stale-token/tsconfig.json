@@ -1,0 +1,1 @@
+{ "compilerOptions": { "strict": true, "noEmit": true, "jsx": "preserve", "target": "esnext", "types": [], "lib": ["es2022"] } }

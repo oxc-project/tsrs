@@ -8,7 +8,8 @@
 //! - **Checkpoints** (`checkpoint`, `rewind`): a speculative parse records the bump position and, when it is rolled
 //!   back, moves it back, discarding everything allocated since. This only happens when nothing could have kept a
 //!   pointer to that memory: same chunk, and no free or `pin` on this thread in between (`pin` is called by code
-//!   that stores freshly allocated data in a structure that outlives the speculation, e.g. a scanner cache).
+//!   that stores freshly allocated data in a structure that outlives the speculation, e.g. a scanner cache). In a
+//!   region it also takes that no value on the drop list (below) was allocated since.
 //!
 //! `TSRS_ARENA_POISON=1` never reuses memory: freed blocks and rewound ranges are filled with `POISON`
 //! so later uses of stale pointers can be detected.
@@ -127,11 +128,6 @@ impl DropList {
 
     fn len(&self) -> (usize, usize) {
         (self.values.len(), self.slices.len())
-    }
-
-    fn truncate(&mut self, (values, slices): (usize, usize)) {
-        self.values.truncate(values);
-        self.slices.truncate(slices);
     }
 
     /// Takes the entry of the values at `addr` off the list, if it is among the last `DROP_SCAN` entries of its kind:
@@ -534,11 +530,15 @@ impl Arena {
         self.rewindable(cp).is_some()
     }
 
-    /// The range allocated since `cp` (lowest address, length) when it can be discarded: same chunk and no free or
-    /// pin since.
+    /// The range allocated since `cp` (lowest address, length) when it can be discarded: same chunk, no free or
+    /// pin since, and no destructor registered since. A region drops the values it tracks when it is freed;
+    /// discarding one would leak what it owns.
     #[inline]
     fn rewindable(&self, cp: &Checkpoint) -> Option<(*mut u8, usize)> {
-        if cp.start != self.start.get() || cp.epoch != self.epoch.get() {
+        if cp.start != self.start.get()
+            || cp.epoch != self.epoch.get()
+            || self.drops.borrow().len() != cp.drops
+        {
             return None;
         }
         let now = self.ptr.get();
@@ -815,11 +815,11 @@ pub(crate) unsafe fn free_block(
             arena.skipped_frees.set((n + 1, b + size));
             return;
         };
-        // Taking an entry off moves the later ones: a checkpoint taken before must not rewind (truncate) the list.
+        // Taking an entry off changes the list's length, which a checkpoint taken before compares: it must not rewind.
         arena.bump_epoch();
-        // SAFETY: the entry's values were allocated at `addr` and never dropped: every free and rewind takes its entries
-        // off the list, and the region drops only those that are still on it. Nothing uses them (this function's
-        // contract).
+        // SAFETY: the entry's values were allocated at `addr` and never dropped: every free takes its entries off the
+        // list, no rewind discards a listed value, and the region drops only those that are still on it. Nothing uses
+        // them (this function's contract).
         unsafe { drop(ptr, len) };
     } else {
         arena.bump_epoch();
@@ -844,8 +844,6 @@ pub(crate) fn rewind(arena: &Arena, cp: Checkpoint) {
     if len == 0 {
         return;
     }
-    // Values discarded by the rewind are not dropped (as in a thread arena); forget their drop entries.
-    arena.drops.borrow_mut().truncate(cp.drops);
     if poison_mode() {
         // SAFETY: `now .. now + len` is the range allocated since the checkpoint, in the current chunk.
         unsafe { std::ptr::write_bytes(now, POISON, len) };

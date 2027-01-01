@@ -142,6 +142,7 @@ fn region_free_lists_and_rewinds_stay_in_the_region() {
         assert_eq!(d.addr(), c_addr);
         let cp = arena_checkpoint();
         let _spec = P::new(Rc::clone(&counter));
+        // A destructor was registered since `cp`: the rewind keeps the value for the region to drop.
         arena_rewind(cp);
         assert_eq!(Rc::strong_count(&counter), 3);
         // A free since a checkpoint keeps it from rewinding: the drop list may have changed.
@@ -155,9 +156,8 @@ fn region_free_lists_and_rewinds_stay_in_the_region() {
         assert_eq!(Rc::strong_count(&counter), 4);
     }
     drop(region);
-    // The rewound value lost its entry (not dropped, like a thread arena); `d` and `_kept` were dropped with the
-    // region, `c` and `e` when they were freed.
-    assert_eq!(Rc::strong_count(&counter), 2);
+    // The value the rewind kept, `d` and `_kept` were dropped with the region, `c` and `e` when they were freed.
+    assert_eq!(Rc::strong_count(&counter), 1);
 }
 
 #[test]

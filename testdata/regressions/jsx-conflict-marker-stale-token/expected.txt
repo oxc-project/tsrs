@@ -1,0 +1,10 @@
+a.tsx(1,20): error TS1005: '>' expected.
+a.tsx(1,20): error TS1005: '</' expected.
+a.tsx(2,1): error TS1185: Merge conflict marker encountered.
+a.tsx(3,1): error TS1139: Type parameter declaration expected.
+a.tsx(5,1): error TS1160: Unterminated template literal.
+b.tsx(2,2): error TS1005: '>' expected.
+b.tsx(2,2): error TS1005: '</' expected.
+b.tsx(3,1): error TS1185: Merge conflict marker encountered.
+b.tsx(4,1): error TS1139: Type parameter declaration expected.
+b.tsx(6,1): error TS1160: Unterminated template literal.

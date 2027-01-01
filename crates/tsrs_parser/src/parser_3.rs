@@ -167,6 +167,7 @@ impl Parser {
                 let rest = self.scanner.bytes_after_token();
                 if rest.starts_with(b") =>") || rest.starts_with(b"):") || rest.starts_with(b") {")
                 {
+                    self.sync_token();
                     return Tristate::True;
                 }
             }
@@ -177,6 +178,7 @@ impl Parser {
                     Some(b'(' | b'!' | b'"' | b'\'' | b'`' | b'0'..=b'9')
                 )
             {
+                self.sync_token();
                 return Tristate::False;
             }
             let state = self.mark();
@@ -1948,14 +1950,18 @@ impl Parser {
     }
 
     fn is_start_of_optional_property_or_element_access_chain(&mut self) -> bool {
-        self.token == Kind::QuestionDotToken
-            && (self
-                .scanner
-                .byte_after_token()
-                .is_some_and(|b| scanner::is_ascii_identifier_start(b) || b == b'[')
-                || self.look_ahead(
-                    Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template,
-                ))
+        if self.token != Kind::QuestionDotToken {
+            return false;
+        }
+        if self
+            .scanner
+            .byte_after_token()
+            .is_some_and(|b| scanner::is_ascii_identifier_start(b) || b == b'[')
+        {
+            self.sync_token();
+            return true;
+        }
+        self.look_ahead(Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template)
     }
 
     fn next_token_is_identifier_or_keyword_or_open_bracket_or_template(&mut self) -> bool {
@@ -2836,7 +2842,7 @@ impl Parser {
     /// Go `p.lookAhead((*Parser).scanTypeMemberStart)`. Decides without the lookahead when the current token, or a
     /// property name and the byte after it, already gives the answer.
     pub(crate) fn is_type_member_start(&mut self) -> bool {
-        match self.token {
+        let result = match self.token {
             Kind::OpenParenToken
             | Kind::LessThanToken
             | Kind::GetKeyword
@@ -2847,7 +2853,9 @@ impl Parser {
                 matches!(self.scanner.byte_after_token(), Some(b':' | b'(' | b',' | b';'))
                     || self.look_ahead(Parser::scan_type_member_start)
             }
-        }
+        };
+        self.sync_token();
+        result
     }
 
     fn scan_type_member_start(&mut self) -> bool {
@@ -2890,7 +2898,7 @@ impl Parser {
     /// Go `p.lookAhead((*Parser).scanClassMemberStart)`. Decides without the lookahead when the current token, or a
     /// keyword and the byte after it, already gives the answer.
     pub(crate) fn is_class_member_start(&mut self) -> bool {
-        match self.token {
+        let result = match self.token {
             Kind::AtToken
             | Kind::AsteriskToken
             | Kind::OpenBracketToken
@@ -2904,7 +2912,9 @@ impl Parser {
                     || matches!(self.scanner.byte_after_token(), Some(b'(' | b':'))
                     || self.look_ahead(Parser::scan_class_member_start)
             }
-        }
+        };
+        self.sync_token();
+        result
     }
 
     fn scan_class_member_start(&mut self) -> bool {
@@ -3068,13 +3078,17 @@ impl Parser {
             | Kind::ConstKeyword
             | Kind::FunctionKeyword
             | Kind::ClassKeyword
-            | Kind::EnumKeyword => return true,
+            | Kind::EnumKeyword => {
+                self.sync_token();
+                return true;
+            }
             // A string, `{`, or any identifier or keyword.
             Kind::ImportKeyword
                 if self.scanner.byte_after_token_and_space().is_some_and(|b| {
                     scanner::is_ascii_identifier_start(b) || matches!(b, b'"' | b'\'' | b'{')
                 }) =>
             {
+                self.sync_token();
                 return true;
             }
             // An identifier on the same line; no keyword starts with these.
@@ -3083,6 +3097,7 @@ impl Parser {
                     scanner::is_ascii_identifier_start(b) && !b.is_ascii_lowercase()
                 }) =>
             {
+                self.sync_token();
                 return true;
             }
             _ => {}
@@ -3474,6 +3489,7 @@ impl Parser {
             .byte_after_token_and_space()
             .is_some_and(|b| b != b'u' && scanner::is_ascii_identifier_start(b) || b == b'(')
         {
+            self.sync_token();
             return false;
         }
         self.look_ahead(Parser::next_is_using_keyword_then_binding_identifier_or_start_of_object_destructuring_on_same_line)

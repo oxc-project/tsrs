@@ -703,6 +703,14 @@ impl Parser {
         self.jsdoc_has_common_js_construct = state.jsdoc_has_common_js_construct;
     }
 
+    /// What is left of Go's `p.rewind(p.mark())` when a shortcut skips a lookahead: `rewind` sets `p.token` from the
+    /// scanner. The two differ after `parse_jsx_children`, which rescans with the scanner only, stops at a conflict
+    /// marker.
+    #[inline]
+    pub(crate) fn sync_token(&mut self) {
+        self.token = self.scanner.token();
+    }
+
     // Keep speculative scanner snapshots and rollback bookkeeping out of callers' common-path frames.
     #[inline(never)]
     pub(crate) fn look_ahead(&mut self, callback: impl FnOnce(&mut Parser) -> bool) -> bool {

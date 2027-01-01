@@ -1504,6 +1504,83 @@ fn did_change_watched_files_symlinked_node_modules_package_json_change_invalidat
     );
 }
 
+// tsrs-only: a package.json is read as bytes, so that one that is not valid UTF-8 is rejected as in Go. The bytes must
+// still come from the snapshot's file cache, which maps the realpath in a watch event to the node_modules symlink and
+// decides whether a large batch of events concerns the project.
+#[test]
+fn did_change_watched_files_symlinked_package_json_fix_restores_resolution() {
+    const INDEX: &str = "/home/projects/myproject/src/index.ts";
+    const MANIFEST: &str = "/home/projects/mylib/package.json";
+    let files: &[(&str, &str)] = &[
+        (
+            "/home/projects/myproject/tsconfig.json",
+            r#"{
+					"compilerOptions": {
+						"noLib": true,
+						"module": "nodenext",
+						"moduleResolution": "nodenext"
+					},
+					"files": ["src/index.ts"]
+				}"#,
+        ),
+        (INDEX, r#"import { foo } from "mylib";"#),
+        ("/home/projects/mylib/types/main.d.ts", "export declare function foo(): number;"),
+        ("/home/projects/myproject/node_modules/mylib", "symlink:/home/projects/mylib"),
+    ];
+    let missing_types: &[u8] = br#"{ "name": "mylib" }"#;
+    let invalid_utf8: &[u8] =
+        b"{ \"name\": \"mylib\", \"author\": \"Ren\xe9\", \"types\": \"types/main.d.ts\" }";
+    for manifest in [missing_types, invalid_utf8] {
+        for unrelated_events in [0, 1000] {
+            let mut disk: Vec<(&str, &[u8])> =
+                files.iter().map(|(name, text)| (*name, text.as_bytes())).collect();
+            disk.push((MANIFEST, manifest));
+            let mut options = projecttestutil::default_session_options();
+            options.current_directory = "/home/projects/myproject".to_string();
+            options.push_diagnostics_enabled = false;
+            let (session, utils) = projecttestutil::setup_with_options(&disk, Some(options));
+            open(&session, files, INDEX);
+            let program = ls_program(&session, INDEX);
+            session.wait_for_background_tasks();
+            assert_eq!(semantic_diagnostics_count(program, INDEX), 1);
+
+            // Opening and closing the manifest caches it; its bytes must survive that.
+            session.did_open_file(
+                &ctx(),
+                uri(&format!("file://{MANIFEST}")),
+                1,
+                String::from_utf8_lossy(manifest).into_owned(),
+                lsproto::LanguageKind::JSON,
+            );
+            ls_program(&session, INDEX);
+            session.did_close_file(&ctx(), uri(&format!("file://{MANIFEST}")));
+            let program = ls_program(&session, INDEX);
+            assert_eq!(semantic_diagnostics_count(program, INDEX), 1);
+
+            utils
+                .fs()
+                .write_file(MANIFEST, r#"{ "name": "mylib", "types": "types/main.d.ts" }"#)
+                .unwrap();
+            let mut events = vec![lsproto::FileEvent {
+                type_: lsproto::FileChangeType::CHANGED,
+                uri: uri(&format!("file://{MANIFEST}")),
+            }];
+            events.extend((0..unrelated_events).map(|i| lsproto::FileEvent {
+                type_: lsproto::FileChangeType::CHANGED,
+                uri: uri(&format!("file:///home/projects/myproject/node_modules/other/{i}.js")),
+            }));
+            session.did_change_watched_files(&ctx(), &events);
+            let program = ls_program(&session, INDEX);
+            assert_eq!(
+                semantic_diagnostics_count(program, INDEX),
+                0,
+                "{} with {unrelated_events} unrelated events",
+                String::from_utf8_lossy(manifest)
+            );
+        }
+    }
+}
+
 // session_test.go:1318 TestSession/DidChangeWatchedFiles/create file in non-existent directory
 #[test]
 fn did_change_watched_files_create_file_in_non_existent_directory() {

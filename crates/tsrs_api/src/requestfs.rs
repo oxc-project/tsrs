@@ -1411,8 +1411,8 @@ impl FileHandleSource for RequestFileSystem {
             }
             return self
                 .base
-                .read_file(&l.path)
-                .map(|c| tsrs_project::new_cached_file_handle(file_name, &c));
+                .read_file_bytes(&l.path)
+                .map(|c| tsrs_project::new_cached_file_handle_from_bytes(file_name, c));
         }
         match l.entry.as_deref() {
             Some(Entry::File { content, .. }) => {

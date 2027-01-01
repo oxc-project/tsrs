@@ -3779,7 +3779,8 @@ pub fn get_automatic_type_directive_names(
                             tspath::combine_paths(root, &[&normalized, "package.json"]);
                         let mut is_not_needed_package = false;
                         if fs.file_exists(&package_json_path) {
-                            let contents = fs.read_file_bytes(&package_json_path).unwrap_or_default();
+                            let contents =
+                                fs.read_file_bytes(&package_json_path).unwrap_or_default();
                             let package_json_content =
                                 packagejson::parse(&contents).unwrap_or_default();
                             // `types-publisher` sometimes creates packages with `"typings": null` for packages that don't provide their own types.

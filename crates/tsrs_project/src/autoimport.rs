@@ -53,16 +53,6 @@ impl FileSource for AutoImportBuilderFS {
         &*self.snapshot_fs_builder.fs
     }
 
-    fn read_file_bytes(&self, file_name: &str, path: &Path) -> Option<Vec<u8>> {
-        if let Some(cached_file) = self.snapshot_fs_builder.cache_files.load(path) {
-            return self
-                .snapshot_fs_builder
-                .reload_entry_if_needed(&cached_file)
-                .map(|file| file.content().as_bytes().to_vec());
-        }
-        self.snapshot_fs_builder.fs.read_file_bytes(file_name)
-    }
-
     // autoimport.go:57
     fn file_exists(&self, file_name: &str, path: &Path) -> bool {
         self.snapshot_fs_builder.file_exists(file_name, path)
@@ -139,16 +129,16 @@ impl RegistryCloneHost for AutoImportRegistryCloneHost {
     // autoimport.go:108
     fn get_package_json(&self, file_name: &str) -> P<InfoCacheEntry> {
         // !!! ref-counted shared cache
-        let contents = self.fs.read_file_bytes(file_name);
+        let fh = self.fs.get_file(file_name);
         let package_directory = tspath::get_directory_path(file_name);
-        let Some(contents) = contents else {
+        let Some(fh) = fh else {
             return P::new(InfoCacheEntry {
                 directory_exists: self.fs.directory_exists(&package_directory),
                 package_directory: alloc_str(&package_directory),
                 contents: None,
             });
         };
-        match packagejson::parse(&contents) {
+        match packagejson::parse(fh.bytes()) {
             Err(_) => P::new(InfoCacheEntry {
                 directory_exists: true,
                 package_directory: alloc_str(&tspath::get_directory_path(file_name)),

@@ -715,7 +715,8 @@ impl Checker {
         diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
     ) -> bool {
         let mut error_node = error_node;
-        let r = self.get_relater();
+        let handle = self.get_relater();
+        let r = handle.get();
         r.relation.set(Some(relation));
         r.error_node.set(error_node);
         r.relation_count.set(
@@ -793,7 +794,7 @@ impl Checker {
             );
             self.report_diagnostic(diagnostic, diagnostic_output);
         }
-        self.put_relater(r);
+        self.put_relater(handle);
         result != Ternary::FALSE
     }
 }

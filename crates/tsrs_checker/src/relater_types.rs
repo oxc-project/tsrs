@@ -278,19 +278,12 @@ pub struct Relater {
 }
 
 impl Relater {
-    /// The arena handle of this relater, for closures that must be `'static` (`TypeComparer`), where Go passes
-    /// `r.isRelatedToWorker` & co. as values.
-    pub(crate) fn as_p(&self) -> P<Relater> {
-        // SAFETY: relaters are only created with `P::new` (`Checker::get_relater`) and never freed or moved.
-        unsafe { P::from_arena(&*std::ptr::from_ref::<Relater>(self)) }
-    }
-
     /// `type_comparer` over `r.isRelatedToWorker`.
-    pub(crate) fn worker_comparer(&self) -> TypeComparer {
+    pub(crate) fn worker_comparer(&'static self) -> TypeComparer {
         if let Some(f) = self.worker_comparer.get() {
             return f;
         }
-        let r = self.as_p();
+        let r = self;
         let f = type_comparer(move |c, s, t, report_errors| {
             r.is_related_to_worker(c, s, t, report_errors)
         });

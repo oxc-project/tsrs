@@ -2069,9 +2069,10 @@ fn parse_json_config_file_content_worker(
                     "files",
                     |property| property.initializer(),
                 );
-                errors.push(create_diagnostic_for_node_in_source_file(
-                    source_file.source_file,
-                    node_value.unwrap(),
+                // A malformed root can yield a recovered files list without a property node.
+                errors.push(create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+                    Some(source_file.source_file),
+                    node_value,
                     diagnostic_message,
                     &[&file_name],
                 ));

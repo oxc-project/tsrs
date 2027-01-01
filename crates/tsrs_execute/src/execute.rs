@@ -189,6 +189,7 @@ fn tsc_compilation(
     command_line: P<ParsedCommandLine>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
+    let scan_clock = tsrs_incremental::SnapshotClock::now();
     let mut config_file_name = String::new();
     let command_line_options = command_line.compiler_options().unwrap();
     let report_diagnostic = create_diagnostic_reporter(sys, Some(&command_line_options));
@@ -403,6 +404,7 @@ fn tsc_compilation(
             &report_error_summary,
             extended_config_cache,
             compile_times,
+            scan_clock,
             testing,
         );
     }
@@ -574,6 +576,7 @@ fn perform_incremental_compilation(
     report_error_summary: &tsc::DiagnosticsReporter,
     extended_config_cache: Arc<ExtendedConfigCache>,
     mut compile_times: CompileTimes,
+    scan_clock: tsrs_incremental::SnapshotClock,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
     let content_mapper_host =
@@ -583,14 +586,6 @@ fn perform_incremental_compilation(
         host: content_mapper_host.clone(),
         project: content_mapper_project.clone(),
     };
-    let host = new_cached_fs_compiler_host(
-        sys.get_current_directory(),
-        fs,
-        sys.default_library_path(),
-        Some(extended_config_cache),
-        Some(get_trace_from_sys(sys, testing)),
-        content_mapper_project,
-    );
     if testing.is_none() {
         tsrs_core::allocator::enable_huge_heap_pages();
     }
@@ -605,6 +600,93 @@ fn perform_incremental_compilation(
         tsrs_compiler::Checker::enable_shared_results_by_default();
     }
     let options = config.compiler_options().unwrap();
+    let pretty = tsc::should_be_pretty(sys, Some(&options));
+    let quiet = options.quiet.is_true();
+    let stat_cache_eligible = testing.is_none()
+        && tsrs_incremental::reuses_own_build_info()
+        && sys.diagnostic_sink().is_none()
+        && options.no_emit.is_true()
+        && content_mapper_host.is_none()
+        && config.content_mappers().is_empty()
+        && config.resolved_project_reference_paths().is_empty()
+        && !options.trace_resolution.is_true()
+        && !options.list_files.is_true()
+        && !options.list_files_only.is_true()
+        && !options.list_emitted_files.is_true()
+        && !options.explain_files.is_true()
+        && options.generate_trace.is_empty()
+        && config.errors.is_empty()
+        && !config.config_name().is_empty()
+        && !config.get_build_info_file_name().is_empty();
+    let build_info_abs = stat_cache_eligible.then(|| {
+        tspath::get_normalized_absolute_path(
+            &config.get_build_info_file_name(),
+            sys.get_current_directory(),
+        )
+    });
+    let stat_cache_file = build_info_abs
+        .as_deref()
+        .and_then(|p| tsrs_incremental::stat_cache_path_for(std::path::Path::new(p)));
+
+    // What this run starts from: its results belong to no other build info (prevents overlapping
+    // runs from binding an earlier run's cached output to a newer `.tsbuildinfo` written by
+    // another process).
+    let build_info_at_start = if stat_cache_file.is_some() {
+        build_info_abs.as_deref().and_then(|path| std::fs::read_to_string(path).ok())
+    } else {
+        None
+    };
+
+    // Try stat-first Case-0 fast path (zero source files opened when all inputs are unchanged).
+    let mut verified_reuse: Option<tsrs_incremental::VerifiedReuse> = None;
+    if let (Some(build_info_text), Some(stat_path)) =
+        (build_info_at_start.as_deref(), stat_cache_file.as_deref())
+        && stat_path.exists()
+    {
+        match try_incremental_stat_fast_path(
+            sys,
+            &*fs,
+            config,
+            build_info_text,
+            stat_path,
+            pretty,
+            quiet,
+            &mut compile_times,
+            scan_clock,
+        ) {
+            StatFastPathOutcome::Hit(fast_result) => return fast_result,
+            StatFastPathOutcome::Miss(reuse) => verified_reuse = reuse.map(|r| *r),
+        }
+    }
+
+    // Wrap `fs` below `cachedvfs` only when saving a stat cache so non-incremental runs (and runs
+    // with `TSRS_STAT_CACHE_DIR` disabled) pay zero overhead, while eligible incremental runs
+    // record exact read-time file/dir stats and negative probes.
+    let recording_fs: Option<Arc<tsrs_incremental::StatRecordingFS<Arc<dyn FS>>>> =
+        match (build_info_abs.as_deref(), stat_cache_file.as_deref()) {
+            (Some(bi), Some(_)) => {
+                let bi_path = std::path::Path::new(bi);
+                Some(Arc::new(tsrs_incremental::StatRecordingFS::new_with_reuse(
+                    Arc::clone(&fs),
+                    &[bi_path],
+                    verified_reuse,
+                )))
+            }
+            _ => None,
+        };
+    let host_fs: Arc<dyn FS> = match &recording_fs {
+        Some(rec) => Arc::clone(rec) as Arc<dyn FS>,
+        None => fs,
+    };
+    let host = new_cached_fs_compiler_host(
+        sys.get_current_directory(),
+        host_fs,
+        sys.default_library_path(),
+        Some(extended_config_cache),
+        Some(get_trace_from_sys(sys, testing)),
+        content_mapper_project,
+    );
+
     let read_build_info = || {
         let start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
         let old_program = tsrs_incremental::read_build_info_program(
@@ -668,6 +750,7 @@ fn perform_incremental_compilation(
     compile_times.build_info_read_time = build_info_read_time;
     compile_times.parse_time = parse_time;
     let changes_compute_start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
+    let host_for_write = Arc::clone(&host);
     let incremental_program = tsrs_incremental::new_program(
         program,
         old_program,
@@ -679,6 +762,43 @@ fn perform_incremental_compilation(
     if let Some(content_mapper_host) = &content_mapper_host {
         compile_times.content_mapper_times = content_mapper_host.timings();
     }
+
+    let cli_options_hash =
+        tsrs_incremental::statcache::compute_cli_options_hash(&options, pretty, quiet);
+    // When leaf freeing is active, leaf ASTs are retired during `emit_and_report_statistics`, so
+    // snapshot the stat cache before checking and stamp its build_info_hash + output afterwards.
+    let mut pre_emit_stat_cache = if let Some(rec) = &recording_fs
+        && leaf_settings.mode != tsrs_compiler::LeafMode::Off
+    {
+        tsrs_incremental::StatCache::build_from_program(
+            incremental_program.get_program(),
+            config.get(),
+            rec,
+            "",
+            scan_clock,
+            cli_options_hash,
+            true,
+        )
+    } else {
+        None
+    };
+
+    let build_info_write = std::sync::Mutex::new(BuildInfoWriteState::NotWritten);
+    let write_file_hook = |file_name: &str,
+                           text: &str,
+                           data: &mut tsrs_compiler::WriteFileData|
+     -> Result<(), String> {
+        let res = host_for_write.fs().write_file(file_name, text);
+        if data.build_info.is_some() {
+            let mut state = build_info_write.lock().unwrap();
+            *state = match &res {
+                Ok(()) => BuildInfoWriteState::Written(text.to_owned()),
+                Err(_) => BuildInfoWriteState::Failed,
+            };
+        }
+        res
+    };
+
     let (result, _) = emit_and_report_statistics(
         ctx,
         &EmitInput {
@@ -691,11 +811,76 @@ fn perform_incremental_compilation(
             compile_times,
             incremental: Some(incremental_program),
             writer: None,
-            write_file: None,
+            write_file: stat_cache_file
+                .is_some()
+                .then_some(&write_file_hook as tsrs_compiler::WriteFile<'_>),
             testing,
             testing_m_times_cache: None,
         },
     );
+
+    if let (Some(build_info_path), Some(stat_path), Some(rec)) =
+        (build_info_abs.as_deref(), stat_cache_file.as_deref(), recording_fs.as_deref())
+    {
+        let exit_code_byte = match result.status {
+            ExitStatus::Success => Some(0u8),
+            ExitStatus::DiagnosticsPresentOutputsSkipped => Some(1u8),
+            ExitStatus::DiagnosticsPresentOutputsGenerated => Some(2u8),
+            _ => None,
+        };
+        let build_info_text = match build_info_write.into_inner().unwrap() {
+            BuildInfoWriteState::Written(text) => Some(text),
+            BuildInfoWriteState::Failed => None,
+            BuildInfoWriteState::NotWritten => {
+                if incremental_program.snapshot.build_info_emit_pending.get() {
+                    None
+                } else {
+                    std::fs::read_to_string(build_info_path)
+                        .ok()
+                        .filter(|text| Some(text) == build_info_at_start.as_ref())
+                }
+            }
+        };
+        let cached_output = format_cached_cli_output(
+            sys,
+            &options,
+            pretty,
+            quiet,
+            format_diagnostic,
+            &result.diagnostics,
+        );
+        let stat_cache = if let (Some(build_info_text), Some(exit_code_byte), Some(cached_output)) =
+            (build_info_text, exit_code_byte, cached_output)
+        {
+            if let Some(mut pre) = pre_emit_stat_cache.take() {
+                pre.set_cli_result(&build_info_text, exit_code_byte, cached_output);
+                Some(pre)
+            } else if leaf_settings.mode == tsrs_compiler::LeafMode::Off {
+                tsrs_incremental::StatCache::build_from_program(
+                    incremental_program.get_program(),
+                    config.get(),
+                    rec,
+                    &build_info_text,
+                    scan_clock,
+                    cli_options_hash,
+                    true,
+                )
+                .map(|mut sc| {
+                    sc.set_cli_result(&build_info_text, exit_code_byte, cached_output);
+                    sc
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        if let Some(stat_cache) = stat_cache {
+            let _ = tsrs_incremental::write_stat_cache(stat_path, &stat_cache);
+        } else {
+            let _ = std::fs::remove_file(stat_path);
+        }
+    }
 
     if let Some(testing) = testing {
         testing.on_program(incremental_program);
@@ -704,6 +889,168 @@ fn perform_incremental_compilation(
         eprint!("{line}");
     }
     CommandLineResult { watcher: None, status: result.status }
+}
+
+enum BuildInfoWriteState {
+    NotWritten,
+    Written(String),
+    Failed,
+}
+
+const MAX_CLI_HASH_CHECK_FILES: usize = 256;
+const MAX_CLI_CACHED_DIAGNOSTICS: usize = 4096;
+const MAX_CLI_CACHED_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
+
+fn format_cached_cli_output(
+    sys: &dyn System,
+    options: &tsrs_core::CompilerOptions,
+    pretty: bool,
+    quiet: bool,
+    format_diagnostic: Option<&tsc::DiagnosticFormatter>,
+    diagnostics: &[P<tsrs_ast::Diagnostic>],
+) -> Option<Vec<u8>> {
+    if diagnostics.is_empty() || quiet {
+        return Some(Vec::new());
+    }
+    if diagnostics.len() > MAX_CLI_CACHED_DIAGNOSTICS {
+        return None;
+    }
+    let format = format_diagnostic?;
+    let mut out = Vec::new();
+    for &diag in diagnostics {
+        format(&mut out, diag);
+        if out.len() > MAX_CLI_CACHED_OUTPUT_BYTES {
+            return None;
+        }
+    }
+    if pretty && !options.quiet.is_true() {
+        let format_opts = tsc::get_format_opts_of_sys(sys);
+        tsrs_compiler::diagnosticwriter::write_error_summary_text(
+            &mut out,
+            diagnostics,
+            &format_opts,
+        );
+        if out.len() > MAX_CLI_CACHED_OUTPUT_BYTES {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+enum StatFastPathOutcome {
+    Hit(CommandLineResult),
+    Miss(Option<Box<tsrs_incremental::VerifiedReuse>>),
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "shares the compilation context from perform_incremental_compilation"
+)]
+fn try_incremental_stat_fast_path(
+    sys: &'static dyn System,
+    fs: &dyn FS,
+    config: P<ParsedCommandLine>,
+    build_info_text: &str,
+    stat_path: &std::path::Path,
+    pretty: bool,
+    quiet: bool,
+    compile_times: &mut CompileTimes,
+    scan_clock: tsrs_incremental::SnapshotClock,
+) -> StatFastPathOutcome {
+    let options = config.compiler_options().unwrap();
+    let single_threaded = tsrs_core::NO_THREADS || options.single_threaded.is_true();
+    let read_start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
+    let Some(mut stat_cache) = tsrs_incremental::read_stat_cache(stat_path, build_info_text) else {
+        return StatFastPathOutcome::Miss(None);
+    };
+    let status = match stat_cache.cached_exit_status {
+        0 => ExitStatus::Success,
+        1 => ExitStatus::DiagnosticsPresentOutputsSkipped,
+        2 => ExitStatus::DiagnosticsPresentOutputsGenerated,
+        _ => return StatFastPathOutcome::Miss(None),
+    };
+    let options_hash =
+        tsrs_incremental::statcache::compute_cli_options_hash(&options, pretty, quiet);
+    let tsrs_incremental::StatDiff::Valid { dirty } = stat_cache.validate_and_diff(
+        config.get(),
+        fs,
+        sys.get_current_directory(),
+        sys.default_library_path(),
+        options_hash,
+        single_threaded,
+    ) else {
+        return StatFastPathOutcome::Miss(None);
+    };
+
+    let mut verified_unchanged: Vec<usize> = Vec::new();
+    if !dirty.is_empty() {
+        if dirty.len() > MAX_CLI_HASH_CHECK_FILES {
+            return StatFastPathOutcome::Miss(Some(Box::new(
+                stat_cache.build_verified_reuse(&dirty),
+            )));
+        }
+        let mut parsed_build_info: Option<tsrs_incremental::BuildInfo> = None;
+        for &idx in &dirty {
+            let Some(text) = fs.read_file(&stat_cache.files[idx].file_name) else {
+                return StatFastPathOutcome::Miss(Some(Box::new(
+                    stat_cache.build_verified_reuse(&dirty),
+                )));
+            };
+            let matches = if let Some(m) = stat_cache.content_matches(idx, &text) {
+                m
+            } else {
+                let build_info = if let Some(bi) = &parsed_build_info {
+                    bi
+                } else {
+                    let Ok(bi) = tsrs_incremental::BuildInfo::unmarshal_with_canonical_diagnostics(
+                        build_info_text,
+                        true,
+                    ) else {
+                        return StatFastPathOutcome::Miss(None);
+                    };
+                    if !bi.is_valid_version() || !bi.is_incremental() {
+                        return StatFastPathOutcome::Miss(None);
+                    }
+                    if stat_cache.files.len() != bi.file_infos.len() {
+                        return StatFastPathOutcome::Miss(None);
+                    }
+                    parsed_build_info.insert(bi)
+                };
+                let hash = tsrs_incremental::compute_hash(&text, false);
+                let old_version = build_info.file_infos[idx].get_file_info().version;
+                hash == old_version
+            };
+            if !matches {
+                return StatFastPathOutcome::Miss(Some(Box::new(
+                    stat_cache.build_verified_reuse(&dirty),
+                )));
+            }
+            verified_unchanged.push(idx);
+        }
+    }
+
+    compile_times.build_info_read_time = read_start.elapsed();
+    if !verified_unchanged.is_empty()
+        && stat_cache.refresh_verified_clean(&verified_unchanged, scan_clock)
+    {
+        let _ = tsrs_incremental::write_stat_cache(stat_path, &stat_cache);
+    }
+
+    if !stat_cache.cached_output.is_empty() {
+        sys.write(&tsrs_core::utf8::from_utf8_lossy(&stat_cache.cached_output));
+    }
+    if options.diagnostics_enabled() {
+        compile_times.total_time = sys.since_start();
+        let stats = tsc::statistics_from_stat_cache(
+            stat_cache.files.len(),
+            stat_cache.total_lines as usize,
+            stat_cache.total_identifiers as usize,
+            stat_cache.total_symbols as usize,
+            compile_times.clone(),
+        );
+        stats.report(&|t: &str| sys.write(t), None);
+    }
+    StatFastPathOutcome::Hit(CommandLineResult { watcher: None, status })
 }
 
 // tsrs-only (notes/mem-lazy-dts-members.md): no declaration file of this program is type-checked.

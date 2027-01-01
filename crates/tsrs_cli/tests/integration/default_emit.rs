@@ -45,7 +45,10 @@ fn outputs(dir: &Path) -> Vec<String> {
 
 fn tsrs(args: &[&str], dir: &Path, emit_var: Option<&str>) -> std::process::Output {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tsrs"));
-    cmd.args(args).current_dir(dir).env_remove("TSRS_EMIT");
+    cmd.args(args)
+        .current_dir(dir)
+        .env("TSRS_STAT_CACHE_DIR", crate::test_stat_cache_dir())
+        .env_remove("TSRS_EMIT");
     if let Some(v) = emit_var {
         cmd.env("TSRS_EMIT", v);
     }

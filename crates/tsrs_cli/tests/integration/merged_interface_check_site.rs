@@ -20,6 +20,7 @@ fn run_in(dir: &Path, args: &[&str]) -> String {
         .current_dir(dir)
         .args(["-p", ".", "--pretty", "false", "--fast"])
         .args(args)
+        .env("TSRS_STAT_CACHE_DIR", crate::test_stat_cache_dir())
         .env_remove("TSRS_CHECKER_ASSIGNMENT")
         .env_remove("TSRS_HISTORY")
         .output()

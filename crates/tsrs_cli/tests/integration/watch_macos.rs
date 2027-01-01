@@ -116,6 +116,7 @@ fn fresh(dir: &Path) -> Vec<String> {
 fn fresh_with(dir: &Path, project: &str) -> Vec<String> {
     let out = Command::new(env!("CARGO_BIN_EXE_tsrs"))
         .args(["-p", project, "--pretty", "false", "--noEmit"])
+        .env("TSRS_STAT_CACHE_DIR", crate::test_stat_cache_dir())
         .current_dir(dir)
         .output()
         .unwrap();

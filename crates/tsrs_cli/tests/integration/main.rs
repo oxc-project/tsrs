@@ -6,6 +6,12 @@ static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 #[cfg(not(any(feature = "system-alloc", miri)))]
 tsrs_core::install_mimalloc_heap_policy!();
 
+/// Per-process temporary directory for `TSRS_STAT_CACHE_DIR` so integration tests never write
+/// sidecars into the user's default OS cache directory.
+pub(crate) fn test_stat_cache_dir() -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("tsrs-cli-test-statcache-{}", std::process::id()))
+}
+
 mod api_contentmapper;
 mod api_cwd_rooted;
 mod api_memory_test;
@@ -43,6 +49,7 @@ mod generate_trace;
 mod heap_thp;
 mod include_drive_like_directory;
 mod include_rooted_dot_segments;
+mod incremental_stat_skip;
 mod indexed_access_during_base_cycle;
 mod indexed_access_during_member_resolution;
 mod inferred_types_file_name_suffix;

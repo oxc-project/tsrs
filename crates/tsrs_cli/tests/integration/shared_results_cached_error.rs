@@ -20,6 +20,7 @@ enum Mode {
 
 fn check(dir: &Path, assignment: &str, mode: Mode) -> String {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_tsrs"));
+    cmd.env("TSRS_STAT_CACHE_DIR", crate::test_stat_cache_dir());
     cmd.current_dir(dir).args([
         "-p",
         ".",

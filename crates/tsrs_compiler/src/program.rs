@@ -346,6 +346,19 @@ impl Program {
             && self.compiler_checker_pool().is_some()
     }
 
+    /// Returns all package-deduplicated redirect entries `(file_name, target_path)` sorted
+    /// deterministically by redirect index.
+    pub fn get_redirect_files(&self) -> Vec<(String, Path)> {
+        let mut out: Vec<(usize, String, Path)> =
+            Vec::with_capacity(self.redirect_files_by_path.len());
+        #[expect(clippy::iter_over_hash_type, reason = "sorted by redirect index below")]
+        for rf in self.redirect_files_by_path.values() {
+            out.push((rf.index, rf.file_name.clone(), rf.target.clone()));
+        }
+        out.sort_unstable_by_key(|&(index, _, _)| index);
+        out.into_iter().map(|(_, file_name, target)| (file_name, target)).collect()
+    }
+
     pub(crate) fn file_exists(&self, path: &str) -> bool {
         self.host.fs().file_exists(path)
     }

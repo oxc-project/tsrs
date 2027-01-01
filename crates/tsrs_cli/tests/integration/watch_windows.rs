@@ -109,6 +109,7 @@ impl Drop for Watch {
 fn fresh(dir: &Path) -> Vec<String> {
     let out = Command::new(env!("CARGO_BIN_EXE_tsrs"))
         .args(["-p", ".", "--pretty", "false", "--noEmit"])
+        .env("TSRS_STAT_CACHE_DIR", crate::test_stat_cache_dir())
         .current_dir(dir)
         .output()
         .unwrap();

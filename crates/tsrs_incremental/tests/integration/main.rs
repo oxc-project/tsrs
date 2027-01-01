@@ -9,3 +9,4 @@ mod programtosnapshot_test;
 mod referencemap_test;
 mod signatures_test;
 mod snapshot_test;
+mod statcache_test;

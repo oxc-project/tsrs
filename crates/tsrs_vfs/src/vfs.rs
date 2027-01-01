@@ -18,6 +18,13 @@ pub trait FS: Send + Sync {
     // If the file fails to be read, the result is None.
     fn read_file(&self, path: &str) -> Option<String>;
 
+    // ReadFileBytes reads the file specified by path and returns its decoded bytes without replacing invalid
+    // UTF-8, matching Go's `vfs/internal.decodeBytes`. It exists because Rust strings cannot hold the invalid
+    // bytes a Go string can; file systems that only have text use `read_file`.
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.read_file(path).map(String::into_bytes)
+    }
+
     fn write_file(&self, path: &str, data: &str) -> Result<(), String>;
 
     // AppendFile appends data to the file at path, creating it if it does not exist.
@@ -65,6 +72,9 @@ macro_rules! forward_fs {
         }
         fn read_file(&self, path: &str) -> Option<String> {
             (**self).read_file(path)
+        }
+        fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+            (**self).read_file_bytes(path)
         }
         fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
             (**self).write_file(path, data)

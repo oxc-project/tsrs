@@ -244,7 +244,7 @@ fn test_try_get_real_file_name_for_non_js_declaration_file_name() {
 #[test]
 fn test_try_get_module_name_from_exports_or_imports() {
     // trailing separator target
-    let exports = packagejson::parse(r#"{"exports": "./dist/internal/"}"#).unwrap().exports;
+    let exports = packagejson::parse(br#"{"exports": "./dist/internal/"}"#).unwrap().exports;
     assert_eq!(exports.type_(), packagejson::JSONValueType::String);
     let host = MockModuleSpecifierGenerationHost {
         use_case_sensitive_file_names: true,
@@ -297,7 +297,7 @@ fn test_try_get_module_name_from_exports_or_imports() {
         ("match", "/pkg/src/things/thing1/index.ts", "./src/things/thing1"),
         ("mismatch with matching leading and trailing strings", "/pkg/src/things/index.ts", ""),
     ];
-    let exports = packagejson::parse(r#"{"exports": "./src/things/*/index.js"}"#).unwrap().exports;
+    let exports = packagejson::parse(br#"{"exports": "./src/things/*/index.js"}"#).unwrap().exports;
     assert_eq!(exports.type_(), packagejson::JSONValueType::String);
     for (name, target_file_path, expected) in tests {
         let result = try_get_module_name_from_exports_or_imports(

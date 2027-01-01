@@ -138,7 +138,7 @@ impl RegistryCloneHost for AutoImportRegistryCloneHost {
                 contents: None,
             });
         };
-        match packagejson::parse(fh.content()) {
+        match packagejson::parse(fh.bytes()) {
             Err(_) => P::new(InfoCacheEntry {
                 directory_exists: true,
                 package_directory: alloc_str(&tspath::get_directory_path(file_name)),

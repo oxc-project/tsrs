@@ -898,6 +898,9 @@ impl tsrs_vfs::FS for ScopedFs {
     fn read_file(&self, path: &str) -> Option<String> {
         self.scope.enter(|| self.inner.read_file(path))
     }
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.scope.enter(|| self.inner.read_file_bytes(path))
+    }
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         self.scope.enter(|| self.inner.write_file(path, data))
     }

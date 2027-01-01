@@ -91,6 +91,13 @@ impl FS for OsFS {
         self.common.read_file(path)
     }
 
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        if tspath::is_network_path(path) {
+            return None;
+        }
+        self.common.read_file_bytes(path)
+    }
+
     fn directory_exists(&self, path: &str) -> bool {
         if tspath::is_network_path(path) {
             return false;

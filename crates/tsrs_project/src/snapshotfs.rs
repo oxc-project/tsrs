@@ -15,7 +15,8 @@ use crate::dirty::{
 };
 use crate::filechange::{FileChangeExpander, FileChangeSummary};
 use crate::overlayfs::{
-    CachedFile, FileHandle, LayeredFileSystem, OverlayMap, ToPath, hash_string_128, new_cached_file,
+    CachedFile, FileBase, FileContent, FileHandle, LayeredFileSystem, OverlayMap, ToPath,
+    new_cached_file,
 };
 
 pub trait FileHandleSource {
@@ -87,6 +88,9 @@ impl FS for CachedLayeredFileSystem {
     }
     fn read_file(&self, path: &str) -> Option<String> {
         self.fs.read_file(path)
+    }
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.fs.read_file_bytes(path)
     }
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         self.fs.write_file(path, data)
@@ -444,6 +448,7 @@ impl SnapshotFSBuilder {
         source: &dyn FileHandle,
     ) -> Option<Arc<dyn FileHandle>> {
         let mut file = new_cached_file(file_name.to_string(), source.content().to_string());
+        file.base.invalid_utf8 = source.invalid_utf8().cloned();
         file.base.hash = source.hash();
         let (entry, loaded) = self.cache_files.load_or_store(path.clone(), Shared::new(file));
         let entry = entry?;
@@ -461,7 +466,7 @@ impl SnapshotFSBuilder {
         force_reload: bool,
     ) -> Option<Arc<dyn FileHandle>> {
         let placeholder = CachedFile {
-            base: crate::overlayfs::FileBase::new(file_name.to_string(), String::new(), 0),
+            base: FileBase::new(file_name.to_string(), String::new(), 0),
             needs_reload: true,
             realpath_path: Path::default(),
         };
@@ -524,18 +529,14 @@ impl SnapshotFSBuilder {
             return None;
         }
         // Read file outside the lock to avoid blocking other goroutines.
-        let content = self.fs.read_file(&file_name);
+        let content = self.fs.read_file_bytes(&file_name);
         entry.locked(&mut |e: &dyn Value<CachedFile>| {
             if e.value().is_none() {
                 return;
             }
             if let Some(content) = &content {
                 e.change(&mut |file: &mut CachedFile| {
-                    file.base = crate::overlayfs::FileBase::new(
-                        file.base.file_name.clone(),
-                        content.clone(),
-                        hash_string_128(content),
-                    );
+                    file.base = FileBase::from_bytes(file.base.file_name.clone(), content.clone());
                     file.needs_reload = false;
                 });
             } else {
@@ -560,7 +561,7 @@ impl SnapshotFSBuilder {
         });
         if !file_name.is_empty() {
             // Read file outside the lock to avoid blocking other goroutines.
-            let content = self.fs.read_file(&file_name);
+            let content = self.fs.read_file_bytes(&file_name);
             entry.locked(&mut |e: &dyn Value<CachedFile>| {
                 match e.value() {
                     None => return,
@@ -569,11 +570,8 @@ impl SnapshotFSBuilder {
                 }
                 if let Some(content) = &content {
                     e.change(&mut |file: &mut CachedFile| {
-                        file.base = crate::overlayfs::FileBase::new(
-                            file.base.file_name.clone(),
-                            content.clone(),
-                            hash_string_128(content),
-                        );
+                        file.base =
+                            FileBase::from_bytes(file.base.file_name.clone(), content.clone());
                         file.needs_reload = false;
                     });
                 } else {
@@ -724,7 +722,7 @@ impl SnapshotFSBuilder {
         let Some(file) = entry.value() else {
             return true;
         };
-        let content = self.fs.read_file(&file.base.file_name);
+        let content = self.fs.read_file_bytes(&file.base.file_name);
         let mut changed = true;
         entry.locked(&mut |e: &dyn Value<CachedFile>| {
             let Some(cur) = e.value() else {
@@ -734,7 +732,7 @@ impl SnapshotFSBuilder {
                 e.delete();
                 return;
             };
-            if *content == cur.base.content {
+            if content == cur.bytes() {
                 changed = false;
                 if !cur.matches_disk_text() {
                     e.change(&mut |file: &mut CachedFile| {
@@ -744,11 +742,7 @@ impl SnapshotFSBuilder {
                 return;
             }
             e.change(&mut |file: &mut CachedFile| {
-                file.base = crate::overlayfs::FileBase::new(
-                    file.base.file_name.clone(),
-                    content.clone(),
-                    hash_string_128(content),
-                );
+                file.base = FileBase::from_bytes(file.base.file_name.clone(), content.clone());
                 file.needs_reload = false;
             });
         });
@@ -1291,6 +1285,10 @@ impl FS for SourceFS {
     // snapshotfs.go:861
     fn read_file(&self, path: &str) -> Option<String> {
         self.get_file(path).map(|fh| fh.content().to_string())
+    }
+
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.get_file(path).map(|fh| fh.bytes().to_vec())
     }
 
     // snapshotfs.go:884

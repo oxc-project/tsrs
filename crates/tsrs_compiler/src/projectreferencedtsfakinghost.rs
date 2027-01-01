@@ -71,6 +71,10 @@ impl FS for ProjectReferenceDtsFakingVfs {
         self.host.fs().read_file(path)
     }
 
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.host.fs().read_file_bytes(path)
+    }
+
     // projectreferencedtsfakinghost.go:76
     fn write_file(&self, _path: &str, _data: &str) -> Result<(), String> {
         panic!("should not be called by resolver")

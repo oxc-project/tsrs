@@ -283,7 +283,7 @@ pub fn resolve_content_mapper_manifest(
     let package_directory = resolved.resolved_file_name.to_string();
 
     let package_json_path = tspath::combine_paths(&package_directory, &["package.json"]);
-    let Some(contents) = host.fs().read_file(&package_json_path) else {
+    let Some(contents) = host.fs().read_file_bytes(&package_json_path) else {
         return (
             Manifest::default(),
             package_directory,

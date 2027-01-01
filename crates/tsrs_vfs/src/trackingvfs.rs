@@ -52,6 +52,11 @@ impl<T: VFS> VFS for FS<T> {
         self.inner.read_file(path)
     }
 
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.see(path);
+        self.inner.read_file_bytes(path)
+    }
+
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
         self.inner.write_file(path, data)
     }

@@ -139,7 +139,7 @@ pub(crate) struct PropertyWalk {
 }
 
 impl PropertyWalk {
-    pub(crate) fn next_place(&mut self, c: &Checker, count: usize) -> Option<usize> {
+    pub(crate) fn next_place(&mut self, c: &Checker<'_, '_>, count: usize) -> Option<usize> {
         if !self.visits_all && self.epoch != c.members_reset_epoch {
             self.visits_all = true;
             self.next = self.next.checked_sub(1).map_or(0, |last| self.places[last] as usize + 1);
@@ -151,8 +151,8 @@ impl PropertyWalk {
 }
 
 /// What `Checker::pick_properties` keeps of a long list of properties.
-pub(crate) struct LongPropertyList {
-    pub(crate) properties: &'static [P<Symbol>],
+pub(crate) struct LongPropertyList<'db, 'cx> {
+    pub(crate) properties: &'cx [P<'db, Symbol<'db>>],
     pub(crate) names: Option<PropertyNames>,
 }
 
@@ -165,14 +165,17 @@ pub(crate) struct PropertyNames {
 }
 
 impl PropertyNames {
-    pub(crate) fn new(properties: &[P<Symbol>], augment_filter: &tsrs_ast::NameFilter) -> Self {
+    pub(crate) fn new<'db>(
+        properties: &[P<'db, Symbol<'db>>],
+        augment_filter: &tsrs_ast::NameFilter,
+    ) -> Self {
         let mut names = PropertyNames {
             places: hashbrown::HashTable::with_capacity(properties.len()),
             augmented: Vec::new(),
         };
         for (place, property) in (0..).zip(properties) {
             let name = tsrs_ast::HashedName::new(property.name());
-            names.places.insert_unique(name.index_hash(), place, |_| unreachable!());
+            names.places.insert_unique(u64::from(name.hash()), place, |_| unreachable!());
             if augment_filter.may_contain(name) {
                 names.augmented.push(place);
             }

@@ -1,6 +1,6 @@
 //! Which files a change can affect: the changed files, and the files that use a name that looks different now.
 //!
-//! Whether a name looks different is decided from the [`Shape`] of its module: it does if what the module declares for it
+//! Whether a name looks different is decided from the [`Shape<'db>`] of its module: it does if what the module declares for it
 //! has another hash, or leads to a name that looks different. So a change stops at a file that only uses it, where `tsc`
 //! goes on to every file that leads there. Three kinds of declarations reach files without a reference to them:
 //!
@@ -24,63 +24,68 @@ use super::{OldState, ProgramFacts, declares_ambient_module, has_shape};
 
 /// What a change since the old state affects.
 #[derive(Default)]
-pub(super) struct Affected {
+pub(super) struct Affected<'db> {
     /// The files whose results can differ. `None` stands for every file.
     pub(super) files: Option<FxHashSet<Path>>,
     /// The shapes that were needed to tell.
-    pub(super) shapes: FxHashMap<P<SourceFile>, Shape>,
+    pub(super) shapes: FxHashMap<P<'db, SourceFile<'db>>, Shape<'db>>,
 }
 
-impl Affected {
+impl<'db> Affected<'db> {
     pub(super) fn contains(&self, path: &Path) -> bool {
         self.files.as_ref().is_none_or(|files| files.contains(path))
     }
 }
 
 /// `circular` has the files with an error about a declaration that refers to itself.
-pub(super) fn affected_files(
-    program: &'static Program,
+pub(super) fn affected_files<'db>(
+    program: &Program<'db>,
     root: &str,
-    old: &OldState,
-    snapshot: &Snapshot,
-    facts: &ProgramFacts,
+    old: &OldState<'db>,
+    snapshot: &Snapshot<'db>,
+    facts: &ProgramFacts<'db>,
     circular: &FxHashSet<Path>,
-) -> Affected {
+) -> Affected<'db> {
     let mut shapes = FxHashMap::default();
     let files = reached_files(program, root, old, snapshot, facts, circular, &mut shapes);
     Affected { files, shapes }
 }
 
 /// [`Affected::files`]. Adds the shapes that it computes to `shapes`.
-fn reached_files(
-    program: &'static Program,
+fn reached_files<'db>(
+    program: &Program<'db>,
     root: &str,
-    old: &OldState,
-    snapshot: &Snapshot,
-    facts: &ProgramFacts,
+    old: &OldState<'db>,
+    snapshot: &Snapshot<'db>,
+    facts: &ProgramFacts<'db>,
     circular: &FxHashSet<Path>,
-    shapes: &mut FxHashMap<P<SourceFile>, Shape>,
+    shapes: &mut FxHashMap<P<'db, SourceFile<'db>>, Shape<'db>>,
 ) -> Option<FxHashSet<Path>> {
-    let old_snapshot: &Snapshot = &old.program.snapshot;
+    let old_snapshot: &Snapshot<'db> = &old.program.snapshot;
     if tsrs_incremental::global_file_order_changed(old_snapshot, snapshot) {
         return None;
     }
     let source_file = |path: &Path| program.get_source_file_by_path(path);
-    let shapes_of = |files: Vec<P<SourceFile>>| shape::shapes(program, root, files);
+    let shapes_of = |files: Vec<P<'db, SourceFile<'db>>>| shape::shapes(program, root, files);
     // The names of a file that look different, given those of other files.
-    let different_names = |file: P<SourceFile>,
-                           different: &Different,
-                           shapes: &FxHashMap<P<SourceFile>, Shape>| {
-        shapes.get(&file).map_or(Names::All, |shape| {
-            let info = old_snapshot.file_infos.load(file.path());
-            let is_same_text = info.is_some_and(|info| info.signature == shape.signature);
-            let names =
-                shape.different_names(is_same_text, old.parts.get(file.path()), different, shapes);
-            let is_different = !names.is_empty() || snapshot.changed_files_set.has(file.path());
-            // Where a circle is cut depends on what the checker did before, and no text shows it.
-            if is_different && circular.contains(file.path()) { Names::All } else { names }
-        })
-    };
+    let different_names =
+        |file: P<'db, SourceFile<'db>>,
+         different: &Different<'db>,
+         shapes: &FxHashMap<P<'db, SourceFile<'db>>, Shape<'db>>| {
+            shapes.get(&file).map_or(Names::All, |shape| {
+                let info = old_snapshot.file_infos.load(file.path());
+                let is_same_text = info.is_some_and(|info| info.signature == shape.signature);
+                let names = shape.different_names(
+                    is_same_text,
+                    old.parts.get(file.path()),
+                    different,
+                    shapes,
+                );
+                let is_different = !names.is_empty() || snapshot.changed_files_set.has(file.path());
+                // Where a circle is cut depends on what the checker did before, and no text shows it.
+                if is_different && circular.contains(file.path()) { Names::All } else { names }
+            })
+        };
 
     // New files, and files with other references, too. So a file that does not refer to a deleted file any more has a new
     // signature if that shows.
@@ -127,7 +132,7 @@ fn reached_files(
 
     let mut affected = changed.clone();
     // The files whose shape tells what looks different in them.
-    let mut referring: Vec<P<SourceFile>> = Vec::new();
+    let mut referring: Vec<P<'db, SourceFile<'db>>> = Vec::new();
     let mut deleted: FxHashSet<Path> = FxHashSet::default();
     let augmentations = Augmentations::new(program, facts);
     while !next.is_empty() {
@@ -199,7 +204,7 @@ fn reached_files(
             affected.insert(path);
         }
         let referring = sorted(std::mem::take(&mut referring));
-        let missing: Vec<P<SourceFile>> =
+        let missing: Vec<P<'db, SourceFile<'db>>> =
             referring.iter().copied().filter(|file| !shapes.contains_key(file)).collect();
         // To lint every file takes less time than to find out what more such a change affects. The checkers are new, so
         // a shape takes as long as to lint several files.
@@ -253,15 +258,15 @@ fn reached_files(
     Some(affected)
 }
 
-fn sorted(mut files: Vec<P<SourceFile>>) -> Vec<P<SourceFile>> {
+fn sorted<'db>(mut files: Vec<P<'db, SourceFile<'db>>>) -> Vec<P<'db, SourceFile<'db>>> {
     files.sort_unstable_by(|a, b| a.path().cmp(b.path()));
     files.dedup();
     files
 }
 
 /// What the augmentations of the program change when a module that they name looks different.
-struct Augmentations<'a> {
-    by_module: FxHashMap<P<SourceFile>, Vec<(Names, Effect<'a>)>>,
+struct Augmentations<'a, 'db> {
+    by_module: FxHashMap<P<'db, SourceFile<'db>>, Vec<(Names, Effect<'a>)>>,
 }
 
 #[derive(Clone, Copy)]
@@ -270,11 +275,11 @@ enum Effect<'a> {
     Modules(&'a [Path]),
 }
 
-impl<'a> Augmentations<'a> {
-    fn new(program: &Program, facts: &'a ProgramFacts) -> Augmentations<'a> {
+impl<'a, 'db> Augmentations<'a, 'db> {
+    fn new(program: &Program<'db>, facts: &'a ProgramFacts<'db>) -> Augmentations<'a, 'db> {
         let mut augmentations = Augmentations { by_module: FxHashMap::default() };
         for &file in program.get_source_files() {
-            let (global, others): (Vec<P<Node>>, Vec<P<Node>>) = file
+            let (global, others): (Vec<P<'db, Node<'db>>>, Vec<P<'db, Node<'db>>>) = file
                 .module_augmentations()
                 .iter()
                 .filter_map(|name| name.parent())
@@ -306,7 +311,7 @@ impl<'a> Augmentations<'a> {
 
     fn that_name(
         &self,
-        file: Option<P<SourceFile>>,
+        file: Option<P<'db, SourceFile<'db>>>,
         different: &Names,
     ) -> impl Iterator<Item = Effect<'a>> {
         file.and_then(|file| self.by_module.get(&file))
@@ -319,19 +324,19 @@ impl<'a> Augmentations<'a> {
 }
 
 /// The names of modules that some declarations of a file depend on.
-struct Named<'a> {
-    program: &'a Program,
-    file: P<SourceFile>,
+struct Named<'a, 'db> {
+    program: &'a Program<'db>,
+    file: P<'db, SourceFile<'db>>,
     /// The module that the current block adds to. Its names are in scope there, and what the block declares is added to
     /// what the module has under the same name, which can be of another module.
-    augmented: Option<P<SourceFile>>,
+    augmented: Option<P<'db, SourceFile<'db>>>,
     /// With the file itself, whose declarations another file can add to.
-    modules: FxHashMap<P<SourceFile>, Names>,
-    seen: FxHashSet<P<Symbol>>,
+    modules: FxHashMap<P<'db, SourceFile<'db>>, Names>,
+    seen: FxHashSet<P<'db, Symbol<'db>>>,
 }
 
-impl Named<'_> {
-    fn new(program: &Program, file: P<SourceFile>) -> Named<'_> {
+impl<'a, 'db> Named<'a, 'db> {
+    fn new(program: &'a Program<'db>, file: P<'db, SourceFile<'db>>) -> Self {
         Named {
             program,
             file,
@@ -342,7 +347,7 @@ impl Named<'_> {
     }
 
     /// `block` is a `declare global` or a `declare module`.
-    fn visit_block(&mut self, block: P<Node>) {
+    fn visit_block(&mut self, block: P<'db, Node<'db>>) {
         let specifier = block.name().filter(|&name| ast::is_string_literal(name));
         self.augmented = specifier.and_then(|specifier| self.resolve(specifier));
         if let Some(module) = self.augmented {
@@ -355,7 +360,7 @@ impl Named<'_> {
         self.augmented = None;
     }
 
-    fn visit(&mut self, node: P<Node>) {
+    fn visit(&mut self, node: P<'db, Node<'db>>) {
         if ast::is_import_type_node(node) {
             let argument = node.as_import_type_node().argument;
             let is_literal = ast::is_literal_type_node(argument);
@@ -380,7 +385,7 @@ impl Named<'_> {
         });
     }
 
-    fn follow(&mut self, symbol: P<Symbol>) {
+    fn follow(&mut self, symbol: P<'db, Symbol<'db>>) {
         if !self.seen.insert(symbol) {
             return;
         }
@@ -412,12 +417,12 @@ impl Named<'_> {
     }
 
     /// `None` stands for all names.
-    fn add(&mut self, module: P<SourceFile>, name: Option<Name>) {
+    fn add(&mut self, module: P<'db, SourceFile<'db>>, name: Option<Name>) {
         let names = name.map_or(Names::All, |name| Names::These(FxHashSet::from_iter([name])));
         self.modules.entry(module).or_insert(Names::These(FxHashSet::default())).add(names);
     }
 
-    fn add_module(&mut self, specifier: Option<P<Node>>, name: Option<Name>) {
+    fn add_module(&mut self, specifier: Option<P<'db, Node<'db>>>, name: Option<Name>) {
         let Some(specifier) = specifier.filter(|&node| ast::is_string_literal_like(node)) else {
             self.add(self.file, None);
             return;
@@ -430,7 +435,7 @@ impl Named<'_> {
         }
     }
 
-    fn resolve(&self, specifier: P<Node>) -> Option<P<SourceFile>> {
+    fn resolve(&self, specifier: P<'db, Node<'db>>) -> Option<P<'db, SourceFile<'db>>> {
         let module = self.program.get_resolved_module_from_module_specifier(self.file, specifier);
         module_file(self.program, module?.resolved_file_name)
     }

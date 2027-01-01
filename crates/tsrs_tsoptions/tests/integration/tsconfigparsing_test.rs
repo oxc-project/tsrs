@@ -1531,13 +1531,14 @@ fn line_and_character<'db>(diagnostic: P<'db, Diagnostic<'db>>) -> (usize, usize
 
 #[test]
 fn test_empty_files_list_diagnostic_location() {
+    let db = &tsrs_tsoptions::ConfigStorage::new();
     for (config, location) in [
         (r#"{"files":[]}"#, Some((0, 9))),
         (r#"[{"files":[]}]"#, None),
         (r#"{"files":[]},"#, None),
         (r#"{"files":[]}}"#, None),
     ] {
-        let parsed = get_parsed_command_line(config, &[("/a.ts", "export {};")], "/", true);
+        let parsed = get_parsed_command_line(db, config, &[("/a.ts", "export {};")], "/", true);
         let diagnostic = parsed
             .get_config_file_parsing_diagnostics()
             .into_iter()
@@ -1553,7 +1554,7 @@ fn test_parse_json_source_file_config_file_content_does_not_duplicate_unquoted_k
 
     let parsed = get_parsed_command_line(
         db,
-        r"{
+        "{
   compilerOptions: {
     strict: true
   }
@@ -1581,7 +1582,7 @@ fn test_parse_json_source_file_config_file_content_reports_question_token_diagno
 
     let parsed = get_parsed_command_line(
         db,
-        r"{
+        "{
   compilerOptions?: {
     strict?: true
   }

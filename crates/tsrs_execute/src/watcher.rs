@@ -247,6 +247,7 @@ pub(crate) fn run_watcher<'db>(
     backend: Option<Arc<dyn watchmanager::WatchBackend>>,
     session: Option<&mut Session>,
 ) -> Option<Box<Watcher<'db>>> {
+    tsrs_core::memsplit::set_watch_session();
     let mut session = session;
     let saved = session.as_mut().and_then(|s| s.history.take());
     let wm = if let Some(h) = &saved {
@@ -855,9 +856,10 @@ impl<'db> Watcher<'db> {
                     self.config.reload_file_names_of_parsed_command_line(&*self.sys.fs()),
                 );
                 reloaded_file_names = true;
-                if !self.reload_config_file_names() {
+                if self.config.file_names() == new_config.file_names() {
                     self.watch_set_dirty = false;
                 }
+                self.config = new_config;
             } else if !self.config_modified {
                 self.watch_set_dirty = false;
             }
@@ -879,6 +881,7 @@ impl<'db> Watcher<'db> {
             if self.try_update_program(host) {
                 self.fast_path_builds += 1;
                 let result = self.compile_and_emit(ctx);
+                cached.disable_and_clear_cache();
                 if let Some(err) = ctx.err() {
                     return Err(tsrs_fswatch::Error::new(err.to_string()));
                 }
@@ -892,6 +895,7 @@ impl<'db> Watcher<'db> {
                 }
                 return Ok(());
             }
+            cached.disable_and_clear_cache();
         }
 
         let cached = Arc::new(cachedvfs::from(self.sys.fs()));
@@ -930,7 +934,10 @@ impl<'db> Watcher<'db> {
         program_options.regions = Some(Arc::default());
         let program = match new_program(db, ctx, program_options) {
             Ok(program) => program,
-            Err(err) => return Err(tsrs_fswatch::Error::new(err.to_string())),
+            Err(err) => {
+                cached.disable_and_clear_cache();
+                return Err(tsrs_fswatch::Error::new(err.to_string()));
+            }
         };
         self.install_program(program, host);
         if first {
@@ -949,6 +956,7 @@ impl<'db> Watcher<'db> {
         self.full_builds += 1;
 
         let result = self.compile_and_emit(ctx);
+        cached.disable_and_clear_cache();
         if let Some(err) = ctx.err() {
             return Err(tsrs_fswatch::Error::new(err.to_string()));
         }
@@ -1295,8 +1303,6 @@ impl<'db> Watcher<'db> {
         let Some(config_parse_result) = self.parse_config_file(db) else {
             return true;
         };
-        let (config_parse_result, config_region) =
-            crate::watchmem::parsed_config_in_region(config_parse_result);
         if self.config_has_errors {
             self.config_modified = true;
         }
@@ -1309,8 +1315,6 @@ impl<'db> Watcher<'db> {
         }
         self.replace_content_mapper_project(config_parse_result);
         self.config = config_parse_result;
-        // As in `reload_config_file_names`.
-        self.config_region = config_region;
         false
     }
 

@@ -28,7 +28,6 @@ impl<'db> tsoptions::ExtendedConfigCache<'db> for ExtendedConfigCache<'db> {
         if let Some(entry) = self.m.lock().unwrap().get(path) {
             return *entry;
         }
-        let _outer = self.outlives_programs.then(tsrs_core::arena::enter_thread_arena);
         // Parsing may recurse into this cache for nested `extends`, so it runs without the lock held.
         let entry = tsoptions::parse_extended_config(
             self.db,

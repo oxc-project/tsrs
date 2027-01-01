@@ -2,7 +2,12 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use rustc_hash::FxHashMap;
-use tsrs_lint::engine::{ConfigHost, find_tsconfig};
+use tsrs_lint::engine::{
+    ConfigHost, Options, find_tsconfig, original_lint_range, run, without_run_external_code_error,
+};
+use tsrs_lint::payload::{Config, ConfiguredRule, Payload};
+use tsrs_lint::protocol::Range;
+use tsrs_spanmap::{Kind, Segment};
 use tsrs_vfs::{FS, vfstest, wrapvfs};
 
 #[test]
@@ -286,13 +291,13 @@ fn the_fallback_tries_each_mapped_start() {
 
 #[test]
 fn ts18068_is_dropped_only_without_run_external_code() {
-    let region = tsrs_core::arena::Region::new(1 << 20);
-    let _scope = region.enter();
+    let db = &tsrs_ast::FileStorage::new(8192);
     let ts18068 = tsrs_ast::new_compiler_diagnostic(
+        db,
         &tsrs_diagnostics::CONTENT_MAPPERS_REQUIRE_THE_RUN_EXTERNAL_CODE_COMMAND_LINE_FLAG_TO_BE_ENABLED,
         &[],
     );
-    let other = tsrs_ast::new_compiler_diagnostic(&tsrs_diagnostics::EXPRESSION_EXPECTED, &[]);
+    let other = tsrs_ast::new_compiler_diagnostic(db, &tsrs_diagnostics::EXPRESSION_EXPECTED, &[]);
 
     let kept = without_run_external_code_error(vec![ts18068, other], true);
     assert_eq!(kept.len(), 2);

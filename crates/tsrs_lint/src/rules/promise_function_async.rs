@@ -1,5 +1,5 @@
 use rustc_hash::FxHashSet;
-use tsrs_ast::{self as ast, Kind, Node};
+use tsrs_ast::{Kind, Node};
 use tsrs_checker::{Checker, ObjectFlags, SignatureKind, Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 

@@ -7,7 +7,7 @@ use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_core::{P, jsnum};
 
 use crate::protocol::Range;
-use crate::rule::{RuleContext, trim_node_range};
+use crate::rule::trim_node_range;
 
 pub fn get_await_token_removal_range<'db>(source_file: P<'db, SourceFile<'db>>, pos: u32) -> Range {
     let range = tsrs_scanner::get_range_of_token_at_position(source_file, pos);
@@ -152,22 +152,28 @@ pub fn get_function_head_loc<'db>(
     node: P<'db, Node<'db>>,
 ) -> crate::protocol::Range {
     if node.kind() == Kind::ArrowFunction
-        && params.nodes().len() == 1
-        && node.type_parameter_list().is_none()
+        && let Some(arrow) = node.as_arrow_function().equals_greater_than_token
     {
-        let mut scanner = tsrs_scanner::get_scanner_for_source_file(
-            source_file,
-            node.pos().expect_source("parsed lint node"),
-        );
-        if node.modifiers().is_some() {
-            scanner.scan();
-        }
-        if scanner.token() != Kind::OpenParenToken {
-            return scanner.token_start();
-        }
+        return crate::protocol::Range {
+            pos: arrow.pos().expect_source("parsed arrow token"),
+            end: arrow.end().expect_source("parsed arrow token"),
+        };
     }
-    // The parameter list's range starts right after `(`.
-    params.loc.get().source_pos().unwrap() - 1
+    let Some(params) = node.parameter_list() else {
+        return crate::rule::trim_node_range(source_file, node);
+    };
+    let end = params.loc.get().source_pos().unwrap() - 1;
+    let mut start = tsrs_scanner::get_token_pos_of_node(node, source_file, false);
+    if let Some(modifiers) = node.modifiers()
+        && let Some(&modifier) = modifiers.nodes().iter().find(|m| m.kind() != Kind::Decorator)
+    {
+        start = tsrs_scanner::get_token_pos_of_node(modifier, source_file, false);
+    }
+    if end < start {
+        crate::rule::trim_node_range(source_file, node)
+    } else {
+        crate::protocol::Range { pos: start, end }
+    }
 }
 
 pub fn union_type_parts<'db, 'cx, 'a>(

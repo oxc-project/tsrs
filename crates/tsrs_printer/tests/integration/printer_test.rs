@@ -11,8 +11,6 @@ use tsrs_printer::printer_1::*;
 use tsrs_printer::singlelinestringwriter::*;
 use tsrs_printer::textwriter::*;
 
-use tsrs_ast::NodeFactory;
-
 fn parse_type_script<'db>(db: tsrs_ast::Db<'db>, text: &str, jsx: bool) -> P<'db, SourceFile<'db>> {
     let file_name = if jsx { "/main.tsx" } else { "/main.ts" };
     tsrs_parser::parse_source_file(
@@ -1138,7 +1136,7 @@ fn test_node_visitor_environment_hooks() {
         }
         v.visit_each_child(Some(n))
     });
-    let mut visitor = ec.get().new_node_visitor(visit);
+    let mut visitor = ec.new_node_visitor(visit);
     let visited = visitor.visit_source_file(file.as_node());
     let mut printer = new_printer(
         db,

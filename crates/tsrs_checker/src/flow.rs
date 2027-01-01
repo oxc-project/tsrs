@@ -2967,7 +2967,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
     /// Whether `node` is 'x' in an 'x[n] = value' operation: the only case in which
     /// `is_evolving_array_operation_target` reads types (it relates the type of 'n') and not just the tree.
-    pub(crate) fn is_element_assignment_target(node: P<Node>) -> bool {
+    pub(crate) fn is_element_assignment_target(node: P<'db, Node<'db>>) -> bool {
         let root = Self::get_reference_root(node);
         let parent = root.parent().unwrap();
         if parent.kind() != Kind::ElementAccessExpression

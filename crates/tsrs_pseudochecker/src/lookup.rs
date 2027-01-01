@@ -10,7 +10,7 @@ impl PseudoChecker {
         signature_node: P<'db, Node<'db>>,
     ) -> Option<PseudoTypeRef<'db, '_>> {
         match signature_node.kind() {
-            Kind::GetAccessor => Some(self.get_type_of_accessor(signature_node)),
+            Kind::GetAccessor => self.get_type_of_accessor(signature_node),
             Kind::MethodDeclaration
             | Kind::FunctionDeclaration
             | Kind::Constructor
@@ -213,7 +213,7 @@ impl PseudoChecker {
                     &error_nodes,
                 ); // Move error up to the accessor
             }
-            return res;
+            return Some(res);
         }
         Some(self.new_pseudo_type_no_result(accessor))
     }
@@ -524,7 +524,7 @@ impl PseudoChecker {
                         accessor,
                         name,
                         false,
-                        self.type_from_accessor(accessor),
+                        self.type_from_accessor(accessor).unwrap(),
                     ));
                 }
                 return Some(self.new_pseudo_set_accessor(
@@ -837,7 +837,7 @@ impl PseudoChecker {
     fn type_from_parameter<'db>(&self, node: P<'db, Node<'db>>) -> Option<PseudoTypeRef<'db, '_>> {
         let parent = node.parent().unwrap();
         if parent.kind() == Kind::SetAccessor {
-            return Some(self.get_type_of_accessor(parent));
+            return self.get_type_of_accessor(parent);
         }
         // Fast path: no initializer means we never need parameter position info.
         let p_decl = node.as_parameter_declaration();
@@ -865,7 +865,7 @@ impl PseudoChecker {
     ) -> Option<PseudoTypeRef<'db, '_>> {
         let parent = node.parent().unwrap();
         if parent.kind() == Kind::SetAccessor {
-            return Some(self.get_type_of_accessor(parent));
+            return self.get_type_of_accessor(parent);
         }
         let has_required_after = self_idx + 1 < last_required;
         let p_decl = node.as_parameter_declaration();

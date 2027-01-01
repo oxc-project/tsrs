@@ -45,7 +45,7 @@ fn exclusive_borrow_blocks_other_threads_until_drop() {
     std::thread::scope(|scope| {
         let mut write = c.borrow_mut();
         let attempt = scope.spawn(|| c.borrow().len());
-        assert!(attempt.join().is_err());
+        attempt.join().unwrap_err();
         write.push(2);
         drop(write);
         assert_eq!(scope.spawn(|| c.borrow().len()).join().unwrap(), 2);

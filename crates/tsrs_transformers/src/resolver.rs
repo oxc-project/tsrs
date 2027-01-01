@@ -55,7 +55,7 @@ impl<'db: 'cx, 'cx> ScopedResolver<'db, 'cx> {
     }
 
     /// tsrs-only: whether a text of all that others see has the implementation `node` of a function with overloads.
-    pub fn shows_implementation(self, node: P<Node>) -> bool {
+    pub fn shows_implementation(&self, node: P<'db, Node<'db>>) -> bool {
         self.lock(|c| tsrs_checker::shapetext::shows_implementation(c, node))
     }
 

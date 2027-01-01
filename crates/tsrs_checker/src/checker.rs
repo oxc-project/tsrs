@@ -1395,6 +1395,7 @@ pub struct Checker<'db, 'cx> {
     /// `TSRS_UNION_CACHE` (unioncache.rs; on by default, off under Go-compatible history).
     pub(crate) union_front_cache: crate::unioncache::UnionFrontCache<'db, 'cx>,
     /// `TSRS_INFER_MEMO` (infermemo.rs; on by default in every mode).
+    pub(crate) keyof_memo: crate::keyofmemo::KeyofMemo<'db, 'cx>,
     pub(crate) infer_memo: crate::infermemo::InferMemo<'db, 'cx>,
     /// `TSRS_DEAD_RETURN_INFERENCE` (deadreturn.rs; a step budget in fast mode, `None` under Go-compatible history).
     pub(crate) dead_return_budget: Option<u32>,
@@ -1651,6 +1652,8 @@ pub struct Checker<'db, 'cx> {
     /// The member names of `Function`, `CallableFunction`, `NewableFunction` and `Object`, once all four are
     /// resolved (`may_be_augment_member`).
     pub(crate) augment_filter: Option<tsrs_ast::NameFilter>,
+    pub(crate) long_property_lists:
+        FxHashMap<(bool, u32), crate::relater_types::LongPropertyList<'db, 'cx>>,
     /// Reused buffers for `get_unmatched_property_recording` (`relater_1.rs`), one per nested
     /// `propertiesRelatedTo`.
     #[expect(
@@ -1762,6 +1765,7 @@ pub struct Checker<'db, 'cx> {
     pub(crate) unknown_signature: P<'cx, Signature<'db, 'cx>>,
     pub(crate) resolving_signature: P<'cx, Signature<'db, 'cx>>,
     pub(crate) silent_never_signature: P<'cx, Signature<'db, 'cx>>,
+    pub(crate) types_at_locations: Option<FxHashMap<P<'db, Node<'db>>, P<'cx, Type<'db, 'cx>>>>,
     pub(crate) cached_arguments_referenced: FxHashMap<P<'db, Node<'db>>, bool>,
     pub(crate) enum_number_index_info: P<'cx, IndexInfo<'db, 'cx>>,
     pub(crate) any_base_type_index_info: P<'cx, IndexInfo<'db, 'cx>>,
@@ -2012,6 +2016,7 @@ pub fn new_checker_with_library<'db: 'cx, 'cx>(
 
     // Placeholders for pointer fields Go leaves nil until they are assigned below.
     let compiler_options = program.options();
+    let wants_suggestions = program.wants_suggestions();
     let dummy_type =
         Type::alloc(db, TypeFlags::None, ObjectFlags::None, TypeId(0), IntrinsicType::default());
     let dummy_symbol = Symbol::new(db.config, SymbolFlags::None, "");
@@ -2086,15 +2091,15 @@ pub fn new_checker_with_library<'db: 'cx, 'cx>(
         emit_standard_class_fields: compiler_options.get_emit_standard_class_fields(),
         strict_null_checks: compiler_options
             .get_strict_option_value(compiler_options.strict_null_checks),
-        wants_suggestions: program.wants_suggestions(),
+        wants_suggestions,
         reports_unreachable_code: match compiler_options.allow_unreachable_code {
             Tristate::True => false,
             Tristate::False => true,
-            Tristate::Unknown => program.wants_suggestions(),
+            Tristate::Unknown => wants_suggestions,
         },
         reports_unused: compiler_options.no_unused_locals.is_true()
             || compiler_options.no_unused_parameters.is_true()
-            || program.wants_suggestions(),
+            || wants_suggestions,
         strict_function_types: compiler_options
             .get_strict_option_value(compiler_options.strict_function_types),
         strict_bind_call_apply: compiler_options
@@ -2124,7 +2129,6 @@ pub fn new_checker_with_library<'db: 'cx, 'cx>(
         enum_nan_literal_types: FxHashMap::default(),
         indexed_access_pairs: Default::default(),
         indexed_access_types: crate::basedmap::Based::default(),
-        undefined_assignable_to_union: FxHashMap::default(),
         indexed_access_union_memo: FxHashMap::default(),
         index_type_memo: FxHashMap::default(),
         generic_mapped_memo: FxHashMap::default(),
@@ -2725,7 +2729,6 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             node_file_cache: Vec::new(),
             symbol_sort_keys: Vec::new(),
             last_emit_module_format: None,
-            undefined_assignable_to_union: FxHashMap::default(),
             indexed_access_union_memo: FxHashMap::default(),
             index_type_memo: FxHashMap::default(),
             generic_mapped_memo: FxHashMap::default(),

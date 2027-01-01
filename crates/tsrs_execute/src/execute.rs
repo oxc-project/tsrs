@@ -9,7 +9,7 @@ use tsrs_core::P;
 use tsrs_core::tspath;
 use tsrs_diagnostics as diagnostics;
 use tsrs_tsoptions::{self as tsoptions, CompilerOptionsValue, ParseConfigHost, ParsedCommandLine};
-use tsrs_vfs::{FS, listingvfs};
+use tsrs_vfs::FS;
 
 use crate::tsc::{
     self, CommandLineResult, CompileTimes, EmitInput, ExitStatus, ExtendedConfigCache, System,
@@ -21,7 +21,6 @@ use crate::tsc::{
 pub struct SysParseConfigHost<'a> {
     sys: &'a dyn System,
     fs: Arc<dyn FS>,
-    listings: Option<Arc<listingvfs::FS<Arc<dyn FS>>>>,
 }
 
 pub fn parse_config_host(sys: &dyn System) -> SysParseConfigHost<'_> {
@@ -248,7 +247,7 @@ fn tsc_compilation<'db>(
         };
     }
 
-    let fs = Arc::clone(&host.fs);
+    let fs = sys.fs();
     if !command_line_options.project.is_empty() {
         if !command_line.file_names().is_empty() {
             report_diagnostic(new_compiler_diagnostic(
@@ -518,7 +517,7 @@ fn perform_compilation<'db>(
     let host = new_cached_fs_compiler_host(
         db,
         sys.get_current_directory(),
-        fs,
+        sys.fs(),
         sys.default_library_path(),
         Some(extended_config_cache),
         Some(get_trace_from_sys(system, testing.cloned())),
@@ -549,7 +548,6 @@ fn perform_compilation<'db>(
         tsrs_compiler::Checker::enable_shared_results_by_default();
     }
     let mut program_options = ProgramOptions::new(config, host);
-    program_options.suggestions = false;
     program_options.leaf_files = leaf_settings.mode;
     // Retiring a checker under `--maxMemory` hands the rest of its queue to a fresh one, which changes what each
     // checker has seen before a file: Go's check history keeps one checker per queue.
@@ -629,15 +627,12 @@ fn perform_incremental_compilation<'db>(
     let host = new_cached_fs_compiler_host(
         db,
         sys.get_current_directory(),
-        fs,
+        sys.fs(),
         sys.default_library_path(),
         Some(extended_config_cache),
         Some(get_trace_from_sys(system, testing.clone())),
         content_mapper_project,
     );
-    if testing.is_none() {
-        tsrs_core::allocator::enable_huge_heap_pages();
-    }
     // tsrs-only (notes/mem-lazy-dts-members.md): as in `perform_compilation`. The builder uses declaration files'
     // versions as their signatures; its tree readers force any member lists they visit through the usual accessors.
     if testing.is_none() && declaration_files_unchecked(config) && tsrs_compiler::lazy_dts_allowed()
@@ -681,7 +676,6 @@ fn perform_incremental_compilation<'db>(
     let build_program = || {
         let start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
         let mut program_options = ProgramOptions::new(config, Arc::clone(&host));
-        program_options.suggestions = false;
         if leaf_settings.mode != tsrs_compiler::LeafMode::Off {
             tsrs_compiler::enable_file_regions(leaf_settings, sys.get_current_directory());
             program_options.leaf_files = leaf_settings.mode;
@@ -817,7 +811,7 @@ fn tsc_build_compilation<'db>(
         sys.write("Usage: tsrs -b [projects...] [options]\n  See `tsc -b --help` for options.\n  --fast  Enable tsrs performance modes that may differ from pinned TypeScript behavior.\n");
         return CommandLineResult { watcher: None, status: ExitStatus::Success };
     }
-    // tsrs-only: no file watching backend on this platform.
+    // tsrs-only: no file watching backend on this platform (Windows; Go has ReadDirectoryChangesW).
     if build_command.compiler_options.watch.is_true()
         && testing.is_none()
         && !tsrs_fswatch::default().available()

@@ -9,7 +9,7 @@ use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::type_matches_specifier::{
     TypeOrValueSpecifier, type_matches_some_specifier, value_matches_some_specifier,
 };
-use crate::utils::{get_static_member_access_value, is_builtin_symbol_like, union_type_parts};
+use crate::utils::{is_builtin_symbol_like, union_type_parts};
 
 pub struct NoFloatingPromises {
     allow_for_known_safe_calls: Vec<TypeOrValueSpecifier>,
@@ -117,10 +117,10 @@ fn add_await<'db>(
             text: "await".into(),
         }];
     }
-    if is_higher_precedence_than_unary(raw_expression) {
-        return vec![insert_before(context, node, "await ")];
+    if is_higher_precedence_than_unary(statement.expression().unwrap()) {
+        return vec![insert_before(context, statement, "await ")];
     }
-    vec![insert_before(context, node, "await ("), insert_after(expression, ")")]
+    vec![insert_before(context, statement, "await ("), insert_after(expression, ")")]
 }
 
 fn is_function_param<'db>(
@@ -265,16 +265,13 @@ impl NoFloatingPromises {
             return false;
         }
         let callee = node.as_call_expression().expression;
-        if value_matches_some_specifier(
+        let t = context.checker.get_type_at_location(callee);
+        value_matches_some_specifier(
             callee,
             &self.allow_for_known_safe_calls,
             context.program,
             context.checker,
-        ) {
-            return true;
-        }
-        let t = context.checker.get_type_at_location(callee);
-        type_matches_some_specifier(t, &self.allow_for_known_safe_calls, context.program)
+        ) || type_matches_some_specifier(t, &self.allow_for_known_safe_calls, context.program)
     }
 
     fn is_unhandled_promise<'db, 'cx>(
@@ -289,11 +286,11 @@ impl NoFloatingPromises {
         if ast::is_comma_expression(node) {
             let expression = node.as_binary_expression();
             return self
-                .is_unhandled_promise(context, expression.left, false)
-                .or_else(|| self.is_unhandled_promise(context, expression.right(), false));
+                .is_unhandled_promise(context, expression.left)
+                .or_else(|| self.is_unhandled_promise(context, expression.right()));
         }
         if !self.ignore_void && node.kind() == Kind::VoidExpression {
-            return self.is_unhandled_promise(context, node.expression().unwrap(), false);
+            return self.is_unhandled_promise(context, node.expression().unwrap());
         }
         let ty = context.checker.get_type_at_location(node);
         let mut result =
@@ -306,23 +303,14 @@ impl NoFloatingPromises {
             return None;
         }
         if node.kind() == Kind::CallExpression {
-            // Upstream wraps a nested optional chain in a ChainExpression, which it never treats as
-            // a handled call.
-            if !is_root && ast::is_optional_chain(node) && ast::is_outermost_optional_chain(node) {
-                return Some(result);
-            }
             let call = node.as_call_expression();
-            let callee = ast::skip_parentheses(call.expression);
-            // A parenthesized optional chain is a ChainExpression callee upstream, not a member
-            // access.
-            if ast::is_access_expression(callee)
-                && (callee == call.expression || !ast::is_optional_chain(callee))
-            {
-                let name = get_static_member_access_value(context.checker, callee);
+            let callee = call.expression;
+            if ast::is_access_expression(callee) {
+                let (name, _) = context.checker.get_accessed_property_name(callee);
                 let arguments = call.arguments.nodes();
-                let handler = match name.as_deref() {
-                    Some("catch") if !arguments.is_empty() => Some(0),
-                    Some("then") if arguments.len() >= 2 => Some(1),
+                let handler = match name.as_ref() {
+                    "catch" if !arguments.is_empty() => Some(0),
+                    "then" if arguments.len() >= 2 => Some(1),
                     _ => None,
                 };
                 if let Some(index) = handler {
@@ -335,9 +323,9 @@ impl NoFloatingPromises {
                     result.non_function_handler = Some(arguments[index]);
                     return Some(result);
                 }
-                if name.as_deref() == Some("finally") {
+                if name == "finally" {
                     let mut result =
-                        self.is_unhandled_promise(context, callee.expression().unwrap(), false)?;
+                        self.is_unhandled_promise(context, callee.expression().unwrap())?;
                     result.node = node;
                     result.ty = ty;
                     return Some(result);
@@ -348,17 +336,18 @@ impl NoFloatingPromises {
         if node.kind() == Kind::ConditionalExpression {
             let expression = node.as_conditional_expression();
             return self
-                .is_unhandled_promise(context, expression.when_false, false)
-                .or_else(|| self.is_unhandled_promise(context, expression.when_true, false));
+                .is_unhandled_promise(context, expression.when_false)
+                .or_else(|| self.is_unhandled_promise(context, expression.when_true));
         }
         if ast::is_logical_or_coalescing_binary_expression(node) {
             let expression = node.as_binary_expression();
             return self
-                .is_unhandled_promise(context, expression.left, false)
-                .or_else(|| self.is_unhandled_promise(context, expression.right(), false));
+                .is_unhandled_promise(context, expression.left)
+                .or_else(|| self.is_unhandled_promise(context, expression.right()));
         }
         Some(result)
     }
+}
 
 impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoFloatingPromises {
     fn listens_to(&self, listener: Listener) -> bool {
@@ -373,10 +362,14 @@ impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoFloatingPromises
     ) {
         if self.ignore_iife && is_async_iife(node) {
             return;
-        };
+        }
+        let expression = ast::skip_parentheses(node.expression().unwrap());
         if self.is_known_safe_promise_return(context, expression) {
             return;
         }
+        let Some(result) = self.is_unhandled_promise(context, expression) else {
+            return;
+        };
         let range = trim_node_range(context.source_file, result.node);
         let description = if result.promise_array {
             "This array contains Promises and"
@@ -427,7 +420,7 @@ impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoFloatingPromises
         let suggestions = if context.options.fix_suggestions {
             let mut suggestions = Vec::new();
             if self.ignore_void {
-                let fixes = if is_higher_precedence_than_unary(raw_expression) {
+                let fixes = if is_higher_precedence_than_unary(node.expression().unwrap()) {
                     vec![insert_before(context, node, "void ")]
                 } else {
                     vec![insert_before(context, node, "void ("), insert_after(expression, ")")]
@@ -437,7 +430,7 @@ impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoFloatingPromises
             }
             suggestions.push(Suggestion {
                 message: MessageId::FloatingFixAwait.message(),
-                fixes: add_await(context, expression, node, raw_expression),
+                fixes: add_await(context, expression, node),
             });
             suggestions
         } else {
@@ -450,25 +443,5 @@ impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoFloatingPromises
             suggestions,
             ..Default::default()
         });
-    }
-}
-
-impl Rule for NoFloatingPromises {
-    fn listens_to(&self, listener: Listener) -> bool {
-        matches!(listener, Listener::Enter(Kind::ExpressionStatement | Kind::ArrowFunction))
-    }
-
-    fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
-        if node.kind() == Kind::ArrowFunction {
-            let body = node.body().unwrap();
-            if ast::skip_parentheses(body).kind() == Kind::VoidExpression {
-                self.check_node(context, body, body, false);
-            }
-            return;
-        }
-        if self.ignore_iife && is_async_iife(node) {
-            return;
-        }
-        self.check_node(context, node, node.expression().unwrap(), true);
     }
 }

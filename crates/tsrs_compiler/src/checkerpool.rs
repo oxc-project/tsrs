@@ -265,8 +265,12 @@ enum InitialPass<'db> {
     Query(Option<P<'db, SourceFile<'db>>>),
 }
 
+type PostAction<'a, 'db> =
+    dyn Fn(&mut PooledChecker<'db, 'db>, &[(usize, P<'db, SourceFile<'db>>)]) + Sync + 'a;
+
 #[derive(Clone, Copy)]
 enum FilePass<'a, 'db> {
+    Post(bool, bool, &'a FileAction<'a, 'db, 'db>, &'a PostAction<'a, 'db>),
     Retained(&'a FileAction<'a, 'db, 'db>),
     Scoped(
         CheckerPass,
@@ -1393,6 +1397,23 @@ impl<'db> CheckerPoolImpl<'db> {
     }
 
     // Share the scheduling body across callbacks; dispatch happens once per file, outside the checker walk.
+    pub(crate) fn for_each_checker_group_do_with_post(
+        &self,
+        ctx: &Context,
+        files: &[P<'db, SourceFile<'db>>],
+        allow_steal: bool,
+        split_declarations: bool,
+        action: &FileAction<'_, 'db, 'db>,
+        after: &PostAction<'_, 'db>,
+    ) {
+        self.for_each_checker_group_do_inner(
+            ctx,
+            files,
+            self.single_threaded,
+            FilePass::Post(allow_steal, split_declarations, action, after),
+        );
+    }
+
     fn for_each_checker_group_do_inner(
         &self,
         ctx: &Context,
@@ -1414,7 +1435,10 @@ impl<'db> CheckerPoolImpl<'db> {
         });
         let assignment = self.assignment(state);
         let n = state.checkers.len();
-        let allow_steal = matches!(pass, FilePass::Scoped(CheckerPass::Semantic, _));
+        let allow_steal = matches!(
+            pass,
+            FilePass::Scoped(CheckerPass::Semantic, _) | FilePass::Post(true, _, _, _)
+        );
         let file_times = file_times_path().is_some();
         let cost_cache = checker_cost_cache_path().is_some() && n > 1;
         // Each checker's positions in `files`, in the order of `files` (visit_order).
@@ -1456,7 +1480,10 @@ impl<'db> CheckerPoolImpl<'db> {
             })
         };
         // Positions from `files.len()` on are the queued pieces of split files (`piece_items`).
-        let split = if steal && splitcheck::split_config().enabled {
+        let split = if steal
+            && splitcheck::split_config().enabled
+            && !matches!(pass, FilePass::Post(_, false, _, _))
+        {
             plan_splits(program, files, &mut positions, &active, file_weight, touched)
         } else {
             SplitPlan::default()
@@ -1496,23 +1523,6 @@ impl<'db> CheckerPoolImpl<'db> {
                         })
                         .count();
                     *p = deep;
-                    p.extend(rest);
-                }
-            }
-            if after_checker.is_some() && split_ctx.is_some() {
-                // In check-then-lint passes, keep files that skip type checking pinned to their owner so one fast
-                // thread cannot steal nearly-free check callbacks and end up running `after_checker` (lint rules) for
-                // them alone.
-                let is_skipped = |i: u32| {
-                    (i as usize) < files.len()
-                        && self.program.skip_type_checking(files[i as usize], false)
-                };
-                for (p, pinned) in positions.iter_mut().zip(&mut pinned) {
-                    let tail = p.split_off(*pinned);
-                    let (skipped, rest): (Vec<u32>, Vec<u32>) =
-                        tail.into_iter().partition(|&i| is_skipped(i));
-                    *pinned += skipped.len();
-                    p.extend(skipped);
                     p.extend(rest);
                 }
             }
@@ -1577,8 +1587,9 @@ impl<'db> CheckerPoolImpl<'db> {
                 let _region = guard.enter();
                 state.seed.as_ref().expect("shared checker pool").fork_into(&mut guard.checker);
             }
-            let recycle = allow_steal && state.recycle;
+            let recycle = allow_steal && state.recycle && !matches!(pass, FilePass::Post(..));
             let (mut slot, mut last_victim) = (usize::MAX, usize::MAX);
+            let mut visited = Vec::new();
             let mut run_batch = |batch: Batch<'_, 'db, '_>| {
                 let Batch { checker, action, region } = batch;
                 let _overlay = crate::sharedgraph::enter_checker(checker);
@@ -1632,6 +1643,9 @@ impl<'db> CheckerPoolImpl<'db> {
                         }
                     }
                     action(checker, i, file);
+                    if matches!(pass, FilePass::Post(..)) {
+                        visited.push((i, file));
+                    }
                     if let Some(fi) = index_of[i] {
                         assignment.touch(fi);
                     }
@@ -1720,7 +1734,7 @@ impl<'db> CheckerPoolImpl<'db> {
                 let guard = guard.ensure_retained(program, state);
                 let action: &FileAction<'_, 'db, 'db> = match pass {
                     FilePass::Scoped(_, action) => action,
-                    FilePass::Retained(action) => action,
+                    FilePass::Retained(action) | FilePass::Post(_, _, action, _) => action,
                 };
                 loop {
                     let again = {
@@ -1732,6 +1746,10 @@ impl<'db> CheckerPoolImpl<'db> {
                         break;
                     }
                     self.retire_checker(state, guard);
+                }
+                if let FilePass::Post(_, _, _, after) = pass {
+                    let _scope = guard.enter();
+                    after(&mut guard.checker, &visited);
                 }
             }
             if cost_cache {
@@ -1803,32 +1821,19 @@ impl<'db> CheckerPoolImpl<'db> {
         drop(old.region);
     }
 
-    /// tsrs-only: replaces the checkers of `files` by fresh ones, without what the old ones reported, and those that
-    /// checked pieces of split files. The next pass can steal and split the files of a fresh checker again.
-    pub(crate) fn renew_checkers(&self, files: &[P<SourceFile>]) {
-        let Some(state) = self.state.get() else { return };
-        let mut slots: Vec<usize> =
-            files.iter().map(|file| state.owner_at(state.file_indices[file])).collect();
-        // Relaxed: the passes that write these have joined.
-        slots.extend((0..state.checkers.len()).filter(|&slot| {
-            state.checked_pieces[slot].swap(false, std::sync::atomic::Ordering::Relaxed)
-        }));
-        slots.sort_unstable();
-        slots.dedup();
-        for (i, touched) in state.touched.iter().enumerate() {
-            if slots.binary_search(&state.owner_at(i)).is_ok() {
-                // Relaxed: read by the next pass, which starts after this.
-                touched.store(false, std::sync::atomic::Ordering::Relaxed);
-            }
+    pub(crate) fn renew_checkers(&self, files: &[P<'db, SourceFile<'db>>]) {
+        let Some(state) = self.state.get().filter(|_| !files.is_empty()) else { return };
+        let program = self.program.upgrade().expect("checker pool outlived program");
+        let assignment = self.assignment(state);
+        // A checker that stole a split declaration may have no files of its own.
+        // Reset every worker so none of that pass's checker state survives.
+        for touched in &assignment.touched {
+            touched.store(false, std::sync::atomic::Ordering::Relaxed);
         }
-        run_work_group(self.single_threaded, slots.len(), |i| {
-            let mut slot = state.checkers[slots[i]].0.lock().unwrap();
-            let in_region = slot.region.is_some();
-            let old = std::mem::replace(&mut *slot, SlotChecker::new(self.program, in_region));
-            let scope = old.enter();
-            drop(old.checker);
-            drop(scope);
-            drop(old.region);
+        run_work_group(self.single_threaded, state.checkers.len(), |i| {
+            let mut worker = state.checkers[i].lock().unwrap();
+            let in_region = matches!(&*worker, Worker::Retained(slot) if slot.region.is_some());
+            *worker = Worker::new(&program, program.scoped_build_checkers(), in_region);
         });
     }
 }

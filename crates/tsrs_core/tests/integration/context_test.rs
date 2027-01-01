@@ -49,7 +49,7 @@ fn cancellation_dispatches_cleanup_on_the_borrowed_worker() {
             assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), expected);
         }
     });
-    assert!(rx.try_recv().is_err());
+    rx.try_recv().unwrap_err();
 }
 
 #[test]

@@ -10,8 +10,6 @@ use crate::*;
 
 pub type SuperAccessState<'db> = ScopedSuperAccessState<'db, 'db>;
 
-use tsrs_core::collections::OrderedSet;
-
 // utilities.go:10
 pub(crate) fn convert_class_declaration_to_class_expression<'db>(
     emit_context: &EmitContext<'db>,

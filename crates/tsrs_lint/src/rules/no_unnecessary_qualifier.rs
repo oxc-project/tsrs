@@ -27,7 +27,7 @@ impl<'db> NoUnnecessaryQualifier<'db> {
     fn symbol_is_namespace_in_scope<'cx>(
         &self,
         context: &mut ScopedRuleContext<'db, 'cx, '_>,
-        symbol: P<'db, Symbol<'db>>,
+        mut symbol: P<'db, Symbol<'db>>,
     ) -> bool {
         // `export var x; export { x }` merges into one symbol whose alias target is itself, and two
         // files can form a longer cycle, so stop at the first alias that has been visited.

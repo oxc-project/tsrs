@@ -4,8 +4,7 @@
 //! drop its checker storage as soon as its results have been collected.
 
 use crate::*;
-use rustc_hash::FxHashMap;
-use tsrs_core::{FrozenCell, P};
+use tsrs_core::FrozenCell;
 
 /// Both the checker and every semantic handle borrow this storage.
 pub type CheckerDb<'db, 'cx> = &'cx CheckerStorage<'db, 'cx>;

@@ -3,9 +3,6 @@
 # The workspace crates are not published; without this the argument-passing lints skip every `pub fn`.
 avoid-breaking-exported-api = false
 
-# Remove once icu_normalizer accepts the checker's smallvec 2 dependency.
-allowed-duplicate-crates = ["smallvec"]
-
 # Keys whose Hash and Eq use the pointer, not the contents, so interior mutability cannot change the hash.
 ignore-interior-mutability = ["tsrs_core::ptr::ArenaPtr", "tsrs_core::ptr::SP", "tsrs_fswatch::watcher::DwKey"]
 
@@ -39,4 +36,5 @@ disallowed-macros = [
 # The other proc macros use syn 3. Neither version ships in the binaries.
 # Windows pipe cancellation needs winwrap's bitflags 1 and syn 1.
 # The compiler uses bitflags 2. Keep other duplicate dependencies denied.
-allowed-duplicate-crates = ["syn", "bitflags"]
+# Some dependencies still use smallvec 1 while the checker uses smallvec 2.
+allowed-duplicate-crates = ["syn", "bitflags", "smallvec"]

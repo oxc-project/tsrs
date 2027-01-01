@@ -8,6 +8,11 @@ pub use tsrs_tsoptions::{ParsedCommandLine, SourceOutputAndProjectReference};
 /// Go `checker.Program` (plus the `modulespecifiers.ModuleSpecifierGenerationHost` methods the checker calls).
 /// `ast.HasFileName` parameters are `P<SourceFile>`.
 pub trait Program<'db>: Send + Sync {
+    /// Whether the caller consumes editor suggestion diagnostics.
+    fn wants_suggestions(&self) -> bool {
+        true
+    }
+
     /// A distinct sharing scope for this program version, if it has a checker pool.
     fn shared_results(&self) -> Option<&SharedResults<'db>> {
         None
@@ -91,7 +96,7 @@ pub trait Program<'db>: Send + Sync {
     }
 
     /// Member names shared by all checkers during a one-shot, JavaScript-only `--noCheck` emit.
-    fn js_emit_const_enum_names(&self) -> Option<&FxHashSet<&'static str>> {
+    fn js_emit_const_enum_names(&self) -> Option<&FxHashSet<&'db str>> {
         None
     }
 

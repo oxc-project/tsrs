@@ -1431,10 +1431,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     #[inline(never)]
     fn infer_from_picked_properties(
         &mut self,
-        n: P<InferenceState>,
-        source: P<Type>,
-        target: P<Type>,
-        properties: &'static [P<Symbol>],
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
+        properties: &'cx [P<'db, Symbol<'db>>],
     ) -> bool {
         let Some(resolved_source) = self.resolved_property_source(source) else { return false };
         let Some(mut walk) = self.pick_properties(&resolved_source, target, properties) else {
@@ -1455,9 +1455,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     #[inline(always)]
     fn infer_from_property(
         &mut self,
-        n: P<InferenceState>,
-        source: P<Type>,
-        target_prop: P<Symbol>,
+        n: &InferenceState<'db, 'cx, '_>,
+        source: P<'cx, Type<'db, 'cx>>,
+        target_prop: P<'db, Symbol<'db>>,
     ) {
         let source_prop = self.get_property_of_type(source, target_prop.name());
         if let Some(source_prop) = source_prop {

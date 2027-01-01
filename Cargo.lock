@@ -1114,7 +1114,7 @@ checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
 dependencies = [
  "libc",
  "redox_syscall",
- "smallvec",
+ "smallvec 1.16.7",
  "windows-link",
 ]
 
@@ -2115,6 +2115,7 @@ name = "tsrs_lint"
 version = "7.1.1"
 dependencies = [
  "mimalloc",
+ "rayon",
  "regex",
  "regress",
  "rustc-hash",
@@ -2625,7 +2626,7 @@ dependencies = [
  "delegate",
  "num_enum",
  "serde",
- "smallvec",
+ "smallvec 1.16.7",
  "thiserror 2.0.27",
  "version_check",
  "widestring",

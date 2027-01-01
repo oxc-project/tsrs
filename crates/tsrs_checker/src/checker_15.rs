@@ -880,7 +880,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if t.flags().intersects(TypeFlags::Intersection) {
             let mut types = smallvec::SmallVec::new();
             // tsrs: Go's nil slice is an empty `SmallVec`, which leaves up to four on the stack.
-            let mut index_info_candidates: smallvec::SmallVec<[P<'cx, Type<'db, 'cx>>; 4]> =
+            let mut index_info_candidates: smallvec::SmallVec<P<'cx, Type<'db, 'cx>>, 4> =
                 smallvec::SmallVec::new();
             let mut ignore_index_infos = false;
             for &constituent_type in t.types() {
@@ -1286,7 +1286,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// tsrs: appends to `types` in place (Go returns the appended slice).
     fn append_contextual_property_type_constituent(
         &self,
-        types: &mut smallvec::SmallVec<[P<'cx, Type<'db, 'cx>>; 4]>,
+        types: &mut smallvec::SmallVec<P<'cx, Type<'db, 'cx>>, 4>,
         t: Option<P<'cx, Type<'db, 'cx>>>,
     ) {
         // any doesn't provide any contextual information but could spoil the overall result by nullifying contextual information
@@ -1383,7 +1383,7 @@ impl<'db: 'cx, 'cx> ObjectLiteralDiscriminator<'db> {
                 prop_type = c.get_context_free_type_of_expression(prop.name().unwrap());
             }
         } else {
-            return c.is_undefined_assignable_to(t);
+            prop_type = c.undefined_type;
         }
         prop_type.distributed_iter().into_iter().any(|s| c.is_type_assignable_to(s, t))
     }
@@ -3466,7 +3466,26 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
     // checker.go:32652
     pub fn get_type_at_location(&mut self, node: P<'db, Node<'db>>) -> P<'cx, Type<'db, 'cx>> {
-        self.get_type_of_node(ast::get_reparsed_node_for_node(node).unwrap())
+        let node = ast::get_reparsed_node_for_node(node).unwrap();
+        // The checker checks an expression again for each question (its other answers are cached already).
+        if self.types_at_locations.is_none() || !ast::is_expression_node(node) {
+            return self.get_type_of_node(node);
+        }
+        if let Some(&t) = self.types_at_locations.as_ref().and_then(|types| types.get(&node)) {
+            return t;
+        }
+        let t = self.get_type_of_node(node);
+        if let Some(types) = &mut self.types_at_locations {
+            types.insert(node, t);
+        }
+        t
+    }
+
+    /// tsrs-only: while `remember` is on, `get_type_at_location` keeps its answers for expressions. For a caller that
+    /// asks from outside the checker, about nodes that live as long as it remembers: the linter's rules ask about the
+    /// same expressions of a file one after the other. Either value starts afresh.
+    pub fn remember_types_at_locations(&mut self, remember: bool) {
+        self.types_at_locations = remember.then(FxHashMap::default);
     }
 
     // checker.go:32710 (source 41). The caller owns the emit context and this resolver's lifetime.

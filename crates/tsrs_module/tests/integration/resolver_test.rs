@@ -445,9 +445,14 @@ fn test_package_patterns_with_overlapping_prefix_and_trailer() {
         ],
         true,
     );
-    let resolver = new_resolver(ResolverOptions::new(host(fs, "/repo"), bundler_options()));
+    let db = &tsrs_ast::FileStorage::new(8192);
+    let host = host(fs, "/repo");
+    let resolver = new_resolver(db, ResolverOptions::new(&host, bundler_options(db)));
     let resolve = |name| {
-        resolver.resolve_module_name(name, "/repo/index.ts", ModuleKind::ES_NEXT, None).unwrap().0
+        resolver
+            .resolve_module_name(db, name, "/repo/index.ts", ModuleKind::ES_NEXT, None)
+            .unwrap()
+            .0
     };
 
     assert!(!resolve("pkg/index").is_resolved());

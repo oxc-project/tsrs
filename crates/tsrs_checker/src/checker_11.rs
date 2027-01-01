@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use crate::*;
+use smallvec::SmallVec;
 
 /// tsrs-only (`--fast`): key for `Checker::resolving_alias_memo`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -779,7 +780,11 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
     /// Checks whether two property types whose constituents are all plain string, number or boolean literals
     /// (all enum literals or all non-enum literals) share a common regular literal. Returns `(known, common)`.
-    fn have_common_literal(&mut self, s: P<Type>, t: P<Type>) -> (bool, bool) {
+    fn have_common_literal(
+        &mut self,
+        s: P<'cx, Type<'db, 'cx>>,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) -> (bool, bool) {
         let a_len = if s.flags().intersects(TypeFlags::Union) { s.types().len() } else { 1 };
         let b_len = if t.flags().intersects(TypeFlags::Union) { t.types().len() } else { 1 };
         if a_len.saturating_mul(b_len) > 1000 {
@@ -789,7 +794,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return (false, false);
         };
         let of_enum = first_a.flags() & TypeFlags::EnumLiteral;
-        let is_plain = |ty: P<Type>| {
+        let is_plain = |ty: P<'cx, Type<'db, 'cx>>| {
             ty.flags().intersects(
                 TypeFlags::StringLiteral | TypeFlags::NumberLiteral | TypeFlags::BooleanLiteral,
             ) && (ty.flags() & TypeFlags::EnumLiteral) == of_enum
@@ -813,10 +818,14 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// (`create_union_or_intersection_property`). Returns `Some(true)` if it definitely reduces to never,
     /// `Some(false)` if it definitely does not, or `None` when full synthetic property construction is needed
     /// (design after FTL TS `reduces_to_never`).
-    fn property_reduces_to_never_direct(&mut self, types: &[P<Type>], name: &str) -> Option<bool> {
+    fn property_reduces_to_never_direct(
+        &mut self,
+        types: &[P<'cx, Type<'db, 'cx>>],
+        name: &str,
+    ) -> Option<bool> {
         let key = HashedName::new(name);
-        let mut of: SmallVec<P<Type>, 8> = SmallVec::new();
-        let mut props: SmallVec<P<Symbol>, 8> = SmallVec::new();
+        let mut of: SmallVec<P<'cx, Type<'db, 'cx>>, 8> = SmallVec::new();
+        let mut props: SmallVec<P<'db, Symbol<'db>>, 8> = SmallVec::new();
         let mut literal = false;
         let mut never = false;
         let mut optional = true;
@@ -886,7 +895,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             return None;
         }
         let mut variables = 0usize;
-        let mut others: SmallVec<P<Type>, 8> = SmallVec::new();
+        let mut others: SmallVec<P<'cx, Type<'db, 'cx>>, 8> = SmallVec::new();
         for (i, &ty) in of.iter().enumerate() {
             if !of[..i].contains(&ty) {
                 if ty.flags().intersects(TypeFlags::TypeParameter | TypeFlags::IndexedAccess) {
@@ -910,6 +919,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
     // checker.go:22220
     fn some_property_reduces_to_never(&mut self, t: P<'cx, Type<'db, 'cx>>) -> bool {
+        let types = t.types();
+        let use_direct = !tsrs_core::compat::go_compatible_history();
         // Collect declaration counts for each property across all constituent types of the intersection.
         // A name that occurs in more than one constituent occurs in one other than skipped, so skipped
         // only needs its members looked up, which may not resolve them.
@@ -940,7 +951,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             if props0.is_empty() || props1.is_empty() {
                 return false;
             }
-            let has_table = |ty: P<Type>| {
+            let has_table = |ty: P<'cx, Type<'db, 'cx>>| {
                 Self::has_plain_member_table(ty)
                     && (ty.as_structured_type().members().is_some() || get_lazy_state(ty).is_some())
             };
@@ -1599,39 +1610,6 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         self.instantiate_type_with_alias_worker(t, m, alias)
     }
 
-    /// The error of `instantiateTypeWithAlias` at its limit.
-    #[cold]
-    #[inline(never)]
-    pub(crate) fn report_instantiation_limit(&mut self) -> P<Type> {
-        // We have reached 100 recursive type instantiations, or 5M type instantiations caused by the same statement
-        // or expression. There is a very high likelihood we're dealing with a combination of infinite generic types
-        // that perpetually generate new type identities, so we stop the recursion here by yielding the error type.
-        let circular_type_names = self.get_circular_type_names();
-        match circular_type_names.len().cmp(&1) {
-            std::cmp::Ordering::Equal => {
-                self.error(
-                    self.current_node,
-                    &diagnostics::INSTANTIATIONS_OF_TYPE_0_APPEAR_INFINITELY_CIRCULAR,
-                    &[&circular_type_names[0]],
-                );
-            }
-            std::cmp::Ordering::Greater => {
-                let names: Vec<&str> =
-                    circular_type_names.iter().map(std::string::String::as_str).collect();
-                let quoted = quoted_and_comma_separated(&names);
-                self.error(self.current_node, &diagnostics::INSTANTIATIONS_OF_THE_FOLLOWING_TYPES_APPEAR_INFINITELY_CIRCULAR_COLON_0, &[&quoted]);
-            }
-            std::cmp::Ordering::Less => {
-                self.error(
-                    self.current_node,
-                    &diagnostics::TYPE_INSTANTIATION_IS_EXCESSIVELY_DEEP_AND_POSSIBLY_INFINITE,
-                    &[],
-                );
-            }
-        }
-        self.error_type
-    }
-
     #[inline(never)]
     fn instantiate_type_with_alias_worker(
         &mut self,
@@ -1664,6 +1642,9 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         m: P<'cx, TypeMapper<'db, 'cx>>,
         result: P<'cx, Type<'db, 'cx>>,
     ) -> P<'cx, Type<'db, 'cx>> {
+        if self.keyof_memo.recording {
+            self.keyof_memo.record_mapper(m);
+        }
         let index = self.find_active_mapper(m);
         // A newly active mapper would get a fresh cache and discard it immediately.
         if let Some(index) = index
@@ -1737,7 +1718,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 );
             }
             Some(index) => {
-                key = get_active_mapper_cache_key(t, alias);
+                let key = get_active_mapper_cache_key(t, alias);
                 if let Some(cached_type) = self.active_type_mappers_caches[index].get(key) {
                     crate::sitecount::hit("active mapper cache (instantiateTypeWithAlias)", "hit");
                     return cached_type;
@@ -1750,12 +1731,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         match index {
             None => self.pop_active_mapper(),
             Some(index) => {
-                let cache = &mut self.active_type_mappers_caches[index];
-                if alias.is_none() {
-                    cache.insert(t, result);
-                } else {
-                    cache.insert_aliased(get_active_mapper_cache_key(t, alias), result);
-                }
+                self.active_type_mappers_caches[index]
+                    .insert(get_active_mapper_cache_key(t, alias), result);
             }
         }
         self.instantiation_stack.pop();

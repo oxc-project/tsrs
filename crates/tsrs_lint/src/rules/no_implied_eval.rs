@@ -18,16 +18,15 @@ fn get_callee_name<'db>(node: P<'db, Node<'db>>) -> &'db str {
         return node.text();
     }
     if ast::is_access_expression(node) {
-        let object = ast::skip_parentheses(node.expression().unwrap());
-        if object.kind() == Kind::Identifier && GLOBAL_CANDIDATES.contains(&object.text()) {
+        let expression = node.expression().unwrap();
+        if expression.kind() == Kind::Identifier && GLOBAL_CANDIDATES.contains(&expression.text()) {
             if node.kind() == Kind::PropertyAccessExpression {
                 let name = node.as_property_access_expression().name();
                 if name.kind() == Kind::Identifier {
                     return name.text();
                 }
             } else {
-                let argument =
-                    ast::skip_parentheses(node.as_element_access_expression().argument_expression);
+                let argument = node.as_element_access_expression().argument_expression;
                 if argument.kind() == Kind::StringLiteral {
                     return argument.text();
                 }
@@ -118,18 +117,22 @@ impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoImpliedEval {
         let Some(&handler) = node.arguments().first() else {
             return;
         };
-        if EVAL_LIKE_FUNCTIONS.contains(&name)
-            && !is_function(context, handler)
-            && !is_local_function(context, callee)
-        {
-            context.report_node(
-                handler,
-                RuleMessage {
-                    id: "noImpliedEvalError".into(),
-                    description: "Implied eval.".into(),
-                    help: "Consider passing a function.".into(),
-                },
-            );
+        if EVAL_LIKE_FUNCTIONS.contains(&name) && !is_function(context, handler) {
+            let symbol = context.checker.get_symbol_at_location_exported(callee);
+            if !symbol.is_some_and(|symbol| {
+                symbol.declarations().iter().any(|&declaration| {
+                    ast::get_source_file_of_node(declaration) == Some(context.source_file)
+                })
+            }) {
+                context.report_node(
+                    handler,
+                    RuleMessage {
+                        id: "noImpliedEvalError".into(),
+                        description: "Implied eval.".into(),
+                        help: "Consider passing a function.".into(),
+                    },
+                );
+            }
         }
     }
 }

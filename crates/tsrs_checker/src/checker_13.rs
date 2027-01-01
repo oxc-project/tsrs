@@ -359,7 +359,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         // The flattened list is a sequence of ascending runs: a new run starts at an input whose first constituent is
         // below the last one before it.
-        let mut run_starts: SmallVec<[usize; 4]> = SmallVec::new();
+        let mut run_starts: SmallVec<usize, 4> = SmallVec::new();
         let mut last_type: Option<P<'cx, Type<'db, 'cx>>> = None;
         for &t in source_types {
             if Some(t) != last_type {
@@ -1447,7 +1447,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
         let mask = |t: P<'cx, Type<'db, 'cx>>| masks.get(&t).copied().unwrap_or(0);
         let mut result: Vec<P<'cx, Type<'db, 'cx>>> = Vec::new();
-        let mut run_starts: SmallVec<[usize; 4]> = SmallVec::new();
+        let mut run_starts: SmallVec<usize, 4> = SmallVec::new();
         for (i, &u) in union_types.iter().enumerate() {
             let start = result.len();
             let earlier = (1u64 << i) - 1;
@@ -1566,7 +1566,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let mut unions =
             (0..types.len()).filter(|&k| types[k].flags().intersects(TypeFlags::Union));
         if let (Some(j), None) = (unions.next(), unions.next()) {
-            let others: SmallVec<[P<'cx, Type<'db, 'cx>>; 4]> =
+            let others: SmallVec<P<'cx, Type<'db, 'cx>>, 4> =
                 types.iter().enumerate().filter(|&(k, _)| k != j).map(|(_, &t)| t).collect();
             if let Some(fixed) = self.intersect_literal_types(&others) {
                 for &s in types[j].types() {
@@ -1869,8 +1869,8 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
             };
             // The filtered lists are only needed while constructing the result, which copies them
             // into a new type if needed, so keep them in scratch storage (Go borrows a temporary type set).
-            let mut filtered: SmallVec<[P<'cx, Type<'db, 'cx>>; 4]> =
-                SmallVec::from_slice(&types[..first_removed]);
+            let mut filtered: SmallVec<P<'cx, Type<'db, 'cx>>, 4> =
+                types[..first_removed].iter().copied().collect();
             for &u in &types[first_removed + 1..] {
                 if f(self, u) {
                     filtered.push(u);
@@ -1885,7 +1885,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
                 // Otherwise, if we have exactly one type left in the origin set, return that as the filtered type.
                 // Otherwise, construct a new filtered origin type.
                 let origin_types = origin.types();
-                let origin_filtered: SmallVec<[P<'cx, Type<'db, 'cx>>; 4]> = origin_types
+                let origin_filtered: SmallVec<P<'cx, Type<'db, 'cx>>, 4> = origin_types
                     .iter()
                     .copied()
                     .filter(|&u| u.flags().intersects(TypeFlags::Union) || f(self, u))
@@ -2687,10 +2687,16 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         index_flags: IndexFlags,
     ) -> P<'cx, Type<'db, 'cx>> {
         let fast = !tsrs_core::compat::go_compatible_history();
-        if !fast || t.types().len() < 16 {
-            let types: Vec<P<'cx, Type<'db, 'cx>>> =
-                t.types().iter().map(|&m| self.get_index_type_ex(m, index_flags)).collect();
-            return self.get_intersection_type(&types);
+        let intersect_index_types = |checker: &mut Self| {
+            let types: Vec<_> =
+                t.types().iter().map(|&m| checker.get_index_type_ex(m, index_flags)).collect();
+            checker.get_intersection_type(&types)
+        };
+        if t.types().len() < 16 {
+            return intersect_index_types(self);
+        }
+        if !fast {
+            return self.keyof_memoized(t, index_flags, intersect_index_types);
         }
         let can_read = self.member_tables_resolving == 0
             && self.instantiation_stack.len() < 50
@@ -2842,14 +2848,18 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         } else {
             self.get_union_type(&key_types)
         };
-        if result.flags().intersects(TypeFlags::Union)
+        let result = if result.flags().intersects(TypeFlags::Union)
             && constraint_type.flags().intersects(TypeFlags::Union)
             && get_type_list_key(result.types()) == get_type_list_key(constraint_type.types())
         {
             constraint_type
         } else {
             result
+        };
+        if let Some((key, prev, mark, start_gen)) = memo_ctx {
+            self.record_index_type_memo(key, prev, mark, start_gen, result);
         }
+        result
     }
 
     // checker.go:27393

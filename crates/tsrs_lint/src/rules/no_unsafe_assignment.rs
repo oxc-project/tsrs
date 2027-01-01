@@ -1,7 +1,7 @@
 //! Port of tsgolint's `internal/rules/no_unsafe_assignment/no_unsafe_assignment.go`.
 
 use rustc_hash::FxHashMap;
-use tsrs_ast::{self as ast, Kind, ModifierFlags, Node};
+use tsrs_ast::{self as ast, Kind, Node};
 use tsrs_checker::{ContextFlags, Type, TypeFlags};
 use tsrs_core::P;
 
@@ -281,7 +281,7 @@ fn check_array_destructure<'db, 'cx>(
     for (index, &element) in receiver.elements().iter().enumerate() {
         let value = match receiver.kind() {
             Kind::ArrayLiteralExpression => {
-                if matches!(element.kind(), Kind::SpreadElement | Kind::OmittedExpression) {
+                if element.kind() == Kind::SpreadElement {
                     None
                 } else {
                     Some(element)
@@ -375,7 +375,7 @@ fn check_assignment<'db>(
                 MessageId::AnyAssignmentThis.message(sender),
             );
             if let Some(message) = message {
-                report_assignment(context, reporting_node, message);
+                context.report_node(reporting_node, message);
             }
             return true;
         }
@@ -387,7 +387,7 @@ fn check_assignment<'db>(
             MessageId::AnyAssignment.message(sender),
         );
         if let Some(message) = message {
-            report_assignment(context, reporting_node, message);
+            context.report_node(reporting_node, message);
         }
         return true;
     }
@@ -412,7 +412,7 @@ fn check_assignment<'db>(
         },
     );
     if let Some(message) = message {
-        report_assignment(context, reporting_node, message);
+        context.report_node(reporting_node, message);
     }
     true
 }
@@ -530,10 +530,14 @@ impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnsafeAssignment
                     let Some(initializer) = initializer else {
                         continue;
                     };
+                    let initializer = ast::skip_parentheses(initializer);
+                    if ast::is_assignment_expression(initializer, false) {
+                        continue;
+                    }
                     check_assignment(
                         context,
                         property.name().unwrap(),
-                        ast::skip_parentheses(initializer),
+                        initializer,
                         property,
                         Comparison::Contextual,
                     );

@@ -480,9 +480,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // utilities.go:361
     pub(crate) fn sort_symbols(&mut self, symbols: &mut [P<'db, Symbol<'db>>]) {
         if self.program.source_files_complete() {
-            if !self.sort_symbols_by_place(symbols) {
-                symbols.sort_by(|&a, &b| self.compare_symbols(Some(a), Some(b)));
+            if symbols.len() > 2 && self.sort_symbols_by_key(symbols) {
+                return;
             }
+            symbols.sort_by(|&a, &b| self.compare_symbols(Some(a), Some(b)));
         } else {
             // Not a total order (see `Program::source_files_complete`): Rust's sort would panic, Go's pdqsort sorts
             // anyway; its port gives Go's order.

@@ -1652,9 +1652,7 @@ impl<'db> Parser<'db> {
                 // not in error recovery.  If we're in error recovery, we don't want an errant
                 // semicolon to be treated as a class member (since they're almost always used
                 // for statements.
-                // A non-keyword identifier always starts a class member.
-                self.token == Kind::Identifier
-                    || self.look_ahead(Parser::scan_class_member_start)
+                self.is_class_member_start()
                     || self.token == Kind::SemicolonToken && !in_error_recovery
             }
             ParsingContext::EnumMembers => {
@@ -1972,6 +1970,17 @@ impl<'db> Parser<'db> {
             return Some(self.parse_token_node());
         }
         None
+    }
+
+    fn parse_statement_list_element(&mut self) -> P<'db, Node<'db>> {
+        if self.token == Kind::ExportKeyword {
+            if cfg!(debug_assertions) {
+                let is_declaration = self.is_start_of_declaration();
+                assert!(is_declaration, "`export` was not checked by is_list_element");
+            }
+            return self.parse_declaration();
+        }
+        self.parse_statement()
     }
 
     fn parse_statement(&mut self) -> P<'db, Node<'db>> {

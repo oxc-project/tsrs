@@ -234,7 +234,7 @@ fn report_undefined<'db>(
     assignment: &str,
     optional: bool,
 ) {
-    let Some(initializer) = default_initializer(node) else {
+    let Some(initializer) = node.initializer() else {
         return;
     };
     let file = context.source_file;
@@ -392,13 +392,7 @@ impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUselessDefaultAs
         }
     }
     fn listens_to(&self, listener: Listener) -> bool {
-        matches!(
-            listener,
-            Listener::Enter(Kind::BindingElement | Kind::Parameter)
-                | Listener::PatternEnter(
-                    Kind::ShorthandPropertyAssignment | Kind::BinaryExpression
-                )
-        )
+        matches!(listener, Listener::Enter(Kind::BindingElement | Kind::Parameter))
     }
     fn visit(
         &mut self,

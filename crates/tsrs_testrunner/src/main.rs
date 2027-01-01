@@ -3,8 +3,6 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-tsrs_core::install_mimalloc_heap_policy!();
-
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 

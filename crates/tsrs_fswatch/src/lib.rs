@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 // Port of Go `internal/fswatch` (itself a Go port of @parcel/watcher): in-process filesystem watching with
 // FSEvents and kqueue (macOS / BSD), inotify (Linux) and ReadDirectoryChangesW (Windows). Not ported:
@@ -37,6 +37,7 @@ mod walkdir_unix;
 mod watch_loop;
 pub mod watcher;
 #[cfg(windows)]
+#[expect(unsafe_code, reason = "wraps overlapped Windows filesystem notifications")]
 pub mod windows;
 
 pub use event::{Event, EventKind};

@@ -10,7 +10,7 @@ use super::{Allocation, RecordWriter, Storage};
 use parking_lot::{Mutex, MutexGuard};
 use static_alloc::leaked::LeakBox;
 use std::any::Any;
-use std::mem::{MaybeUninit, needs_drop, size_of};
+use std::mem::{MaybeUninit, needs_drop};
 
 /// A tree of these owns every concrete type written to a graph. Keeping
 /// the elements typed lets Rust check borrows used by their destructors.

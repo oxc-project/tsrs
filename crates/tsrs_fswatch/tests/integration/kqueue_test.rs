@@ -15,7 +15,7 @@ use tsrs_fswatch::debounce::Debounce;
 use tsrs_fswatch::event::{Event, EventKind};
 use tsrs_fswatch::kqueue::{
     DirEntry, EntriesID, KQUEUE_VNODE_FFLAGS, KqueueBackend, KqueueIdentity, KqueueSubscription,
-    WatchedFd, new_kqueue_backend,
+    new_kqueue_backend,
 };
 use tsrs_fswatch::pathcompare::BytePathComparer;
 use tsrs_fswatch::watcher::{
@@ -54,7 +54,7 @@ fn insert_watch(backend: &KqueueBackend, watch: &Arc<DirWatch>, map_id: EntriesI
         )]),
     );
     st.entries_by_watch.insert(DwKey(Arc::clone(watch)), map_id);
-    st.fd_to_entry.insert(fd, WatchedFd { fd: owned, entries: map_id, path: path.clone() });
+    st.fd_to_entry.insert(fd, (map_id, path.clone()));
     st.subs_by_path.entry(path.clone()).or_default().push(KqueueSubscription {
         dir_watch: Arc::clone(watch),
         path,

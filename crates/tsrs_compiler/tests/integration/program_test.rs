@@ -1343,6 +1343,8 @@ fn wildcard_types_with_project_reference_sources() {
 // JavaScript; the referenced project, whose source is used, does not.
 #[test]
 fn walk_ahead_follows_the_options_of_the_referenced_project() {
+    let config_storage = tsrs_compiler::ConfigStorage::new();
+    let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
     let files = [
         (
             "/src/tsconfig.json",
@@ -1358,14 +1360,14 @@ fn walk_ahead_follows_the_options_of_the_referenced_project() {
         ("/src/ref/x.js", "export const x = 1;"),
     ];
     let host = Arc::new(CancellingCompilerHost {
-        inner: host_for(&files),
+        inner: host_for(db, &files),
         cancel: None,
         reads: AtomicUsize::new(0),
     });
     let mut options =
-        ProgramOptions::new(config_for(&files), Arc::clone(&host) as Arc<dyn CompilerHost>);
+        ProgramOptions::new(config_for(db, &files), Arc::clone(&host) as Arc<dyn CompilerHost>);
     options.use_source_of_project_reference = true;
-    let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();
+    let program = new_program(db, &tsrs_compiler::Context::default(), options).unwrap();
     let file_names: Vec<_> =
         program.get_source_files().iter().map(|file| file.file_name()).collect();
     assert_eq!(file_names, ["/src/a.ts", "/src/b.ts"]);
@@ -1456,7 +1458,7 @@ fn update_program_common_js_file() {
 // program_test.go cancellingCompilerHost: cancels on every file it gives out.
 struct CancellingCompilerHost<'db> {
     inner: Arc<dyn CompilerHost<'db> + 'db>,
-    cancel: tsrs_core::context::CancelFunc,
+    cancel: Option<tsrs_core::context::CancelFunc>,
     reads: AtomicUsize,
 }
 
@@ -1768,8 +1770,10 @@ fn renewed_checkers_forget_the_pieces_they_checked() {
             ("/src/big.d.ts", big.as_str()),
             ("/src/work.ts", "export const w = 1;\n"),
         ];
-        let options = ProgramOptions::new(config_for(&files), host_for(&files));
-        let program = new_program(&Context::default(), options).unwrap();
+        let config_storage = tsrs_compiler::ConfigStorage::new();
+        let db = &tsrs_compiler::ProgramStorage::new(&config_storage);
+        let options = ProgramOptions::new(config_for(db, &files), host_for(db, &files));
+        let program = new_program(db, &Context::default(), options).unwrap();
         let type_counts = || {
             let counts = Mutex::new([0; 2]);
             program.for_each_checker_parallel(|index, checker| {

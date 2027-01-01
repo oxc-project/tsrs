@@ -143,17 +143,10 @@ pub struct KqueueSubscription {
     pub entries: EntriesID,
 }
 
-// An open descriptor and the entry it watches. Removing it from `fd_to_entry` closes the descriptor.
-pub struct WatchedFd {
-    pub fd: OwnedFd,
-    pub entries: EntriesID,
-    pub path: String,
-}
-
 #[derive(Default)]
 pub struct KqState {
     pub subs_by_path: FxHashMap<String, Vec<KqueueSubscription>>, // multimap<path, sub>
-    pub fd_to_entry: FxHashMap<i32, WatchedFd>,
+    pub fd_to_entry: FxHashMap<i32, (EntriesID, String)>,
     pub entries_by_watch: FxHashMap<DwKey, EntriesID>,
     pub entry_maps: FxHashMap<EntriesID, FxHashMap<String, DirEntry>>,
 }
@@ -370,7 +363,7 @@ impl KqueueBackend {
     // kqueue.go:383
     fn open_entry_locked(
         &self,
-        fd_to_entry: &mut FxHashMap<i32, WatchedFd>,
+        fd_to_entry: &mut FxHashMap<i32, (EntriesID, String)>,
         map_id: EntriesID,
         entry: &mut DirEntry,
     ) -> Result<(), Error> {
@@ -739,7 +732,7 @@ impl KqState {
     fn cleanup_entries_locked(&mut self, entries: &mut FxHashMap<String, DirEntry>) {
         #[expect(
             clippy::iter_over_hash_type,
-            reason = "drops the fd_to_entry value of every opened fd, which closes it; Go ranges the map too"
+            reason = "closes every opened fd and drops its fd_to_entry key; Go ranges the map too"
         )]
         for e in entries.values_mut() {
             if let Some(fd) = e.state.take() {

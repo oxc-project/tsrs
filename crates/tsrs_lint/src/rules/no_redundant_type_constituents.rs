@@ -1,9 +1,10 @@
 //! Port of tsgolint's `internal/rules/no_redundant_type_constituents/no_redundant_type_constituents.go`.
 
+use crate::utils::json_stringify_string;
 use tsrs_ast::{self as ast, Kind, Node};
 use tsrs_checker::{LiteralValue, Type, TypeFlags};
+use tsrs_core::P;
 use tsrs_core::collections::OrderedMap;
-use tsrs_core::{P, jsnum};
 
 use crate::protocol::RuleMessage;
 use crate::rule::{Listener, Rule, ScopedRuleContext};
@@ -44,15 +45,7 @@ impl<'db, 'cx> TypeFlagsWithNodeOrType<'db, 'cx> {
                                 "template literal type"
                             }
                             Kind::StringLiteral => return json_stringify_string(literal.text()),
-                            Kind::NumericLiteral => literal.text(),
-                            Kind::BigIntLiteral => {
-                                let text = literal.text();
-                                let digits = text.strip_suffix('n').unwrap_or(text);
-                                return jsnum::big::Int::set_string(digits, 0)
-                                    .map_or_else(|| text.into(), |value| value.string() + "n");
-                            }
-                            Kind::TrueKeyword => "true",
-                            Kind::FalseKeyword => "false",
+                            Kind::NumericLiteral | Kind::BigIntLiteral => literal.text(),
                             _ => "literal type",
                         }
                     }
@@ -65,9 +58,6 @@ impl<'db, 'cx> TypeFlagsWithNodeOrType<'db, 'cx> {
                     && let Some(LiteralValue::String(value)) = t.as_literal_type().value()
                 {
                     return json_stringify_string(value);
-                }
-                if t.flags().intersects(TypeFlags::TemplateLiteral) {
-                    return "template literal type".into();
                 }
                 context.checker.type_to_string_exported(t)
             }
@@ -190,7 +180,7 @@ fn check_bottom_and_top_types<'db, 'cx>(
             return true;
         }
         TypeFlags::Never => {
-            if !intersection && is_node_inside_return_type(container) {
+            if !intersection && container.parent().is_some_and(ast::is_function_like) {
                 return false;
             }
             if intersection { MessageId::Overrides } else { MessageId::Overridden }
@@ -249,7 +239,6 @@ fn check_intersection<'db, 'cx>(
     let mut seen_primitive_types: [Vec<P<'db, Node<'db>>>; 4] = std::array::from_fn(|_| Vec::new());
     let mut seen_union_types = Vec::new();
     for &type_node in node.as_intersection_type_node().types().nodes() {
-        let type_node = ast::skip_type_parentheses(type_node);
         let type_part_flags = get_type_node_type_part_flags(context, type_node);
         if type_part_flags.len() >= 2 {
             seen_union_types.push(SeenUnionPart { flags: type_part_flags.clone(), type_node });
@@ -269,6 +258,7 @@ fn check_intersection<'db, 'cx>(
         }
     }
     if !seen_union_types.is_empty() && seen_primitive_types.iter().any(|types| !types.is_empty()) {
+        let mut type_values_literal = String::new();
         for union_type in &seen_union_types {
             let mut primitive_name = "";
             for type_value in &union_type.flags {
@@ -282,10 +272,12 @@ fn check_intersection<'db, 'cx>(
             if primitive_name.is_empty() {
                 continue;
             }
-            let type_values_literal = literals_string(context, &union_type.flags);
+            if type_values_literal.is_empty() {
+                type_values_literal = literals_string(context, &union_type.flags);
+            }
             context.report_node(
                 union_type.type_node,
-                MessageId::PrimitiveOverridden.message(&type_values_literal, primitive_name),
+                MessageId::PrimitiveOverridden.message(primitive_name, &type_values_literal),
             );
         }
     }
@@ -313,40 +305,26 @@ fn check_union<'db, 'cx>(context: &mut ScopedRuleContext<'db, 'cx, '_>, node: P<
     >; 4] = std::array::from_fn(|_| OrderedMap::default());
     let mut seen_primitive_type_flags = TypeFlags::None;
     for &type_node in node.as_union_type_node().types().nodes() {
-        let type_node = ast::skip_type_parentheses(type_node);
         for type_part in get_type_node_type_part_flags(context, type_node) {
             if check_bottom_and_top_types(context, type_part, type_node, node) {
                 continue;
             }
             if let Some(index) = literal_index(type_part.flags) {
-                append_literal_type(&mut seen_literal_types, index, (type_part, type_node));
+                overridden_nodes[index].entry(type_node).or_default().push(type_part);
             }
             seen_primitive_type_flags |= type_part.flags
                 & (TypeFlags::BigInt | TypeFlags::Boolean | TypeFlags::Number | TypeFlags::String);
         }
     }
-    let mut overridden_type_nodes: OrderedMap<
-        P<Node>,
-        LiteralTypesByPrimitive<TypeFlagsWithNodeOrType>,
-    > = OrderedMap::default();
-    for (index, literal_types) in seen_literal_types {
-        if !seen_primitive_type_flags.intersects(PRIMITIVES[index].0) {
+    for (index, &(primitive_flag, primitive_name)) in PRIMITIVES.iter().enumerate() {
+        if !seen_primitive_type_flags.intersects(primitive_flag) {
             continue;
         }
-        for (literal, type_node) in literal_types {
-            append_literal_type(
-                overridden_type_nodes.entry(type_node).or_default(),
-                index,
-                literal,
-            );
-        }
-    }
-    for (&type_node, literal_types) in &overridden_type_nodes {
-        for (index, literals) in literal_types {
-            let text = literals_string(context, literals);
+        for (&type_node, type_flags) in &overridden_nodes[index] {
+            let text = literals_string(context, type_flags);
             context.report_node(
                 type_node,
-                MessageId::LiteralOverridden.message(&text, PRIMITIVES[*index].1),
+                MessageId::LiteralOverridden.message(&text, primitive_name),
             );
         }
     }

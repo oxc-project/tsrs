@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{
     self as ast, FileReference, Kind, ModifierFlags, Node, SourceFile, Symbol, SymbolFlags,
@@ -10,7 +8,6 @@ use tsrs_core::P;
 use tsrs_core::collections::Set;
 use tsrs_core::context::Context;
 
-use crate::findallreferences::SearchCache;
 use crate::utilities::{
     get_property_symbol_of_object_binding_pattern_without_property_name,
     is_source_file_with_global_exports,

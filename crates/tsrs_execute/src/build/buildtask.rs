@@ -926,7 +926,6 @@ impl<'db> BuildTask<'db> {
         let program = reused.map_or_else(
             || {
                 let mut program_options = ProgramOptions::new(self.resolved(), compiler_host);
-                program_options.suggestions = false;
                 program_options.canonical_diagnostics = orchestrator.uses_canonical_diagnostics();
                 let frees = watch || orchestrator.frees_built_programs();
                 program_options.checker_regions = frees;

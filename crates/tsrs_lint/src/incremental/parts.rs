@@ -1,7 +1,7 @@
 //! What other files see of a module, name by name.
 //!
 //! A file that imports one name of a module does not depend on the others, unless the declaration of that name leads to
-//! them. So the declaration text of a module is split into a [`Part`] for each name that its top level declares, exports
+//! them. So the declaration text of a module is split into a [`Part<'db>`] for each name that its top level declares, exports
 //! or imports. A part looks different if its text does, or if it leads to something that looks different: another name of
 //! the module, which its text has as a word, or a name of another module ([`Part::shown`]).
 
@@ -12,7 +12,6 @@ use std::ops::Range;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{self as ast, Kind, ModifierFlags, Node, SourceFile};
 use tsrs_compiler::Program;
-use tsrs_core::arena::Region;
 use tsrs_core::tspath::Path;
 use tsrs_core::{ModuleKind, P, ScriptKind};
 use xxhash_rust::xxh3::xxh3_64;
@@ -84,7 +83,7 @@ impl Names {
 }
 
 /// The names that look different, by module.
-pub(super) type Different = FxHashMap<P<SourceFile>, Names>;
+pub(super) type Different<'db> = FxHashMap<P<'db, SourceFile<'db>>, Names>;
 
 /// What a declaration leads to in another module.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -97,7 +96,7 @@ enum Lead {
     Declaration(Name),
 }
 
-struct Part {
+struct Part<'db> {
     name: Name,
     hash: u64,
     /// Whether the module declares the name, and not only imports or exports it.
@@ -105,16 +104,16 @@ struct Part {
     /// The words of the text, some of which are names of the module.
     words: FxHashSet<Name>,
     /// What the text leads to in other modules.
-    shown: FxHashSet<(P<SourceFile>, Lead)>,
+    shown: FxHashSet<(P<'db, SourceFile<'db>>, Lead)>,
 }
 
-pub(super) struct Parts {
-    parts: Vec<Part>,
+pub(super) struct Parts<'db> {
+    parts: Vec<Part<'db>>,
     /// The modules of `export * from`.
-    stars: Vec<P<SourceFile>>,
+    stars: Vec<P<'db, SourceFile<'db>>>,
 }
 
-impl Parts {
+impl<'db> Parts<'db> {
     pub(super) fn hashes(&self) -> PartHashes {
         self.parts.iter().map(|part| (part.name, part.hash)).collect()
     }
@@ -128,8 +127,8 @@ impl Parts {
     pub(super) fn different_names(
         &self,
         old: Option<&PartHashes>,
-        different: &Different,
-        declares: impl Fn(P<SourceFile>, Name) -> bool,
+        different: &Different<'db>,
+        declares: impl Fn(P<'db, SourceFile<'db>>, Name) -> bool,
     ) -> Names {
         let mut names: FxHashSet<Name> = FxHashSet::default();
         if let Some(old) = old {
@@ -143,7 +142,7 @@ impl Parts {
                 (old.iter().copied().collect(), new.into_iter().collect());
             names.extend(old.symmetric_difference(&new).map(|&(name, _)| name));
         }
-        let is_different = |&(module, lead): &(P<SourceFile>, Lead)| {
+        let is_different = |&(module, lead): &(P<'db, SourceFile<'db>>, Lead)| {
             different.get(&module).is_some_and(|names| match (names, lead) {
                 (Names::All, _) | (_, Lead::Any) => true,
                 (Names::These(names), Lead::Export(name)) => names.contains(&name),
@@ -196,15 +195,15 @@ pub(super) fn is_in_order<T: Eq + Hash>(old: &[T], new: &[T]) -> bool {
 }
 
 #[derive(Default)]
-struct Draft {
+struct Draft<'db> {
     text: String,
     words: FxHashSet<Name>,
-    shown: FxHashSet<(P<SourceFile>, Lead)>,
+    shown: FxHashSet<(P<'db, SourceFile<'db>>, Lead)>,
     /// Whether the module declares the name, and not only imports or exports it.
     is_declared: bool,
 }
 
-impl Draft {
+impl<'db> Draft<'db> {
     fn add_text(&mut self, text: &str) {
         self.text.push_str(text);
         self.words.extend(words_of(text).map(name_of));
@@ -213,33 +212,33 @@ impl Draft {
 
 /// Where a module specifier of the file leads.
 #[derive(Clone, Copy)]
-struct Target {
-    file_name: &'static str,
-    module: Option<P<SourceFile>>,
+struct Target<'db> {
+    file_name: &'db str,
+    module: Option<P<'db, SourceFile<'db>>>,
 }
 
-struct Drafts<'a> {
-    program: &'a Program,
+struct Drafts<'a, 'db> {
+    program: &'a Program<'db>,
     root: &'a str,
     printed: &'a Printed<'a>,
-    targets: FxHashMap<&'static str, Target>,
+    targets: FxHashMap<&'db str, Target<'db>>,
     /// The names in the order of their declarations, with one again for each declaration that does not follow another of
     /// the same name.
     declared: Vec<Name>,
-    by_name: FxHashMap<Name, Draft>,
-    stars: Vec<P<SourceFile>>,
+    by_name: FxHashMap<Name, Draft<'db>>,
+    stars: Vec<P<'db, SourceFile<'db>>>,
 }
 
 /// The parts of `file`, a module whose declaration text is `printed`. `facts` has what the text does not show, with the
 /// names it belongs to. `None` if the module can only be seen as a whole.
-pub(super) fn parts(
-    program: &Program,
+pub(super) fn parts<'db>(
+    program: &Program<'db>,
     root: &str,
-    file: P<SourceFile>,
+    file: P<'db, SourceFile<'db>>,
     printed: &Printed,
     facts: &[(Vec<Name>, String)],
-) -> Option<Parts> {
-    let mut targets: FxHashMap<&str, Target> = FxHashMap::default();
+) -> Option<Parts<'db>> {
+    let mut targets: FxHashMap<&str, Target<'db>> = FxHashMap::default();
     for &specifier in file.imports() {
         let resolved = program
             .get_resolved_module_from_module_specifier(file, specifier)
@@ -266,16 +265,19 @@ pub(super) fn parts(
     };
     drafts.draft(REST);
 
-    let region = Region::new_scratch(64 << 10);
     {
-        let _scope = region.enter_scratch();
+        let parse_db = tsrs_core::arena::Graph::new(64 << 10);
         let options = ast::SourceFileParseOptions {
             file_name: "/shape.d.ts".to_owned(),
             path: Path::from("/shape.d.ts"),
             ..Default::default()
         };
-        let parsed =
-            tsrs_parser::parse_source_file_owned(options, printed.text.to_owned(), ScriptKind::TS);
+        let parsed = tsrs_parser::parse_source_file_owned(
+            &parse_db,
+            options,
+            printed.text.to_owned(),
+            ScriptKind::TS,
+        );
         if !parsed.diagnostics().is_empty() {
             return None;
         }
@@ -328,16 +330,16 @@ pub(super) fn parts(
     Some(Parts { parts: parts.collect(), stars })
 }
 
-impl Drafts<'_> {
-    fn draft(&mut self, name: Name) -> &mut Draft {
+impl<'db> Drafts<'_, 'db> {
+    fn draft(&mut self, name: Name) -> &mut Draft<'db> {
         self.by_name.entry(name).or_default()
     }
 
-    fn text_of(&self, node: P<Node>) -> Option<&str> {
+    fn text_of<'syntax>(&self, node: P<'syntax, Node<'syntax>>) -> Option<&str> {
         self.printed.text.get(range_of(node)?)
     }
 
-    fn add_statements(&mut self, statements: &[P<Node>]) -> Option<()> {
+    fn add_statements<'syntax>(&mut self, statements: &[P<'syntax, Node<'syntax>>]) -> Option<()> {
         let names: Vec<Vec<Name>> = statements
             .iter()
             .map(|&node| declared_names(node).unwrap_or_else(|| vec![REST]))
@@ -390,7 +392,11 @@ impl Drafts<'_> {
     }
 
     /// The text of `statement` without what depends on the rest of the file or on where the project is.
-    fn drafted(&self, statement: P<Node>, with_type: &FxHashMap<u32, Vec<usize>>) -> Option<Draft> {
+    fn drafted<'syntax>(
+        &self,
+        statement: P<'syntax, Node<'syntax>>,
+        with_type: &FxHashMap<u32, Vec<usize>>,
+    ) -> Option<Draft<'db>> {
         let mut draft = Draft { text: "\0".to_owned(), ..Default::default() };
         let mut numbers: Vec<u32> = Vec::new();
         let Range { mut start, end } = range_of(statement)?;
@@ -432,7 +438,11 @@ impl Drafts<'_> {
 
     /// The modules of `import name = require()`, and of the import types that were written in the source, which have no
     /// mark.
-    fn add_unmarked_modules(&self, node: P<Node>, draft: &mut Draft) -> Option<()> {
+    fn add_unmarked_modules<'syntax>(
+        &self,
+        node: P<'syntax, Node<'syntax>>,
+        draft: &mut Draft<'db>,
+    ) -> Option<()> {
         if ast::is_external_module_reference(node) {
             let specifier = specifier_text(node.expression()?)?;
             let target = self.targets.get(specifier)?;
@@ -466,11 +476,11 @@ impl Drafts<'_> {
         is_known.then_some(())
     }
 
-    fn name_of_target(&self, target: &Target) -> String {
+    fn name_of_target(&self, target: &Target<'db>) -> String {
         relative_name(self.program, self.root, target.file_name)
     }
 
-    fn add_import(&mut self, statement: P<Node>) -> Option<()> {
+    fn add_import<'syntax>(&mut self, statement: P<'syntax, Node<'syntax>>) -> Option<()> {
         let import = statement.as_import_declaration();
         let Some(clause) = import.import_clause() else { return Some(()) };
         let specifier = specifier_text(import.module_specifier())?;
@@ -484,12 +494,13 @@ impl Drafts<'_> {
             self.name_of_target(&target)
         );
         let program = self.program;
-        let mut add = |local: P<Node>, imported: Option<&str>, is_type_only: bool| {
-            let draft = self.draft(name_of(local.text()));
-            let _ = write!(draft.text, "{from} {imported:?} {is_type_only}");
-            let lead = lead_to_export(program, module, imported.map(name_of));
-            draft.shown.extend(module.map(|module| (module, lead)));
-        };
+        let mut add =
+            |local: P<'syntax, Node<'syntax>>, imported: Option<&str>, is_type_only: bool| {
+                let draft = self.draft(name_of(local.text()));
+                let _ = write!(draft.text, "{from} {imported:?} {is_type_only}");
+                let lead = lead_to_export(program, module, imported.map(name_of));
+                draft.shown.extend(module.map(|module| (module, lead)));
+            };
         if let Some(name) = clause_data.name() {
             add(name, Some("default"), false);
         }
@@ -509,7 +520,7 @@ impl Drafts<'_> {
         Some(())
     }
 
-    fn add_export(&mut self, statement: P<Node>) -> Option<()> {
+    fn add_export<'syntax>(&mut self, statement: P<'syntax, Node<'syntax>>) -> Option<()> {
         let export = statement.as_export_declaration();
         let attributes = export.attributes().and_then(|node| self.text_of(node));
         let target = match export.module_specifier() {
@@ -554,14 +565,22 @@ impl Drafts<'_> {
 }
 
 /// `None` stands for all names of the module.
-fn lead_to_export(program: &Program, module: Option<P<SourceFile>>, name: Option<Name>) -> Lead {
+fn lead_to_export<'db>(
+    program: &Program<'db>,
+    module: Option<P<'db, SourceFile<'db>>>,
+    name: Option<Name>,
+) -> Lead {
     let name = name
         .filter(|&name| module.is_none_or(|module| !stands_for_all_names(program, module, name)));
     name.map_or(Lead::Any, Lead::Export)
 }
 
 /// Whether `name` can be the default export that Node makes of a whole `CommonJS` module.
-pub(super) fn stands_for_all_names(program: &Program, module: P<SourceFile>, name: Name) -> bool {
+pub(super) fn stands_for_all_names<'db>(
+    program: &Program<'db>,
+    module: P<'db, SourceFile<'db>>,
+    name: Name,
+) -> bool {
     let kind = program.options().get_emit_module_kind();
     name == name_of("default")
         && (ModuleKind::NODE16..=ModuleKind::NODE_NEXT).contains(&kind)
@@ -570,19 +589,19 @@ pub(super) fn stands_for_all_names(program: &Program, module: P<SourceFile>, nam
 }
 
 /// `None` if the specifier is not a string: any expression parses as one.
-fn specifier_text(specifier: P<Node>) -> Option<&'static str> {
+fn specifier_text<'db>(specifier: P<'db, Node<'db>>) -> Option<&'db str> {
     ast::is_string_literal_like(specifier).then(|| specifier.text())
 }
 
 /// Where `node` is in its text, with the comments before it.
-fn range_of(node: P<Node>) -> Option<Range<usize>> {
+fn range_of<'db>(node: P<'db, Node<'db>>) -> Option<Range<usize>> {
     let range = node.loc();
     Some(range.source_pos()? as usize..range.source_end()? as usize)
 }
 
 /// The names that `statement` declares at the top level of a module. `None` if it is of another kind.
-pub(super) fn declared_names(statement: P<Node>) -> Option<Vec<Name>> {
-    fn add_bound(name: P<Node>, names: &mut Vec<Name>) {
+pub(super) fn declared_names<'db>(statement: P<'db, Node<'db>>) -> Option<Vec<Name>> {
+    fn add_bound<'db>(name: P<'db, Node<'db>>, names: &mut Vec<Name>) {
         if ast::is_binding_pattern(name) {
             for &element in name.as_binding_pattern().elements().nodes() {
                 if let Some(name) = element.name() {
@@ -636,8 +655,12 @@ fn qualifier_name(import: &ast::ImportTypeNode) -> Option<Name> {
 }
 
 /// The names of `module` that `file` imports or exports. Its other names can only be seen through theirs.
-pub(super) fn used_names(program: &Program, file: P<SourceFile>, module: P<SourceFile>) -> Names {
-    let leads_to_module = |specifier: P<Node>| {
+pub(super) fn used_names<'db>(
+    program: &Program<'db>,
+    file: P<'db, SourceFile<'db>>,
+    module: P<'db, SourceFile<'db>>,
+) -> Names {
+    let leads_to_module = |specifier: P<'db, Node<'db>>| {
         if !ast::is_string_literal_like(specifier) {
             return false;
         }
@@ -668,7 +691,7 @@ pub(super) fn used_names(program: &Program, file: P<SourceFile>, module: P<Sourc
 }
 
 /// The names that the import or export with the module specifier `specifier` takes from the module. `None` stands for all.
-fn names_of_import(specifier: P<Node>) -> Option<Vec<Name>> {
+fn names_of_import<'db>(specifier: P<'db, Node<'db>>) -> Option<Vec<Name>> {
     let statement = specifier.parent()?;
     let mut names = Vec::new();
     match statement.kind() {
@@ -712,7 +735,7 @@ fn names_of_import(specifier: P<Node>) -> Option<Vec<Name>> {
 
 /// Whether `block`, a namespace or a `declare module`, gives another name to something, which can be of another module: what
 /// is added to that name is added there.
-pub(super) fn has_alias(block: P<Node>) -> bool {
+pub(super) fn has_alias<'db>(block: P<'db, Node<'db>>) -> bool {
     block.body().is_some_and(|body| {
         if ast::is_module_declaration(body) {
             return has_alias(body);
@@ -729,12 +752,12 @@ pub(super) fn has_alias(block: P<Node>) -> bool {
 
 /// Where `module` has the name from that it exports as `exported`: the module specifier, and the name there. `None` stands
 /// for all names.
-pub(super) fn names_from_others(
-    module: P<SourceFile>,
+pub(super) fn names_from_others<'db>(
+    module: P<'db, SourceFile<'db>>,
     exported: Option<Name>,
-) -> Vec<(P<Node>, Option<Name>)> {
+) -> Vec<(P<'db, Node<'db>>, Option<Name>)> {
     let is_exported = |name: &str| exported.is_none_or(|exported| exported == name_of(name));
-    let text_of = |name: P<Node>| Some(name_of(name.text()));
+    let text_of = |name: P<'db, Node<'db>>| Some(name_of(name.text()));
     // The names in the module that stand for the export. `None` is one that can stand for any import.
     let mut locals: Vec<Option<Name>> = Vec::new();
     for &statement in module.statements().nodes() {
@@ -762,7 +785,7 @@ pub(super) fn names_from_others(
             _ => {}
         }
     }
-    let is_namespace_with_alias = |&statement: &P<Node>| {
+    let is_namespace_with_alias = |&statement: &P<'db, Node<'db>>| {
         ast::is_module_declaration(statement)
             && statement
                 .name()
@@ -772,7 +795,7 @@ pub(super) fn names_from_others(
     let is_any = module.is_js()
         || locals.contains(&None)
         || module.statements().nodes().iter().any(is_namespace_with_alias);
-    let is_local = |name: P<Node>| is_any || locals.contains(&text_of(name));
+    let is_local = |name: P<'db, Node<'db>>| is_any || locals.contains(&text_of(name));
 
     let mut found = Vec::new();
     for &specifier in module.imports() {

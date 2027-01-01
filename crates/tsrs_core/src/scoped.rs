@@ -48,7 +48,7 @@ impl<'db> Callbacks<'db> {
     }
 
     pub fn bind(self: &Arc<Self>, workers: &Workers<'db>) {
-        assert!(workers.1.set(Arc::downgrade(self)).is_ok());
+        workers.1.set(Arc::downgrade(self)).unwrap();
     }
 
     pub fn dispatch(&self, event: &CallbackEvent) {
@@ -197,7 +197,7 @@ impl<'db> Workers<'db> {
             next: AtomicU64::new(0),
             callbacks: Mutex::default(),
         });
-        assert!(self.0.set(Arc::downgrade(&state)).is_ok());
+        self.0.set(Arc::downgrade(&state)).unwrap();
         let rx = Mutex::new(rx);
         std::thread::scope(|scope| {
             let mut guard = Shutdown { state: &state, count: 0 };

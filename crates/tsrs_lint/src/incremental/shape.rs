@@ -1,7 +1,7 @@
 //! What the lint results of other files can depend on in a file.
 //!
 //! `tsc --incremental` compares the file's `.d.ts`. That is not enough here: a rule can look at the declaration itself,
-//! and the results of a cached file must be those of a full run. A [`Shape`] is made from the declaration text that
+//! and the results of a cached file must be those of a full run. A [`Shape<'db>`] is made from the declaration text that
 //! `EmitOptions::shape_text` asks for, and from what no declaration text shows.
 
 use std::fmt::Write as _;
@@ -22,26 +22,26 @@ use super::parts::{
 };
 use super::printed::{Mark, Printed, write_module_mark};
 
-pub(super) struct Shape {
+pub(super) struct Shape<'db> {
     /// Changes when the file starts to look different to others. The names in the file's declarations stand for
     /// themselves here: what they lead to can change without a change of the signature.
     pub(super) signature: String,
     /// The modules that those names lead to, but not a file with ambient modules. A change of another file either changes
     /// `signature` or cannot be seen through this file. `None` if they are not known.
-    pub(super) shown: Option<FxHashSet<P<SourceFile>>>,
+    pub(super) shown: Option<FxHashSet<P<'db, SourceFile<'db>>>>,
     /// The same for each name. `None` for a file that others see as a whole: a script, or one with something unknown.
-    pub(super) parts: Option<Parts>,
+    pub(super) parts: Option<Parts<'db>>,
 }
 
-impl Shape {
+impl<'db> Shape<'db> {
     /// The names that look different. `old` is what the last run stored of the parts, if it did, and `is_same_text` tells
     /// whether the signature is the same.
     pub(super) fn different_names(
         &self,
         is_same_text: bool,
         old: Option<&PartHashes>,
-        different: &Different,
-        shapes: &FxHashMap<P<SourceFile>, Shape>,
+        different: &Different<'db>,
+        shapes: &FxHashMap<P<'db, SourceFile<'db>>, Shape<'db>>,
     ) -> Names {
         match (&self.parts, old) {
             (Some(parts), old) if is_same_text || old.is_some() => {
@@ -69,13 +69,13 @@ impl Shape {
 }
 
 /// The shapes of `files`, which are TypeScript files. One without a declaration output is missing from the result.
-pub(super) fn shapes(
-    program: &'static Program,
+pub(super) fn shapes<'db>(
+    program: &Program<'db>,
     root: &str,
-    files: Vec<P<SourceFile>>,
-) -> FxHashMap<P<SourceFile>, Shape> {
-    let shapes: Mutex<FxHashMap<P<SourceFile>, Shape>> = Mutex::default();
-    let write_file = |_: &str, text: &str, data: &mut WriteFileData| {
+    files: Vec<P<'db, SourceFile<'db>>>,
+) -> FxHashMap<P<'db, SourceFile<'db>>, Shape<'db>> {
+    let shapes: Mutex<FxHashMap<P<'db, SourceFile<'db>>, Shape<'db>>> = Mutex::default();
+    let write_file = |_: &str, text: &str, data: &mut WriteFileData<'db>| {
         if let Some(file) = data.source_file {
             let shape = shape(program, root, file, text, data);
             shapes.lock().unwrap().insert(file, shape);
@@ -98,7 +98,7 @@ pub(super) fn shapes(
 }
 
 /// `name` relative to the tsconfig's directory, so that a signature holds in another checkout.
-pub(super) fn relative_name(program: &Program, root: &str, name: &str) -> String {
+pub(super) fn relative_name<'db>(program: &Program<'db>, root: &str, name: &str) -> String {
     if name.starts_with("bundled:")
         || tspath::path_is_absolute(root) != tspath::path_is_absolute(name)
     {
@@ -115,7 +115,10 @@ pub(super) fn relative_name(program: &Program, root: &str, name: &str) -> String
 }
 
 /// The file of the program that a module resolves to: the source of a referenced project, not its output.
-pub(super) fn module_file(program: &Program, name: &str) -> Option<P<SourceFile>> {
+pub(super) fn module_file<'db>(
+    program: &Program<'db>,
+    name: &str,
+) -> Option<P<'db, SourceFile<'db>>> {
     if !program.command_line().project_references().is_empty() {
         let redirect = program.get_parse_file_redirect(name);
         if !redirect.is_empty() {
@@ -125,13 +128,13 @@ pub(super) fn module_file(program: &Program, name: &str) -> Option<P<SourceFile>
     program.get_source_file(name)
 }
 
-fn shape(
-    program: &'static Program,
+fn shape<'db>(
+    program: &Program<'db>,
     root: &str,
-    file: P<SourceFile>,
+    file: P<'db, SourceFile<'db>>,
     declarations: &str,
-    data: &WriteFileData,
-) -> Shape {
+    data: &WriteFileData<'db>,
+) -> Shape<'db> {
     let printed = Printed::new(declarations);
     let mut facts = Facts {
         printed: &printed,
@@ -150,7 +153,7 @@ fn shape(
         && !declarations.contains("more elided ...*/")
         && data.diagnostics.iter().all(|error| is_naming_error(error.code()));
     let mut text = String::with_capacity(declarations.len() + 256);
-    let mut shown: FxHashSet<P<SourceFile>> = FxHashSet::default();
+    let mut shown: FxHashSet<P<'db, SourceFile<'db>>> = FxHashSet::default();
     let mut has_unknown_module = !is_complete;
     if is_complete {
         let mut end = 0;
@@ -209,7 +212,7 @@ fn is_naming_error(code: i32) -> bool {
 }
 
 /// Whether the declarations import a type without a mark, from a module that the file does not import otherwise.
-fn names_an_unmarked_module(file: P<SourceFile>, declarations: &str) -> bool {
+fn names_an_unmarked_module<'db>(file: P<'db, SourceFile<'db>>, declarations: &str) -> bool {
     ["import(\"", "import('"].iter().any(|start| {
         declarations.split(start).skip(1).any(|rest| {
             let name = rest.split(['"', '\'']).next().unwrap_or_default();
@@ -234,7 +237,7 @@ struct Facts<'a> {
 }
 
 impl Facts<'_> {
-    fn visit_statements(&mut self, file: P<SourceFile>) {
+    fn visit_statements<'db>(&mut self, file: P<'db, SourceFile<'db>>) {
         for &statement in file.statements().nodes() {
             // Of an import or export, only the names in it are declarations.
             let elements = match statement.kind() {
@@ -278,7 +281,7 @@ impl Facts<'_> {
     }
 
     /// Adds the facts of `node`, but not of what is in it. Is `false` if no other file can see it.
-    fn declare(&mut self, node: P<Node>) -> bool {
+    fn declare<'db>(&mut self, node: P<'db, Node<'db>>) -> bool {
         if ast::is_declaration(node) && !ast::is_source_file(node) {
             let is_hidden = node.name().is_some_and(|name| match name.kind() {
                 Kind::PrivateIdentifier => true,
@@ -293,7 +296,7 @@ impl Facts<'_> {
         true
     }
 
-    fn visit(&mut self, node: P<Node>) {
+    fn visit<'db>(&mut self, node: P<'db, Node<'db>>) {
         match node.kind() {
             Kind::Decorator => return,
             Kind::ExportAssignment => {
@@ -364,7 +367,7 @@ impl Facts<'_> {
     }
 
     /// Whether the text has a name that `declaration` binds.
-    fn names_bound(&self, declaration: P<Node>) -> bool {
+    fn names_bound<'db>(&self, declaration: P<'db, Node<'db>>) -> bool {
         declaration.name().is_some_and(|name| {
             if ast::is_binding_pattern(name) {
                 let elements = name.as_binding_pattern().elements();
@@ -376,7 +379,7 @@ impl Facts<'_> {
     }
 
     /// Whether the text shows the member that `expression` adds to a function, if it is a `f.member = ...`.
-    fn shows_assignment(&self, expression: P<Node>) -> bool {
+    fn shows_assignment<'db>(&self, expression: P<'db, Node<'db>>) -> bool {
         if expression.symbol().is_none() || !ast::is_binary_expression(expression) {
             return true;
         }
@@ -410,7 +413,7 @@ impl Facts<'_> {
 
 /// Whether the text shows all that `expression` stands for in an `export default` or `export =`: `C.B` can be a type, too,
 /// and the text of the export has only that of the value.
-fn shows_export(expression: P<Node>) -> bool {
+fn shows_export<'db>(expression: P<'db, Node<'db>>) -> bool {
     ast::is_identifier(expression)
         || !ast::is_entity_name_expression(expression)
         || local_symbol(ast::get_first_identifier(expression)).is_none_or(|symbol| {
@@ -418,7 +421,7 @@ fn shows_export(expression: P<Node>) -> bool {
         })
 }
 
-fn source_text(node: P<Node>) -> String {
+fn source_text<'db>(node: P<'db, Node<'db>>) -> String {
     ast::get_source_file_of_node(node).map_or_else(String::new, |file| {
         get_source_text_of_node_from_source_file(file, node, false /*trivia*/)
     })
@@ -426,7 +429,7 @@ fn source_text(node: P<Node>) -> String {
 
 /// Whether `node` is a constant whose value `prefer-find` can read in another file: one of a script or a global
 /// namespace. One that is not exported counts, because it can be the value of one that is.
-fn has_global_value(node: P<Node>) -> bool {
+fn has_global_value<'db>(node: P<'db, Node<'db>>) -> bool {
     ast::is_variable_declaration(node)
         && ast::is_var_const(node)
         && node.initializer().is_some_and(is_static_value)
@@ -436,7 +439,7 @@ fn has_global_value(node: P<Node>) -> bool {
 }
 
 /// Whether `expression` has a form that `prefer-find` evaluates.
-fn is_static_value(expression: P<Node>) -> bool {
+fn is_static_value<'db>(expression: P<'db, Node<'db>>) -> bool {
     match expression.kind() {
         Kind::StringLiteral
         | Kind::NoSubstitutionTemplateLiteral
@@ -458,14 +461,14 @@ fn is_static_value(expression: P<Node>) -> bool {
 }
 
 /// What the file of `name` declares or imports under this name.
-fn local_symbol(name: P<Node>) -> Option<P<Symbol>> {
+fn local_symbol<'db>(name: P<'db, Node<'db>>) -> Option<P<'db, Symbol<'db>>> {
     let file = ast::get_source_file_of_node(name)?;
     let symbol = file.locals()?.get().get(name.text())?;
     Some(symbol.export_symbol().unwrap_or(symbol))
 }
 
 /// Whether `declaration` declares a name of the file or a namespace, which the declaration text has if others can see it.
-fn is_statement_like(declaration: P<Node>) -> bool {
+fn is_statement_like<'db>(declaration: P<'db, Node<'db>>) -> bool {
     matches!(
         declaration.kind(),
         Kind::VariableDeclaration

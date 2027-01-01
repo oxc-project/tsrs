@@ -8,9 +8,6 @@ use tsrs_bench::PreparedProject;
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-#[cfg(not(feature = "system-alloc"))]
-tsrs_core::install_mimalloc_heap_policy!();
-
 fn compiler(criterion: &mut Criterion) {
     // Register just the requested project, so one process never captures and retains all four programs.
     let name = std::env::var("TSRS_BENCH_PROJECT")

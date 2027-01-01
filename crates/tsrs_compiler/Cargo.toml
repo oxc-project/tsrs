@@ -43,6 +43,3 @@ rustix = { workspace = true, features = ["time"] }
 [lib]
 test = false
 doctest = false
-
-[target.'cfg(unix)'.dependencies]
-rustix.workspace = true

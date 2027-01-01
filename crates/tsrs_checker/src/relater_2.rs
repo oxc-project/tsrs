@@ -3652,7 +3652,6 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
                     result &= related;
                 }
             }
-            result &= related;
         }
         result
     }
@@ -3667,15 +3666,15 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
     )]
     fn picked_properties_related(
         &self,
-        c: &mut Checker,
-        source: &ResolvedPropertySource,
-        target: P<Type>,
-        properties: &'static [P<Symbol>],
+        c: &mut Checker<'db, 'cx>,
+        source: &ResolvedPropertySource<'db, 'cx>,
+        target: P<'cx, Type<'db, 'cx>>,
+        properties: &'cx [P<'db, Symbol<'db>>],
         numeric_names_only: bool,
         optionals_only: bool,
         report_errors: bool,
         intersection_state: IntersectionState,
-        found: &[Option<Option<P<Symbol>>>],
+        found: &[Option<Option<P<'db, Symbol<'db>>>>],
     ) -> Option<Ternary> {
         let mut walk = c.pick_properties(source, target, properties)?;
         let mut result = Ternary::TRUE;
@@ -3713,16 +3712,16 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
     )]
     fn target_property_related(
         &self,
-        c: &mut Checker,
-        source: P<Type>,
-        resolved_source: Option<&ResolvedPropertySource>,
-        target: P<Type>,
-        target_prop: P<Symbol>,
+        c: &mut Checker<'db, 'cx>,
+        source: P<'cx, Type<'db, 'cx>>,
+        resolved_source: Option<&ResolvedPropertySource<'db, 'cx>>,
+        target: P<'cx, Type<'db, 'cx>>,
+        target_prop: P<'db, Symbol<'db>>,
         numeric_names_only: bool,
         optionals_only: bool,
         report_errors: bool,
         intersection_state: IntersectionState,
-        found: Option<&Option<Option<P<Symbol>>>>,
+        found: Option<&Option<Option<P<'db, Symbol<'db>>>>>,
     ) -> Ternary {
         let name = target_prop.name();
         if !target_prop.flags().intersects(SymbolFlags::Prototype)
@@ -3739,7 +3738,7 @@ impl<'db: 'cx, 'cx> Relater<'db, 'cx> {
             if let Some(source_prop) = source_prop
                 && source_prop != target_prop
             {
-                let skip_optional = self.rel() == c.comparable_relation;
+                let skip_optional = self.relation == Relation::Comparable;
                 return self.property_related_to(
                     c,
                     source,

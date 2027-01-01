@@ -206,6 +206,7 @@ mod emit {
         pub(crate) emit_result: EmitResult<'db>,
         pub(crate) collect_map_data: bool,
         pub(crate) force_emit: bool,
+        pub(crate) shape_text: bool,
         // Go's Emit wraps WriteFile to fail once ctx is cancelled (program.go:2097).
         pub(crate) ctx: &'a Context,
         pub(crate) write_file: Option<WriteFile<'db, 'a>>,
@@ -317,13 +318,6 @@ mod emit {
             let force_dts_emit = self.emit_only == EmitOnly::EmitOnlyBuilderSignature
                 || self.force_emit && self.emit_only == EmitOnly::EmitOnlyDts;
             let mut diags = Vec::new();
-            let mut options = self.host.options();
-            if self.shape_text && options.strip_internal.is_true() {
-                options = P::new(CompilerOptions {
-                    strip_internal: Tristate::False,
-                    ..(*options).clone()
-                });
-            }
             // getDeclarationTransformers (emitter.go:62)
             let declaration = tsrs_declarations::new_declaration_transformer(
                 source_file.db,

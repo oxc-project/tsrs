@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 // Miri (which cannot run mimalloc) and `system-alloc` builds (sanitizers, which see only the system allocator's
 // blocks) keep the system allocator.
@@ -36,6 +36,21 @@ fn mimalloc_heap_stats() -> Option<tsrs_core::memsplit::HeapStats> {
         used: stats.allocated.current,
         committed: stats.committed.current,
     })
+}
+
+/// # Safety
+///
+/// `tsrs_cli::memmove::memmove`'s.
+#[cfg(all(target_arch = "aarch64", target_env = "musl"))]
+#[expect(unsafe_code, reason = "exports the C memmove boundary for the aarch64 musl CLI")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn memmove(
+    dest: *mut std::ffi::c_void,
+    src: *const std::ffi::c_void,
+    n: usize,
+) -> *mut std::ffi::c_void {
+    // SAFETY: the caller's.
+    unsafe { tsrs_cli::memmove::memmove(dest, src, n) }
 }
 
 fn main() -> std::process::ExitCode {
@@ -79,8 +94,6 @@ fn main() -> std::process::ExitCode {
         }
         _ => {}
     }
-    #[cfg(not(any(feature = "system-alloc", miri)))]
-    register_mimalloc_heap_policy();
     let status =
         signals::run_with_signals(512 << 20, tsc::ExitStatus::NotImplemented as i32, move |ctx| {
             let sys = Arc::new(sys::new_system());

@@ -24,7 +24,7 @@ impl<'db> tsrs_checker::Program<'db> for Program<'db> {
         Program::source_files(self)
     }
 
-    fn js_emit_const_enum_names(&self) -> Option<&FxHashSet<&'static str>> {
+    fn js_emit_const_enum_names(&self) -> Option<&rustc_hash::FxHashSet<&'db str>> {
         self.js_emit_const_enum_names.get()
     }
 

@@ -115,8 +115,8 @@ impl<'db> tsrs_modulespecifiers::ModuleSpecifierGenerationHost<'db> for EmitHost
     fn module_name_cache(
         &self,
         options: &tsrs_core::CompilerOptions,
-    ) -> Option<&tsrs_modulespecifiers::ExportsModuleNameCache> {
-        tsrs_modulespecifiers::ModuleSpecifierGenerationHost::exports_module_name_cache(
+    ) -> Option<&tsrs_modulespecifiers::ModuleNameCache> {
+        tsrs_modulespecifiers::ModuleSpecifierGenerationHost::module_name_cache(
             &*self.program,
             options,
         )

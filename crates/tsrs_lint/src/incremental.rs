@@ -154,9 +154,10 @@ fn load_stored(cache_file: &FilePath, build_info_file: &FilePath) -> Loaded {
 impl Session {
     /// Starts to read the stored state, and changes the options of `config` to those of an incremental program. `None`
     /// for a program that is always linted in full.
-    pub(crate) fn open(
+    pub(crate) fn open<'db>(
+        db: tsrs_compiler::ProgramDb<'db>,
         settings: &Settings,
-        config: &mut ParsedCommandLine,
+        config: &mut ParsedCommandLine<'db>,
         payload: &Payload,
         options: Options,
         cwd: &str,
@@ -183,12 +184,15 @@ impl Session {
         if sparse && !cache_file.exists() {
             return None;
         }
-        config.parsed_config.compiler_options = Some(P::new(CompilerOptions {
-            incremental: Tristate::True,
-            // The build info names files relative to this name, wherever it is kept.
-            ts_build_info_file: tspath::combine_paths(&root, &["tsrs-lint.tsbuildinfo"]),
-            ..(*compiler_options).clone()
-        }));
+        config.parsed_config.compiler_options = Some(P::new_owned(
+            db,
+            CompilerOptions {
+                incremental: Tristate::True,
+                // The build info names files relative to this name, wherever it is kept.
+                ts_build_info_file: tspath::combine_paths(&root, &["tsrs-lint.tsbuildinfo"]),
+                ..(*compiler_options).clone()
+            },
+        ));
         let saves = payload.source_overrides.is_empty();
         // Read while the program loads.
         let stored = {
@@ -232,14 +236,17 @@ impl Session {
     }
 
     /// Lints `files` of `program` and writes the output for all of them. `run` lints the files it is given.
-    pub(crate) fn lint(
+    pub(crate) fn lint<'db>(
         mut self,
-        program: &'static Program,
+        program: &Arc<Program<'db>>,
         files: &[String],
         file_configs: &BTreeMap<String, &[ConfiguredRule]>,
         writer: &mut dyn Write,
         run: &mut dyn FnMut(&[String], &mut dyn Write) -> Result<(), String>,
     ) -> Result<Outcome, String> {
+        if program.content_mapper_project().is_some() {
+            return Ok(Outcome::Rerun);
+        }
         let Some(requested) = requested_files(program, &self.root, files, file_configs) else {
             run(files, writer)?;
             self.report_stats(files.len(), files.len());
@@ -290,7 +297,7 @@ impl Session {
             return Ok(Outcome::Done);
         };
 
-        let state = new_state(program, Some(old.program));
+        let state = new_state(program, Some(&old.program));
         let mut lint_files = |is_linted: &[bool]| {
             let names: Vec<String> = files
                 .iter()
@@ -331,7 +338,7 @@ impl Session {
         let affected =
             affected_files(program, &self.root, &old, &state.snapshot, &facts, &circular);
         let has_moved = old.root != self.root;
-        let is_reusable = |file: &Requested| {
+        let is_reusable = |file: &Requested<'db>| {
             !affected.contains(file.file.path())
                 && old.entries.get(file.file.path()).is_some_and(|entry| {
                     entry.rules == file.rules
@@ -351,7 +358,7 @@ impl Session {
         {
             let changed =
                 requested.iter().zip(&has_changed).filter(|&(_, &has_changed)| has_changed);
-            let used: Vec<P<SourceFile>> = changed
+            let used: Vec<P<'db, SourceFile<'db>>> = changed
                 .filter_map(|(file, _)| Some(file.as_ref()?.file))
                 .chain(affected.shapes.keys().copied())
                 .collect();
@@ -398,10 +405,10 @@ impl Session {
     }
 
     /// Puts the results of the files a run linted in place of the ones they had.
-    fn update_entries<'a>(
+    fn update_entries<'a, 'db: 'a>(
         &self,
         entries: &mut FxHashMap<Path, Entry>,
-        linted: impl Iterator<Item = &'a Requested>,
+        linted: impl Iterator<Item = &'a Requested<'db>>,
         mut frames: FxHashMap<Path, Vec<Frame>>,
     ) {
         for &Requested { file, rules } in linted {
@@ -418,16 +425,16 @@ impl Session {
     }
 
     /// Writes both files. The results stand without them, so a failure is only a warning.
-    fn save(
+    fn save<'db>(
         &self,
-        program: &'static Program,
-        state: P<tsrs_incremental::Program>,
-        facts: &ProgramFacts,
-        affected: Affected,
+        program: &Program<'db>,
+        state: Arc<tsrs_incremental::Program<'db>>,
+        facts: &ProgramFacts<'db>,
+        affected: Affected<'db>,
         mut parts: FxHashMap<Path, PartHashes>,
         mut entries: FxHashMap<Path, Entry>,
     ) {
-        let snapshot = state.snapshot;
+        let snapshot = &state.snapshot;
         update_signatures(program, &self.root, &snapshot, facts, affected, &entries, &mut parts);
         // The build info only has to tell the next run what changes affect: the results are in the cache. Every file is
         // up to date with the program now, and a file without results is linted when it is asked for.
@@ -490,21 +497,21 @@ impl Session {
 }
 
 /// A file the client asked for.
-struct Requested {
-    file: P<SourceFile>,
+struct Requested<'db> {
+    file: P<'db, SourceFile<'db>>,
     /// `Entry::rules`.
     rules: u128,
 }
 
 /// Has `None` for a name that is not in the program, which is left to the run. Is `None` if a file is listed under two
 /// names: it is linted twice, and only the run can tell which report belongs to which name.
-fn requested_files(
-    program: &Program,
+fn requested_files<'db>(
+    program: &Program<'db>,
     root: &str,
     files: &[String],
     file_configs: &BTreeMap<String, &[ConfiguredRule]>,
-) -> Option<Vec<Option<Requested>>> {
-    let mut listed: FxHashSet<P<SourceFile>> = FxHashSet::default();
+) -> Option<Vec<Option<Requested<'db>>>> {
+    let mut listed: FxHashSet<P<'db, SourceFile<'db>>> = FxHashSet::default();
     let mut is_listed_twice = false;
     let mut rule_hashes: FxHashMap<*const ConfiguredRule, u128> = FxHashMap::default();
     let requested = files
@@ -524,7 +531,7 @@ fn requested_files(
 }
 
 /// In the order the client named them, which is that of two reports on one node.
-fn hash_rules(program: &Program, root: &str, rules: &[ConfiguredRule]) -> u128 {
+fn hash_rules<'db>(program: &Program<'db>, root: &str, rules: &[ConfiguredRule]) -> u128 {
     let mut text = String::new();
     for rule in rules {
         let options = with_relative_paths(program, root, &rule.options);
@@ -535,7 +542,7 @@ fn hash_rules(program: &Program, root: &str, rules: &[ConfiguredRule]) -> u128 {
 
 /// `options` with the files that they name, as `{ from: "file", path }`, relative to the tsconfig's directory. An absolute
 /// path means another file of the project in another checkout.
-fn with_relative_paths(program: &Program, root: &str, options: &Value) -> Value {
+fn with_relative_paths<'db>(program: &Program<'db>, root: &str, options: &Value) -> Value {
     match options {
         Value::Array(values) => Value::Array(
             values.iter().map(|value| with_relative_paths(program, root, value)).collect(),
@@ -573,9 +580,9 @@ fn names_package(options: &Value) -> bool {
 
 /// The frames of `output` by the file they are on. `None` if one is on none of `files`: the type-checker reports an
 /// error without a location on the tsconfig.
-fn frames_by_file(
+fn frames_by_file<'db>(
     output: &[u8],
-    program: &Program,
+    program: &Program<'db>,
     files: &[String],
 ) -> Option<FxHashMap<Path, Vec<Frame>>> {
     let payloads = cache::split_frames(output)?;
@@ -583,7 +590,7 @@ fn frames_by_file(
     if payloads.is_empty() {
         return Some(frames);
     }
-    let by_path: FxHashMap<String, P<SourceFile>> = files
+    let by_path: FxHashMap<String, P<'db, SourceFile<'db>>> = files
         .iter()
         .filter_map(|name| program.get_source_file(name))
         .map(|file| (cache::json_path(file.file_name()), file))
@@ -596,16 +603,16 @@ fn frames_by_file(
 }
 
 /// What the results of a program's files depend on besides the files.
-struct ProgramFacts {
+struct ProgramFacts<'db> {
     /// The hash of the request, of the configuration files and of the names of the modules that the compiler imports for
     /// the syntax of a file, such as the JSX runtime: with another one, no stored result is used.
     fingerprint: u128,
     /// The files with an import that their references can leave out, and the hash of where those imports lead: one that
     /// leads to no file of the program, or any of a JavaScript file ([`Self::importing_scripts`]). Also the files of a
     /// package that goes by another name than that of its directory, if a rule option names a package.
-    outside: FxHashMap<P<SourceFile>, u64>,
+    outside: FxHashMap<P<'db, SourceFile<'db>>, u64>,
     /// The files that others import.
-    imported: FxHashSet<P<SourceFile>>,
+    imported: FxHashSet<P<'db, SourceFile<'db>>>,
     /// The JavaScript files that import each file. Their references leave out a `require` of a file that has ES exports,
     /// too.
     importing_scripts: FxHashMap<Path, Vec<Path>>,
@@ -614,21 +621,21 @@ struct ProgramFacts {
     reach: FxHashMap<Path, Vec<Path>>,
 }
 
-impl ProgramFacts {
+impl<'db> ProgramFacts<'db> {
     fn new(
-        program: &'static Program,
+        program: &Program<'db>,
         root: &str,
         request: &str,
         names_packages: bool,
-    ) -> ProgramFacts {
+    ) -> ProgramFacts<'db> {
         #[derive(Default)]
-        struct OfFile {
+        struct OfFile<'db> {
             outside: u64,
-            imported: Vec<P<SourceFile>>,
-            implicit: Vec<P<SourceFile>>,
+            imported: Vec<P<'db, SourceFile<'db>>>,
+            implicit: Vec<P<'db, SourceFile<'db>>>,
             reach: Option<Vec<Path>>,
         }
-        let resolve = |file: P<SourceFile>, specifier: P<Node>| {
+        let resolve = |file: P<'db, SourceFile<'db>>, specifier: P<'db, Node<'db>>| {
             let module = program.get_resolved_module_from_module_specifier(file, specifier)?;
             module_file(program, module.resolved_file_name)
         };
@@ -652,7 +659,7 @@ impl ProgramFacts {
                 file.ambient_module_names().iter().copied().chain(top_level)
             })
             .collect();
-        let augmentations_with_alias: FxHashSet<P<SourceFile>> = program
+        let augmentations_with_alias: FxHashSet<P<'db, SourceFile<'db>>> = program
             .get_source_files()
             .iter()
             .flat_map(|&file| file.module_augmentations().iter().map(move |&name| (file, name)))
@@ -663,7 +670,7 @@ impl ProgramFacts {
             })
             .filter_map(|(file, name)| resolve(file, name))
             .collect();
-        let of_file = |&file: &P<SourceFile>| {
+        let of_file = |&file: &P<'db, SourceFile<'db>>| {
             let mut of_file = OfFile::default();
             if names_packages && let Some(name) = unexpected_package_name(program, file.file_name())
             {
@@ -681,7 +688,8 @@ impl ProgramFacts {
                 })
                 .collect();
             // `export as namespace` makes a global name.
-            let is_global = |node: &P<Node>| node.kind() == Kind::NamespaceExportDeclaration;
+            let is_global =
+                |node: &P<'db, Node<'db>>| node.kind() == Kind::NamespaceExportDeclaration;
             if file.is_declaration_file() && file.statements().nodes().iter().any(is_global) {
                 of_file.reach = Some(Vec::new());
             } else if !augmented.is_empty() {
@@ -789,7 +797,7 @@ impl ProgramFacts {
     }
 
     /// Whether another file can see anything of `file`.
-    fn is_visible(&self, file: P<SourceFile>) -> bool {
+    fn is_visible(&self, file: P<'db, SourceFile<'db>>) -> bool {
         self.imported.contains(&file)
             || self.reach.contains_key(file.path())
             || !ast::is_external_or_common_js_module(file)
@@ -800,14 +808,14 @@ impl ProgramFacts {
 /// The files whose declarations the augmentations add to: the modules that they name, and where those have the names from
 /// that they only export again. `None` if that can be any file: one of the modules is in `with_alias`, those that an
 /// augmentation adds an alias to.
-fn augmented_files(
-    program: &Program,
-    augmentations: Vec<(P<SourceFile>, P<Node>)>,
-    with_alias: &FxHashSet<P<SourceFile>>,
+fn augmented_files<'db>(
+    program: &Program<'db>,
+    augmentations: Vec<(P<'db, SourceFile<'db>>, P<'db, Node<'db>>)>,
+    with_alias: &FxHashSet<P<'db, SourceFile<'db>>>,
 ) -> Option<Vec<Path>> {
     let mut paths: Vec<Path> = Vec::new();
     // `None` stands for all names of the module.
-    let mut next: Vec<(P<SourceFile>, Option<Name>)> = Vec::new();
+    let mut next: Vec<(P<'db, SourceFile<'db>>, Option<Name>)> = Vec::new();
     for (module, block) in augmentations {
         paths.push(module.path().clone());
         let statements =
@@ -819,7 +827,7 @@ fn augmented_files(
             }
         }
     }
-    let mut seen: FxHashSet<(P<SourceFile>, Option<Name>)> = FxHashSet::default();
+    let mut seen: FxHashSet<(P<'db, SourceFile<'db>>, Option<Name>)> = FxHashSet::default();
     while let Some((module, name)) = next.pop() {
         if with_alias.contains(&module) {
             return None;
@@ -842,13 +850,13 @@ fn augmented_files(
 }
 
 /// Whether a [`Shape`] says what other files see of `file`, and not just its text.
-fn has_shape(file: P<SourceFile>) -> bool {
+fn has_shape<'db>(file: P<'db, SourceFile<'db>>) -> bool {
     !file.is_declaration_file() && !file.is_js() && !ast::is_json_source_file(file)
 }
 
 /// What the last run stored, for this program.
-struct OldState {
-    program: P<tsrs_incremental::Program>,
+struct OldState<'db> {
+    program: Arc<tsrs_incremental::Program<'db>>,
     root: String,
     outside: FxHashMap<Path, u64>,
     reach: FxHashMap<Path, Vec<Path>>,
@@ -859,11 +867,11 @@ struct OldState {
     entries: FxHashMap<Path, Entry>,
 }
 
-impl OldState {
-    fn new(stored: Stored, program: &'static Program) -> Option<OldState> {
+impl<'db> OldState<'db> {
+    fn new(stored: Stored, program: &Program<'db>) -> Option<OldState<'db>> {
         struct Reader(std::cell::RefCell<Option<BuildInfo>>);
-        impl BuildInfoReader for Reader {
-            fn read_build_info(&self, _: &ParsedCommandLine) -> Option<BuildInfo> {
+        impl<'db> BuildInfoReader<'db> for Reader {
+            fn read_build_info(&self, _: &ParsedCommandLine<'db>) -> Option<BuildInfo> {
                 self.0.take()
             }
         }
@@ -872,13 +880,14 @@ impl OldState {
             return None;
         }
         let old = tsrs_incremental::read_build_info_program(
+            program.db,
             program.command_line(),
             &Reader(std::cell::RefCell::new(Some(build_info))),
             &**program.host(),
         )?;
         let path = |file: u32| old.snapshot.file_order.get(file as usize).cloned();
         Some(OldState {
-            program: old,
+            program: Arc::clone(&old),
             root: cache.root,
             outside: cache
                 .outside
@@ -928,7 +937,7 @@ fn has_valid_ids(build_info: &BuildInfo) -> bool {
 }
 
 /// Whether `file` declares an ambient module (including pattern ambient modules or top-level string-literal modules).
-pub(super) fn declares_ambient_module(file: P<SourceFile>) -> bool {
+pub(super) fn declares_ambient_module<'db>(file: P<'db, SourceFile<'db>>) -> bool {
     !file.ambient_module_names().is_empty()
         || !file.pattern_ambient_modules().is_empty()
         || (!ast::is_external_or_common_js_module(file)
@@ -940,20 +949,20 @@ pub(super) fn declares_ambient_module(file: P<SourceFile>) -> bool {
 }
 
 /// The state of `program`, with the changes since `old`.
-fn new_state(
-    program: &'static Program,
-    old: Option<P<tsrs_incremental::Program>>,
-) -> P<tsrs_incremental::Program> {
+fn new_state<'db>(
+    program: &Arc<Program<'db>>,
+    old: Option<&tsrs_incremental::Program<'db>>,
+) -> Arc<tsrs_incremental::Program<'db>> {
     let host = tsrs_incremental::create_host(Arc::clone(program.host()));
-    tsrs_incremental::new_program_without_ambient_references(program, old, host)
+    tsrs_incremental::new_program_without_ambient_references(Arc::clone(program), old, host)
 }
 
 /// The files that any cached entry can depend on (directly, transitively through references or JS imports,
 /// or via global scope, ambient modules, or module augmentations).
-fn needed_for_entries(
-    program: &Program,
-    snapshot: &Snapshot,
-    facts: &ProgramFacts,
+fn needed_for_entries<'db>(
+    program: &Program<'db>,
+    snapshot: &Snapshot<'db>,
+    facts: &ProgramFacts<'db>,
     entries: &FxHashMap<Path, Entry>,
 ) -> FxHashSet<Path> {
     let mut needed: FxHashSet<Path> = FxHashSet::default();
@@ -1017,16 +1026,16 @@ fn needed_for_entries(
 }
 
 /// Puts the signatures in the snapshot, and the hashes of the names in `parts`, that the next run compares with.
-fn update_signatures(
-    program: &'static Program,
+fn update_signatures<'db>(
+    program: &Program<'db>,
     root: &str,
-    snapshot: &Snapshot,
-    facts: &ProgramFacts,
-    affected: Affected,
+    snapshot: &Snapshot<'db>,
+    facts: &ProgramFacts<'db>,
+    affected: Affected<'db>,
     entries: &FxHashMap<Path, Entry>,
     parts: &mut FxHashMap<Path, PartHashes>,
 ) {
-    let mut outdated: Vec<P<SourceFile>> = program.get_source_files().to_vec();
+    let mut outdated: Vec<P<'db, SourceFile<'db>>> = program.get_source_files().to_vec();
     outdated.retain(|&file| {
         has_shape(file)
             && (affected.contains(file.path())
@@ -1039,7 +1048,7 @@ fn update_signatures(
     let mut shapes = affected.shapes;
     let needed = (!outdated.is_empty() && !entries.is_empty())
         .then(|| needed_for_entries(program, snapshot, facts, entries));
-    let missing: Vec<P<SourceFile>> = outdated
+    let missing: Vec<P<'db, SourceFile<'db>>> = outdated
         .iter()
         .copied()
         .filter(|&file| {

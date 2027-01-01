@@ -2381,7 +2381,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// `is_deprecated_symbol` for a use of `symbol` that would only emit a suggestion: returns `false` when
     /// `!wants_suggestions`, while preserving Go-mode parent symbol-id assignment when `go_compatible_history()` is on.
     #[inline]
-    pub(crate) fn is_deprecated_symbol_for_suggestion(&mut self, symbol: P<Symbol>) -> bool {
+    pub(crate) fn is_deprecated_symbol_for_suggestion(
+        &mut self,
+        symbol: P<'db, Symbol<'db>>,
+    ) -> bool {
         if self.wants_suggestions {
             return self.is_deprecated_symbol(symbol);
         }

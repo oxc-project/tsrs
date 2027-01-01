@@ -52,14 +52,14 @@ const MAX_MAPPERS: usize = 8;
 
 static SHADOW_HITS: AtomicU64 = AtomicU64::new(0);
 
-struct Entry {
-    result: P<Type>,
+struct Entry<'db, 'cx> {
+    result: P<'cx, Type<'db, 'cx>>,
     instantiations: u32,
     epoch: u32,
     /// The depth of the instantiation stack around the run.
     depth: u32,
     /// Set once a second run confirmed the first: the escaped mappers it instantiated with.
-    mappers: Option<Box<[P<TypeMapper>]>>,
+    mappers: Option<Box<[P<'cx, TypeMapper<'db, 'cx>>]>>,
 }
 
 /// What a run changes in the checker, apart from its instantiations.
@@ -76,20 +76,20 @@ struct Effects {
     outside_uses: u32,
 }
 
-pub struct KeyofMemo {
+pub struct KeyofMemo<'db, 'cx> {
     mode: KeyofMemoMode,
-    entries: FxHashMap<u64, Entry>,
+    entries: FxHashMap<u64, Entry<'db, 'cx>>,
     /// Counts what depends on the callers or changes their state (wrapping): entries pushed on the type resolution
     /// stack, active mapper caches cleared, escaped mappers past `MAX_MAPPERS`, and cached values replaced (`forget`).
     pub(crate) outside_uses: u32,
     /// Whether a run that may be stored is in progress.
     pub(crate) recording: bool,
     /// The escaped mappers used by the runs in progress; the innermost run's start at `run_start`.
-    used_mappers: Vec<P<TypeMapper>>,
+    used_mappers: Vec<P<'cx, TypeMapper<'db, 'cx>>>,
     run_start: usize,
 }
 
-impl Default for KeyofMemo {
+impl Default for KeyofMemo<'_, '_> {
     fn default() -> Self {
         KeyofMemo {
             mode: keyof_memo_mode(),
@@ -102,7 +102,7 @@ impl Default for KeyofMemo {
     }
 }
 
-impl KeyofMemo {
+impl<'db: 'cx, 'cx> KeyofMemo<'db, 'cx> {
     /// Drops every entry and keeps the runs in progress from being trusted: a cached value they may have read was replaced.
     pub(crate) fn forget(&mut self) {
         self.entries.clear();
@@ -111,7 +111,7 @@ impl KeyofMemo {
 
     /// Notes that the runs in progress instantiate with `m`.
     #[inline(never)]
-    pub(crate) fn record_mapper(&mut self, m: P<TypeMapper>) {
+    pub(crate) fn record_mapper(&mut self, m: P<'cx, TypeMapper<'db, 'cx>>) {
         if !m.outlives_creator() || self.used_mappers[self.run_start..].contains(&m) {
             return;
         }
@@ -123,14 +123,14 @@ impl KeyofMemo {
     }
 }
 
-struct Run {
-    result: P<Type>,
+struct Run<'db, 'cx> {
+    result: P<'cx, Type<'db, 'cx>>,
     instantiations: u32,
     /// The escaped mappers it instantiated with, if it meets the conditions in the module comment.
-    mappers: Option<Box<[P<TypeMapper>]>>,
+    mappers: Option<Box<[P<'cx, TypeMapper<'db, 'cx>>]>>,
 }
 
-impl Checker {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     fn keyof_memo_effects(&self) -> Effects {
         Effects {
             created: self
@@ -151,10 +151,10 @@ impl Checker {
     /// `compute(self)`, which is `keyof t` with `index_flags`, through the memo.
     pub(crate) fn keyof_memoized(
         &mut self,
-        t: P<Type>,
+        t: P<'cx, Type<'db, 'cx>>,
         index_flags: IndexFlags,
-        compute: impl FnOnce(&mut Self) -> P<Type>,
-    ) -> P<Type> {
+        compute: impl FnOnce(&mut Self) -> P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         if self.keyof_memo.mode == KeyofMemoMode::Off
             || self.member_tables_resolving != 0
             || !self.skip_direct_inference_nodes.is_empty()
@@ -215,7 +215,10 @@ impl Checker {
         result
     }
 
-    fn keyof_memo_run(&mut self, compute: impl FnOnce(&mut Self) -> P<Type>) -> Run {
+    fn keyof_memo_run(
+        &mut self,
+        compute: impl FnOnce(&mut Self) -> P<'cx, Type<'db, 'cx>>,
+    ) -> Run<'db, 'cx> {
         let count_before = self.instantiation_count;
         let total_before = self.total_instantiation_count;
         let reliability_before =
@@ -253,11 +256,11 @@ impl Checker {
     #[cold]
     fn keyof_memo_shadow(
         &mut self,
-        t: P<Type>,
-        result: P<Type>,
+        t: P<'cx, Type<'db, 'cx>>,
+        result: P<'cx, Type<'db, 'cx>>,
         instantiations: u32,
-        compute: impl FnOnce(&mut Self) -> P<Type>,
-    ) -> P<Type> {
+        compute: impl FnOnce(&mut Self) -> P<'cx, Type<'db, 'cx>>,
+    ) -> P<'cx, Type<'db, 'cx>> {
         // Relaxed: a statistic, read after the checkers are done.
         SHADOW_HITS.fetch_add(1, Ordering::Relaxed);
         let before = self.keyof_memo_effects();

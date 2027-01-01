@@ -17,7 +17,7 @@ workspace = true
 
 [features]
 default = ["mimalloc"]
-mimalloc = ["dep:mimalloc-safe"]
+mimalloc = ["dep:mimalloc"]
 
 [dependencies]
 tsrs_core.workspace = true
@@ -43,7 +43,7 @@ regress = "0.12.0"
 
 # Only the `tsrs-lint` binary uses mimalloc, and its C sources do not build for WebAssembly.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-mimalloc.workspace = true
+mimalloc = { workspace = true, optional = true }
 
 [[bin]]
 name = "tsrs-lint"

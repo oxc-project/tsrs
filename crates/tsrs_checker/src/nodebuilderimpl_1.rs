@@ -23,6 +23,7 @@ pub(crate) fn new_node_builder_impl<'db: 'cx, 'cx>(
     id_to_symbol: Option<IdentifierSymbols<'db>>,
 ) -> Rc<NodeBuilderImpl<'db, 'cx>> {
     Rc::new_cyclic(|this: &std::rc::Weak<NodeBuilderImpl<'db, 'cx>>| NodeBuilderImpl {
+        shape_types: std::cell::Cell::new(0),
         f: e.factory.as_node_factory().clone(),
         e,
         pc: new_pseudo_checker(ch.strict_null_checks),
@@ -906,6 +907,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
             let lit = self
                 .f
                 .new_literal_type_node(self.new_string_literal(c, &specifier_result.specifier));
+            self.mark_module(lit, chain[0], chain.get(1).copied());
             let ctx = self.ctx();
             ctx.approximate_length
                 .set(ctx.approximate_length.get() + specifier_result.specifier.len() + 10); // specifier + import("")

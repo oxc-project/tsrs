@@ -3,6 +3,7 @@ use tsrs_core::ptr::record::Attached;
 use std::hash::BuildHasher;
 use std::sync::atomic::AtomicU32;
 
+use hashbrown::HashTable;
 use rustc_hash::FxBuildHasher;
 use tsrs_core::ptr::PointerSlice;
 use tsrs_core::{FrozenCell, OwnedCell, P};
@@ -315,52 +316,6 @@ impl<'db> Symbol<'db> {
         header
     }
 
-    /// `new` with the links of the checker that makes the symbol in front of it (`links_offset`), `state` in them.
-    #[inline]
-    pub fn new_behind_links(flags: SymbolFlags, name: &'static str, state: u32) -> P<Symbol> {
-        Symbol::alloc_behind(LinksRoom::new(state), flags, BEHIND_LINKS, name)
-    }
-
-    /// `new_behind_links` for a member of a mapped type, with its `MappedLinksRoom` in front of the `LinksRoom`.
-    #[inline]
-    pub fn new_behind_mapped_links(
-        flags: SymbolFlags,
-        name: &'static str,
-        state: u32,
-    ) -> P<Symbol> {
-        let room = MemberRoom { mapped: MappedLinksRoom::default(), links: LinksRoom::new(state) };
-        Symbol::alloc_behind(room, flags, BEHIND_LINKS | BEHIND_MAPPED_LINKS, name)
-    }
-
-    #[inline]
-    fn alloc_behind<R: 'static>(
-        room: R,
-        flags: SymbolFlags,
-        layout: u32,
-        name: &'static str,
-    ) -> P<Symbol> {
-        if tsrs_core::sharedgraph::COMPILED_IN {
-            return Symbol::new(flags, name); // a fork can't write to a symbol of the seed
-        }
-        let symbol = SymbolWithData::new(flags, layout, name);
-        P::from_static(&P::new(BehindLinks { room, symbol }).get().symbol.symbol)
-    }
-
-    /// Where the `MappedLinksRoom` of a symbol of `new_behind_mapped_links` lies, in bytes from the symbol.
-    #[inline]
-    pub fn mapped_links_offset(&self) -> Option<isize> {
-        (self.check_flags_and_kind.get() & BEHIND_MAPPED_LINKS != 0)
-            .then_some(-(std::mem::size_of::<MemberRoom>() as isize))
-    }
-
-    /// Where the `LinksRoom` of a symbol lies, in bytes from the symbol. Only the symbols of the `…_behind_…` functions
-    /// have one.
-    #[inline]
-    pub fn links_offset(&self) -> Option<isize> {
-        (self.check_flags_and_kind.get() & BEHIND_LINKS != 0)
-            .then_some(-(std::mem::size_of::<LinksRoom>() as isize))
-    }
-
     /// A transient symbol with its own flags, check flags and id, sharing the source's data.
     /// Go `newSharedDataSymbol` stores the same `symbolData` pointer on both symbols.
     pub fn new_shared_data(db: crate::Db<'db>, source: P<'db, Symbol<'db>>) -> P<'db, Symbol<'db>> {
@@ -409,6 +364,7 @@ impl<'db> Symbol<'db> {
         if tsrs_core::sharedgraph::on_seed_thread() {
             crate::get_symbol_id(s);
         }
+        s
     }
 
     #[inline]
@@ -803,12 +759,6 @@ impl KeyPrint {
     fn of(hash: u32) -> KeyPrint {
         KeyPrint(hash & !SymbolMapEntry::PROXY)
     }
-
-    /// The key's top `HASH_BITS` hash bits.
-    #[inline]
-    fn hash(self) -> usize {
-        (self.0 >> (SymbolMapEntry::HASH_SHIFT - SymbolMapEntry::LEN_SHIFT)) as usize
-    }
 }
 
 trait MapSlot<'db>: Copy {
@@ -958,13 +908,8 @@ impl<'db> FoundEntry<'db> {
 
 /// A symbol name's 32-bit hash: one widening multiply over the first and last bytes (names of up to 16 bytes, nearly
 /// all of them), the string hasher beyond that. Every lookup hashes its name, so this is kept to a few instructions.
-///
-/// Every bit range has to be well spread: a table's filter reads the low bits, an entry's fingerprint and the home slot
-/// of `PositionIndex` the top ones. A name of fewer than 8 bytes has too few varying bits to be both factors of the
-/// product ("0", "1", ... of a tuple's members got the same top bits), so it is multiplied by a constant instead.
 #[inline]
 fn hash_name(name: &str) -> u32 {
-    const SHORT_FACTOR: u64 = 0x9E37_79B9_7F4A_7C15;
     let b = name.as_bytes();
     let len = b.len();
     let (x, y) = if len >= 8 {
@@ -977,13 +922,12 @@ fn hash_name(name: &str) -> u32 {
             u64::from_le_bytes(b[len - 8..].try_into().unwrap()),
         )
     } else if len >= 4 {
-        let first = u32::from_le_bytes(b[..4].try_into().unwrap()) as u64;
-        let last = u32::from_le_bytes(b[len - 4..].try_into().unwrap()) as u64;
-        // Not 32: the two halves of a four-byte name would be equal, which the folding below cancels out.
-        (first | (last << 28), SHORT_FACTOR)
+        (
+            u32::from_le_bytes(b[..4].try_into().unwrap()) as u64,
+            u32::from_le_bytes(b[len - 4..].try_into().unwrap()) as u64,
+        )
     } else if len > 0 {
-        let bytes = b[0] as u64 | ((b[len / 2] as u64) << 8) | ((b[len - 1] as u64) << 16);
-        (bytes, SHORT_FACTOR)
+        (b[0] as u64, ((b[len - 1] as u64) << 8) | b[len / 2] as u64)
     } else {
         (0, 0)
     };
@@ -1345,7 +1289,6 @@ impl<'db> SymbolMap<'db> {
         }
     }
 
-    /// Replaces the index with one of every entry that has room for `capacity` entries.
     #[cold]
     fn build_index(&mut self, capacity: usize) {
         let mut entries = Vec::with_capacity(capacity);
@@ -1450,20 +1393,6 @@ impl<'a> HashedName<'a> {
     #[inline]
     pub fn hash(&self) -> u32 {
         self.hash
-    }
-
-    /// The hash for a `HashTable` by name: hashbrown takes the bucket from the low bits and its 7-bit tag from the top
-    /// ones, here name hash bits 13-19, which the bucket of a table below 8192 buckets does not use. One shifted `orr`,
-    /// no constant to load.
-    #[inline]
-    pub fn index_hash(&self) -> u64 {
-        let hash = self.hash as u64;
-        hash | (hash << 44)
-    }
-
-    #[inline]
-    pub fn name(&self) -> &'a str {
-        self.name
     }
 }
 
@@ -1803,12 +1732,6 @@ impl<'db> SymbolTable<'db> {
         let m = self.0.borrow();
         let entry = m.entry(i);
         (entry.key(), entry.symbol())
-    }
-
-    /// The key of the `i`-th entry in insertion order (`entry(i).0`), with its hash.
-    #[inline]
-    pub fn hashed_key_at(&self, i: usize) -> HashedName<'static> {
-        HashedName::new(self.0.borrow().key(i))
     }
 
     /// Go `SymbolMap.SymbolAt`: the symbol of the `i`-th entry in insertion order (`entry(i).1`).

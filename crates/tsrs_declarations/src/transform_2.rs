@@ -473,12 +473,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
         node: P<'db, Node<'db>>,
         ignore_private: bool,
     ) -> Option<P<'db, Node<'db>>> {
-        if !ignore_private
-            && self.resolver.get_effective_declaration_flags(
-                self.emit_context().parse_node(Some(node)).unwrap(),
-                ModifierFlags::Private,
-            ) != ModifierFlags::None
-        {
+        if !ignore_private && self.omits_types_of(node) {
             // Private nodes emit no types (except private parameter properties, whose parameter types are actually visible)
             return None;
         }
@@ -511,7 +506,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
                     node.type_node().unwrap(),
                     self.enclosing_declaration.get(),
                     js_flags,
-                    DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                    self.internal_flags(),
                     Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
                 );
                 if res.is_some() {
@@ -542,7 +537,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
                 node,
                 self.enclosing_declaration.get(),
                 flags,
-                DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                self.internal_flags(),
                 Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
             )
         } else if ast::is_function_like(node) {
@@ -550,7 +545,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
                 node,
                 self.enclosing_declaration.get(),
                 flags,
-                DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                self.internal_flags(),
                 Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
             )
         } else {
@@ -905,7 +900,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
             class_node,
             self.enclosing_declaration.get(),
             DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-            DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+            self.internal_flags(),
             Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
         );
 
@@ -986,7 +981,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
                             extends_clause.expression().unwrap(),
                             Some(input),
                             DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-                            DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                            self.internal_flags(),
                             Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
                         ),
                         None,

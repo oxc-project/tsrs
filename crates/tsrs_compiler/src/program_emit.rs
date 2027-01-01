@@ -43,6 +43,7 @@ pub struct EmitOptions<'db, 'a> {
     pub target_source_files: Option<Vec<P<'db, SourceFile<'db>>>>, // Source files to emit. If `None`, emits all files
     pub emit_only: EmitOnly,
     pub force_emit: bool,
+    pub shape_text: bool,
     pub write_file: Option<WriteFile<'db, 'a>>,
 }
 
@@ -149,6 +150,54 @@ impl EmitTimes {
 }
 
 impl<'db> Program<'db> {
+    /// Index bound names once before the emit workers start. Declaration inference and
+    /// diagnostic counters can observe the property checks skipped by JavaScript-only emit.
+    pub fn prepare_one_shot_js_emit(&self) {
+        fn visit<'db>(
+            node: P<'db, Node<'db>>,
+            ambient: bool,
+            names: &mut FxHashSet<&'db str>,
+        ) -> bool {
+            if node.kind() == Kind::EnumDeclaration && tsrs_ast::is_enum_const(node) {
+                names.extend(node.members().iter().filter_map(|m| m.symbol()).map(|s| s.name()));
+            }
+            // In .d.ts files only descend into namespaces. Walking class and interface
+            // members would force their lazy lists even when the program never uses them.
+            if ambient
+                && !matches!(
+                    node.kind(),
+                    Kind::SourceFile | Kind::ModuleDeclaration | Kind::ModuleBlock
+                )
+            {
+                return false;
+            }
+            node.for_each_child(&mut |child| visit(child, ambient, names))
+        }
+        let options = self.options();
+        if !options.no_check.is_true()
+            || options.no_emit.is_true()
+            || options.list_files_only.is_true()
+            || options.is_incremental()
+            || options.get_emit_declarations()
+            || options.get_isolated_modules()
+            || options.diagnostics_enabled()
+            || !options.generate_trace.is_empty()
+        {
+            return;
+        }
+        self.bind_source_files();
+        self.js_emit_const_enum_names.get_or_init(|| {
+            let mut names = FxHashSet::default();
+            for &file in self.source_files() {
+                // The parser also accepts escaped keywords in error recovery.
+                if file.text().contains("enum") || file.text().contains("\\u") {
+                    visit(file.as_node(), file.is_declaration_file(), &mut names);
+                }
+            }
+            names
+        });
+    }
+
     // program.go:2059. None when ctx is cancelled.
     pub fn emit(&self, ctx: &Context, options: &EmitOptions<'db, '_>) -> Option<EmitResult<'db>> {
         self.emit_with_map_data(ctx, options, true)
@@ -190,9 +239,9 @@ impl<'db> Program<'db> {
     /// emitted (the calls that follow find it up front); if only a declaration transform does, every file is, since Go
     /// does not look at the globals again after that.
     pub fn no_emit_on_error_allows_all(
-        &'static self,
+        &self,
         ctx: &Context,
-        files: &[P<SourceFile>],
+        files: &[P<'db, SourceFile<'db>>],
     ) -> bool {
         if self.single_threaded()
             || self.options().list_files_only.is_true()
@@ -205,7 +254,11 @@ impl<'db> Program<'db> {
         }
         // Whether `has_errors` is false for every file, asked on the file's checker.
         let all_clean = |has_errors: &(
-                              dyn Fn(&mut crate::checkerpool::Checker, P<SourceFile>) -> bool + Sync
+                              dyn Fn(
+            &mut tsrs_checker::PooledChecker<'db, 'db>,
+            P<'db, SourceFile<'db>>,
+        ) -> bool
+                                  + Sync
                           )| {
             // Relaxed: a flag that only ever turns off, read once the checkers' threads have been joined.
             let clean = AtomicBool::new(true);
@@ -303,6 +356,7 @@ impl<'db> Program<'db> {
                 emit_result: EmitResult::default(),
                 collect_map_data,
                 force_emit: options.force_emit,
+                shape_text: options.shape_text,
                 ctx,
                 write_file: options.write_file,
                 times: &times,

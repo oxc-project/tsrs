@@ -1,6 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_unnecessary_template_expression/no_unnecessary_template_expression.go`.
 
-use tsrs_ast::{self as ast, Kind, Node, SourceFile};
+use tsrs_ast::{self as ast, Kind, Node};
 use tsrs_checker::{Type, TypeFlags};
 use tsrs_core::{P, jsnum};
 
@@ -189,26 +189,23 @@ fn is_unnecessary_value_interpolation<'db>(
     prev_quasi_end: u32,
     literal: P<'db, Node<'db>>,
 ) -> bool {
-    if has_comments_in_interpolation(context, expression, literal) {
+    let pos = literal.pos().expect_source("parsed lint node");
+    if utils::has_comments_in_range(context.source_file, Range { pos: prev_quasi_end, end: pos })
+        || utils::has_comments_in_range(
+            context.source_file,
+            Range { pos, end: trim_node_range(context.source_file, literal).pos },
+        )
+    {
         return false;
     }
-    let expression =
-        unwrap_literal_type(ast::skip_type_parentheses(ast::skip_parentheses(expression)));
+    let expression = unwrap_literal_type(expression);
     if is_fixable_identifier(expression) {
         return true;
     }
     if ast::is_string_literal_like(expression) {
-        // allow trailing whitespace literal
-        if !raw_text(literal).starts_with(['\n', '\r', '\u{2028}', '\u{2029}']) {
-            return true;
-        }
-        let value = if expression.kind() == Kind::NoSubstitutionTemplateLiteral {
-            let text = node_text(context, expression);
-            &text[1..text.len() - 1]
-        } else {
-            expression.text()
-        };
-        return !value.chars().all(utils::is_str_white_space);
+        let raw = raw_text(literal);
+        return !(raw.starts_with('\n') || raw.starts_with("\r\n"))
+            || !expression.text().chars().all(utils::is_str_white_space);
     }
     is_any_literal(expression) || expression.kind() == Kind::TemplateExpression
 }
@@ -248,10 +245,18 @@ fn is_trivial_interpolation<'db>(
     head: P<'db, Node<'db>>,
     literal: P<'db, Node<'db>>,
 ) -> bool {
+    let pos = literal.pos().expect_source("parsed lint node");
     spans.len() == 1
-        && raw_text(head).is_empty()
-        && raw_text(literal).is_empty()
-        && !has_comments_in_interpolation(context, expression, literal)
+        && head.text().is_empty()
+        && literal.text().is_empty()
+        && !utils::has_comments_in_range(
+            context.source_file,
+            Range { pos: head.end().expect_source("parsed lint node"), end: pos },
+        )
+        && !utils::has_comments_in_range(
+            context.source_file,
+            Range { pos, end: trim_node_range(context.source_file, literal).pos },
+        )
 }
 
 fn is_enum_member_type<'cx>(t: P<'cx, Type<'_, 'cx>>) -> bool {
@@ -272,10 +277,9 @@ fn check_template_spans<'db>(
         let prev_quasi_end = if index == 0 { head.end() } else { spans[index - 1].end() }
             .expect_source("parsed lint node");
         let (expression, literal) = interpolation(spans[index]);
-        if !is_unnecessary_value_interpolation(context, expression, literal) {
+        if !is_unnecessary_value_interpolation(context, expression, prev_quasi_end, literal) {
             continue;
         }
-        let expression = ast::skip_type_parentheses(ast::skip_parentheses(expression));
         let raw = raw_text(literal);
         if !raw.is_empty() {
             next_is_curly = raw.starts_with('{');
@@ -357,7 +361,7 @@ impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnnecessaryTempl
             (template.template_spans.nodes(), template.head)
         };
         let (expression, literal) = interpolation(spans[0]);
-        if is_trivial_interpolation(context, spans, head, expression, literal) {
+        if is_trivial_interpolation(context, spans, head, literal) {
             let t = context.checker.get_type_at_location(expression);
             let parameter = t.flags().intersects(TypeFlags::TypeParameter);
             let constraint =

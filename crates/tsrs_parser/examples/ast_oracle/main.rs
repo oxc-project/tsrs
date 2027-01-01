@@ -14,8 +14,6 @@
 static GLOBAL: alloc_counter::AllocCounter<mimalloc::MiMalloc> =
     alloc_counter::AllocCounter(mimalloc::MiMalloc);
 
-tsrs_core::install_mimalloc_heap_policy!();
-
 mod fields;
 
 use std::fmt::Write as _;

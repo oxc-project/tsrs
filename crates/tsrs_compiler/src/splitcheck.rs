@@ -237,6 +237,21 @@ impl<'db> SplitFile<'db> {
 
     // A piece's queue item: runs the piece unless the owner already took it.
     pub(crate) fn run_queued_piece(&self, checker: &mut Checker<'db, '_>, ctx: &Context, k: usize) {
+        struct PanicFinish<'a, 'db>(&'a SplitFile<'db>, usize, bool);
+
+        impl Drop for PanicFinish<'_, '_> {
+            fn drop(&mut self) {
+                if !self.2 {
+                    self.0.finish(PieceResult {
+                        piece: self.1,
+                        by_other: true,
+                        diagnostics: Vec::new(),
+                        suggestions: Vec::new(),
+                    });
+                }
+            }
+        }
+
         if self.claim(k) {
             let mut guard = PanicFinish(self, k, false);
             let (diagnostics, suggestions) =

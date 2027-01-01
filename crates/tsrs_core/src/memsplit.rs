@@ -397,11 +397,10 @@ pub fn report(what: &str) {
             mib(r.drops_capacity),
         );
     }
-    // Relaxed: set before the builder threads were spawned.
-    let concurrent = CONCURRENT_PROGRAMS.load(Ordering::Relaxed);
-    let heap = if concurrent { None } else { HEAP_STATS.get().and_then(|f| f()) };
-    if concurrent {
-        let _ = writeln!(out, "  heap (allocator counters): skipped, programs were built at once");
+    let skipped = walk_skipped();
+    let heap = if skipped.is_some() { None } else { HEAP_STATS.get().and_then(|f| f()) };
+    if let Some(reason) = skipped {
+        let _ = writeln!(out, "  heap (allocator counters): skipped, {reason}");
     }
     if let Some(h) = heap {
         let _ = writeln!(

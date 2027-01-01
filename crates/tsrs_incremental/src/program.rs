@@ -80,13 +80,13 @@ pub fn new_program<'db>(
 /// Like [`new_program`], without adding every ambient-module declaring file to every file's `referenced_map`.
 ///
 /// For callers (`tsrs_lint`) that track ambient-module files separately and invalidate the program when one changes.
-pub fn new_program_without_ambient_references(
-    program: &'static CompilerProgram,
-    old_program: Option<P<Program>>,
-    host: Box<dyn Host + Send + Sync>,
-) -> P<Program> {
-    let snapshot = program_to_snapshot_with_options(program, old_program, false, false);
-    P::new_recycled(Program {
+pub fn new_program_without_ambient_references<'db>(
+    program: Arc<CompilerProgram<'db>>,
+    old_program: Option<&Program<'db>>,
+    host: Box<dyn Host + Send + Sync + 'db>,
+) -> Arc<Program<'db>> {
+    let snapshot = program_to_snapshot_with_options(&program, old_program, false, false);
+    Arc::new(Program {
         snapshot,
         program: Some(program),
         host: Some(host),

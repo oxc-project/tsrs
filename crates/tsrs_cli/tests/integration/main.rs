@@ -5,9 +5,6 @@
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-#[cfg(not(any(feature = "system-alloc", miri)))]
-tsrs_core::install_mimalloc_heap_policy!();
-
 mod api_contentmapper;
 mod api_cwd_rooted;
 mod api_memory_test;

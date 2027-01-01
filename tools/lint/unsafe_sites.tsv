@@ -1,3 +1,17 @@
 # Every unsafe site and lifetime escape (tools/lint/source.mjs --update; notes/unsafe-audit.md).
 # file	item	kind	class	safety	verdict	note. --update keeps class, verdict and note of a row whose key
 # (file, item, kind, safety) still exists; a new site gets a class from its crate and verdict `unknown`.
+crates/tsrs_cli/src/main.rs	memmove	block	boundary	the caller's.	keep	C contract; replaces musl's symbol in the aarch64 musl binary
+crates/tsrs_cli/src/main.rs	memmove	extern	boundary	exports the C memmove boundary for the aarch64 musl CLI	keep	C contract; replaces musl's symbol in the aarch64 musl binary
+crates/tsrs_cli/src/memmove.rs	copy_ends	block	boundary	the caller's; both values lie inside the `n` bytes. `MaybeUninit` keeps padding and pointers intact.	keep	reads and writes inside the range its caller vouches for
+crates/tsrs_cli/src/memmove.rs	copy_ends	fn	boundary		keep	reads and writes inside the range its caller vouches for
+crates/tsrs_cli/src/memmove.rs	copy_short	block	boundary	the caller's; each type is at most `n` bytes long and at least half of it.	keep	reads and writes inside the range its caller vouches for
+crates/tsrs_cli/src/memmove.rs	copy_short	fn	boundary		keep	reads and writes inside the range its caller vouches for
+crates/tsrs_cli/src/memmove.rs	memmove	block	boundary	every range lies inside the caller's `n` bytes, and the direction keeps bytes that are still to be read.	keep	reads and writes inside the range its caller vouches for
+crates/tsrs_cli/src/memmove.rs	memmove	fn	boundary	`src` must be valid for reading `n` bytes and `dest` for writing them.	keep	reads and writes inside the range its caller vouches for
+crates/tsrs_fswatch/src/windows.rs	WindowsRead::drop	block	boundary	`overlapped` belongs to a read issued on this handle, which is still open.	keep	OS, FFI or allocator call
+crates/tsrs_fswatch/src/windows.rs	WindowsRead::new	block	boundary	CreateEventW returned a new handle that nothing else owns.	keep	OS, FFI or allocator call
+crates/tsrs_fswatch/src/windows.rs	WindowsRead::new	block	boundary	null attributes and a null name are allowed; the event is manual-reset and starts unsignaled.	keep	OS, FFI or allocator call
+crates/tsrs_fswatch/src/windows.rs	WindowsRead::new	block	boundary	the handle is an open directory opened for overlapped I/O; the buffer has `buf_size` writable bytes;	keep	OS, FFI or allocator call
+crates/tsrs_fswatch/src/windows.rs	WindowsRead::wait	block	boundary	`overlapped` belongs to a read issued on this handle; `bytes` is a live out-parameter.	keep	OS, FFI or allocator call
+crates/tsrs_fswatch/src/windows.rs	WindowsSubscription::stop	block	boundary	the handle is open; a null OVERLAPPED selects every read issued on it.	keep	OS, FFI or allocator call

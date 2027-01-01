@@ -6,8 +6,6 @@
 use std::ops::Range;
 
 use tsrs_ast::Kind;
-use tsrs_core::alloc_str;
-use tsrs_core::arena::Region;
 use tsrs_core::tspath;
 use tsrs_scanner::Scanner;
 
@@ -41,10 +39,9 @@ pub(super) struct Printed<'a> {
 impl<'a> Printed<'a> {
     pub(super) fn new(text: &'a str) -> Printed<'a> {
         let mut printed = Printed { text, marks: Vec::new(), not_code: Vec::new() };
-        let region = Region::new_scratch(64 << 10);
-        let _scope = region.enter_scratch();
-        let mut scanner = Scanner::new();
-        scanner.set_text(alloc_str(text));
+        let storage = tsrs_scanner::TokenStorage::default();
+        let mut scanner = Scanner::new(&storage);
+        scanner.set_text(text);
         scanner.set_skip_trivia(false);
         // For each open brace, whether a template goes on after it.
         let mut braces: Vec<bool> = Vec::new();

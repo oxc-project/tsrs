@@ -1122,7 +1122,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     // A property lookup can only find a const enum member under its bound name. The symbol-only
     // fallback can follow a renamed alias (`export import B = E.A`). If it finds a member, let
     // the normal property check decide which symbol takes precedence.
-    fn needs_constant_value_check(&mut self, node: P<Node>) -> bool {
+    fn needs_constant_value_check(&mut self, node: P<'db, Node<'db>>) -> bool {
         let Some(names) = self.program.js_emit_const_enum_names() else {
             return true;
         };
@@ -1148,7 +1148,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         }
     }
 
-    fn constant_value_fallback(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+    fn constant_value_fallback(&mut self, node: P<'db, Node<'db>>) -> Option<P<'db, Symbol<'db>>> {
         if !ast::is_entity_name_expression(node) {
             return None;
         }

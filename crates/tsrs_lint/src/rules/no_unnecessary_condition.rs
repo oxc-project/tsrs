@@ -246,8 +246,7 @@ fn check_type_condition<'cx>(t: P<'cx, Type<'_, 'cx>>) -> (bool, bool) {
         TypeFlags::Object
             | TypeFlags::NonPrimitive
             | TypeFlags::ESSymbol
-            | TypeFlags::UniqueESSymbol
-            | TypeFlags::TemplateLiteral,
+            | TypeFlags::UniqueESSymbol,
     ) {
         return (true, false);
     }
@@ -336,7 +335,12 @@ fn get_resolved_type<'db, 'cx>(
         let constraint = context.checker.get_base_constraint_of_type(t)?;
         return Some(resolve_indexed_access_type(context, constraint));
     }
-    Some(resolve_indexed_access_type(context, constraint.unwrap_or(t)))
+    if t.flags().intersects(TypeFlags::Conditional)
+        && let Some(constraint) = context.checker.get_base_constraint_of_type(t)
+    {
+        t = constraint;
+    }
+    Some(resolve_indexed_access_type(context, t))
 }
 
 fn node_is_array_type<'db>(
@@ -429,7 +433,7 @@ fn is_nullable_property_type<'db, 'cx>(
     if let Some(name) = get_property_name_from_literal_type(property)
         && let Some(t) = context.checker.get_type_of_property_of_type_exported(object, &name)
     {
-        return is_nullable_type(t);
+        return is_nullish_type(t);
     }
     let name = utils::get_type_name(context.checker, property);
     context
@@ -671,7 +675,11 @@ fn option_chain_contains_option_array_index<'db>(
     if has_question_dot(node) && is_array_index_expression(context, lhs) {
         return true;
     }
-    chain_expression(lhs).is_some() && option_chain_contains_option_array_index(context, lhs)
+    if chain_expression(lhs).is_some() {
+        option_chain_contains_option_array_index(context, lhs)
+    } else {
+        false
+    }
 }
 
 fn is_assertion_argument<'db>(
@@ -837,8 +845,8 @@ fn check_node<'db>(
     unary_not: bool,
     report_node: Option<P<'db, Node<'db>>>,
 ) {
-    let expression = ast::skip_parentheses(expression);
     let report_node = report_node.unwrap_or(expression);
+    let expression = ast::skip_parentheses(expression);
     if expression.kind() == Kind::PrefixUnaryExpression {
         let unary = expression.as_prefix_unary_expression();
         if unary.operator == Kind::ExclamationToken {
@@ -1158,26 +1166,35 @@ impl NoUnnecessaryCondition {
         let Some(&argument) = arguments.get(index) else {
             return;
         };
-        let predicate_type = match (predicate.kind(), predicate.type_()) {
-            (TypePredicateKind::AssertsIdentifier, None) => {
-                check_node(context, argument, self.check_type_predicates, false, None);
-                return;
+        match predicate.kind() {
+            TypePredicateKind::AssertsIdentifier => {
+                if predicate.type_().is_none() {
+                    check_node(context, argument, self.check_type_predicates, false, None);
+                    return;
+                }
+                if Some(utils::get_constrained_type_at_location(context.checker, argument))
+                    == predicate.type_()
+                {
+                    let ty = utils::get_constrained_type_at_location(context.checker, argument);
+                    let Some(message) = guard_message(context, ty, predicate.type_().unwrap())
+                    else {
+                        return;
+                    };
+                    context.report_node(argument, message);
+                }
             }
-            (TypePredicateKind::AssertsIdentifier | TypePredicateKind::Identifier, Some(ty)) => ty,
-            _ => return,
-        };
-        let argument_type = utils::get_constrained_type_at_location(context.checker, argument);
-        if argument_type.flags().intersects(TypeFlags::Any | TypeFlags::Unknown)
-            || !context.checker.is_type_assignable_to(argument_type, predicate_type)
-            || !(context.checker.is_type_assignable_to(predicate_type, argument_type)
-                || predicate_type.flags().intersects(TypeFlags::Union))
-        {
-            return;
+            TypePredicateKind::Identifier
+                if Some(utils::get_constrained_type_at_location(context.checker, argument))
+                    == predicate.type_() =>
+            {
+                let ty = utils::get_constrained_type_at_location(context.checker, argument);
+                let Some(message) = guard_message(context, ty, predicate.type_().unwrap()) else {
+                    return;
+                };
+                context.report_node(argument, message);
+            }
+            _ => {}
         }
-        let Some(message) = guard_message(context, argument_type, predicate_type) else {
-            return;
-        };
-        context.report_node(argument, message);
     }
 }
 

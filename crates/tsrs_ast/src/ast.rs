@@ -2178,6 +2178,7 @@ pub struct SourceFile<'db> {
     pub text_count: OwnedCell<usize>,
     // Go `Hash xxh3.Uint128`: the content hash the project system's parse cache keys files by (0 = unset).
     pub hash: OwnedCell<u128>,
+    pub has_expando_assignments: OwnedCell<bool>,
     pub common_js_module_indicator: OwnedCell<Option<P<'db, Node<'db>>>>,
     // If this is the SourceFile itself, then this module was "forced"
     // to be an external module (previously "true").
@@ -2398,6 +2399,7 @@ impl<'db> NodeFactory<'db> {
             node_count: OwnedCell::new(0),
             text_count: OwnedCell::new(0),
             hash: OwnedCell::new(0),
+            has_expando_assignments: OwnedCell::new(false),
             common_js_module_indicator: OwnedCell::new(None),
             external_module_indicator: OwnedCell::new(None),
             is_bound: AtomicBool::new(false),
@@ -2424,7 +2426,7 @@ impl<'db> NodeFactory<'db> {
                     ),
                 )
             });
-        assert!(file.handles.set((node, file)).is_ok());
+        file.handles.set((node, file)).unwrap();
         self.created(node)
     }
 }
@@ -2808,7 +2810,7 @@ impl<'db> SourceFile<'db> {
     fn copy_from(&self, other: &SourceFile<'db>) {
         // Do not copy fields set by NewSourceFile (Text, FileName, Path, or Statements)
         if let Some(info) = other.content_mapper_info.get() {
-            assert!(self.content_mapper_info.set(Arc::clone(info)).is_ok());
+            self.content_mapper_info.set(Arc::clone(info)).unwrap();
         }
         if other.tree_reclaimable() {
             self.mark_tree_reclaimable();
@@ -2827,6 +2829,7 @@ impl<'db> SourceFile<'db> {
         self.referenced_files.set(other.referenced_files.get());
         self.type_reference_directives.set(other.type_reference_directives.get());
         self.lib_reference_directives.set(other.lib_reference_directives.get());
+        self.has_expando_assignments.set(other.has_expando_assignments.get());
         self.common_js_module_indicator.set(other.common_js_module_indicator.get());
         self.external_module_indicator.set(other.external_module_indicator.get());
         let node = self.as_node();

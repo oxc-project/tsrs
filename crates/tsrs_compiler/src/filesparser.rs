@@ -15,9 +15,8 @@ use tsrs_tsoptions as tsoptions;
 use crate::checkerpool::Context;
 use crate::file_include::{FileIncludeKind, FileIncludeReason, ReferenceKind, SyntheticImportKind};
 use crate::fileloader::{
-    AutomaticTypeDirectives, DuplicateSourceFile, FileLoader, JsxRuntimeImportSpecifier, LibFile,
-    PrefetchedResolutions, ProcessedFiles, RedirectsFile, parse_options_for, prefetch_resolutions,
-    resolve_automatic_type_directives, source_file_meta_data,
+    DuplicateSourceFile, FileLoader, JsxRuntimeImportSpecifier, LibFile, PrefetchedResolutions,
+    ProcessedFiles, RedirectsFile, parse_options_for, prefetch_resolutions, source_file_meta_data,
 };
 use crate::includeprocessor::FileIncludeData;
 use crate::processing_diagnostic::{IncludeExplainingDiagnostic, ProcessingDiagnostic};
@@ -121,19 +120,6 @@ impl<'db> ParseTask<'db> {
 
     fn data_ref(&self) -> Option<&ParseTaskLoaded<'db>> {
         self.data.as_deref()
-    }
-
-    /// Takes what the worker pool computed for the task's file; returns how many sub tasks loading it adds at most.
-    fn adopt(&mut self, parsed: ParsedAhead) -> usize {
-        // Lib files keep metadata_loaded unset so that load_metadata still counts them.
-        self.metadata_loaded = self.lib_file.is_none();
-        // A missing file stays None; load() asks the host again and records it as missing.
-        self.file = parsed.file;
-        let sub_tasks = parsed.resolutions.as_ref().map_or(0, |r| r.sub_task_bound());
-        let data = self.data();
-        data.metadata = parsed.metadata;
-        data.prefetched_resolutions = parsed.resolutions;
-        sub_tasks
     }
 
     /// The file's metadata (the default before `load_metadata` or the prefetch set it).
@@ -429,10 +415,10 @@ fn load_automatic_type_directives(ctx: &Context, t: TaskId, loader: &mut FileLoa
     let (to_parse_type_refs, type_resolutions_in_file, type_resolutions_trace, p_diagnostics) =
         loader.resolve_automatic_type_directives(ctx, &normalized_file_path);
     let data = loader.tasks[t].data();
-    data.type_resolutions_in_file = resolved.type_resolutions_in_file;
-    data.type_resolutions_trace = resolved.type_resolutions_trace;
-    data.processing_diagnostics.extend(resolved.processing_diagnostics);
-    for type_resolution in resolved.to_parse {
+    data.type_resolutions_in_file = type_resolutions_in_file;
+    data.type_resolutions_trace = type_resolutions_trace;
+    data.processing_diagnostics.extend(p_diagnostics);
+    for type_resolution in to_parse_type_refs {
         loader.add_sub_task(t, &type_resolution, None);
     }
 }
@@ -558,13 +544,6 @@ struct SpeculativeParse<'db> {
     resolutions: Option<Box<PrefetchedResolutions<'db>>>,
 }
 
-// A file the speculative walk may parse. `is_lib`: loaded as a default library (`ParseTask::lib_file`).
-struct WalkedFile {
-    file_name: String,
-    path: Path,
-    is_lib: bool,
-}
-
 // The shared state of one speculative walk (`prefetch`).
 struct Speculation<'db, 'a> {
     ctx: &'a crate::fileloader::PrefetchContext<'db, 'a>,
@@ -628,20 +607,9 @@ impl<'db> Speculation<'db, '_> {
         }
     }
 
-    fn walked_file(&self, file_name: &str, is_lib: bool) -> WalkedFile {
-        let host = self.ctx.host;
-        let file_name = tspath::normalize_path(file_name);
-        let path = tspath::to_path(
-            &file_name,
-            host.get_current_directory(),
-            host.fs().use_case_sensitive_file_names(),
-        );
-        WalkedFile { file_name, path, is_lib }
-    }
-
-    // Whether a sub task's file goes through the parser when loaded (`task_needs_parse`, but for a redirect, which
-    // `spawn` follows), and no other task or speculative job has it.
-    fn claim(&self, WalkedFile { file_name, path, is_lib }: &WalkedFile) -> bool {
+    // Whether a sub task's file goes through the parser when loaded (`task_needs_parse`), and no other task or
+    // speculative job has it.
+    fn claim(&self, file_name: &str, path: &Path) -> bool {
         let ctx = self.ctx;
         if ctx.task_data_by_path.contains_key(path) {
             return false;
@@ -654,23 +622,22 @@ impl<'db> Speculation<'db, '_> {
             return false;
         }
         // A bundled lib file can also be loaded as a lib (with lib metadata) through a lib reference.
-        if !is_lib
-            && tspath::starts_with_directory(
-                file_name,
-                ctx.host.default_library_path(),
-                ctx.host.fs().use_case_sensitive_file_names(),
-            )
-        {
+        if tspath::starts_with_directory(
+            file_name,
+            ctx.host.default_library_path(),
+            ctx.host.fs().use_case_sensitive_file_names(),
+        ) {
+            return false;
+        }
+        if !ctx.project_references.get_parse_file_redirect(file_name, path).is_empty() {
             return false;
         }
         // A content-mapped file is transformed by an external mapper, and a failed transform counts towards the
         // mapper's failure budget: it is parsed only by the round that loads it, never ahead of it. A file with a
-        // mapper extension that no mapper's include claims is not parsed at all (`load` reports it). As in `load`, the
-        // mappers and the extensions are those of the project that the file belongs to.
-        let config = ctx.project_references.mapper.get_content_mapper_config_for_source(path);
+        // mapper extension that no mapper's include claims is not parsed at all (`load` reports it).
         if !tspath::get_longest_extension_from_path(
             file_name,
-            &crate::fileloader::str_slice(&config.content_mapper_extensions()),
+            &crate::fileloader::str_slice(ctx.content_mapper_extensions),
             !ctx.host.fs().use_case_sensitive_file_names(),
         )
         .is_empty()
@@ -684,7 +651,10 @@ impl<'db> Speculation<'db, '_> {
                 file_name,
                 ctx.host.fs().use_case_sensitive_file_names(),
             );
-            if !ctx.is_supported_extension(&canonical_file_name) {
+            if !crate::fileloader::is_supported_extension(
+                ctx.supported_extensions_with_json,
+                &canonical_file_name,
+            ) {
                 return false;
             }
         }
@@ -717,14 +687,24 @@ impl<'db> Speculation<'db, '_> {
             if let Some(file) = file {
                 tsrs_binder::bind_source_file(file);
             }
-            let WalkedFile { file_name, path, is_lib } = walked;
-            let parsed = parse_ahead(self.cancel, self.ctx, &file_name, &path, is_lib, false);
-            self.spawn_sub_tasks(scope, &parsed);
-            self.results
-                .lock()
-                .unwrap()
-                .push((path, SpeculativeParse { file_name, is_lib, parsed }));
         });
+        let resolutions = festats::timed(Cat::Resolve, || {
+            file.and_then(|file| prefetch_resolutions(self.cancel, ctx, file, &metadata))
+                .map(Box::new)
+        });
+        if let (Some(file), Some(resolutions)) = (file, &resolutions) {
+            self.spawn_sub_tasks(scope, file, resolutions);
+        }
+        self.results
+            .lock()
+            .unwrap()
+            .push((path, SpeculativeParse { file_name, metadata, file, resolutions }));
+        if let Some(start) = job_start {
+            let wall = start.elapsed().as_nanos() as u64;
+            festats::add(Cat::JobWall, wall);
+            festats::add_max(Cat::JobMax, wall);
+            festats::add(Cat::Jobs, 1);
+        }
     }
 }
 
@@ -935,15 +915,17 @@ impl<'db> FilesParser<'db> {
         // sequential load appends ~110k tasks, and growing the vector by doubling copied and faulted it repeatedly.
         let mut sub_tasks = 0;
         // Files that an earlier round's speculative walk parsed. The walk only takes files that are certainly loaded
-        // under this name, so its metadata, file and resolutions are what this round would compute.
+        // as non-lib tasks under this name, so its metadata, file and resolutions are what this round would compute.
         if !loader.files_parser.speculative.is_empty() {
             let mut rest = Vec::with_capacity(to_parse.len());
             for t in to_parse {
                 let task = &loader.tasks[t];
-                let hit = loader.files_parser.speculative.get(&task.path).is_some_and(|s| {
-                    s.is_lib == task.lib_file.is_some()
-                        && *s.file_name == *task.normalized_file_path
-                });
+                let hit = task.lib_file.is_none()
+                    && loader
+                        .files_parser
+                        .speculative
+                        .get(&task.path)
+                        .is_some_and(|s| *s.file_name == *task.normalized_file_path);
                 if !hit {
                     rest.push(t);
                     continue;
@@ -966,19 +948,20 @@ impl<'db> FilesParser<'db> {
             loader.tasks.reserve(sub_tasks);
             return;
         }
+        // Each job computes the file's metadata, parses it and, unless resolution traces are requested, resolves
+        // its imports and type reference directives (Go does all of this per task in parallel). Traces stay
+        // sequential: they say whether a lookup was served from a cache, which depends on the resolution order.
+        let resolve_ahead =
+            !loader.opts.config.compiler_options().unwrap().trace_resolution.is_true();
         // The first parallel round also walks ahead: each parsed file's sub tasks that will certainly be loaded are
         // parsed and resolved on the spot, recursively, instead of one dependency level per round (Go has no
         // rounds; it queues each sub task as soon as it is found). Only files the program loads are touched, so the
-        // resolver and package.json caches end up with the same entries. Not with resolution traces or lib replacement
-        // (a lib file can live in node_modules), nor with project references in a program that sizes its pool (it
-        // would trade its small pools for the whole one) or that preserves symlinks (redirect lookups then record
-        // symlink state).
-        let options = loader.opts.config.compiler_options().unwrap();
-        let speculate = !loader.files_parser.speculated
-            && !options.trace_resolution.is_true()
-            && !options.lib_replacement.is_true()
-            && (loader.opts.config.resolved_project_reference_paths().is_empty()
-                || !loader.opts.size_load_pool && !options.preserve_symlinks.is_true());
+        // resolver and package.json caches end up with the same entries. Not with project references (their
+        // redirect lookups record symlink state) or lib replacement (a lib file can live in node_modules).
+        let speculate = resolve_ahead
+            && !loader.files_parser.speculated
+            && loader.opts.config.resolved_project_reference_paths().is_empty()
+            && !loader.opts.config.compiler_options().unwrap().lib_replacement.is_true();
         loader.files_parser.speculated = true;
         // The round that walks ahead keeps the whole pool: how many files it parses is known only once it has run (a
         // few roots can import thousands of files). Another round of a program that sizes its pool parses just
@@ -997,9 +980,11 @@ impl<'db> FilesParser<'db> {
             claimed: tsrs_core::collections::SyncSet::default(),
             results: std::sync::Mutex::new(Vec::new()),
         };
-        let resolved_type_directives = std::sync::OnceLock::new();
+        let (opts, host, resolver, project_references) =
+            (ctx.opts, ctx.host, ctx.resolver, ctx.project_references);
+        let file_parser = ctx.source_file_parser();
         let stats = tsrs_core::festats::enabled();
-        let timings = options.diagnostics_enabled() || stats;
+        let timings = loader.opts.config.compiler_options().unwrap().diagnostics_enabled() || stats;
         let parse_start = tsrs_core::phases::Timer::new(timings);
         let cpu_before: Vec<f64> = if stats {
             pool.broadcast(|_| crate::checkerpool::thread_cpu_seconds())
@@ -1061,7 +1046,25 @@ impl<'db> FilesParser<'db> {
                         if let Some(file) = file {
                             apply_virtual_file_name(&mut metadata, file);
                         }
-                        Some((t, parsed))
+                        let resolutions = festats::timed(Cat::Resolve, || match file {
+                            Some(file) if resolve_ahead => {
+                                prefetch_resolutions(cancel, &ctx, file, &metadata).map(Box::new)
+                            }
+                            _ => None,
+                        });
+                        if speculate
+                            && !is_lib
+                            && let (Some(file), Some(resolutions)) = (file, &resolutions)
+                        {
+                            spec.spawn_sub_tasks(scope, file, resolutions);
+                        }
+                        if let Some(start) = job_start {
+                            let wall = start.elapsed().as_nanos() as u64;
+                            festats::add(Cat::JobWall, wall);
+                            festats::add_max(Cat::JobMax, wall);
+                            festats::add(Cat::Jobs, 1);
+                        }
+                        Some((t, metadata, file, resolutions))
                     })
                     .collect()
             })
@@ -1118,18 +1121,23 @@ impl<'db> FilesParser<'db> {
         let speculative = spec.results.into_inner().unwrap();
         if speculate {
             tsrs_core::phases::count(
-                options.diagnostics_enabled(),
+                loader.opts.config.compiler_options().unwrap().diagnostics_enabled(),
                 "Program:   parsed ahead",
                 speculative.len() as u64,
             );
         }
         loader.files_parser.speculative.extend(speculative);
-        for (t, parsed) in prefetched.into_iter().flatten() {
-            sub_tasks += loader.tasks[t].adopt(parsed);
-        }
-        if let (Some(t), Some(resolved)) = (type_directives, resolved_type_directives.into_inner())
-        {
-            loader.tasks[t].data().prefetched_type_directives = Some(Box::new(resolved));
+        for (t, metadata, file, resolutions) in prefetched {
+            let task = &mut loader.tasks[t];
+            task.data().metadata = metadata;
+            // Lib files keep metadata_loaded unset so that load_metadata still counts them.
+            task.metadata_loaded = task.lib_file.is_none();
+            // A missing file stays None; load() asks the host again and records it as missing.
+            task.file = file;
+            if let Some(resolutions) = resolutions {
+                sub_tasks += resolutions.sub_task_bound();
+                task.data().prefetched_resolutions = Some(resolutions);
+            }
         }
         loader.tasks.reserve(sub_tasks);
     }

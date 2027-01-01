@@ -1075,6 +1075,30 @@ pub(crate) fn is_internal_module_import_equals_declaration<'db>(node: P<'db, Nod
 }
 
 impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
+    fn identifier_marks_no_alias(&self, location: P<'db, Node<'db>>) -> bool {
+        let parent = location.parent().unwrap();
+        // The name is a property lookup, and the left side is marked with the property access.
+        if is_property_access_expression(parent) {
+            return true;
+        }
+        // Only these reach `mark_identifier_alias_referenced`.
+        self.resolves_to_settled_symbol(location)
+            || !(is_expression_node(location) || is_shorthand_property_assignment(parent))
+            || !should_mark_identifier_alias_referenced(location)
+    }
+
+    // tsrs-only: whether an identifier is resolved already, to a symbol that `mark_alias_referenced` leaves alone: one
+    // that is no alias, or an alias marked before.
+    fn resolves_to_settled_symbol(&self, identifier: P<'db, Node<'db>>) -> bool {
+        self.symbol_node_links
+            .try_get_if_id_assigned(identifier)
+            .and_then(|links| links.resolved_symbol.get())
+            .is_some_and(|symbol| {
+                !is_non_local_alias(symbol, SymbolFlags::Value /*excludes*/)
+                    || self.is_alias_already_marked_referenced(symbol)
+            })
+    }
+
     // checker.go:28867
     fn mark_identifier_alias_referenced(&mut self, location: P<'db, Node<'db>>) {
         if is_this_in_type_query(location) {

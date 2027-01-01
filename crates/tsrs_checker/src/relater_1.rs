@@ -1877,8 +1877,8 @@ pub(crate) enum IntersectionRecursionKeys<'db, 'cx> {
 }
 
 pub(crate) struct RecursionWalk<'db, 'cx> {
-    keys: smallvec::SmallVec<[usize; 4]>,
-    pending: smallvec::SmallVec<[P<'cx, Type<'db, 'cx>>; 4]>,
+    keys: smallvec::SmallVec<usize, 4>,
+    pending: smallvec::SmallVec<P<'cx, Type<'db, 'cx>>, 4>,
 }
 
 #[inline(never)]
@@ -2377,7 +2377,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 /// Shorter lists are always walked in full, without `Checker::pick_properties`.
 pub(crate) const MANY_PROPERTIES: usize = 16;
 
-impl Checker {
+impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// tsrs-only: picks from `properties`, all properties of `target`, those that `source` can have, in the same order,
     /// if `source` has few members. Looking up any other one finds nothing and has no effect. `None` means that all are
     /// to be visited.
@@ -2389,15 +2389,18 @@ impl Checker {
     #[inline(never)]
     pub(crate) fn pick_properties(
         &mut self,
-        source: &ResolvedPropertySource,
-        target: P<Type>,
-        properties: &'static [P<Symbol>],
+        source: &ResolvedPropertySource<'db, 'cx>,
+        target: P<'cx, Type<'db, 'cx>>,
+        properties: &'cx [P<'db, Symbol<'db>>],
     ) -> Option<PropertyWalk> {
-        let members = match get_lazy_state(source.t) {
-            Some(lazy) => &lazy.get().layout.get().members,
-            None => source.t.as_structured_type().members()?.get(),
+        let layout = get_lazy_state(source.t);
+        let table = if layout.is_none() { source.t.as_structured_type().members() } else { None };
+        let member_count = match (layout, table) {
+            (Some(lazy), _) => lazy.layout.members.len(),
+            (_, Some(table)) => table.len(),
+            _ => return None,
         };
-        if members.len() * 2 > properties.len() || properties.len() >= usize::from(u16::MAX) {
+        if member_count * 2 > properties.len() || properties.len() >= usize::from(u16::MAX) {
             return None;
         }
         let filter = self.augment_filter?;
@@ -2420,10 +2423,15 @@ impl Checker {
         };
         let names = list.names.get_or_insert_with(|| PropertyNames::new(properties, &filter));
         let mut places = names.augmented.clone();
-        for i in 0..members.len() {
-            let key = members.hashed_key_at(i);
-            let is_named = |&place: &u16| properties[place as usize].name() == key.name();
-            places.extend(names.places.find(key.index_hash(), is_named));
+        for i in 0..member_count {
+            let name = match (layout, table) {
+                (Some(lazy), _) => lazy.layout.members.symbol_at(i).name(),
+                (_, Some(table)) => table.entry(i).0,
+                _ => unreachable!(),
+            };
+            let key = HashedName::new(name);
+            let is_named = |&place: &u16| properties[place as usize].name() == name;
+            places.extend(names.places.find(u64::from(key.hash()), is_named));
         }
         places.sort_unstable();
         places.dedup();

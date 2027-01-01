@@ -1,6 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_meaningless_void_operator/no_meaningless_void_operator.go`.
 
-use tsrs_ast::{self as ast, Kind, Node, NodeFlags};
+use tsrs_ast::{self as ast, Kind, Node};
 use tsrs_checker::TypeFlags;
 use tsrs_core::{P, json::Value};
 
@@ -130,11 +130,10 @@ impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoMeaninglessVoidO
         {
             return;
         }
-        let typed_argument = skip_parentheses_and_jsdoc_casts(argument);
-        let t = context.checker.get_type_at_location(typed_argument);
+        let t = context.checker.get_type_at_location(argument);
 
         if !ast::is_call_expression(inner) || ast::is_import_call(inner) {
-            if is_thenable_type(context.checker, typed_argument, t) {
+            if is_thenable_type(context.checker, argument, t) {
                 return;
             }
             let mut parent = node.parent().expect("void expressions have parents");

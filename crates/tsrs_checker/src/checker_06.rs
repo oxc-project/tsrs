@@ -705,20 +705,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     }
 
     #[inline(never)]
-    fn check_deprecated_identifier(&mut self, node: P<Node>, symbol: P<Symbol>) {
-        let target_symbol = self.resolve_alias_with_deprecation_check(symbol, node);
-        let has_declarations = !target_symbol.declarations().is_empty();
-        if has_declarations
-            && self.is_deprecated_symbol(target_symbol)
-            && self.is_uncalled_function_reference(node, target_symbol)
-        {
-            let declarations = target_symbol.declarations();
-            self.add_deprecated_suggestion(node, declarations, node.text());
-        }
-    }
-
-    #[inline(never)]
-    fn check_deprecated_property_access(&mut self, node: P<Node>, right: P<Node>, prop: P<Symbol>) {
+    fn check_deprecated_property_access(
+        &mut self,
+        node: P<'db, Node<'db>>,
+        right: P<'db, Node<'db>>,
+        prop: P<'db, Symbol<'db>>,
+    ) {
         let target_prop_symbol = self.resolve_alias_with_deprecation_check(prop, right);
         if self.is_deprecated_symbol(target_prop_symbol)
             && self.is_uncalled_function_reference(node, target_prop_symbol)

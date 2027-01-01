@@ -1,6 +1,5 @@
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 
-use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{
     self as ast, ContentMapperSourceFileInfo, Diagnostic, DiagnosticExt, FileReference, Kind, Node,
@@ -71,6 +70,7 @@ pub(crate) struct FileLoader<'db> {
     pub(crate) compare_paths_options: ComparePathsOptions,
     pub(crate) supported_extensions: Vec<Vec<String>>,
     supported_extensions_with_json_if_resolve_json_module: Vec<Vec<String>>,
+    pub(crate) content_mapper_extensions: Vec<String>,
 
     pub(crate) files_parser: FilesParser<'db>,
     pub(crate) root_tasks: Vec<TaskId>,
@@ -258,6 +258,7 @@ pub(crate) fn process_all_program_files<'db>(
         path_for_lib_file_resolutions: FxHashMap::default(),
         supported_extensions,
         supported_extensions_with_json_if_resolve_json_module,
+        content_mapper_extensions,
         content_mapper_mu: Mutex::new(ContentMapperBookkeeping::default()),
         module_resolution_error: None,
     };
@@ -1177,9 +1178,9 @@ pub(crate) fn parse_options_for<'db>(
 }
 
 // The module and type reference resolutions of one file, computed on a worker thread ahead of the sequential
-// load (filesparser.rs prefetch): one entry per synthetic import, import and string-literal module augmentation (None
-// for an empty name), and one per type reference directive, in source order. Resolution results do not depend on the
-// order in which files are resolved (the resolver caches are keyed by name, directory, mode and redirect), so the
+// load (filesparser.rs prefetch): one entry per import and string-literal module augmentation (None for an empty
+// name), and one per type reference directive, in source order. Resolution results do not depend on the order
+// in which files are resolved (the resolver caches are keyed by name, directory, mode and redirect), so the
 // sequential load consumes them exactly as if it had resolved on the spot.
 pub(crate) struct PrefetchedResolutions<'db> {
     pub(crate) referenced_files: Vec<(String, Option<SourceFileFromReferenceDiagnostic>)>,
@@ -1248,8 +1249,8 @@ impl<'db> FileLoader<'db> {
             supported_extensions: &self.supported_extensions,
             supported_extensions_with_json: &self
                 .supported_extensions_with_json_if_resolve_json_module,
+            content_mapper_extensions: &self.content_mapper_extensions,
             content_mapper_mu: &self.content_mapper_mu,
-            default_library_path: &self.default_library_path,
             task_data_by_path: &self.files_parser.task_data_by_path,
             datas: &self.files_parser.datas,
         }
@@ -1263,104 +1264,6 @@ impl<'db> PrefetchContext<'db, '_> {
             host: self.host,
             content_mapper_mu: self.content_mapper_mu,
         }
-    }
-
-    // Whether the project that the file belongs to loads files with its extension.
-    pub(crate) fn is_supported_extension(&self, canonical_file_name: &str) -> bool {
-        let config = self
-            .project_references
-            .mapper
-            .get_content_mapper_config_for_source(&Path::from(canonical_file_name));
-        if config != self.opts.config {
-            let options = config.compiler_options();
-            let extensions = tsoptions::get_supported_extensions(
-                options.as_deref(),
-                &config.content_mapper_extensions(),
-            );
-            let extensions = tsoptions::get_supported_extensions_with_json_if_resolve_json_module(
-                options.as_deref(),
-                &extensions,
-            );
-            return is_supported_extension(&extensions, canonical_file_name);
-        }
-        is_supported_extension(self.supported_extensions_with_json, canonical_file_name)
-    }
-}
-
-/// What the automatic type directives (`types`, or every `@types` package) of a program resolve to.
-pub(crate) struct AutomaticTypeDirectives {
-    pub(crate) to_parse: Vec<ResolvedRef>,
-    pub(crate) type_resolutions_in_file: ModeAwareCache<P<ResolvedTypeReferenceDirective>>,
-    pub(crate) type_resolutions_trace: Vec<DiagAndArgs>,
-    pub(crate) processing_diagnostics: Vec<ProcessingDiagnostic>,
-}
-
-pub(crate) fn resolve_automatic_type_directives(
-    cancel: &Context,
-    ctx: &PrefetchContext,
-    containing_file_name: &str,
-) -> AutomaticTypeDirectives {
-    let mut to_parse = Vec::new();
-    let mut type_resolutions_in_file = ModeAwareCache::default();
-    let mut type_resolutions_trace = Vec::new();
-    let mut processing_diagnostics = Vec::new();
-    let automatic_type_directive_names = module::get_automatic_type_directive_names(
-        &ctx.opts.config.compiler_options().unwrap(),
-        ctx.host.get_current_directory(),
-        ctx.host.fs(),
-    );
-    for name in automatic_type_directive_names {
-        if cancel.is_canceled() {
-            break;
-        }
-        // Under node16/nodenext module resolution, load `types`/ata include names as cjs resolution results by passing an `undefined` mode.
-        // Under bundler module resolution, this also triggers the "import" condition to be used.
-        let resolution_mode = ModuleKind::NONE;
-        let (resolved, trace) = ctx.resolver.resolve_type_reference_directive(
-            &name,
-            containing_file_name,
-            resolution_mode,
-            None,
-        );
-        type_resolutions_in_file
-            .insert(ModeAwareCacheKey::new(alloc_str(&name), resolution_mode), resolved);
-        type_resolutions_trace.extend(trace);
-        if resolved.is_resolved() {
-            let reason = FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile(
-                P::new(AutomaticTypeDirectiveFileData {
-                    type_reference: name,
-                    package_id: resolved.package_id,
-                }),
-            ));
-            to_parse.push(ResolvedRef {
-                file_name: std::borrow::Cow::Borrowed(resolved.resolved_file_name),
-                increase_depth: resolved.is_external_library_import,
-                elide_on_depth: false,
-                include_reason: P::new(reason),
-                package_id: package_id_ref(&resolved.get().package_id),
-            });
-        } else {
-            let reason = FileIncludeReason::new(FileIncludeKind::AutomaticTypeDirectiveFile(
-                P::new(AutomaticTypeDirectiveFileData {
-                    type_reference: name.clone(),
-                    package_id: tsrs_module::PackageId::default(),
-                }),
-            ));
-            processing_diagnostics.push(ProcessingDiagnostic::explaining(
-                IncludeExplainingDiagnostic {
-                    file: None,
-                    diagnostic_reason: Some(P::new(reason)),
-                    message: &diagnostics::CANNOT_FIND_TYPE_DEFINITION_FILE_FOR_0,
-                    args: vec![name],
-                },
-            ));
-        }
-    }
-    AutomaticTypeDirectives {
-        to_parse,
-        type_resolutions_in_file,
-        type_resolutions_trace,
-        processing_diagnostics,
     }
 }
 
@@ -1406,12 +1309,6 @@ fn resolve_import<'db>(
     };
     resolver.resolve_module_name(name, file_name, mode, redirect)
 }
-
-/// A file with at least this many imports resolves them on the worker pool, `RESOLVE_CHUNK` at a time. One worker
-/// resolving a barrel file alone held up every file behind it: `mui-icons-material/lib/index.mjs` re-exports 10,750
-/// modules, each a few file system probes (notes/perf-barrel-resolution.md).
-const PARALLEL_RESOLVE_IMPORTS: usize = 512;
-const RESOLVE_CHUNK: usize = 32;
 
 // None once `cancel` is cancelled: Go checks the context before each module name (fileloader.go:885) and the partial
 // resolutions would not match the file's imports, so the sequential load, which stops too, takes over.
@@ -1473,7 +1370,8 @@ pub(crate) fn prefetch_resolutions<'db>(
             }
             let module_name = entry.text();
             if module_name.is_empty() || entry.parent().is_some_and(ast::is_source_phase_import) {
-                return None;
+                imports.push(None);
+                continue;
             }
             let mode = get_mode_for_usage_location(
                 get_module_format_file_name(&file),
@@ -1494,11 +1392,12 @@ pub(crate) fn prefetch_resolutions<'db>(
                 } else {
                     Vec::new()
                 };
-                return Some(PrefetchedImport {
-                    resolution: Ok((P::new(ResolvedModule::default()), trace)),
+                imports.push(Some(PrefetchedImport {
+                    resolution: Ok((resolved_module, trace)),
                     mode,
                     prepared: None,
-                });
+                }));
+                continue;
             }
             let resolution =
                 resolve_import(file.db, resolver, module_name, &file_name, mode, redirect);
@@ -1520,7 +1419,7 @@ pub(crate) fn prefetch_resolutions<'db>(
                     &options_for_file,
                     file,
                     module_name,
-                    import_index,
+                    Some(import_index),
                     resolved,
                 );
                 if should_add_file {
@@ -1530,8 +1429,8 @@ pub(crate) fn prefetch_resolutions<'db>(
                         file.db,
                         ReferenceKind::Import,
                         reason_path,
-                        import_index,
-                        synthetic,
+                        Some(import_index),
+                        SyntheticImportKind::None,
                     );
                     prepared = Some(prepare_sub_task(
                         ctx,
@@ -1541,58 +1440,14 @@ pub(crate) fn prefetch_resolutions<'db>(
                     ));
                 }
             }
-            Some(PrefetchedImport { resolution, mode, prepared })
-        };
-        imports.reserve_exact(entries.len());
-        if entries.len() < PARALLEL_RESOLVE_IMPORTS {
-            for (index, &entry) in entries.iter().enumerate() {
-                if cancel.is_canceled() {
-                    return None;
-                }
-                imports.push(prefetch_import(index, entry));
-            }
-        } else {
-            // The caller runs on the worker pool, so this uses the same threads.
-            // While this thread waits for the chunks, it can run jobs of other programs (`tsc -b` with several builders).
-            // What they allocate outside a region of their own must not land in this program's loader region, which is
-            // freed with it.
-            let _outside = tsrs_core::arena::enter_thread_arena();
-            let chunks: Option<Vec<Vec<Option<PrefetchedImport>>>> = entries
-                .par_chunks(RESOLVE_CHUNK)
-                .enumerate()
-                .map(|(chunk_index, chunk)| {
-                    let _regions = crate::programregions::enter(opts.regions.as_deref());
-                    let first = chunk_index * RESOLVE_CHUNK;
-                    let mut resolved = Vec::with_capacity(chunk.len());
-                    for (i, &entry) in chunk.iter().enumerate() {
-                        if cancel.is_canceled() {
-                            return None;
-                        }
-                        resolved.push(prefetch_import(first + i, entry));
-                    }
-                    Some(resolved)
-                })
-                .collect();
-            imports.extend(chunks?.into_iter().flatten());
-        }
-        // As resolve_imports_and_module_augmentations inserts them, in the same order (a failed resolution gets a
-        // default module).
-        for (&(entry, _), import) in entries.iter().zip(&imports) {
-            let Some(import) = import else { continue };
-            let resolved_module = match &import.resolution {
-                Ok((resolved, _)) => *resolved,
-                Err(_) => P::new(ResolvedModule::default()),
-            };
-            resolutions_in_file
-                .insert(import_cache_key(opts, file, entry.text(), import.mode), resolved_module);
+            imports.push(Some(PrefetchedImport { resolution, mode, prepared }));
         }
     }
     Some(PrefetchedResolutions {
         referenced_files,
-        synthetic_imports,
         imports,
         type_references,
-        reason_path: reason_path.into_inner(),
+        reason_path,
         resolutions_in_file,
     })
 }
@@ -1795,32 +1650,6 @@ impl<'db> FileLoader<'db> {
     }
 
     pub(crate) fn resolve_imports_and_module_augmentations(&mut self, ctx: &Context, t: TaskId) {
-        let data = self.tasks[t].data();
-        if let Some(prefetched) = data.prefetched_resolutions.take() {
-            // Only the sub tasks and the first resolution error remain.
-            data.import_helpers_import_specifier = prefetched.synthetic_imports.helpers;
-            data.jsx_runtime_import_specifier = prefetched.synthetic_imports.jsx_runtime;
-            data.resolutions_in_file = prefetched.resolutions_in_file;
-            let mut resolutions_trace = Vec::new();
-            for import in prefetched.imports.into_iter().flatten() {
-                match import.resolution {
-                    Ok((_, trace)) => resolutions_trace.extend(trace),
-                    Err(err) => {
-                        if self.module_resolution_error.is_none() {
-                            self.module_resolution_error = Some(err);
-                        }
-                    }
-                }
-                if let Some(prepared) = import.prepared {
-                    self.add_prepared_sub_task(t, prepared);
-                }
-            }
-            self.tasks[t].data().resolutions_trace = resolutions_trace;
-            return;
-        }
-
-        // Not prefetched (`--singleThreaded`, `--traceResolution` or a round of one file). Keep the loop in sync with
-        // prefetch_resolutions.
         let file = self.tasks[t].file.unwrap();
 
         let imports = file.imports();
@@ -1889,12 +1718,50 @@ impl<'db> FileLoader<'db> {
             let mut resolutions_in_file: ModeAwareCache<'db, P<'db, ResolvedModule<'db>>> =
                 ModeAwareCache::default();
             let mut resolutions_trace = Vec::new();
-            let meta = self.tasks[t].metadata();
+            let prefetched = self.tasks[t].data().prefetched_resolutions.take();
+            if imports_start == 0
+                && let Some(prefetched) = prefetched
+            {
+                // Without synthetic imports the module names are the prefetch's, in its order: its map of
+                // resolutions is the one this loop would build. Only the sub tasks and the first resolution
+                // error remain.
+                resolutions_in_file = prefetched.resolutions_in_file;
+                for import in prefetched.imports.into_iter().flatten() {
+                    match import.resolution {
+                        Ok((_, trace)) => resolutions_trace.extend(trace),
+                        Err(err) => {
+                            if self.module_resolution_error.is_none() {
+                                self.module_resolution_error = Some(err);
+                            }
+                        }
+                    }
+                    if let Some(prepared) = import.prepared {
+                        self.add_prepared_sub_task(t, prepared);
+                    }
+                }
+                let data = self.tasks[t].data();
+                data.resolutions_in_file = resolutions_in_file;
+                data.resolutions_trace = resolutions_trace;
+                return;
+            }
+            let mut prefetched = prefetched.map(|p| p.imports);
+            // The metadata (two strings, cloned) only serves resolution modes the prefetch did not compute.
+            let meta = if prefetched.is_none() || imports_start > 0 {
+                Some(self.tasks[t].metadata())
+            } else {
+                None
+            };
 
             for (index, entry) in module_names.enumerate() {
                 if ctx.is_canceled() {
                     break;
                 }
+                let prefetched_resolution = match prefetched.as_mut() {
+                    Some(prefetched) if index >= imports_start => {
+                        prefetched[index - imports_start].take()
+                    }
+                    _ => None,
+                };
                 let module_name = entry.text();
                 if module_name.is_empty() || entry.parent().is_some_and(ast::is_source_phase_import)
                 {
@@ -1958,36 +1825,18 @@ impl<'db> FileLoader<'db> {
                     continue;
                 }
 
+                let resolved_file_name = resolved_module.resolved_file_name;
                 let import_index = index.checked_sub(imports_start);
-                let (should_add_file, is_js_file_from_node_modules) = resolved_import_sub_task(
-                    &self.project_references,
-                    &*self.host,
-                    &options_for_file,
-                    file,
-                    module_name,
-                    import_index,
-                    &resolved_module,
-                );
-                if should_add_file {
-                    let include_reason = FileIncludeReason::new_referenced(
-                        ReferenceKind::Import,
-                        self.tasks[t].reason_path(),
+                let Some(prepared) = prepared else {
+                    // Not prefetched (`--traceResolution`, a single file, or a synthetic import).
+                    let (should_add_file, is_js_file_from_node_modules) = resolved_import_sub_task(
+                        &self.project_references,
+                        &*self.host,
+                        &options_for_file,
+                        file,
+                        module_name,
                         import_index,
-                        synthetic,
-                    );
-                    self.add_sub_task_normalized(
-                        t,
-                        &ResolvedRef {
-                            file_name: std::borrow::Cow::Borrowed(
-                                resolved_module.resolved_file_name,
-                            ),
-                            increase_depth: resolved_module.is_external_library_import,
-                            elide_on_depth: is_js_file_from_node_modules,
-                            include_reason,
-                            package_id: package_id_ref(&resolved_module.get().package_id),
-                        },
-                        None,
-                        None,
+                        &resolved_module,
                     );
                     if should_add_file {
                         let mut synthetic = SyntheticImportKind::None;
@@ -2138,11 +1987,10 @@ impl<'db> FileLoader<'db> {
         lib_file: Option<P<'db, LibFile>>,
         normalized: Option<(String, Path)>,
     ) {
-        let (normalized_file_path, mut path) = normalized.unwrap_or_else(|| {
-            let normalized_file_path = tspath::normalize_path(&ref_.file_name);
-            let path = self.to_path(&normalized_file_path);
-            (normalized_file_path, path)
-        });
+        let (normalized_file_path, mut path) = match normalized {
+            Some((normalized_file_path, path)) => (normalized_file_path, path),
+            None => (tspath::normalize_path(&ref_.file_name), Path::default()),
+        };
         // A reference to a file that already has a task shares that task's strings (one copy per file name, as Go's
         // strings are shared); the values are equal either way.
         let mut shared_name: Option<std::sync::Arc<str>> = None;
@@ -2327,7 +2175,7 @@ fn source_file_from_reference(
     )
 }
 
-fn is_supported_extension(
+pub(crate) fn is_supported_extension(
     supported_extensions_with_json: &[Vec<String>],
     canonical_file_name: &str,
 ) -> bool {

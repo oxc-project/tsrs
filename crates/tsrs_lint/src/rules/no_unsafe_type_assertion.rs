@@ -110,7 +110,6 @@ impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoUnsafeTypeAssert
         node: P<'db, Node<'db>>,
         context: &mut ScopedRuleContext<'db, 'cx, '_>,
     ) {
-        let expression = node.expression().unwrap();
         let annotation = node.type_node().unwrap();
         if annotation.flags().intersects(NodeFlags::Reparsed) {
             return;

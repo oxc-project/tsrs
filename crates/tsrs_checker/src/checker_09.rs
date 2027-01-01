@@ -1104,7 +1104,10 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         if check_mode == CheckMode::Normal {
             // We can use a cached resolved type if no optionality was included in that type.
             if let Some(symbol) = self.get_symbol_of_declaration(node)
-                && let Some(resolved_type) = self.value_symbol_links.resolved_type(symbol)
+                && let Some(resolved_type) = self
+                    .value_symbol_links
+                    .try_get_if_id_assigned(symbol)
+                    .and_then(|links| links.resolved_type.get())
                 && !(self.strict_null_checks && is_optional_declaration(node))
             {
                 return Some(resolved_type);
@@ -2960,21 +2963,12 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
     /// True when `t` is an object type whose resolved member table answers `get_property_of_type` directly without
     /// apparent-type redirection (including resolved mapped types whose apparent type is `t` itself).
     #[inline]
-    pub(crate) fn has_plain_member_table(t: P<Type>) -> bool {
+    pub(crate) fn has_plain_member_table(t: P<'cx, Type<'db, 'cx>>) -> bool {
         t.flags() == TypeFlags::Object
             && t.object_flags_lazy().intersects(ObjectFlags::MembersResolved)
             && (!t.object_flags().intersects(ObjectFlags::Mapped)
                 || t.as_mapped_type().resolved_apparent_type.get() == Some(t))
             && !t.symbol().is_some_and(|s| s.flags().intersects(SymbolFlags::ValueModule))
-    }
-
-    #[inline]
-    fn has_member_in_plain_table(t: P<Type>, key: HashedName<'_>) -> bool {
-        if let Some(lazy) = get_lazy_state(t) {
-            lazy.layout.members.index_of_hashed(key).is_some()
-        } else {
-            t.as_structured_type().members().is_some_and(|m| m.lookup_hashed(key).is_some())
-        }
     }
 
     // checker.go:19205
@@ -3657,7 +3651,7 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
         let mut applicable_info: Option<P<'cx, IndexInfo<'db, 'cx>>> = None;
         // Value types of all applicable index signatures, collected only when there is more than one.
         // tsrs: Go's nil slice is an empty `SmallVec`, which also leaves up to four on the stack.
-        let mut applicable_types: SmallVec<[P<'cx, Type<'db, 'cx>>; 4]> = SmallVec::new();
+        let mut applicable_types: SmallVec<P<'cx, Type<'db, 'cx>>, 4> = SmallVec::new();
         let mut is_readonly = true;
         for &info in index_infos {
             if info.key_type == Some(self.string_type) {
@@ -4744,6 +4738,6 @@ impl<'db: 'cx, 'cx> Checker<'db, 'cx> {
 
 /// See `Checker::resolved_property_source`.
 pub(crate) struct ResolvedPropertySource<'db, 'cx> {
-    t: P<'cx, Type<'db, 'cx>>,
-    epoch: u32,
+    pub(crate) t: P<'cx, Type<'db, 'cx>>,
+    pub(crate) epoch: u32,
 }

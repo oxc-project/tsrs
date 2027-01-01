@@ -271,13 +271,14 @@ impl<'db> CommandLineParser<'db, '_> {
         file_name: &str,
         fs: Option<&dyn FS>,
     ) {
-        let file_name = tspath::get_normalized_absolute_path(file_name, &self.current_directory);
+        let absolute_file_name =
+            tspath::get_normalized_absolute_path(file_name, &self.current_directory);
         let use_case_sensitive_file_names = match fs {
             Some(fs) => fs.use_case_sensitive_file_names(),
             None => false,
         };
         let path = tspath::to_path(
-            &typed_file_name,
+            &absolute_file_name,
             &self.current_directory,
             use_case_sensitive_file_names,
         );
@@ -289,7 +290,7 @@ impl<'db> CommandLineParser<'db, '_> {
         let errors = std::mem::take(&mut self.errors);
         let (file_contents, errors) = try_read_file(
             db,
-            &file_name,
+            &absolute_file_name,
             |file_name| match fs {
                 None => None,
                 Some(fs) => fs.read_file(file_name),

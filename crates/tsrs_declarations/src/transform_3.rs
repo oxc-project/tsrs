@@ -59,14 +59,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
         node: P<'db, Node<'db>>,
         params: Option<P<'db, NodeList<'db>>>,
     ) -> Option<P<'db, NodeList<'db>>> {
-        if !self
-            .resolver
-            .get_effective_declaration_flags(
-                self.emit_context().parse_node(Some(node)).unwrap(),
-                ModifierFlags::Private,
-            )
-            .is_empty()
-        {
+        if self.omits_types_of(node) {
             return None;
         }
         let mut type_parameters = self.visitor().visit_nodes(params);
@@ -89,7 +82,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
                 node,
                 self.enclosing_declaration.get(),
                 DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-                DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                self.internal_flags(),
                 Rc::<ScopedSymbolTrackerImpl<'db, 'cx>>::clone(&self.tracker),
             )
         {
@@ -110,15 +103,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
         node: P<'db, Node<'db>>,
         params: P<'db, NodeList<'db>>,
     ) -> P<'db, NodeList<'db>> {
-        if !self
-            .resolver
-            .get_effective_declaration_flags(
-                self.emit_context().parse_node(Some(node)).unwrap(),
-                ModifierFlags::Private,
-            )
-            .is_empty()
-            || params.nodes().is_empty()
-        {
+        if self.omits_types_of(node) || params.nodes().is_empty() {
             return self.factory().new_node_list(Vec::new());
         }
         let mut results = Vec::with_capacity(params.nodes().len());

@@ -172,7 +172,7 @@ impl<'db> LanguageService<'db> {
                                     || ast::is_class_expression(node))
                         });
                     } else {
-                        declarations = Vec::new();
+                        declarations.clear();
                     }
                 } else {
                     declarations.retain(|&node| node != called_declaration);

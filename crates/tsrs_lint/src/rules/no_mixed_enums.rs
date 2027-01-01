@@ -1,6 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_mixed_enums/no_mixed_enums.go`.
 
-use tsrs_ast::{self as ast, Kind, Node, SymbolFlags};
+use tsrs_ast::{Kind, Node};
 use tsrs_checker::TypeFlags;
 use tsrs_core::P;
 
@@ -23,15 +23,17 @@ fn get_member_type<'db>(
     };
     match initializer.kind() {
         Kind::NumericLiteral => AllowedType::Number,
-        Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral | Kind::TemplateExpression => {
-            AllowedType::String
+        Kind::StringLiteral => AllowedType::String,
+        _ => {
+            let t = context.checker.get_type_at_location(initializer);
+            if t.flags().intersects(TypeFlags::StringLike) {
+                AllowedType::String
+            } else if t.flags().intersects(TypeFlags::NumberLike) {
+                AllowedType::Number
+            } else {
+                AllowedType::Unknown
+            }
         }
-        Kind::BigIntLiteral
-        | Kind::TrueKeyword
-        | Kind::FalseKeyword
-        | Kind::NullKeyword
-        | Kind::RegularExpressionLiteral => AllowedType::Unknown,
-        _ => get_allowed_type_for_node(context, initializer),
     }
 }
 
@@ -82,7 +84,7 @@ impl<'db, 'cx> Rule<'db, tsrs_checker::Checker<'db, 'cx>> for NoMixedEnums {
             }
             if current_type != desired_type {
                 context.report_node(
-                    member.as_enum_member().initializer().map_or(member, ast::skip_parentheses),
+                    member.as_enum_member().initializer().unwrap_or(member),
                     RuleMessage {
                         id: "mixed".into(),
                         description: "Mixing number and string enums can be confusing.".into(),

@@ -2,10 +2,11 @@ use tsrs_checker::mappercache::MapperCache;
 use tsrs_checker::*;
 use tsrs_core::P;
 
-fn types(count: u32) -> Vec<P<Type>> {
+fn types<'db: 'cx, 'cx>(db: CheckerDb<'db, 'cx>, count: u32) -> Vec<P<'cx, Type<'db, 'cx>>> {
     (1..=count)
         .map(|id| {
             Type::alloc(
+                db,
                 TypeFlags::Any,
                 ObjectFlags::None,
                 TypeId(id.wrapping_mul(77)),
@@ -17,7 +18,9 @@ fn types(count: u32) -> Vec<P<Type>> {
 
 #[test]
 fn a_cleared_mapper_cache_holds_nothing_of_before() {
-    let types = types(300);
+    let config = tsrs_tsoptions::ConfigStorage::new();
+    let db = &CheckerStorage::new(&config);
+    let types = types(db, 300);
     let mut cache = MapperCache::default();
     for round in 0..400usize {
         let n = round * 37 % 300;

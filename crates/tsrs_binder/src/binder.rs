@@ -252,7 +252,7 @@ impl<'db> Binder<'db> {
         // Only the binder sees the cells. Publish an immutable reference
         // after consuming a fresh slot from this block.
         let slot = self.single_declarations.split_off_first().unwrap();
-        assert!(slot.set(declaration).is_ok());
+        slot.set(declaration).unwrap();
         slot.get().unwrap()
     }
 

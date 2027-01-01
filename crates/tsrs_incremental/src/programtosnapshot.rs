@@ -22,6 +22,15 @@ pub fn program_to_snapshot<'db>(
     old_program: Option<&Program<'db>>,
     hash_with_text: bool,
 ) -> Arc<Snapshot<'db>> {
+    program_to_snapshot_with_options(program, old_program, hash_with_text, true)
+}
+
+pub fn program_to_snapshot_with_options<'db>(
+    program: &CompilerProgram<'db>,
+    old_program: Option<&Program<'db>>,
+    hash_with_text: bool,
+    include_ambient_references: bool,
+) -> Arc<Snapshot<'db>> {
     if let Some(old_program) = old_program
         && old_program.compiler_program().is_some_and(|p| std::ptr::eq(p, program))
     {
@@ -38,6 +47,7 @@ pub fn program_to_snapshot<'db>(
         program,
         old_program,
         snapshot: &snapshot,
+        include_ambient_references,
         global_file_removed: false,
         has_deleted_files: false,
         global_scope_lost: false,
@@ -71,6 +81,7 @@ struct ToProgramSnapshot<'db, 'a> {
     program: &'a CompilerProgram<'db>,
     old_program: Option<&'a Program<'db>>,
     snapshot: &'a Snapshot<'db>,
+    include_ambient_references: bool,
     global_file_removed: bool,
     // Files of the old state that the new program does not have (compute_program_file_changes).
     has_deleted_files: bool,
@@ -237,13 +248,6 @@ impl<'db> ToProgramSnapshot<'db, '_> {
         let new_options = self.snapshot.options();
         let canonical_diagnostics = self.program.uses_canonical_diagnostics();
         let include_ambient_references = self.include_ambient_references;
-        let empty_ambient_module_files: AmbientModuleFiles =
-            Arc::new((Vec::new(), rustc_hash::FxHashSet::default(), Arc::new(Set::default())));
-        let needs_checker_references = |file: P<SourceFile>| {
-            include_ambient_references
-                || !file.imports().is_empty()
-                || !file.module_augmentations().is_empty()
-        };
         // programtosnapshot.go:91: Go queues the per-file work on a work group and lets each function store into the
         // snapshot's sync maps. Here the per-file work runs on the program's worker pool and only reads shared state;
         // its results are stored in file order afterwards, so the maps are filled in the same order as a sequential run.
@@ -279,7 +283,12 @@ impl<'db> ToProgramSnapshot<'db, '_> {
             } else {
                 let checker_references = checker_references.unwrap_or_else(|| {
                     self.program.with_type_checker(&Context::default(), Some(file), |checker| {
-                        checker_references_of(file, checker, &ambient_module_files_by_checker)
+                        checker_references_of(
+                            file,
+                            checker,
+                            &ambient_module_files_by_checker,
+                            include_ambient_references,
+                        )
                     })
                 });
                 referenced_files_of(
@@ -406,6 +415,7 @@ impl<'db> ToProgramSnapshot<'db, '_> {
                             file,
                             checker,
                             &ambient_module_files_by_checker,
+                            include_ambient_references,
                         ));
                     },
                 );
@@ -739,6 +749,7 @@ fn checker_references_of<'db>(
     file: P<'db, SourceFile<'db>>,
     checker: &mut Checker<'db, '_>,
     ambient_module_files_by_checker: &AmbientModuleFilesByChecker<'db>,
+    include_ambient_references: bool,
 ) -> CheckerReferences<'db> {
     let mut import_files: Vec<P<'db, SourceFile<'db>>> = Vec::new();
     let mut augmentation_files: Vec<P<'db, SourceFile<'db>>> = Vec::new();
@@ -756,6 +767,11 @@ fn checker_references_of<'db>(
             checker,
             module_name,
         );
+    }
+    if !include_ambient_references {
+        let ambient_module_files =
+            Arc::new((Vec::new(), rustc_hash::FxHashSet::default(), Arc::new(Set::default())));
+        return CheckerReferences { import_files, augmentation_files, ambient_module_files };
     }
     // From ambient modules. A checker's ambient modules and their declarations are fixed once it is initialized,
     // so their declaring files are collected once per checker and only filtered per file.

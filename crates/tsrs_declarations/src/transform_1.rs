@@ -138,13 +138,13 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     }
 
     // Whether `node` is the implementation of a function with overloads, which a declaration file leaves out.
-    pub(crate) fn omits_implementation(&self, node: P<Node>) -> bool {
+    pub(crate) fn omits_implementation(&self, node: P<'db, Node<'db>>) -> bool {
         self.resolver.is_implementation_of_overload(node)
             && !(self.shape_text.get() && self.resolver.shows_implementation(node))
     }
 
     // Whether `node` is a private member, whose types a declaration file leaves out.
-    pub(crate) fn omits_types_of(&self, node: P<Node>) -> bool {
+    pub(crate) fn omits_types_of(&self, node: P<'db, Node<'db>>) -> bool {
         !self.shape_text.get()
             && self.resolver.get_effective_declaration_flags(
                 self.emit_context().parse_node(Some(node)).unwrap(),
@@ -155,6 +155,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
     // transform.go:146
     pub(crate) fn should_strip_internal(&self, node: Option<P<'db, Node<'db>>>) -> bool {
         self.state.strip_internal
+            && !self.shape_text.get()
             && node.is_some()
             && self.is_internal_declaration(node, self.state.current_source_file.get().unwrap())
     }
@@ -1449,11 +1450,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
         &self,
         input: P<'db, Node<'db>>,
     ) -> Option<P<'db, Node<'db>>> {
-        if self.resolver.get_effective_declaration_flags(
-            self.emit_context().parse_node(Some(input)).unwrap(),
-            ModifierFlags::Private,
-        ) != ModifierFlags::None
-        {
+        if self.omits_types_of(input) {
             self.omit_private_method_type(input)
         } else if ast::is_private_identifier(input.name().unwrap()) {
             None
@@ -1472,11 +1469,7 @@ impl<'db: 'cx, 'cx> ScopedDeclarationTransformer<'db, 'cx> {
 
     // transform.go:1140
     fn transform_method_declaration(&self, input: P<'db, Node<'db>>) -> Option<P<'db, Node<'db>>> {
-        if self.resolver.get_effective_declaration_flags(
-            self.emit_context().parse_node(Some(input)).unwrap(),
-            ModifierFlags::Private,
-        ) != ModifierFlags::None
-        {
+        if self.omits_types_of(input) {
             self.omit_private_method_type(input)
         } else if ast::is_private_identifier(input.name().unwrap()) {
             None

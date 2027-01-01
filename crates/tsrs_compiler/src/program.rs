@@ -337,7 +337,7 @@ pub struct ProgramData<'db> {
     pub(crate) leaf_pass_started: std::sync::atomic::AtomicBool,
     // tsrs-only: set once every file is bound, so `bind_source_files_ctx` scans them only until then.
     pub(crate) all_files_bound: OnceLock<()>,
-    pub(crate) js_emit_const_enum_names: OnceLock<FxHashSet<&'static str>>,
+    pub(crate) js_emit_const_enum_names: OnceLock<FxHashSet<&'db str>>,
     // tsrs-only: the files that can be leaves and that another file refers to (`fileregions::prepare`).
     pub(crate) leaf_referred: OnceLock<rustc_hash::FxHashSet<P<'db, SourceFile<'db>>>>,
     // tsrs-only: `checkerpool::tsgo_default_check_slots`, built on first use.
@@ -396,7 +396,7 @@ impl<'db> Program<'db> {
 
     fn publish(self) -> Arc<Self> {
         let program = Arc::new(self);
-        assert!(program.owner.set(Arc::downgrade(&program)).is_ok());
+        program.owner.set(Arc::downgrade(&program)).unwrap();
         program
     }
 
@@ -552,9 +552,9 @@ impl<'db> Program<'db> {
     }
 
     /// tsrs-only: whether `config` is the program's own config or the one it resolved the reference at `path` to.
-    pub fn uses_config(&self, path: &Path, config: P<ParsedCommandLine>) -> bool {
-        let mapper = self.project_reference_file_mapper;
-        let same = |c: P<ParsedCommandLine>| c.addr() == config.addr();
+    pub fn uses_config(&self, path: &Path, config: P<'db, ParsedCommandLine<'db>>) -> bool {
+        let mapper = &self.project_reference_file_mapper;
+        let same = |c: P<'db, ParsedCommandLine<'db>>| c.addr() == config.addr();
         same(self.command_line())
             || same(mapper.config)
             || mapper.config_to_project_reference.get(path).copied().flatten().is_some_and(same)
@@ -695,11 +695,7 @@ fn full_pool(for_cli: bool) -> &'static (rayon::ThreadPool, bool) {
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .filter(|&n| n > 0)
-            .unwrap_or_else(|| {
-                std::thread::available_parallelism()
-                    .map_or(1, std::num::NonZero::get)
-                    .min(PARSE_THREAD_CAP)
-            });
+            .unwrap_or_else(|| tsrs_core::cores::available().min(PARSE_THREAD_CAP));
         let deep_stacks = for_cli && usize::BITS == 64 && crate::checkerpool::is_cli_driver();
         let stack = if deep_stacks { crate::checkerpool::CHECKER_STACK_SIZE } else { 256 << 20 };
         (build_worker_pool(threads, stack), deep_stacks)
@@ -1419,6 +1415,35 @@ impl<'db> Program<'db> {
         };
         pool.for_each_checker_group_do(ctx, files, self.single_threaded(), cb);
         true
+    }
+
+    pub fn for_each_checker_group_with_post(
+        &self,
+        ctx: &Context,
+        files: &[P<'db, SourceFile<'db>>],
+        allow_steal: bool,
+        split_declarations: bool,
+        action: impl Fn(&mut tsrs_checker::PooledChecker<'db, 'db>, usize, P<'db, SourceFile<'db>>)
+        + Sync,
+        after: impl Fn(&mut tsrs_checker::PooledChecker<'db, 'db>, &[(usize, P<'db, SourceFile<'db>>)])
+        + Sync,
+    ) -> bool {
+        let Some(pool) = self.compiler_checker_pool() else { return false };
+        pool.for_each_checker_group_do_with_post(
+            ctx,
+            files,
+            allow_steal,
+            split_declarations,
+            &action,
+            &after,
+        );
+        true
+    }
+
+    pub fn renew_checkers(&self, files: &[P<'db, SourceFile<'db>>]) {
+        if let Some(pool) = self.compiler_checker_pool() {
+            pool.renew_checkers(files);
+        }
     }
 
     pub(crate) fn scoped_build_checkers(&self) -> bool {

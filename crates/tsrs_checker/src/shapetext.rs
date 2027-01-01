@@ -21,10 +21,11 @@ use tsrs_scanner::get_source_text_of_node_from_source_file;
 use crate::*;
 
 /// Adds to `out` what the checker or a lint rule can read from `declaration` in another file, besides its type.
-pub fn write_declaration_facts(declaration: P<Node>, out: &mut String) {
+pub fn write_declaration_facts<'db>(declaration: P<'db, Node<'db>>, out: &mut String) {
     let Some(file) = ast::get_source_file_of_node(declaration) else { return };
-    let text_of =
-        |node: P<Node>| get_source_text_of_node_from_source_file(file, node, false /*trivia*/);
+    let text_of = |node: P<'db, Node<'db>>| {
+        get_source_text_of_node_from_source_file(file, node, false /*trivia*/)
+    };
     let is_function = ast::is_function_like(declaration);
     let _ = write!(out, "\0{}", declaration.kind() as i16);
 
@@ -142,7 +143,7 @@ pub fn write_declaration_facts(declaration: P<Node>, out: &mut String) {
 }
 
 /// The name of the statement at the top level of a file that `declaration` is in. Empty if it has none, or several.
-fn top_level_name(declaration: P<Node>) -> &'static str {
+fn top_level_name<'db>(declaration: P<'db, Node<'db>>) -> &'db str {
     let mut variable = None;
     let mut node = declaration;
     while let Some(parent) = node.parent().filter(|&parent| !ast::is_source_file(parent)) {
@@ -175,18 +176,18 @@ fn top_level_name(declaration: P<Node>) -> &'static str {
 }
 
 /// What the comments before one printed node say.
-struct Marks {
-    enclosing_file: Option<P<SourceFile>>,
+struct Marks<'db> {
+    enclosing_file: Option<P<'db, SourceFile<'db>>>,
     text: String,
     /// The other files that the declarations are in, which `text` names by their position here.
-    files: Vec<P<SourceFile>>,
+    files: Vec<P<'db, SourceFile<'db>>>,
     /// Those files, with the names that the declarations are under.
-    names: Vec<(P<SourceFile>, &'static str)>,
-    seen: FxHashSet<P<Node>>,
+    names: Vec<(P<'db, SourceFile<'db>>, &'db str)>,
+    seen: FxHashSet<P<'db, Node<'db>>>,
 }
 
-impl Marks {
-    fn file_of(&mut self, declaration: P<Node>) {
+impl<'db> Marks<'db> {
+    fn file_of(&mut self, declaration: P<'db, Node<'db>>) {
         if let Some(file) = ast::get_source_file_of_node(declaration)
             && Some(file) != self.enclosing_file
         {
@@ -202,7 +203,7 @@ impl Marks {
         }
     }
 
-    fn declaration(&mut self, c: &mut Checker, declaration: P<Node>) {
+    fn declaration<'cx>(&mut self, c: &mut Checker<'db, 'cx>, declaration: P<'db, Node<'db>>) {
         self.file_of(declaration);
         write_declaration_facts(declaration, &mut self.text);
         self.bases(c, declaration);
@@ -210,7 +211,7 @@ impl Marks {
 
     /// Adds the members that the class or interface member `declaration` overrides or implements: it inherits their doc
     /// comments. The text does not name the classes and interfaces that it inherits from.
-    fn bases(&mut self, c: &mut Checker, declaration: P<Node>) {
+    fn bases<'cx>(&mut self, c: &mut Checker<'db, 'cx>, declaration: P<'db, Node<'db>>) {
         let Some(mut container) = declaration.parent() else { return };
         if container.kind() == Kind::Constructor
             && let Some(class) = container.parent()
@@ -258,7 +259,10 @@ impl Marks {
 /// Whether another file can see the implementation `node` of a function with overloads.
 ///
 /// One that does not directly follow them counts as one more, and an overload that another file adds is compared with it.
-pub fn shows_implementation(c: &mut Checker, node: P<Node>) -> bool {
+pub fn shows_implementation<'db: 'cx, 'cx>(
+    c: &mut Checker<'db, 'cx>,
+    node: P<'db, Node<'db>>,
+) -> bool {
     let Some(symbol) = c.get_symbol_of_declaration(node) else { return false };
     let file = ast::get_source_file_of_node(node);
     symbol.declarations().iter().any(|&other| ast::get_source_file_of_node(other) != file)
@@ -267,12 +271,12 @@ pub fn shows_implementation(c: &mut Checker, node: P<Node>) -> bool {
             .any(|signature| signature.declaration() == Some(node))
 }
 
-impl NodeBuilderImpl {
+impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
     pub(crate) fn prints_shape_text(&self) -> bool {
         self.ctx().internal_flags.get().intersects(InternalFlags::ShapeText)
     }
 
-    fn mark(&self, node: P<Node>, text: &str) {
+    fn mark(&self, node: P<'db, Node<'db>>, text: &str) {
         self.e.add_synthetic_leading_comment(
             node,
             Kind::MultiLineCommentTrivia,
@@ -281,7 +285,7 @@ impl NodeBuilderImpl {
         );
     }
 
-    fn mark_with(&self, node: P<Node>, add: impl FnOnce(&mut Marks)) {
+    fn mark_with(&self, node: P<'db, Node<'db>>, add: impl FnOnce(&mut Marks<'db>)) {
         if !self.prints_shape_text() {
             return;
         }
@@ -302,7 +306,12 @@ impl NodeBuilderImpl {
     }
 
     /// `node` starts with the name of `symbol`. If that is a module, `member` is the name in it that `node` goes on with.
-    pub(crate) fn mark_module(&self, node: P<Node>, symbol: P<Symbol>, member: Option<P<Symbol>>) {
+    pub(crate) fn mark_module(
+        &self,
+        node: P<'db, Node<'db>>,
+        symbol: P<'db, Symbol<'db>>,
+        member: Option<P<'db, Symbol<'db>>>,
+    ) {
         if !self.prints_shape_text() || symbol.flags().intersects(SymbolFlags::TypeParameter) {
             return;
         }
@@ -342,7 +351,12 @@ impl NodeBuilderImpl {
     }
 
     /// `node` is the object type `t`, with its members.
-    pub(crate) fn mark_object_type(&self, c: &mut Checker, node: P<Node>, t: P<Type>) {
+    pub(crate) fn mark_object_type(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+        node: P<'db, Node<'db>>,
+        t: P<'cx, Type<'db, 'cx>>,
+    ) {
         self.mark_with(node, |marks| {
             // The instance of a class, which `no-misused-spread` reports, can have no members.
             for &declaration in t.symbol().map_or(&[][..], |symbol| symbol.declarations()) {
@@ -362,9 +376,9 @@ impl NodeBuilderImpl {
     /// `node` is made from `declarations`.
     pub(crate) fn mark_declarations(
         &self,
-        c: &mut Checker,
-        node: P<Node>,
-        declarations: impl IntoIterator<Item = P<Node>>,
+        c: &mut Checker<'db, 'cx>,
+        node: P<'db, Node<'db>>,
+        declarations: impl IntoIterator<Item = P<'db, Node<'db>>>,
     ) {
         self.mark_with(node, |marks| {
             for declaration in declarations {
@@ -374,7 +388,12 @@ impl NodeBuilderImpl {
     }
 
     /// `node` is `signature`.
-    pub(crate) fn mark_signature(&self, c: &mut Checker, node: P<Node>, signature: P<Signature>) {
+    pub(crate) fn mark_signature(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+        node: P<'db, Node<'db>>,
+        signature: P<'cx, Signature<'db, 'cx>>,
+    ) {
         let Some(declaration) = signature.declaration().filter(|_| self.prints_shape_text()) else {
             return;
         };
@@ -390,7 +409,7 @@ impl NodeBuilderImpl {
     }
 
     /// `node` is the first text of an object type, which [`Self::mark_repeated_type`] refers to.
-    pub(crate) fn mark_first_type(&self, node: Option<P<Node>>) {
+    pub(crate) fn mark_first_type(&self, node: Option<P<'db, Node<'db>>>) {
         if let Some(node) = node.filter(|_| self.prints_shape_text()) {
             let number = self.shape_types.get() + 1;
             self.shape_types.set(number);
@@ -399,7 +418,11 @@ impl NodeBuilderImpl {
     }
 
     /// `node` is a copy of `first`, whose comments are not copied.
-    pub(crate) fn mark_repeated_type(&self, node: Option<P<Node>>, first: Option<P<Node>>) {
+    pub(crate) fn mark_repeated_type(
+        &self,
+        node: Option<P<'db, Node<'db>>>,
+        first: Option<P<'db, Node<'db>>>,
+    ) {
         if let (Some(node), Some(first), true) = (node, first, self.prints_shape_text()) {
             self.e
                 .set_synthetic_leading_comments(node, self.e.get_synthetic_leading_comments(first));
@@ -407,14 +430,19 @@ impl NodeBuilderImpl {
     }
 
     /// `node` is a type whose literals widen in another variable: that of `on ? "a" : "b"`, but not of an annotation.
-    pub(crate) fn mark_widening(&self, node: P<Node>) {
+    pub(crate) fn mark_widening(&self, node: P<'db, Node<'db>>) {
         if self.prints_shape_text() {
             self.mark(node, "widening");
         }
     }
 
     /// `node` is the type of `declaration`.
-    pub(crate) fn mark_constant(&self, c: &mut Checker, node: P<Node>, declaration: P<Node>) {
+    pub(crate) fn mark_constant(
+        &self,
+        c: &mut Checker<'db, 'cx>,
+        node: P<'db, Node<'db>>,
+        declaration: P<'db, Node<'db>>,
+    ) {
         if self.prints_shape_text()
             && ast::is_variable_declaration(declaration)
             && ast::is_var_const(declaration)

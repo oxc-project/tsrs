@@ -1,7 +1,7 @@
 //! Port of tsgolint's `internal/rules/no_unsafe_return/no_unsafe_return.go`.
 
 use tsrs_ast::{self as ast, Kind, ModifierFlags, Node};
-use tsrs_checker::{Signature, SignatureKind, Type, TypeFlags};
+use tsrs_checker::{Signature, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
@@ -29,7 +29,7 @@ fn report<'db, 'cx>(
         text
     };
     let mut expected = None;
-    if expects_type && let Some(signature) = expected_signature {
+    if expects_type && let Some(&signature) = signatures.first() {
         let ty = context.checker.get_return_type_of_signature_exported(signature);
         expected = Some(if utils::is_intrinsic_error_type(ty) {
             "error".into()
@@ -154,7 +154,7 @@ fn check_return<'db>(
                 .flags()
                 .intersects(TypeFlags::Any)
         {
-            report(context, reporting_node, constrained_return_node_type, signatures.first().copied(), function.type_node().is_some() || contextual.is_some(), RuleMessage {
+            report(context, reporting_node, constrained_return_node_type, &signatures, function.type_node().is_some() || contextual.is_some(), RuleMessage {
                         id: "unsafeReturnThis".into(),
                         description: format!("Unsafe return of a value of type {type_string}. `this` is typed as `any`."),
                         help: "Enable `noImplicitThis` or add an explicit `this` parameter to the function.".into(),
@@ -165,7 +165,7 @@ fn check_return<'db>(
             context,
             reporting_node,
             constrained_return_node_type,
-            signatures.first().copied(),
+            &signatures,
             function.type_node().is_some() || contextual.is_some(),
             RuleMessage {
                 id: "unsafeReturn".into(),
@@ -175,9 +175,7 @@ fn check_return<'db>(
         );
         return;
     }
-    let Some(&signature) =
-        context.checker.get_signatures_of_type(function_type, SignatureKind::Call).first()
-    else {
+    let Some(&signature) = signatures.first() else {
         return;
     };
     let function_return_type = context.checker.get_return_type_of_signature_exported(signature);
@@ -200,7 +198,7 @@ fn check_return<'db>(
             context,
             reporting_node,
             constrained_return_node_type,
-            Some(signature),
+            &signatures,
             function.type_node().is_some() || contextual.is_some(),
             RuleMessage {
                 id: "unsafeReturnAssignment".into(),

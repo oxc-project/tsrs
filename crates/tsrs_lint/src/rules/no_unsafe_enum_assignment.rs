@@ -4,7 +4,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{self as ast, Kind, Node};
 use tsrs_checker::{
-    CheckMode, Checker, ContextFlags, ElementFlags, ObjectFlags, SignatureKind, Type, TypeFlags,
+    CheckMode, Checker, ContextFlags, ElementFlags, LiteralValue, ObjectFlags, Type, TypeFlags,
 };
 use tsrs_core::P;
 
@@ -304,9 +304,8 @@ fn report<'db, 'cx>(
     types: &[P<'cx, Type<'db, 'cx>>],
 ) {
     let names = describe(context.checker, types);
-    let node = ast::skip_parentheses(node);
     let mut range = trim_node_range(context.source_file, node);
-    if matches!(node.kind(), Kind::Parameter | Kind::BindingElement) {
+    if node.kind() == Kind::Parameter {
         range.pos = trim_node_range(context.source_file, node.name().unwrap()).pos;
     }
     context.report_range(range, id.message(&names));
@@ -424,14 +423,7 @@ impl<'db, 'cx> NoUnsafeEnumAssignment<'db, 'cx> {
         }
         let sender_arguments = type_arguments(checker, sender);
         let receiver_arguments = type_arguments(checker, receiver);
-        if !sender_arguments.is_empty()
-            && sender_arguments.len() == receiver_arguments.len()
-            && self.type_arguments_aligned(
-                checker,
-                sender.target().expect("reference target"),
-                receiver.target().expect("reference target"),
-            )
-        {
+        if sender_arguments.len() == receiver_arguments.len() {
             for (&argument, &receiver_argument) in sender_arguments.iter().zip(receiver_arguments) {
                 if self.deep_mismatch(
                     checker,
@@ -699,7 +691,12 @@ impl<'db, 'cx> NoUnsafeEnumAssignment<'db, 'cx> {
         let name = node.name().unwrap();
         let member_name = match name.kind() {
             Kind::ComputedPropertyName => {
-                utils::get_static_string_value(context.checker, name.expression().unwrap())
+                let t = context.checker.get_type_at_location(name.expression().unwrap());
+                if t.flags().intersects(TypeFlags::StringLiteral | TypeFlags::NumberLiteral) {
+                    literal_member_name(t)
+                } else {
+                    None
+                }
             }
             Kind::Identifier | Kind::StringLiteral | Kind::NumericLiteral => {
                 Some(name.text().to_string())
@@ -755,10 +752,7 @@ impl<'db, 'cx> NoUnsafeEnumAssignment<'db, 'cx> {
         for &declaration in symbol.declarations() {
             receivers.extend(mapped_key_constraint_types(context.checker, declaration));
         }
-        if !receivers
-            .iter()
-            .any(|&receiver| !utils::get_enum_types(context.checker, receiver).is_empty())
-        {
+        if receivers.is_empty() {
             return;
         }
         let sender = context.checker.get_type_at_location(expression.argument_expression);

@@ -378,7 +378,7 @@ fn test_response_file_parsing() {
 
     // The message has the argument as typed.
     let host = new_vfs_parse_config_host(&[("/project/args.txt", "\"abc")], "/project", true);
-    let parsed = parse_command_line(&args(&["@args.txt"]), host);
+    let parsed = parse_command_line(db, &args(&["@args.txt"]), &host);
     assert_eq!(parsed.errors.len(), 1);
     assert_eq!(parsed.errors[0].code(), 6045);
     assert_eq!(parsed.errors[0].message_args(), ["args.txt"]);

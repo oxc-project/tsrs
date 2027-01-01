@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use tsrs_ast as ast;
 use tsrs_ast::*;

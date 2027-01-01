@@ -171,6 +171,7 @@ impl<'db: 'cx, 'cx> NodeBuilderContext<'db, 'cx> {
 /// Go `NodeBuilderImpl`. Its methods take `&self` plus `c: &mut Checker`
 /// (Go's `ch` field is dropped: `b.ch.foo()` -> `c.foo()`).
 pub struct NodeBuilderImpl<'db, 'cx> {
+    pub(crate) shape_types: std::cell::Cell<u32>,
     // host members
     /// Go `f = e.Factory.AsNodeFactory()`: a handle to the emit context's factory (same hooks, so created nodes are
     /// marked synthesized). All factory methods take `&self`, so calls nest: `b.f.new_x(b.f.new_y())`.

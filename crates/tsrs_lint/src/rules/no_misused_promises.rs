@@ -8,10 +8,8 @@ use tsrs_core::{P, json::Value};
 use crate::protocol::{Diagnostic, LabeledRange, Range, RuleMessage};
 use crate::rule::{Listener, Rule, ScopedRuleContext, trim_node_range};
 use crate::utils::{
-    get_constrained_type_at_location, get_function_head_loc, get_heritage_clauses,
-    get_static_member_access_value, get_well_known_symbol_property_of_type,
-    is_array_method_call_with_predicate, is_builtin_symbol_like, is_rest_parameter_declaration,
-    is_thenable_type, union_type_parts, visit_function_type_parts,
+    get_function_head_loc, get_heritage_clauses, is_array_method_call_with_predicate,
+    is_rest_parameter_declaration, is_thenable_type, union_type_parts,
 };
 
 struct ChecksVoidReturn {
@@ -537,9 +535,12 @@ fn void_function_arguments<'db, 'cx>(
             }
         }
     }
-    result.void_indices.retain(|index| !result.thenable_indices.contains(index));
-    for index in &result.thenable_indices {
-        result.expectations.remove(index);
+    for index in result.thenable_indices.iter().copied() {
+        if let Some(position) = result.void_indices.iter().position(|&candidate| candidate == index)
+        {
+            result.void_indices.remove(position);
+            result.expectations.remove(&index);
+        }
     }
     result
 }
@@ -610,7 +611,7 @@ impl<'db> NoMisusedPromises<'db> {
         let Some(node) = node else {
             return;
         };
-        if !self.checked_nodes.insert(node) {
+        if ast::is_assignment_expression(node, false) || !self.checked_nodes.insert(node) {
             return;
         }
         let node = ast::skip_parentheses(node);
@@ -821,9 +822,7 @@ impl<'db> NoMisusedPromises<'db> {
                 else {
                     return;
                 };
-                let Some(property) = union_type_parts(&object_type)
-                    .iter()
-                    .find_map(|&part| context.checker.get_property_of_type(part, name.text()))
+                let Some(property) = context.checker.get_property_of_type(object_type, name.text())
                 else {
                     return;
                 };
@@ -925,27 +924,10 @@ impl<'db> NoMisusedPromises<'db> {
         let (Some(initializer), Some(annotation)) = (node.initializer(), node.type_node()) else {
             return;
         };
-        if ast::is_var_using(node) && initializer_dispose_returns_thenable(context, initializer) {
-            report_node(context, initializer, MessageId::VoidReturnVariable.message(), None);
-        }
-        let Some(annotation) = node.type_node() else {
-            return;
-        };
-        let name = node.name().unwrap();
-        let t = context.checker.get_type_at_location(name);
-        if has_dispose_member_matching(context, name, t, is_void_returning_function_type)
-            && initializer_dispose_returns_thenable(context, initializer)
-        {
-            report_node(
-                context,
-                initializer,
-                MessageId::VoidReturnVariable.message(),
-                Some(VoidExpectation { declaration: node, ty: t }),
-            );
-        }
         if !is_possibly_function_type(annotation) {
             return;
         }
+        let t = context.checker.get_type_at_location(node.name().unwrap());
         if is_void_returning_function_type(context, initializer, t)
             && returns_thenable(context, initializer)
         {

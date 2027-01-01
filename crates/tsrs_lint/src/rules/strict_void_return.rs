@@ -261,7 +261,7 @@ impl StrictVoidReturn {
                     .checker
                     .get_type_of_symbol_at_location(parameter, Some(callee))
                     .expect("parameter type");
-                visit_function_type_parts(context, parameter_type, &mut |context, part| {
+                for &part in union_type_parts(&parameter_type) {
                     for &parameter_signature in
                         context.checker.get_signatures_of_type(part, SignatureKind::Call)
                     {
@@ -269,8 +269,7 @@ impl StrictVoidReturn {
                             context.checker.get_return_type_of_signature(parameter_signature),
                         );
                     }
-                    true
-                });
+                }
             }
             let all_return_void = expected_returns.iter().all(|&t| {
                 t.flags().intersects(TypeFlags::Void | TypeFlags::TypeParameter)

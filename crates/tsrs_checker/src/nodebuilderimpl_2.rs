@@ -803,7 +803,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
                 remove = Some(self.add_symbol_type_to_context(c, symbol, t));
             }
             let mut pt = if ast::is_accessor(declaration) {
-                Some(self.pc.get_type_of_accessor(declaration))
+                self.pc.get_type_of_accessor(declaration)
             } else {
                 self.pc.get_type_of_declaration(declaration)
             };
@@ -2495,6 +2495,7 @@ impl<'db: 'cx, 'cx> NodeBuilderImpl<'db, 'cx> {
             // Go also caches under a nil enclosing declaration; such entries are never read back (the lookup above
             // requires a non-nil enclosing declaration), so the Rust port skips them.
             if let Some(enclosing_declaration) = self.ctx().enclosing_declaration.get() {
+                self.mark_first_type(result);
                 let tracked_symbols = self.ctx().tracked_symbols.borrow().clone();
                 self.serialized_types.borrow_mut().insert(
                     (enclosing_declaration, key),

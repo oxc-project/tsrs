@@ -55,6 +55,7 @@ mod jsx_numeric_entities;
 mod key_property_instantiation_budget;
 mod lazy_dts_build;
 mod lint_mode;
+mod locale_grandfathered;
 mod lone_surrogate_path_valid_utf8;
 mod ls_resolve_file_not_normalized;
 mod lsp_edit_resolutions;

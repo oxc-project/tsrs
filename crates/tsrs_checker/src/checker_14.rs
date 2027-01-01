@@ -356,7 +356,7 @@ impl Checker {
         if let (Some(true_type), Some(false_type)) = (resolved_true, resolved_false) {
             return Some((true_type, false_type));
         }
-        let Some(actual_check) = self.actual_type_variable_without_interning(check_type) else {
+        let Some(actual_check) = Self::actual_type_variable_without_interning(check_type) else {
             let true_type = self.get_true_type_from_conditional_type(t);
             return Some((true_type, self.get_false_type_from_conditional_type(t)));
         };
@@ -390,7 +390,7 @@ impl Checker {
         }
         let false_type = self.get_false_type_from_conditional_type(t);
         if !false_type.flags().intersects(TypeFlags::Never)
-            && let Some(actual_false) = self.actual_type_variable_without_interning(false_type)
+            && let Some(actual_false) = Self::actual_type_variable_without_interning(false_type)
             && actual_false != actual_check
         {
             return None;
@@ -418,32 +418,31 @@ impl Checker {
 
     /// `get_actual_type_variable` when it cannot allocate: `None` where it would intern an indexed access over
     /// substitution types, so a caller that wants to evaluate it earlier than Go does can fall back to Go's order.
-    /// Indexed access answers are memoized per checker: the object and index types never change after creation, and
-    /// the answer is either `None` or the indexed access itself, so an indexed-access chain is walked once instead of
-    /// once per conditional simplification (`notes/perf-indexed-access-actual-type.md`).
-    fn actual_type_variable_without_interning(&mut self, t: P<Type>) -> Option<P<Type>> {
+    pub fn actual_type_variable_without_interning(t: P<Type>) -> Option<P<Type>> {
         if t.flags().intersects(TypeFlags::Substitution) {
-            return self.actual_type_variable_without_interning(
+            return Self::actual_type_variable_without_interning(
                 t.as_substitution_type().base_type.get().unwrap(),
             );
         }
         if t.flags().intersects(TypeFlags::IndexedAccess) {
-            if let Some(&cached) = self.actual_type_variable_memo.get(&t) {
-                return cached;
+            // Successive conditionals can share a deep indexed access prefix such as T[K][L].
+            // The operands are fixed, so remember both outcomes on each indexed access.
+            let flags = t.object_flags_lazy();
+            if flags.intersects(ObjectFlags::ActualTypeVariableComputed) {
+                return flags.intersects(ObjectFlags::IsActualTypeVariable).then_some(t);
             }
             let indexed_access = t.as_indexed_access_type();
             let object_type = indexed_access.object_type.get().unwrap();
             let index_type = indexed_access.index_type.get().unwrap();
-            let result = if self.actual_type_variable_without_interning(object_type)
-                != Some(object_type)
-                || self.actual_type_variable_without_interning(index_type) != Some(index_type)
-            {
-                None
-            } else {
-                get_non_distributed_type_parameter(t)
-            };
-            self.actual_type_variable_memo.insert(t, result);
-            return result;
+            let unchanged = Self::actual_type_variable_without_interning(object_type)
+                == Some(object_type)
+                && Self::actual_type_variable_without_interning(index_type) == Some(index_type);
+            let mut flags = flags | ObjectFlags::ActualTypeVariableComputed;
+            if unchanged {
+                flags |= ObjectFlags::IsActualTypeVariable;
+            }
+            t.object_flags.set(flags);
+            return unchanged.then_some(t);
         }
         get_non_distributed_type_parameter(t)
     }

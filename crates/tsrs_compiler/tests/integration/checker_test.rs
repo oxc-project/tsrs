@@ -106,3 +106,41 @@ export declare class C implements NS.Bar { b: string }",
         );
     }
 }
+
+#[test]
+fn indexed_access_prefixes_cache_both_actual_type_variable_outcomes() {
+    use crate::program_test::{config_for, host_for};
+    use tsrs_checker::{Checker, ObjectFlags};
+
+    let files = [
+        ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts"]}"#),
+        (
+            "/src/a.ts",
+            r#"type A<T extends { x: { y: string } }, U extends T> =
+            T extends { z: number } ? T["x"]["y"] : U["x"]["y"];"#,
+        ),
+    ];
+    let ctx = Context::default();
+    let program =
+        new_program(&ctx, ProgramOptions::new(config_for(&files), host_for(&files))).unwrap();
+    program.bind_source_files();
+    let mut checker = program.get_type_checker(&ctx);
+    let file = program.get_source_file("/src/a.ts").unwrap();
+    let node = file.statements().nodes()[0].type_node().unwrap().as_conditional_type_node();
+
+    // Only the true branch wraps T in a substitution. Both the initial walk and a cache
+    // hit on its prefix must defer to the interning path in that branch.
+    for (branch, unchanged) in [(node.true_type, false), (node.false_type, true)] {
+        let access = checker.get_type_from_type_node(branch);
+        let prefix = access.as_indexed_access_type().object_type().unwrap();
+        assert_eq!(
+            Checker::actual_type_variable_without_interning(access),
+            unchanged.then_some(access)
+        );
+        assert!(prefix.object_flags().intersects(ObjectFlags::ActualTypeVariableComputed));
+        assert_eq!(
+            Checker::actual_type_variable_without_interning(prefix),
+            unchanged.then_some(prefix)
+        );
+    }
+}

@@ -356,7 +356,7 @@ impl Checker {
         if let (Some(true_type), Some(false_type)) = (resolved_true, resolved_false) {
             return Some((true_type, false_type));
         }
-        let Some(actual_check) = Self::actual_type_variable_without_interning(check_type) else {
+        let Some(actual_check) = self.actual_type_variable_without_interning(check_type) else {
             let true_type = self.get_true_type_from_conditional_type(t);
             return Some((true_type, self.get_false_type_from_conditional_type(t)));
         };
@@ -390,7 +390,7 @@ impl Checker {
         }
         let false_type = self.get_false_type_from_conditional_type(t);
         if !false_type.flags().intersects(TypeFlags::Never)
-            && let Some(actual_false) = Self::actual_type_variable_without_interning(false_type)
+            && let Some(actual_false) = self.actual_type_variable_without_interning(false_type)
             && actual_false != actual_check
         {
             return None;
@@ -418,21 +418,32 @@ impl Checker {
 
     /// `get_actual_type_variable` when it cannot allocate: `None` where it would intern an indexed access over
     /// substitution types, so a caller that wants to evaluate it earlier than Go does can fall back to Go's order.
-    fn actual_type_variable_without_interning(t: P<Type>) -> Option<P<Type>> {
+    /// Indexed access answers are memoized per checker: the object and index types never change after creation, and
+    /// the answer is either `None` or the indexed access itself, so an indexed-access chain is walked once instead of
+    /// once per conditional simplification (`notes/perf-indexed-access-actual-type.md`).
+    fn actual_type_variable_without_interning(&mut self, t: P<Type>) -> Option<P<Type>> {
         if t.flags().intersects(TypeFlags::Substitution) {
-            return Self::actual_type_variable_without_interning(
+            return self.actual_type_variable_without_interning(
                 t.as_substitution_type().base_type.get().unwrap(),
             );
         }
         if t.flags().intersects(TypeFlags::IndexedAccess) {
+            if let Some(&cached) = self.actual_type_variable_memo.get(&t) {
+                return cached;
+            }
             let indexed_access = t.as_indexed_access_type();
             let object_type = indexed_access.object_type.get().unwrap();
             let index_type = indexed_access.index_type.get().unwrap();
-            if Self::actual_type_variable_without_interning(object_type) != Some(object_type)
-                || Self::actual_type_variable_without_interning(index_type) != Some(index_type)
+            let result = if self.actual_type_variable_without_interning(object_type)
+                != Some(object_type)
+                || self.actual_type_variable_without_interning(index_type) != Some(index_type)
             {
-                return None;
-            }
+                None
+            } else {
+                get_non_distributed_type_parameter(t)
+            };
+            self.actual_type_variable_memo.insert(t, result);
+            return result;
         }
         get_non_distributed_type_parameter(t)
     }

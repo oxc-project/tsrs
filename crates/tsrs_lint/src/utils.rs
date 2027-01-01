@@ -3,11 +3,11 @@
 use tsrs_ast::{self as ast, Kind, Node, SourceFile, Symbol, SymbolFlags};
 use tsrs_checker::{Checker, SignatureKind, Type, TypeFlags};
 use tsrs_compiler::Program;
-use tsrs_core::P;
 use tsrs_core::tspath::{self, ComparePathsOptions};
+use tsrs_core::{P, jsnum};
 
 use crate::protocol::Range;
-use crate::rule::trim_node_range;
+use crate::rule::{RuleContext, trim_node_range};
 
 pub fn get_await_token_removal_range(source_file: P<SourceFile>, pos: u32) -> Range {
     let range = tsrs_scanner::get_range_of_token_at_position(source_file, pos);
@@ -91,6 +91,31 @@ pub fn quote_single_string_literal(value: &str) -> String {
     output
 }
 
+pub fn json_stringify_string(value: &str) -> String {
+    use std::fmt::Write;
+
+    let value = tsrs_core::stringutil::js_string_for_json(value);
+    let mut output = String::with_capacity(value.len() + 2);
+    output.push('"');
+    for character in value.chars() {
+        match character {
+            '"' => output.push_str("\\\""),
+            '\\' => output.push_str("\\\\"),
+            '\u{0008}' => output.push_str("\\b"),
+            '\u{000C}' => output.push_str("\\f"),
+            '\n' => output.push_str("\\n"),
+            '\r' => output.push_str("\\r"),
+            '\t' => output.push_str("\\t"),
+            '\u{0000}'..='\u{001F}' => {
+                write!(output, "\\u{:04x}", u32::from(character)).unwrap();
+            }
+            _ => output.push(character),
+        }
+    }
+    output.push('"');
+    output
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MemberNameType {
     Private,
@@ -119,34 +144,92 @@ pub fn get_name_from_member(file: P<SourceFile>, member: P<Node>) -> (String, Me
     (file.text()[range.pos as usize..range.end as usize].into(), MemberNameType::Expression)
 }
 
-pub fn get_function_head_loc(source_file: P<SourceFile>, node: P<Node>) -> crate::protocol::Range {
+pub fn get_function_head_loc(source_file: P<SourceFile>, node: P<Node>) -> Range {
+    let mut head = node;
+    if matches!(node.kind(), Kind::ArrowFunction | Kind::FunctionExpression) {
+        let property = ast::walk_up_parenthesized_expressions(node.parent()).filter(|&parent| {
+            (parent.kind() == Kind::PropertyAssignment
+                || parent.kind() == Kind::PropertyDeclaration
+                    && !ast::has_accessor_modifier(parent))
+                && parent
+                    .initializer()
+                    .is_some_and(|initializer| ast::skip_parentheses(initializer) == node)
+        });
+        if let Some(property) = property {
+            head = property;
+        } else if node.kind() == Kind::ArrowFunction
+            && let Some(arrow) = node.as_arrow_function().equals_greater_than_token
+        {
+            return trim_node_range(source_file, arrow);
+        }
+    }
+    if node.parameter_list().is_none() {
+        return trim_node_range(source_file, node);
+    }
+    let end = get_params_start(source_file, node);
+    // ESTree keeps decorators and `export default` outside the function node.
+    let mut start = tsrs_scanner::get_token_pos_of_node(head, source_file, false);
+    if let Some(modifiers) = head.modifiers() {
+        for modifier in modifiers.nodes() {
+            if !matches!(
+                modifier.kind(),
+                Kind::Decorator | Kind::ExportKeyword | Kind::DefaultKeyword
+            ) {
+                break;
+            }
+            start = tsrs_scanner::skip_trivia(
+                source_file.text(),
+                modifier.end().expect_source("parsed modifier"),
+            );
+        }
+    }
+    if end < start { trim_node_range(source_file, node) } else { Range { pos: start, end } }
+}
+
+fn get_params_start(source_file: P<SourceFile>, node: P<Node>) -> u32 {
+    let params = node.parameter_list().unwrap();
     if node.kind() == Kind::ArrowFunction
-        && let Some(arrow) = node.as_arrow_function().equals_greater_than_token
+        && params.nodes().len() == 1
+        && node.type_parameter_list().is_none()
     {
-        return crate::protocol::Range {
-            pos: arrow.pos().expect_source("parsed arrow token"),
-            end: arrow.end().expect_source("parsed arrow token"),
-        };
+        let mut scanner = tsrs_scanner::get_scanner_for_source_file(
+            source_file,
+            node.pos().expect_source("parsed lint node"),
+        );
+        if node.modifiers().is_some() {
+            scanner.scan();
+        }
+        if scanner.token() != Kind::OpenParenToken {
+            return scanner.token_start();
+        }
     }
-    let Some(params) = node.parameter_list() else {
-        return crate::rule::trim_node_range(source_file, node);
-    };
-    let end = params.loc.get().source_pos().unwrap() - 1;
-    let mut start = tsrs_scanner::get_token_pos_of_node(node, source_file, false);
-    if let Some(modifiers) = node.modifiers()
-        && let Some(&modifier) = modifiers.nodes().iter().find(|m| m.kind() != Kind::Decorator)
-    {
-        start = tsrs_scanner::get_token_pos_of_node(modifier, source_file, false);
-    }
-    if end < start {
-        crate::rule::trim_node_range(source_file, node)
-    } else {
-        crate::protocol::Range { pos: start, end }
-    }
+    // The parameter list's range starts right after `(`.
+    params.loc.get().source_pos().unwrap() - 1
 }
 
 pub fn union_type_parts(t: &P<Type>) -> &[P<Type>] {
     if t.flags().intersects(TypeFlags::Union) { t.types() } else { std::slice::from_ref(t) }
+}
+
+/// Visits the union members of `t`'s reduced apparent type. Stops and returns false once `visit` does.
+///
+/// A type parameter constrained to a union of function types is so visited one member at a time. The signatures of the
+/// union itself would combine its members' signatures, which intersects their callback parameters and can create
+/// exponentially many types.
+pub fn visit_function_type_parts(
+    context: &mut RuleContext<'_>,
+    t: P<Type>,
+    visit: &mut impl FnMut(&mut RuleContext<'_>, P<Type>) -> bool,
+) -> bool {
+    let t = context.checker.get_reduced_apparent_type(t);
+    if t.flags().intersects(TypeFlags::Union) {
+        return t
+            .as_union_type()
+            .types()
+            .iter()
+            .all(|&part| visit_function_type_parts(context, part, visit));
+    }
+    visit(context, t)
 }
 
 pub fn intersection_type_parts(t: &P<Type>) -> &[P<Type>] {
@@ -586,6 +669,159 @@ pub fn get_contextual_type(checker: &mut Checker, node: P<Node>) -> Option<P<Typ
         _ => return None,
     }
     checker.get_contextual_type(node, tsrs_checker::ContextFlags::None)
+}
+
+/// Returns the variable initializer that eslint-utils' `getStaticValue` would follow for `node`.
+///
+/// The variable must have a single declaration in the same file, bind a plain identifier, and be
+/// either `const` or never written after its initializer.
+pub fn get_constant_variable_initializer(checker: &mut Checker, node: P<Node>) -> Option<P<Node>> {
+    if !ast::is_identifier(node) {
+        return None;
+    }
+    let symbol = checker.get_symbol_at_location_exported(node)?;
+    let &[declaration] = symbol.declarations() else {
+        return None;
+    };
+    if declaration.kind() != Kind::VariableDeclaration
+        || !declaration.name().is_some_and(ast::is_identifier)
+    {
+        return None;
+    }
+    let initializer = declaration.initializer()?;
+    let source_file = ast::get_source_file_of_node(declaration)?;
+    if ast::get_source_file_of_node(node) != Some(source_file) {
+        return None;
+    }
+    let name = declaration.name().unwrap().text();
+    (ast::is_var_const(declaration)
+        || !has_write_reference(checker, source_file.as_node(), symbol, name))
+    .then_some(initializer)
+}
+
+fn has_write_reference(
+    checker: &mut Checker,
+    node: P<Node>,
+    symbol: P<Symbol>,
+    name: &str,
+) -> bool {
+    node.for_each_child(&mut |child| {
+        if !ast::is_identifier(child) {
+            return has_write_reference(checker, child, symbol, name);
+        }
+        if child.text() != name || !ast::is_write_access(child) {
+            return false;
+        }
+        if let Some(parent) =
+            child.parent().filter(|&parent| ast::is_shorthand_property_assignment(parent))
+        {
+            return checker.get_shorthand_assignment_value_symbol(Some(parent)) == Some(symbol);
+        }
+        checker.get_symbol_at_location_exported(child) == Some(symbol)
+    })
+}
+
+/// Returns `String(value)` for the value that eslint-utils' `getStaticValue` computes for `node`.
+///
+/// It supports literals, templates, `+`, unary `+`/`-`, type assertions and constant variables,
+/// which covers the forms used as static property keys.
+pub fn get_static_string_value(checker: &mut Checker, node: P<Node>) -> Option<String> {
+    get_static_primitive(checker, node, &mut Vec::new()).map(StaticPrimitive::into_string)
+}
+
+/// Ports typescript-eslint's `getStaticMemberAccessValue` for property and element access
+/// expressions.
+pub fn get_static_member_access_value(checker: &mut Checker, node: P<Node>) -> Option<String> {
+    match node.kind() {
+        Kind::PropertyAccessExpression => Some(node.name().unwrap().text().to_owned()),
+        Kind::ElementAccessExpression => get_static_string_value(
+            checker,
+            node.as_element_access_expression().argument_expression,
+        ),
+        _ => None,
+    }
+}
+
+enum StaticPrimitive {
+    Text(String),
+    Number(jsnum::Number),
+}
+
+impl StaticPrimitive {
+    fn into_string(self) -> String {
+        match self {
+            Self::Text(text) => text,
+            Self::Number(number) => number.to_string(),
+        }
+    }
+
+    fn into_number(self) -> jsnum::Number {
+        match self {
+            Self::Text(text) => jsnum::from_string(&text),
+            Self::Number(number) => number,
+        }
+    }
+}
+
+fn get_static_primitive(
+    checker: &mut Checker,
+    node: P<Node>,
+    seen: &mut Vec<P<Node>>,
+) -> Option<StaticPrimitive> {
+    let node = ast::skip_outer_expressions(node, ast::OuterExpressionKinds::All);
+    match node.kind() {
+        Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => {
+            Some(StaticPrimitive::Text(node.text().to_owned()))
+        }
+        Kind::NumericLiteral => Some(StaticPrimitive::Number(jsnum::from_string(node.text()))),
+        Kind::PrefixUnaryExpression => {
+            let prefix = node.as_prefix_unary_expression();
+            if !matches!(prefix.operator, Kind::MinusToken | Kind::PlusToken) {
+                return None;
+            }
+            let number = get_static_primitive(checker, prefix.operand, seen)?.into_number();
+            Some(StaticPrimitive::Number(if prefix.operator == Kind::MinusToken {
+                -number
+            } else {
+                number
+            }))
+        }
+        Kind::TemplateExpression => {
+            let template = node.as_template_expression();
+            let mut text = template.head.text().to_owned();
+            for &span in template.template_spans.nodes() {
+                let span = span.as_template_span();
+                text += &get_static_primitive(checker, span.expression, seen)?.into_string();
+                text += span.literal.text();
+            }
+            Some(StaticPrimitive::Text(text))
+        }
+        Kind::BinaryExpression => {
+            let binary = node.as_binary_expression();
+            if binary.operator_token.kind() != Kind::PlusToken {
+                return None;
+            }
+            let left = get_static_primitive(checker, binary.left, seen)?;
+            let right = get_static_primitive(checker, binary.right(), seen)?;
+            Some(match (left, right) {
+                (StaticPrimitive::Number(left), StaticPrimitive::Number(right)) => {
+                    StaticPrimitive::Number(left + right)
+                }
+                (left, right) => StaticPrimitive::Text(left.into_string() + &right.into_string()),
+            })
+        }
+        Kind::Identifier => {
+            let initializer = get_constant_variable_initializer(checker, node)?;
+            if seen.contains(&initializer) {
+                return None;
+            }
+            seen.push(initializer);
+            let value = get_static_primitive(checker, initializer, seen);
+            seen.pop();
+            value
+        }
+        _ => None,
+    }
 }
 
 pub fn get_this_expression(mut node: P<Node>) -> Option<P<Node>> {

@@ -2,8 +2,6 @@ use crate::*;
 use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
-use tsrs_core::stringutil;
-use tsrs_core::tspath;
 use tsrs_core::*;
 use tsrs_module::packagejson::{self, JSONData, JSONValueType};
 use tsrs_tsoptions::outputpaths;
@@ -256,10 +254,11 @@ fn get_all_module_paths_worker(
     let mut sorted_paths: Vec<ModulePath> = Vec::with_capacity(paths.len());
     let mut directory = info.source_directory.clone();
     while !all_file_names.is_empty() {
-        let directory_start = tspath::ensure_trailing_directory_separator(&directory);
         let keys_in_directory: Vec<String> = all_file_names
             .keys()
-            .filter(|file_name| file_name.starts_with(&directory_start))
+            .filter(|file_name| {
+                tspath::starts_with_directory(file_name, &directory, use_case_sensitive_file_names)
+            })
             .cloned()
             .collect();
         let mut paths_in_directory: Vec<ModulePath> = Vec::new();
@@ -612,19 +611,18 @@ fn get_local_module_specifier(
         );
     }
     if relative_path.is_empty() {
-        relative_path = process_ending(
-            &ensure_path_is_non_module_name(&tspath::get_relative_path_from_directory(
-                source_directory,
-                module_file_name,
-                &tspath::ComparePathsOptions {
-                    use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
-                    current_directory: host.get_current_directory().to_string(),
-                },
-            )),
-            &allowed_endings,
-            compiler_options,
-            Some(host),
+        // specifiers.go:503: the absolute name when the relative path would start with a root.
+        let path = tspath::relative_path_from_path(
+            source_directory,
+            module_file_name,
+            host.use_case_sensitive_file_names(),
+        )
+        .map_or_else(
+            || module_file_name.to_string(),
+            |relative| ensure_path_is_non_module_name(&relative),
         );
+        relative_path =
+            process_ending(&path, module_file_name, &allowed_endings, compiler_options, Some(host));
     }
 
     if (paths.is_none() && !compiler_options.get_resolve_package_json_imports())
@@ -664,14 +662,24 @@ fn get_local_module_specifier(
 
     let mut from_paths = String::new();
     if let Some(paths) = paths.filter(|_| paths_only || from_package_json_imports.is_empty()) {
-        from_paths = try_get_module_name_from_paths(
-            &relative_to_base_url,
-            paths,
-            &allowed_endings,
-            &base_directory,
-            host,
-            compiler_options,
-        );
+        let compute = || {
+            try_get_module_name_from_paths(
+                &relative_to_base_url,
+                module_file_name,
+                paths,
+                &allowed_endings,
+                &base_directory,
+                host,
+                compiler_options,
+            )
+        };
+        from_paths = match host.module_name_cache(compiler_options) {
+            // the importing file affects the name only through the endings it allows
+            Some(cache) => {
+                cache.get_or_compute(format!("{module_file_name}\0{allowed_endings:?}"), compute)
+            }
+            None => compute(),
+        };
     }
 
     if paths_only {
@@ -779,9 +787,10 @@ fn get_local_module_specifier(
     maybe_non_relative
 }
 
-// specifiers.go:641
+// specifiers.go:641; `source_file_name` is the target file of the specifier.
 fn process_ending(
     file_name: &str,
+    source_file_name: &str,
     allowed_endings: &[ModuleSpecifierEnding],
     options: &CompilerOptions,
     host: Option<&dyn ModuleSpecifierGenerationHost>,
@@ -833,7 +842,7 @@ fn process_ending(
             let without_index = no_extension.strip_suffix("/index").unwrap_or(no_extension);
             if let Some(host) = host
                 && without_index != no_extension
-                && try_get_any_file_from_path(host, without_index)
+                && try_get_any_file_from_path(host, &tspath::get_directory_path(source_file_name))
             {
                 // Can't remove index if there's a file by the same name as the directory.
                 // Probably more callers should pass `host` so we can determine this?
@@ -914,7 +923,7 @@ fn try_get_module_name_from_root_dirs(
     if shortest.is_empty() {
         return String::new();
     }
-    process_ending(&shortest, allowed_endings, compiler_options, Some(host))
+    process_ending(&shortest, module_file_name, allowed_endings, compiler_options, Some(host))
 }
 
 // specifiers.go:748
@@ -1004,8 +1013,13 @@ fn try_get_module_name_as_node_module(
             package_root_index = package_root_index
                 .and_then(|index| index_after(&path_obj.file_name, "/", index + 1));
             if package_root_index.is_none() {
-                module_specifier =
-                    process_ending(&module_file_name, &allowed_endings, options, Some(host));
+                module_specifier = process_ending(
+                    &module_file_name,
+                    &module_file_name,
+                    &allowed_endings,
+                    options,
+                    Some(host),
+                );
                 break;
             }
         }
@@ -1016,7 +1030,13 @@ fn try_get_module_name_as_node_module(
     }
 
     // If the module was found in @types, get the actual Node package name
-    let node_modules_directory_name = &module_specifier[parts.top_level_package_name_index + 1..];
+    // As in Go, a specifier that no longer starts with `<top>/node_modules/` has no package name (`processEnding` turns
+    // `<top>/node_modules/index.d.ts` into `<top>/node_modules`).
+    let node_modules_prefix = &path_obj.file_name[..=parts.top_level_package_name_index];
+    let Some(node_modules_directory_name) = module_specifier.strip_prefix(node_modules_prefix)
+    else {
+        return String::new();
+    };
     tsrs_module::get_package_name_from_types_package_name(node_modules_directory_name)
 }
 
@@ -1103,7 +1123,7 @@ fn try_directory_with_package_json(
                     &conditions,
                 )
             };
-            from_exports = match host.exports_module_name_cache(options) {
+            from_exports = match host.module_name_cache(options) {
                 Some(cache) => {
                     // the exports map is the one of `package_root_path`'s package.json
                     let mut key =
@@ -1143,6 +1163,7 @@ fn try_directory_with_package_json(
         let sub_module_name = &path_obj.file_name[package_root_path.len() + 1..];
         let from_paths = try_get_module_name_from_paths(
             sub_module_name,
+            &module_file_to_try,
             paths,
             allowed_endings,
             &package_root_path,
@@ -1189,11 +1210,15 @@ fn try_directory_with_package_json(
             use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
             current_directory: host.get_current_directory().to_string(),
         };
-        if tspath::compare_paths(
-            tspath::remove_file_extension(&main_export_file),
-            tspath::remove_file_extension(&module_file_to_try),
-            &compare_opt,
-        ) == std::cmp::Ordering::Equal
+        // specifiers.go:991 (`isPackageMainFile`): a main value that ends with a separator names a directory, so
+        // only its index file (checked below) can be the main file.
+        let main_is_directory = tspath::has_trailing_directory_separator(&main_file_relative);
+        if !main_is_directory
+            && tspath::compare_paths(
+                tspath::remove_file_extension(&main_export_file),
+                tspath::remove_file_extension(&module_file_to_try),
+                &compare_opt,
+            ) == std::cmp::Ordering::Equal
         {
             // ^ An arbitrary removal of file extension for this comparison is almost certainly wrong
             return PkgJsonDirAttemptResult {
@@ -1377,6 +1402,7 @@ fn cut<'a>(s: &'a str, sep: &str) -> (&'a str, &'a str, bool) {
 // specifiers.go:1094
 fn try_get_module_name_from_paths(
     relative_to_base_url: &str,
+    file_name: &str,
     paths: &OrderedMap<String, impl PathSubstitutions>,
     allowed_endings: &[ModuleSpecifierEnding],
     base_directory: &str,
@@ -1433,8 +1459,13 @@ fn try_get_module_name_from_paths(
 
             let mut candidates: Vec<SpecPair> = Vec::new();
             candidates.extend(allowed_endings.iter().map(|&ending| {
-                let result =
-                    process_ending(relative_to_base_url, &[ending], compiler_options, Some(host));
+                let result = process_ending(
+                    relative_to_base_url,
+                    file_name,
+                    &[ending],
+                    compiler_options,
+                    Some(host),
+                );
                 SpecPair { ending, value: result }
             }));
             if !tspath::try_get_extension_from_path(&pattern).is_empty() {
@@ -1450,7 +1481,7 @@ fn try_get_module_name_from_paths(
                     if value.len() >= prefix.len() + suffix.len()
                                     && stringutil::has_prefix(value, prefix, case_sensitive) // TODO: possible strada bug: these are not case-switched in strada
                                     && stringutil::has_suffix(value, suffix, case_sensitive)
-                                    && validate_ending(c, relative_to_base_url, compiler_options, host)
+                                    && validate_ending(c, relative_to_base_url, file_name, compiler_options, host)
                     {
                         let matched_star = &value[prefix.len()..value.len() - suffix.len()];
                         if !tspath::path_is_relative(matched_star) {
@@ -1468,7 +1499,13 @@ fn try_get_module_name_from_paths(
                 || candidates.iter().any(|c| {
                     c.ending == ModuleSpecifierEnding::Minimal
                         && pattern == c.value
-                        && validate_ending(c, relative_to_base_url, compiler_options, host)
+                        && validate_ending(
+                            c,
+                            relative_to_base_url,
+                            file_name,
+                            compiler_options,
+                            host,
+                        )
                 })
             {
                 return key.clone();
@@ -1482,6 +1519,7 @@ fn try_get_module_name_from_paths(
 fn validate_ending(
     c: &SpecPair,
     relative_to_base_url: &str,
+    file_name: &str,
     compiler_options: &CompilerOptions,
     host: &dyn ModuleSpecifierGenerationHost,
 ) -> bool {
@@ -1494,7 +1532,13 @@ fn validate_ending(
     // everything else in this file, this logic needs to be updated if that's not true in some future module resolution mode.)
     c.ending != ModuleSpecifierEnding::Minimal
         || c.value
-            == process_ending(relative_to_base_url, &[c.ending], compiler_options, Some(host))
+            == process_ending(
+                relative_to_base_url,
+                file_name,
+                &[c.ending],
+                compiler_options,
+                Some(host),
+            )
 }
 
 // specifiers.go:1204
@@ -1551,6 +1595,10 @@ pub fn try_get_module_name_from_exports_or_imports(
 
             match mode {
                 MatchingMode::Exact => {
+                    // specifiers.go:1269. An exact target that ends with a directory separator names no file.
+                    if tspath::has_trailing_directory_separator(str_value) {
+                        return String::new();
+                    }
                     if !extension_swapped_target.is_empty()
                         && tspath::compare_paths(
                             &extension_swapped_target,
@@ -1573,14 +1621,19 @@ pub fn try_get_module_name_from_exports_or_imports(
                     }
                 }
                 MatchingMode::Directory => {
+                    // specifiers.go:1286: Go uses an empty fragment when the relative path would start with a root.
+                    let fragment_of = |file_name: &str| {
+                        tspath::relative_path_from_path(
+                            &path_or_pattern,
+                            file_name,
+                            host.use_case_sensitive_file_names(),
+                        )
+                        .unwrap_or_default()
+                    };
                     if can_try_ts_extension
                         && tspath::contains_path(target_file_path, &path_or_pattern, &compare_opts)
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            target_file_path,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(target_file_path);
                         return tspath::get_normalized_absolute_path(
                             &tspath::combine_paths(
                                 &tspath::combine_paths(package_name, &[str_value]),
@@ -1596,11 +1649,7 @@ pub fn try_get_module_name_from_exports_or_imports(
                             &compare_opts,
                         )
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            &extension_swapped_target,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(&extension_swapped_target);
                         return tspath::get_normalized_absolute_path(
                             &tspath::combine_paths(
                                 &tspath::combine_paths(package_name, &[str_value]),
@@ -1612,11 +1661,7 @@ pub fn try_get_module_name_from_exports_or_imports(
                     if !can_try_ts_extension
                         && tspath::contains_path(&path_or_pattern, target_file_path, &compare_opts)
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            target_file_path,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(target_file_path);
                         return tspath::get_normalized_absolute_path(
                             &tspath::combine_paths(
                                 &tspath::combine_paths(package_name, &[str_value]),
@@ -1628,21 +1673,13 @@ pub fn try_get_module_name_from_exports_or_imports(
                     if !output_file.is_empty()
                         && tspath::contains_path(&path_or_pattern, &output_file, &compare_opts)
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            &output_file,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(&output_file);
                         return tspath::combine_paths(package_name, &[&fragment]);
                     }
                     if !declaration_file.is_empty()
                         && tspath::contains_path(&path_or_pattern, &declaration_file, &compare_opts)
                     {
-                        let fragment = tspath::get_relative_path_from_directory(
-                            &path_or_pattern,
-                            &declaration_file,
-                            &compare_opts,
-                        );
+                        let fragment = fragment_of(&declaration_file);
                         let js_extension = get_js_extension_for_file(&declaration_file, options);
                         let fragment_with_js_extension =
                             tspath::change_extension(&fragment, &js_extension);
@@ -1650,6 +1687,9 @@ pub fn try_get_module_name_from_exports_or_imports(
                     }
                 }
                 MatchingMode::Pattern => {
+                    // specifiers.go:1308. `resolve_path` keeps a trailing separator, so a target such as `./dist/*/`
+                    // matches no file name.
+                    let path_or_pattern = tspath::resolve_path(package_directory, &[str_value]);
                     let (leading_slice, trailing_slice, _) = cut(&path_or_pattern, "*");
                     let case_sensitive = host.use_case_sensitive_file_names();
                     if can_try_ts_extension

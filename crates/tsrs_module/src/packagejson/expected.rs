@@ -21,7 +21,7 @@ impl ExpectedValue for String {
                 true
             }
             Json::Null => {
-                *self = String::new();
+                self.clear();
                 true
             }
             _ => false,
@@ -117,6 +117,7 @@ impl ExpectedValue for ContentMapperFields {
             Json::Object(members) => {
                 for (name, member) in members {
                     match name.as_str() {
+                        "extensions" => self.extensions.unmarshal_json(member),
                         "exec" => self.exec.unmarshal_json(member),
                         "compilerOptions" => self.compiler_options.unmarshal_json(member),
                         "dynamicConfig" => self.dynamic_config.unmarshal_json(member),

@@ -50,7 +50,7 @@ test("preserves pending and filters obsolete translations", () =>
             Removed: "Remove this translation.",
         });
         const expected =
-            '{\r\n  "ExistingOnly": "Keep this translation.",\r\n  "StaleEnglish": "기존 번역",\r\n  "Translated": "새 번역]",\r\n  "Updated": "이전 번역"\r\n}';
+            '{\n  "ExistingOnly": "Keep this translation.",\n  "StaleEnglish": "기존 번역",\n  "Translated": "새 번역]",\n  "Updated": "이전 번역"\n}\n';
         for (let i = 0; i < 2; i++) {
             importLocalization(source, handback, out);
             assert.equal(fs.readFileSync(out, "utf8"), expected);

@@ -668,6 +668,53 @@ fn did_save_file_watch_event_first() {
     did_save_file(false);
 }
 
+fn created_watch_event_compares_overlay_with_disk(save_first: bool) {
+    let (session, utils) = setup(DEFAULT_FILES);
+    let index_uri = uri("file:///home/projects/TS/p1/src/index.ts");
+    let overlay_content = file(DEFAULT_FILES, "/home/projects/TS/p1/src/index.ts");
+    session.did_open_file(
+        &ctx(),
+        index_uri.clone(),
+        1,
+        overlay_content.clone(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    utils.fs().write_file(&index_uri.file_name(), "const disk = true;").unwrap();
+
+    let watch = || {
+        watch_changed(
+            &session,
+            "/home/projects/TS/p1/src/index.ts",
+            lsproto::FileChangeType::CREATED,
+        );
+    };
+    if save_first {
+        session.did_save_file(&ctx(), index_uri.clone());
+        watch();
+    } else {
+        watch();
+        session.did_save_file(&ctx(), index_uri.clone());
+    }
+
+    session.wait_for_background_tasks();
+    open(&session, DEFAULT_FILES, "/home/projects/TS/p1/src/x.ts");
+    let file = session.snapshot().get_file(&index_uri.file_name()).unwrap();
+    assert_eq!(file.content(), overlay_content);
+    assert!(!file.matches_disk_text());
+}
+
+// session_test.go:533 TestSession/DidSaveFile/created watch event compares overlay with disk in either order/save event first
+#[test]
+fn did_save_file_created_watch_event_compares_overlay_with_disk_save_event_first() {
+    created_watch_event_compares_overlay_with_disk(true);
+}
+
+// session_test.go:533 TestSession/DidSaveFile/created watch event compares overlay with disk in either order/watch event first
+#[test]
+fn did_save_file_created_watch_event_compares_overlay_with_disk_watch_event_first() {
+    created_watch_event_compares_overlay_with_disk(false);
+}
+
 // session_test.go:534 TestSession/Source file sharing/projects with similar options share source files
 #[test]
 fn source_file_sharing_similar_options() {
@@ -771,6 +818,62 @@ fn did_change_watched_files_change_closed_program_file() {
         program_before,
         ls_program(&session, "/home/projects/TS/p1/src/index.ts")
     ));
+}
+
+// session_test.go:699 TestSession/DidChangeWatchedFiles/create closed program file reloads content (atomic save)
+#[test]
+fn did_change_watched_files_create_closed_program_file_reloads_content() {
+    let (session, utils) = setup(DEFAULT_FILES);
+
+    open(&session, DEFAULT_FILES, "/home/projects/TS/p1/src/index.ts");
+
+    let program_before = ls_program(&session, "/home/projects/TS/p1/src/index.ts");
+
+    utils.fs().write_file("/home/projects/TS/p1/src/x.ts", "export const x = 2;").unwrap();
+
+    // Simulate atomic save / rename where watcher reports Created (type 1)
+    watch_changed(&session, "/home/projects/TS/p1/src/x.ts", lsproto::FileChangeType::CREATED);
+
+    let program_after = ls_program(&session, "/home/projects/TS/p1/src/index.ts");
+    assert!(!std::ptr::eq(program_before, program_after));
+    let src_x = program_after.get_source_file("/home/projects/TS/p1/src/x.ts").unwrap();
+    assert_eq!(src_x.text(), "export const x = 2;");
+}
+
+// session_test.go:729 TestSession/DidChangeWatchedFiles/atomic save sequence with temp file reloads content
+#[test]
+fn did_change_watched_files_atomic_save_sequence_with_temp_file_reloads_content() {
+    let (session, utils) = setup(DEFAULT_FILES);
+
+    open(&session, DEFAULT_FILES, "/home/projects/TS/p1/src/index.ts");
+
+    let program_before = ls_program(&session, "/home/projects/TS/p1/src/index.ts");
+
+    utils.fs().write_file("/home/projects/TS/p1/src/x.ts", "export const x = 42;").unwrap();
+
+    // Sequence sent by editors like VS Code on atomic save: tmp create -> target create -> tmp delete
+    session.did_change_watched_files(
+        &ctx(),
+        &[
+            lsproto::FileEvent {
+                type_: lsproto::FileChangeType::CREATED,
+                uri: uri("file:///home/projects/TS/p1/src/x.ts.tmp"),
+            },
+            lsproto::FileEvent {
+                type_: lsproto::FileChangeType::CREATED,
+                uri: uri("file:///home/projects/TS/p1/src/x.ts"),
+            },
+            lsproto::FileEvent {
+                type_: lsproto::FileChangeType::DELETED,
+                uri: uri("file:///home/projects/TS/p1/src/x.ts.tmp"),
+            },
+        ],
+    );
+
+    let program_after = ls_program(&session, "/home/projects/TS/p1/src/index.ts");
+    assert!(!std::ptr::eq(program_before, program_after));
+    let src_x = program_after.get_source_file("/home/projects/TS/p1/src/x.ts").unwrap();
+    assert_eq!(src_x.text(), "export const x = 42;");
 }
 
 // projecttestutil.go:281 WithRequestID(t.Context())
@@ -1289,6 +1392,44 @@ fn did_change_watched_files_pnpm_install_links_local_package() {
         semantic_diagnostics_count(program, "/home/projects/pnpm/packages/beta/index.ts"),
         0
     );
+}
+
+// tsrs-only: a referenced project's unbuilt output, reached through a symlinked workspace package, resolves to its
+// source (`ProjectReferenceDtsFakingVfs::file_or_directory_exists_using_source`).
+#[test]
+fn symlinked_project_reference_output_resolves_to_source() {
+    let files: &[(&str, &str)] = &[
+        (
+            "/home/projects/pnpm/packages/alpha/package.json",
+            r#"{ "name": "@repo/alpha", "types": "dist/index.d.ts" }"#,
+        ),
+        (
+            "/home/projects/pnpm/packages/alpha/tsconfig.json",
+            r#"{ "compilerOptions": { "noLib": true, "composite": true, "rootDir": "src", "outDir": "dist" } }"#,
+        ),
+        ("/home/projects/pnpm/packages/alpha/src/index.ts", "export const alpha = 1;"),
+        ("/home/projects/pnpm/packages/beta/package.json", r#"{ "name": "@repo/beta" }"#),
+        (
+            "/home/projects/pnpm/packages/beta/tsconfig.json",
+            r#"{ "compilerOptions": { "noLib": true }, "references": [{ "path": "../alpha" }] }"#,
+        ),
+        (
+            "/home/projects/pnpm/packages/beta/index.ts",
+            r#"import { alpha } from "@repo/alpha"; export const n: number = alpha;"#,
+        ),
+        (
+            "/home/projects/pnpm/packages/beta/node_modules/@repo/alpha",
+            "symlink:/home/projects/pnpm/packages/alpha",
+        ),
+    ];
+    let (session, _utils) = setup(files);
+    open(&session, files, "/home/projects/pnpm/packages/beta/index.ts");
+    let program = ls_program(&session, "/home/projects/pnpm/packages/beta/index.ts");
+    assert_eq!(
+        semantic_diagnostics_count(program, "/home/projects/pnpm/packages/beta/index.ts"),
+        0
+    );
+    assert!(program.get_source_file("/home/projects/pnpm/packages/alpha/src/index.ts").is_some());
 }
 
 // session_test.go:1244 TestSession/DidChangeWatchedFiles/symlinked node_modules package.json change invalidates resolution
@@ -1835,4 +1976,57 @@ fn close_does_not_block_on_idle_cache_clean_timer() {
         start.elapsed() < Duration::from_secs(5),
         "Close waited for the idle cache clean timer"
     );
+}
+
+// An edit that keeps a file's imports reuses the program also when the file has synthetic imports (here the helpers
+// module), and each replaced file's import has the program's version of the file as its parent, also after edits of
+// other files (project_test.go's synthetic imports case edits one file).
+#[test]
+fn did_change_file_with_synthetic_imports_reuses_the_program() {
+    const A: &str = "/home/project/src/a.ts";
+    const B: &str = "/home/project/src/b.ts";
+    let files = [
+        (
+            "/home/project/tsconfig.json",
+            r#"{ "compilerOptions": { "target": "es2015", "module": "esnext", "moduleResolution": "bundler",
+                "importHelpers": true }, "include": ["src"] }"#,
+        ),
+        (A, "export async function a() {}\n"),
+        (B, "export async function b() {}\n"),
+        ("/home/project/node_modules/tslib/index.d.ts", "export {};"),
+    ];
+    let (session, _) = setup(&files);
+    let kind = |session: &tsrs_project::session::Session| {
+        session
+            .snapshot()
+            .get_default_project(&uri(&format!("file://{A}")))
+            .unwrap()
+            .program_update_kind
+    };
+    open(&session, &files, A);
+    open(&session, &files, B);
+    ls_program(&session, A);
+    // A new import builds the program again.
+    session.did_change_file(
+        &ctx(),
+        uri(&format!("file://{A}")),
+        2,
+        vec![partial(0, 0, 0, "import \"./b\";\n")],
+    );
+    ls_program(&session, A);
+    assert_ne!(kind(&session), tsrs_project::ProgramUpdateKind::Cloned);
+    for (edited, version) in [(A, 3), (B, 2), (A, 4)] {
+        let edit = vec![partial(1, 0, 0, "// edit\n")];
+        session.did_change_file(&ctx(), uri(&format!("file://{edited}")), version, edit);
+        let program = ls_program(&session, A);
+        assert_eq!(kind(&session), tsrs_project::ProgramUpdateKind::Cloned);
+        for name in [A, B] {
+            let file = program.get_source_file(name).unwrap();
+            let import = program.get_import_helpers_import_specifier(file.path()).unwrap();
+            assert_eq!(import.parent().unwrap().parent(), Some(file.as_node()), "{name}");
+            let diagnostics = program.get_semantic_diagnostics(&request_ctx(), Some(file));
+            assert!(diagnostics.iter().any(|d| d.code() == 2343), "{name}"); // tslib has no __awaiter
+        }
+    }
+    session.close();
 }

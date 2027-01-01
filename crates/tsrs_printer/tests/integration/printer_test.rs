@@ -11,8 +11,6 @@ use tsrs_printer::printer_1::*;
 use tsrs_printer::singlelinestringwriter::*;
 use tsrs_printer::textwriter::*;
 
-use tsrs_ast::NodeFactory;
-
 fn parse_type_script(text: &str, jsx: bool) -> P<SourceFile> {
     let file_name = if jsx { "/main.tsx" } else { "/main.ts" };
     tsrs_parser::parse_source_file(
@@ -698,6 +696,32 @@ fn test_parenthesize_array_literal() {
     check_emit(None, file, "[(a, b)];").unwrap();
 }
 
+// printer_test.go: TestEmitTrailingArrayHoles
+#[test]
+fn test_emit_trailing_array_holes() {
+    let f = NodeFactory::default();
+    let one = f.new_numeric_literal("1", TokenFlags::None);
+    let hole = f.new_omitted_expression();
+    let array =
+        f.new_array_literal_expression(f.new_node_list(vec![one, hole]), false /*multiLine*/);
+    let statement1 = f.new_expression_statement(array);
+    let a = f.new_binding_element(None, None, Some(f.new_identifier("a")), None);
+    let binding_hole = f.new_binding_element(None, None, None, None);
+    let pattern =
+        f.new_binding_pattern(Kind::ArrayBindingPattern, f.new_node_list(vec![a, binding_hole]));
+    let declaration = f.new_variable_declaration(
+        pattern,
+        None, /*exclamationToken*/
+        None, /*typeNode*/
+        Some(f.new_identifier("b")),
+    );
+    let list =
+        f.new_variable_declaration_list(f.new_node_list(vec![declaration]), NodeFlags::Const);
+    let statement2 = f.new_variable_statement(None, list);
+    let file = synthetic_source_file(&f, vec![statement1, statement2]);
+    check_emit(None, file, "[1, ,];\nconst [a, ,] = b;").unwrap();
+}
+
 #[test]
 fn test_parenthesize_binary_expression_mixing_nullish_coalescing() {
     let tests: &[(&str, Kind, Kind, &str, &str)] = &[
@@ -896,9 +920,9 @@ fn test_writers_used_by_checker() {
 }
 
 #[test]
-fn test_synthetic_comments_with_source_file() {
-    // nodebuilderimpl.go attaches "/*unresolved*/" and "/*elided*/" comments; they print only with comments enabled and
-    // a current source file (checker printer.go uses the default printer for the unresolved type).
+fn test_synthetic_comments_with_and_without_source_file() {
+    // nodebuilderimpl.go attaches "/*unresolved*/" and "/*elided*/" comments; they print whenever comments are enabled,
+    // with or without a current source file (checker printer.go uses the default printer for the unresolved type).
     let ec = new_emit_context();
     let file = parse_type_script("let x;", false);
     let any = {
@@ -916,7 +940,7 @@ fn test_synthetic_comments_with_source_file() {
     p.write(any, Some(file), &mut writer, None);
     assert_eq!(writer.string(), "/*unresolved*/ any");
     p.write(any, None, &mut writer, None);
-    assert_eq!(writer.string(), "any");
+    assert_eq!(writer.string(), "/*unresolved*/ any");
 
     let literal = {
         let f = &ec.factory;
@@ -936,6 +960,85 @@ fn test_synthetic_comments_with_source_file() {
     ec.set_emit_flags(literal, EmitFlags::SingleLine);
     p.write(literal, Some(file), &mut writer, None);
     assert_eq!(writer.string(), "{ a: string; /*elided*/ }");
+    p.write(literal, None, &mut writer, None);
+    assert_eq!(writer.string(), "{ a: string; /*elided*/ }");
+
+    let mut p = new_printer(
+        PrinterOptions { remove_comments: true, ..Default::default() },
+        PrintHandlers::default(),
+        Some(ec),
+    );
+    p.write(any, None, &mut writer, None);
+    assert_eq!(writer.string(), "any");
+}
+
+// TestSyntheticLeadingCommentsIntroducingNewLine
+#[test]
+fn test_synthetic_leading_comments_introducing_new_line() {
+    let comment =
+        |kind: Kind, text: &str, has_leading_new_line: bool, has_trailing_new_line: bool| {
+            SynthesizedComment {
+                kind,
+                loc: TextRange::new(0, 0),
+                has_leading_new_line,
+                has_trailing_new_line,
+                text: text.to_string(),
+            }
+        };
+    let mut tests: Vec<(String, SynthesizedComment, String)> = vec![
+        (
+            "inline".to_string(),
+            comment(Kind::MultiLineCommentTrivia, " comment ", false, false),
+            "/* comment */ x".to_string(),
+        ),
+        (
+            "leading newline".to_string(),
+            comment(Kind::MultiLineCommentTrivia, " comment ", true, false),
+            "(\n/* comment */ x)".to_string(),
+        ),
+        (
+            "trailing newline".to_string(),
+            comment(Kind::MultiLineCommentTrivia, " comment ", false, true),
+            "(/* comment */\nx)".to_string(),
+        ),
+        (
+            "single line".to_string(),
+            comment(Kind::SingleLineCommentTrivia, " comment", false, false),
+            "(\n// comment\nx)".to_string(),
+        ),
+    ];
+    for (name, text) in
+        [("LF", "\n"), ("CR", "\r"), ("CRLF", "\r\n"), ("LS", "\u{2028}"), ("PS", "\u{2029}")]
+    {
+        tests.push((
+            name.to_string(),
+            comment(Kind::MultiLineCommentTrivia, &format!(" first{text}second "), false, false),
+            "(/* first\nsecond */ x)".to_string(),
+        ));
+    }
+
+    for keyword in ["return", "throw"] {
+        for (name, comment, operand) in &tests {
+            let emit_context = new_emit_context();
+            let operand_node = emit_context.factory.new_identifier("x");
+            emit_context.set_synthetic_leading_comments(operand_node, vec![comment.clone()]);
+            let statement = if keyword == "throw" {
+                emit_context.factory.new_throw_statement(operand_node)
+            } else {
+                emit_context.factory.new_return_statement(Some(operand_node))
+            };
+            let mut p = new_printer(
+                PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },
+                PrintHandlers::default(),
+                Some(emit_context),
+            );
+            assert_eq!(
+                p.emit(statement, None),
+                format!("{keyword} {operand};"),
+                "{keyword}/{name}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -952,7 +1055,7 @@ fn test_node_visitor_environment_hooks() {
         }
         v.visit_each_child(Some(n))
     });
-    let mut visitor = ec.new_node_visitor(visit);
+    let mut visitor = ec.get().new_node_visitor(visit);
     let visited = visitor.visit_source_file(file.as_node());
     let mut printer = new_printer(
         PrinterOptions { new_line: NewLineKind::LF, ..Default::default() },

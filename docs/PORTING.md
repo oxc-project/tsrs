@@ -4,7 +4,7 @@
 `ts-ref/tsc/internal/`, from a checkout of microsoft/TypeScript at the commit pinned in
 `Cargo.toml`, `[workspace.metadata.typescript]`) to Rust. Scope: the `tsc` command line (type checking, JavaScript and
 declaration emit, source maps, incremental builds, `--build`), the language server (`--lsp`) and the API server
-(`--api`), including watch mode (`--watch`, `-b --watch`). Not ported: `--init`, `--showConfig`, tracing (`--generateTrace`), pprof, localized
+(`--api`), including watch mode (`--watch`, `-b --watch`). Not ported: `--init`, tracing (`--generateTrace`), pprof, localized
 messages (English only), and in the language server automatic type acquisition and performance/project telemetry; the
 [capability table](COMPATIBILITY.md#what-it-does-and-doesnt-do) has the full, current list.
 
@@ -112,7 +112,7 @@ programs and file versions ([LSP.md](LSP.md#memory-management)). The rules are:
 
 Parsing and binding run per file (in parallel) and finish before checking. Checking runs on N checkers
 (`--checkers N`, default 4; `--singleThreaded` = 1). Fast mode (`--fast` or `TSRS_FAST=1`) uses
-max(cores/2, min(cores, 16)), clamped to 4..32, then capped at one checker per 32 type-checked files (floor 4);
+max(cores/2, min(cores, 16)), at most 32, and beyond 4 at most one checker per 32 type-checked files;
 build mode keeps 4 per project. All modes finally cap the count to the program's file count. Each checker has
 its own OS thread with a 512 MB stack (`tsrs_compiler::checkerpool`). Files use Go's assignment and history by default.
 In fast mode, files are assigned by directory locality; a checker that runs out steals unstarted files from the
@@ -228,7 +228,7 @@ callback, even when the closure does not need it.
 
 ## What not to port
 
-`--init`/`--showConfig`, tracing, pprof, message localization, the fanotify and Windows file-watching backends, and
+`--init`, tracing, pprof, message localization, the fanotify and Windows file-watching backends, and
 the language server's automatic type acquisition and performance/project telemetry are not ported
 ([capability table](COMPATIBILITY.md#what-it-does-and-doesnt-do)). If a function only serves one of those, leave it
 out; if a needed function has a branch that only serves one, keep the branch structure and mark only the truly

@@ -1,0 +1,4203 @@
+{
+  "Name": "prefer-includes",
+  "Suites": {
+    "TestPreferIncludesRule": {
+      "TSConfig": "tsconfig.json",
+      "Valid": [
+        {
+          "Code": "\n      function f(a: string): void {\n        a.indexOf(b);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(a: string): void {\n        a.indexOf(b) + 0;\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(a: string | { value: string }): void {\n        a.indexOf(b) !== -1;\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      type UserDefined = {\n        indexOf(x: any): number; // don't have 'includes'\n      };\n      function f(a: UserDefined): void {\n        a.indexOf(b) !== -1;\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      type UserDefined = {\n        indexOf(x: any, fromIndex?: number): number;\n        includes(x: any): boolean; // different parameters\n      };\n      function f(a: UserDefined): void {\n        a.indexOf(b) !== -1;\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      type UserDefined = {\n        indexOf(x: any, fromIndex?: number): number;\n        includes(x: any, fromIndex: number): boolean; // different parameters\n      };\n      function f(a: UserDefined): void {\n        a.indexOf(b) !== -1;\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      type UserDefined = {\n        indexOf(x: any, fromIndex?: number): number;\n        includes: boolean; // different type\n      };\n      function f(a: UserDefined): void {\n        a.indexOf(b) !== -1;\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(a: string): void {\n        /bar/i.test(a);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(a: string): void {\n        /foo[rz]/.test(a);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(a: string): void {\n        /foo|bar/.test(a);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(a: string): void {\n        /bar/.test();\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(a: string): void {\n        something.test(a);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      const pattern = new RegExp('bar');\n      function f(a) {\n        return pattern.test(a);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      const numbers = /\\d/;\n      function f(password: string): void {\n        if (numbers.test(password)) {\n          // Should not be flagged - \\d is a regex metacharacter\n        }\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(password: string): void {\n        /\\d/.test(password);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(text: string): void {\n        /\\w+/.test(text);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(text: string): void {\n        /\\s/.test(text);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(body: string): void {\n        /scopeName\\\\?\":\\\\?\"source\\./.test(body);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(body: string): void {\n        /a\\\\?b/.test(body);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(body: string): void {\n        /a\\\\+/.test(body);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      function f(body: string): void {\n        /a\\\\\\d/.test(body);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      let re = /abc/;\n      re = /xyz/;\n      export const found = re.test('xyz');\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      const re = new RegExp('abc', 'i');\n      function matches(s: string) {\n        return re.test(s);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n      declare const flags: string;\n      const re = new RegExp('abc', flags);\n      function matches(s: string) {\n        return re.test(s);\n      }\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        }
+      ],
+      "Invalid": [
+        {
+          "Code": "\n        function f(a: string): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          a.includes(b);\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 68
+              },
+              "fixes": [
+                {
+                  "text": "includes",
+                  "range": {
+                    "pos": 51,
+                    "end": 58
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 61,
+                    "end": 68
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          a.indexOf(b) != -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          a.includes(b);\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "includes",
+                  "range": {
+                    "pos": 51,
+                    "end": 58
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 61,
+                    "end": 67
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 67
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          a.indexOf(b) > -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          a.includes(b);\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 66
+              },
+              "fixes": [
+                {
+                  "text": "includes",
+                  "range": {
+                    "pos": 51,
+                    "end": 58
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 61,
+                    "end": 66
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          a.indexOf(b) >= 0;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          a.includes(b);\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 66
+              },
+              "fixes": [
+                {
+                  "text": "includes",
+                  "range": {
+                    "pos": 51,
+                    "end": 58
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 61,
+                    "end": 66
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-includes"
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          a.indexOf(b) === -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          !a.includes(b);\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "includes",
+                  "range": {
+                    "pos": 51,
+                    "end": 58
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 61,
+                    "end": 68
+                  }
+                },
+                {
+                  "text": "!",
+                  "range": {
+                    "pos": 49,
+                    "end": 49
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 68
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          a.indexOf(b) == -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          !a.includes(b);\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 67
+              },
+              "fixes": [
+                {
+                  "text": "includes",
+                  "range": {
+                    "pos": 51,
+                    "end": 58
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 61,
+                    "end": 67
+                  }
+                },
+                {
+                  "text": "!",
+                  "range": {
+                    "pos": 49,
+                    "end": 49
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          a.indexOf(b) <= -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          !a.includes(b);\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 49,
+                "end": 67
+              },
+              "fixes": [
+                {
+                  "text": "includes",
+                  "range": {
+                    "pos": 51,
+                    "end": 58
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 61,
+                    "end": 67
+                  }
+                },
+                {
+                  "text": "!",
+                  "range": {
+                    "pos": 49,
+                    "end": 49
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          a.indexOf(b) < 0;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          !a.includes(b);\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 65
+              },
+              "fixes": [
+                {
+                  "text": "includes",
+                  "range": {
+                    "end": 58,
+                    "pos": 51
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 61,
+                    "end": 65
+                  }
+                },
+                {
+                  "text": "!",
+                  "range": {
+                    "pos": 49,
+                    "end": 49
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a?: string): void {\n          a?.indexOf(b) === -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a?: string): void {\n          !a?.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 50,
+                "end": 70
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 53,
+                        "end": 60
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 63,
+                        "end": 70
+                      }
+                    },
+                    {
+                      "text": "!",
+                      "range": {
+                        "pos": 50,
+                        "end": 50
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a?: string): void {\n          a?.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a?: string): void {\n          a?.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 50,
+                "end": 70
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 53,
+                        "end": 60
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 63,
+                        "end": 70
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          /bar/.test(a);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          a.includes('bar');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 49,
+                "end": 62
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 49,
+                    "end": 60
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 62,
+                    "pos": 61
+                  }
+                },
+                {
+                  "text": ".includes('bar')",
+                  "range": {
+                    "pos": 61,
+                    "end": 61
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          /bar/.test((1 + 1, a));\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          (1 + 1, a).includes('bar');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 71
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 49,
+                    "end": 60
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 70,
+                    "end": 71
+                  }
+                },
+                {
+                  "text": ".includes('bar')",
+                  "range": {
+                    "end": 70,
+                    "pos": 70
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          /\\\\0'\\\\\\\\\\\\n\\\\r\\\\v\\\\t\\\\f/.test(a);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          a.includes('\\\\0\\'\\\\\\\\\\\\n\\\\r\\\\v\\\\t\\\\f');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 82
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 49,
+                    "end": 80
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 81,
+                    "end": 82
+                  }
+                },
+                {
+                  "text": ".includes('\\\\0\\'\\\\\\\\\\\\n\\\\r\\\\v\\\\t\\\\f')",
+                  "range": {
+                    "pos": 81,
+                    "end": 81
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        const pattern = new RegExp('bar');\n        function f(a: string): void {\n          pattern.test(a);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        const pattern = new RegExp('bar');\n        function f(a: string): void {\n          a.includes('bar');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 92,
+                "end": 107
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 92,
+                    "end": 105
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 106,
+                    "end": 107
+                  }
+                },
+                {
+                  "text": ".includes('bar')",
+                  "range": {
+                    "pos": 106,
+                    "end": 106
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-includes"
+            }
+          ]
+        },
+        {
+          "Code": "\n        const pattern = /bar/;\n        function f(a: string, b: string): void {\n          pattern.test(a + b);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        const pattern = /bar/;\n        function f(a: string, b: string): void {\n          (a + b).includes('bar');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 91,
+                "end": 110
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 91,
+                    "end": 104
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 109,
+                    "end": 110
+                  }
+                },
+                {
+                  "text": "(",
+                  "range": {
+                    "pos": 104,
+                    "end": 104
+                  }
+                },
+                {
+                  "text": ")",
+                  "range": {
+                    "end": 109,
+                    "pos": 109
+                  }
+                },
+                {
+                  "text": ".includes('bar')",
+                  "range": {
+                    "pos": 109,
+                    "end": 109
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: any[]): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a: any[]): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 48,
+                "end": 67
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 50,
+                        "end": 57
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 60,
+                        "end": 67
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: ReadonlyArray<any>): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a: ReadonlyArray<any>): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 61,
+                "end": 80
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 63,
+                        "end": 70
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 73,
+                        "end": 80
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: Int8Array): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a: Int8Array): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 52,
+                "end": 71
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 54,
+                        "end": 61
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 64,
+                        "end": 71
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: Int16Array): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a: Int16Array): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 53,
+                "end": 72
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 55,
+                        "end": 62
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 65,
+                        "end": 72
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: Int32Array): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a: Int32Array): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 53,
+                "end": 72
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 55,
+                        "end": 62
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 65,
+                        "end": 72
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: Uint8Array): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a: Uint8Array): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 53,
+                "end": 72
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 55,
+                        "end": 62
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 65,
+                        "end": 72
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: Uint16Array): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a: Uint16Array): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 54,
+                "end": 73
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 56,
+                        "end": 63
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 66,
+                        "end": 73
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: Uint32Array): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a: Uint32Array): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 54,
+                "end": 73
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 56,
+                        "end": 63
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 66,
+                        "end": 73
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: Float32Array): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a: Float32Array): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 55,
+                "end": 74
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 57,
+                        "end": 64
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 67,
+                        "end": 74
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: Float64Array): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a: Float64Array): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 55,
+                "end": 74
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 57,
+                        "end": 64
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 67,
+                        "end": 74
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f<T>(a: T[] | ReadonlyArray<T>): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f<T>(a: T[] | ReadonlyArray<T>): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 68,
+                "end": 87
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 70,
+                        "end": 77
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 80,
+                        "end": 87
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f<\n          T,\n          U extends\n            | T[]\n            | ReadonlyArray<T>\n            | Int8Array\n            | Uint8Array\n            | Int16Array\n            | Uint16Array\n            | Int32Array\n            | Uint32Array\n            | Float32Array\n            | Float64Array,\n        >(a: U): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f<\n          T,\n          U extends\n            | T[]\n            | ReadonlyArray<T>\n            | Int8Array\n            | Uint8Array\n            | Int16Array\n            | Uint16Array\n            | Int32Array\n            | Uint32Array\n            | Float32Array\n            | Float64Array,\n        >(a: U): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 343,
+                "end": 362
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 345,
+                        "end": 352
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 355,
+                        "end": 362
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        type UserDefined = {\n          indexOf(x: any): number;\n          includes(x: any): boolean;\n        };\n        function f(a: UserDefined): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        type UserDefined = {\n          indexOf(x: any): number;\n          includes(x: any): boolean;\n        };\n        function f(a: UserDefined): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 166,
+                "end": 185
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 168,
+                        "end": 175
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 178,
+                        "end": 185
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: Readonly<any[]>): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        function f(a: Readonly<any[]>): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 58,
+                "end": 77
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 60,
+                        "end": 67
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 70,
+                        "end": 77
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const b: any;\n        function f(a: any[]): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        declare const b: any;\n        function f(a: any[]): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 78,
+                "end": 97
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 80,
+                        "end": 87
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 90,
+                        "end": 97
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const b: any;\n        function f(a: ReadonlyArray<any>): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        declare const b: any;\n        function f(a: ReadonlyArray<any>): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 91,
+                "end": 110
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 93,
+                        "end": 100
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 103,
+                        "end": 110
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const b: any;\n        function f(a: Int8Array): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        declare const b: any;\n        function f(a: Int8Array): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 82,
+                "end": 101
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 84,
+                        "end": 91
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 94,
+                        "end": 101
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const b: any;\n        function f(a: Uint32Array): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        declare const b: any;\n        function f(a: Uint32Array): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 84,
+                "end": 103
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 86,
+                        "end": 93
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 96,
+                        "end": 103
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const b: any;\n        function f(a: Float64Array): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        declare const b: any;\n        function f(a: Float64Array): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 85,
+                "end": 104
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 87,
+                        "end": 94
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 97,
+                        "end": 104
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const b: any;\n        function f<T>(a: T[] | ReadonlyArray<T>): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        declare const b: any;\n        function f<T>(a: T[] | ReadonlyArray<T>): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 98,
+                "end": 117
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 100,
+                        "end": 107
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 110,
+                        "end": 117
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const b: any;\n        type UserDefined = {\n          indexOf(x: any): number;\n          includes(x: any): boolean;\n        };\n        function f(a: UserDefined): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 8,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        declare const b: any;\n        type UserDefined = {\n          indexOf(x: any): number;\n          includes(x: any): boolean;\n        };\n        function f(a: UserDefined): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 196,
+                "end": 215
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 198,
+                        "end": 205
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 208,
+                        "end": 215
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare const b: any;\n        function f(a: Readonly<any[]>): void {\n          a.indexOf(b) !== -1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        declare const b: any;\n        function f(a: Readonly<any[]>): void {\n          a.includes(b);\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 88,
+                "end": 107
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 90,
+                        "end": 97
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 100,
+                        "end": 107
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          /word/.test(a);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          a.includes('word');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 63
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 49,
+                    "end": 61
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 62,
+                    "end": 63
+                  }
+                },
+                {
+                  "text": ".includes('word')",
+                  "range": {
+                    "pos": 62,
+                    "end": 62
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          /\\0'\\\\n\\r\\v\\t\\f/.test(a);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          a.includes('\\u0000\\'\\\\n\\r\\v\\t\\f');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 73
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 49,
+                    "end": 71
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 72,
+                    "end": 73
+                  }
+                },
+                {
+                  "text": ".includes('\\u0000\\'\\\\n\\r\\v\\t\\f')",
+                  "range": {
+                    "pos": 72,
+                    "end": 72
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        const pattern = new RegExp('word');\n        function f(a: string): void {\n          pattern.test(a);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        const pattern = new RegExp('word');\n        function f(a: string): void {\n          a.includes('word');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 108,
+                "pos": 93
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 93,
+                    "end": 106
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 107,
+                    "end": 108
+                  }
+                },
+                {
+                  "text": ".includes('word')",
+                  "range": {
+                    "pos": 107,
+                    "end": 107
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        const pattern = /word/;\n        function f(a: string, b: string): void {\n          pattern.test(a + b);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        const pattern = /word/;\n        function f(a: string, b: string): void {\n          (a + b).includes('word');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 92,
+                "end": 111
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "end": 105,
+                    "pos": 92
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 110,
+                    "end": 111
+                  }
+                },
+                {
+                  "text": "(",
+                  "range": {
+                    "pos": 105,
+                    "end": 105
+                  }
+                },
+                {
+                  "text": ")",
+                  "range": {
+                    "pos": 110,
+                    "end": 110
+                  }
+                },
+                {
+                  "text": ".includes('word')",
+                  "range": {
+                    "pos": 110,
+                    "end": 110
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          /café/.test(a);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          a.includes('café');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 64
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 49,
+                    "end": 62
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 63,
+                    "end": 64
+                  }
+                },
+                {
+                  "text": ".includes('café')",
+                  "range": {
+                    "pos": 63,
+                    "end": 63
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        const pattern = new RegExp('café');\n        function f(a: string): void {\n          pattern.test(a);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        const pattern = new RegExp('café');\n        function f(a: string): void {\n          a.includes('café');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 94,
+                "end": 109
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 94,
+                    "end": 107
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 108,
+                    "end": 109
+                  }
+                },
+                {
+                  "text": ".includes('café')",
+                  "range": {
+                    "pos": 108,
+                    "end": 108
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-includes"
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          /word/.test((1 + 1, a));\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          (1 + 1, a).includes('word');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 72
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 49,
+                    "end": 61
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "end": 72,
+                    "pos": 71
+                  }
+                },
+                {
+                  "text": ".includes('word')",
+                  "range": {
+                    "pos": 71,
+                    "end": 71
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        const pattern = /word/;\n        function f(a: string): void {\n          pattern.test(a);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        const pattern = /word/;\n        function f(a: string): void {\n          a.includes('word');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 81,
+                "end": 96
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 81,
+                    "end": 94
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 95,
+                    "end": 96
+                  }
+                },
+                {
+                  "text": ".includes('word')",
+                  "range": {
+                    "pos": 95,
+                    "end": 95
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function getString(): string { return \"test\"; }\n        function f(): void {\n          /word/.test(getString());\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function getString(): string { return \"test\"; }\n        function f(): void {\n          getString().includes('word');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 96,
+                "end": 120
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "end": 108,
+                    "pos": 96
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 119,
+                    "end": 120
+                  }
+                },
+                {
+                  "text": ".includes('word')",
+                  "range": {
+                    "pos": 119,
+                    "end": 119
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(obj: { value: string }): void {\n          /word/.test(obj.value);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(obj: { value: string }): void {\n          obj.value.includes('word');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 62,
+                "end": 84
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 62,
+                    "end": 74
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 83,
+                    "end": 84
+                  }
+                },
+                {
+                  "text": ".includes('word')",
+                  "range": {
+                    "pos": 83,
+                    "end": 83
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(arr: string[]): void {\n          /word/.test(arr[0]);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(arr: string[]): void {\n          arr[0].includes('word');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 53,
+                "end": 72
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "end": 65,
+                    "pos": 53
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 71,
+                    "end": 72
+                  }
+                },
+                {
+                  "text": ".includes('word')",
+                  "range": {
+                    "pos": 71,
+                    "end": 71
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        function f(a: string): void {\n          /a\\\\b\\.c/.test(a);\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        function f(a: string): void {\n          a.includes('a\\\\b.c');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 49,
+                "end": 66
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 49,
+                    "end": 64
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 65,
+                    "end": 66
+                  }
+                },
+                {
+                  "text": ".includes('a\\\\b.c')",
+                  "range": {
+                    "pos": 65,
+                    "end": 65
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(a: string) { /a\\\\b\\'c/.test(a); }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(a: string) { a.includes('a\\\\b\\'c'); }"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 24,
+                "end": 41
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 24,
+                    "end": 39
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 40,
+                    "end": 41
+                  }
+                },
+                {
+                  "text": ".includes('a\\\\b\\'c')",
+                  "range": {
+                    "pos": 40,
+                    "end": 40
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(a: string) { /a\\\\b\\\\'c/.test(a); }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(a: string) { a.includes('a\\\\b\\\\\\'c'); }"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 24,
+                "end": 42
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 24,
+                    "end": 40
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 41,
+                    "end": 42
+                  }
+                },
+                {
+                  "text": ".includes('a\\\\b\\\\\\'c')",
+                  "range": {
+                    "pos": 41,
+                    "end": 41
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(a: string) { /a\\\\b\\1/.test(a); }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(a: string) { a.includes('a\\\\b\\u0001'); }"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 24,
+                "end": 40
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 24,
+                    "end": 38
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 39,
+                    "end": 40
+                  }
+                },
+                {
+                  "text": ".includes('a\\\\b\\u0001')",
+                  "range": {
+                    "pos": 39,
+                    "end": 39
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(a: string) { /a\\\\b\\8/.test(a); }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(a: string) { a.includes('a\\\\b8'); }"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 24,
+                "end": 40
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 24,
+                    "end": 38
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 39,
+                    "end": 40
+                  }
+                },
+                {
+                  "text": ".includes('a\\\\b8')",
+                  "range": {
+                    "pos": 39,
+                    "end": 39
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(a: string) { /a\\\\b\\377/.test(a); }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(a: string) { a.includes('a\\\\bÿ'); }"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 24,
+                "end": 42
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 24,
+                    "end": 40
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 41,
+                    "end": 42
+                  }
+                },
+                {
+                  "text": ".includes('a\\\\bÿ')",
+                  "range": {
+                    "pos": 41,
+                    "end": 41
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(a: string) { /a\\\\b\\400/.test(a); }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(a: string) { a.includes('a\\\\b 0'); }"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 24,
+                "end": 42
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 24,
+                    "end": 40
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 41,
+                    "end": 42
+                  }
+                },
+                {
+                  "text": ".includes('a\\\\b 0')",
+                  "range": {
+                    "pos": 41,
+                    "end": 41
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(a: string) { /a\\\\b\\08/.test(a); }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(a: string) { a.includes('a\\\\b\\u00008'); }"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 24,
+                "end": 41
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 24,
+                    "end": 39
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 40,
+                    "end": 41
+                  }
+                },
+                {
+                  "text": ".includes('a\\\\b\\u00008')",
+                  "range": {
+                    "pos": 40,
+                    "end": 40
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(a: string) { const p = new RegExp('a\\\\\\\\b\\n'); p.test(a); }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function f(a: string) { const p = new RegExp('a\\\\\\\\b\\n'); a.includes('a\\\\b\\n'); }"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 58,
+                "end": 67
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 58,
+                    "end": 65
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 66,
+                    "end": 67
+                  }
+                },
+                {
+                  "text": ".includes('a\\\\b\\n')",
+                  "range": {
+                    "pos": 66,
+                    "end": 66
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function f(a: string) { const p = new RegExp('a\\\\\\\\b\\uD800'); p.test(a); }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 62,
+                "end": 71
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        const xs: number[] = [NaN];\n        xs.indexOf(NaN) !== -1;\n\n        const ys: (string | undefined)[] = [, 'a'];\n        ys.indexOf(undefined) !== -1;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 3,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        const xs: number[] = [NaN];\n        xs.includes(NaN);\n\n        const ys: (string | undefined)[] = [, 'a'];\n        ys.indexOf(undefined) !== -1;\n      "
+                }
+              ]
+            },
+            {
+              "MessageId": "preferIncludes",
+              "Line": 6,
+              "Column": 9,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "preferIncludesSuggestion",
+                  "Output": "\n        const xs: number[] = [NaN];\n        xs.indexOf(NaN) !== -1;\n\n        const ys: (string | undefined)[] = [, 'a'];\n        ys.includes(undefined);\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 45,
+                "end": 67
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 48,
+                        "end": 55
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 60,
+                        "end": 67
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 130,
+                "end": 158
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "preferIncludesSuggestion",
+                    "description": "Use 'includes()' method instead."
+                  },
+                  "fixes": [
+                    {
+                      "text": "includes",
+                      "range": {
+                        "pos": 133,
+                        "end": 140
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 151,
+                        "end": 158
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        type Id = string & { __brand: 'Id' };\n        function f<T extends string>(a: 'foo' | 'bar', b: Id, c: T): void {\n          a.indexOf('o') !== -1;\n          b.indexOf('x') === -1;\n          c.indexOf('y') >= 0;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        type Id = string & { __brand: 'Id' };\n        function f<T extends string>(a: 'foo' | 'bar', b: Id, c: T): void {\n          a.includes('o');\n          !b.includes('x');\n          c.includes('y');\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferIncludes",
+              "Line": 4,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "preferIncludes",
+              "Line": 5,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "preferIncludes",
+              "Line": 6,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 133,
+                "end": 154
+              },
+              "fixes": [
+                {
+                  "text": "includes",
+                  "range": {
+                    "pos": 135,
+                    "end": 142
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 147,
+                    "end": 154
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 166,
+                "end": 187
+              },
+              "fixes": [
+                {
+                  "text": "includes",
+                  "range": {
+                    "pos": 168,
+                    "end": 175
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 180,
+                    "end": 187
+                  }
+                },
+                {
+                  "text": "!",
+                  "range": {
+                    "pos": 166,
+                    "end": 166
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferIncludes",
+                "description": "Use 'includes()' method instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 199,
+                "end": 218
+              },
+              "fixes": [
+                {
+                  "text": "includes",
+                  "range": {
+                    "pos": 201,
+                    "end": 208
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 213,
+                    "end": 218
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        let re = /abc/;\n        export const found = re.test('xyz');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        let re = /abc/;\n        export const found = 'xyz'.includes('abc');\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferStringIncludes",
+              "Line": 3,
+              "Column": 30,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-includes",
+              "message": {
+                "id": "preferStringIncludes",
+                "description": "Use `String#includes()` method with a string instead."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 54,
+                "end": 68
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 54,
+                    "end": 62
+                  }
+                },
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 67,
+                    "end": 68
+                  }
+                },
+                {
+                  "text": ".includes('abc')",
+                  "range": {
+                    "pos": 67,
+                    "end": 67
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,19 +1,25 @@
 # Diagnostic localization data
 
 `crates/tsrs_diagnostics/loc/` contains 13 TypeScript locale handbacks and
-matching runtime gzip archives. The `pt-BR`, `tr-TR`, and `zh-TW` pairs match
-source 99 (`d9c578ddb44a9e8dd0791a58c364f433c0011766`) byte for byte; the
-other ten pairs match source 61 (`fff11d8a7c18c6f3e23eef988406732a5a9294b2`).
-The English diagnostic catalog still comes from `gen.py`.
+matching runtime gzip archives, copied byte for byte from upstream: the
+handbacks from `131c3d30c822ae044cfb5cc2dfe4cdb15fc5d6a4`
+(microsoft/TypeScript#65599), the last commit that updated them, and the
+archives from `61cec26cecb219188dab509a8ea80560e83018a4`
+(microsoft/TypeScript#65618), which recompressed them with the same JSON
+inside. The catalogs have LF line endings since
+upstream `ead7bceeb` (microsoft/TypeScript#64046). The English diagnostic
+catalog comes from `gen.mjs`.
 
-`import_localization.py` mirrors the upstream OneLoc handback importer. Run it
-with `--source <English JSON> --handback <OneLoc JSON> --out <locale.generated.json>`;
+`import_localization.mjs` mirrors the upstream OneLoc handback importer. Run
+`node tools/gen-diagnostics/import_localization.mjs --source <English JSON> --handback <OneLoc JSON> --out <locale.generated.json>`;
 it also reads `<OneLoc JSON>.lct`. It keeps previous translations until a
 replacement has `Stat="Loc"`, removes obsolete keys and English-equivalent
-translations, and writes sorted CRLF JSON. This repository does not run the
-upstream OneLoc pipeline.
+translations, and writes JSON with sorted keys, two-space indentation, LF line
+endings and a final newline. This repository does not run the upstream OneLoc
+pipeline.
 
-`check_localizations.py` checks each catalog's canonical formatting, diagnostic
-placeholders and gzip payload. `tools/gen-check.sh` runs it and the importer
-unit cases. The CLI's `--locale` option remains ignored: these source catalogs
-are retained for a future locale runtime port, not loaded by the compiler.
+`check_localizations.mjs` checks each catalog's canonical formatting,
+diagnostic placeholders and gzip payload. `tools/gen-check.sh` runs it and the
+importer tests (`test_import_localization.mjs`). The CLI's `--locale` option
+remains ignored: these source catalogs are retained for a future locale
+runtime port, not loaded by the compiler.

@@ -9,15 +9,16 @@ use serde_json::Value;
 
 mod conformance;
 mod regressions;
+mod shard;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const FLAGS: &[&str] = &["--noEmit", "--incremental", "false", "--pretty", "false"];
 const ASSIGNMENTS: &[&str] = &["go", "locality", "default", "random"];
 const REPETITIONS: usize = 3;
 const OPTIONS: &[&str] =
-    &["--projects", "--tsrs", "--work-dir", "--snapshots-dir", "--out-dir", "--timeout"];
-const USAGE: &str = "tsrs_determinism <plan|snapshot|check|regressions> [--projects all|a,b] [--tsrs BIN]\n\
-    [--work-dir DIR] [--snapshots-dir DIR] [--out-dir DIR] [--timeout SECONDS]\n\
+    &["--projects", "--shard", "--tsrs", "--work-dir", "--snapshots-dir", "--out-dir", "--timeout"];
+const USAGE: &str = "tsrs_determinism <plan|snapshot|check|regressions> [--projects all|a,b | --shard INDEX/COUNT]\n\
+    [--tsrs BIN] [--work-dir DIR] [--snapshots-dir DIR] [--out-dir DIR] [--timeout SECONDS]\n\
 tsrs_determinism conformance [--mode all|go|default|determinism] [--tsrs-test BIN] [--testdata DIR]\n\
     [--out-dir DIR] [--list FILE] [--filter PATTERN] [--jobs N] [--default-reps N] [--seeds N] [--timeout SECONDS]";
 
@@ -99,13 +100,20 @@ pub fn main(args: &[String]) -> Result<()> {
     let options = options(rest, OPTIONS)?;
     let root = repo_root()?;
     let selected = options.get("--projects").map_or("all", String::as_str);
-    let names = if mode == "regressions" {
-        regressions::selection(&root, selected)?
-    } else {
-        selection(&root, selected)?
+    let names = match options.get("--shard") {
+        Some(_) if options.contains_key("--projects") => {
+            return Err("--shard and --projects are mutually exclusive".into());
+        }
+        Some(spec) => shard::Shard::parse(spec)?.names(&root, mode == "regressions")?,
+        None if mode == "regressions" => regressions::selection(&root, selected)?,
+        None => selection(&root, selected)?,
     };
     if mode == "plan" {
         println!("{}", serde_json::to_string(&names)?);
+        return Ok(());
+    }
+    if names.is_empty() {
+        println!("determinism: nothing to {mode} in this shard");
         return Ok(());
     }
     let version = cargo_pin(&root, "nightly")?;
@@ -124,7 +132,12 @@ pub fn main(args: &[String]) -> Result<()> {
         return Err("--timeout is too large".into());
     }
     let settings = Settings {
-        work: option_path(&root, &options, "--work-dir", "bench/.work"),
+        // Outside the checkout: a project under it resolves packages it does not declare from the repository's own
+        // node_modules (storybook's `vite-plus/versions` import finds tsrs's vite-plus dev dependency).
+        work: options.get("--work-dir").map_or_else(
+            || std::env::temp_dir().join("tsrs-determinism-work"),
+            |dir| root.join(dir),
+        ),
         snapshots: option_path(&root, &options, "--snapshots-dir", "tasks/determinism/snapshots"),
         out: option_path(
             &root,
@@ -324,7 +337,7 @@ fn prepare(settings: &Settings, input: &Input) -> Result<()> {
 fn summary(settings: &Settings, mode: &str, projects: usize, cases: &[Case]) -> Result<()> {
     let per_project = match mode {
         "check" => ASSIGNMENTS.len() * 2 * REPETITIONS,
-        "regressions" => 1 + 2 * (REPETITIONS + regressions::SEEDS),
+        "regressions" => 2 + 2 * (REPETITIONS + regressions::SEEDS),
         _ => 1,
     };
     write_json(
@@ -521,7 +534,8 @@ fn invoke(
     match command.spawn() {
         Err(error) => outcome.failure = Some(format!("launch failed: {error}")),
         Ok(mut child) => {
-            let deadline = Instant::now() + settings.timeout;
+            let started = Instant::now();
+            let deadline = started + settings.timeout;
             loop {
                 if let Some(status) = child.try_wait()? {
                     outcome.exit_code = status.code();
@@ -541,7 +555,11 @@ fn invoke(
                         Some(format!("timeout after {} seconds", settings.timeout.as_secs()));
                     break;
                 }
-                std::thread::sleep(Duration::from_millis(20));
+                // Most regression fixtures finish within 100 ms: poll often at first, then every 20 ms.
+                std::thread::sleep(
+                    (started.elapsed() / 10)
+                        .clamp(Duration::from_millis(1), Duration::from_millis(20)),
+                );
             }
         }
     }

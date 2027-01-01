@@ -1,6 +1,7 @@
 // Port of tsc/internal/api/requestfilesystem (requestfilesystem.go, pathtree.go, filechanges.go): the
 // `fileSystem` of createSnapshot / updateSnapshot. A `full` filesystem is canonical and total; a `layer` is
-// checked before the session host filesystem. Layers over request filesystems are compacted eagerly.
+// checked before the session host filesystem. Layers over request filesystems are compacted eagerly. A
+// `snapshot` filesystem reapplies another snapshot's request entries over the base (`rebase`).
 //
 // Like Go, the request filesystem enters the project snapshot as a layered, rebasable file system
 // (`LayeredFileSystem` + `RebasableFileSystem` + `FileChangeExpander`): the snapshot's overlay file system is
@@ -13,6 +14,7 @@ use std::time::SystemTime;
 use rustc_hash::FxHashSet;
 use tsrs_core::json::Value;
 use tsrs_core::tspath::{self, Path};
+use tsrs_lsproto::FileChangeType;
 use tsrs_project::{
     FileChangeExpander, FileChangeSummary, FileHandle, FileHandleSource, FsRef, LayeredFileSystem,
     OverlayMap, RebasableFileSystem,
@@ -25,6 +27,8 @@ use crate::wire::Params;
 pub enum Kind {
     Full,
     Layer,
+    /// Overlays a retained snapshot's request entries before applying an optional filesystem.
+    Snapshot,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -42,7 +46,7 @@ enum Entry {
     Directory { directory_name: String, listing: Option<Entries> },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Symlink {
     link_name: String,
     target: String,
@@ -77,11 +81,14 @@ fn dir_info(name: &str) -> FileInfo {
 struct Node {
     entry: Option<Arc<Entry>>,
     fallback: Fallback,
+    /// The removed path as the request spelled it (absolute, original casing); empty unless removed.
+    fallback_path: String,
     children: FxHashMap<Path, Arc<Node>>,
     has_symlinks: bool,
 }
 
-fn ancestors(path: &str) -> Vec<Path> {
+/// Every ancestor of `path`, the root first and `path` last (`tspath::get_directory_path` until it stops changing).
+pub fn ancestors(path: &str) -> Vec<Path> {
     let mut paths = Vec::new();
     let mut p = path.to_string();
     loop {
@@ -94,6 +101,33 @@ fn ancestors(path: &str) -> Vec<Path> {
     }
     paths.reverse();
     paths
+}
+
+/// Calls `visit` with each ancestor of `path`, root first and `path` last, until `visit` returns `false`.
+///
+/// For a canonical path (forward slashes, no empty segment, no trailing separator) the ancestors are the
+/// root and the prefixes of `path` before each later separator, so the walk allocates nothing and stops as soon as
+/// `visit` does: most lookups leave the tree within a few segments. Any other path takes `ancestors`.
+pub fn for_each_ancestor(path: &str, mut visit: impl FnMut(&str) -> bool) {
+    let root = tspath::get_root_length(path);
+    let rest = &path[root..];
+    if path.contains('\\') || rest.starts_with('/') || rest.contains("//") || rest.ends_with('/') {
+        for a in ancestors(path) {
+            if !visit(&a) {
+                return;
+            }
+        }
+        return;
+    }
+    if !visit(&path[..root]) || root == path.len() {
+        return;
+    }
+    for (i, _) in rest.match_indices('/') {
+        if !visit(&path[..root + i]) {
+            return;
+        }
+    }
+    visit(path);
 }
 
 impl Node {
@@ -110,22 +144,39 @@ impl Node {
         node
     }
 
-    fn lookup(&self, path: &Path) -> (Option<&Node>, Fallback) {
-        let mut fallback = Fallback::Inherit;
-        let mut node = Some(self);
-        for a in ancestors(path) {
-            let Some(n) = node else { break };
+    fn lookup(&self, path: &str) -> (Option<&Node>, Fallback) {
+        let walk = self.walk(path);
+        (walk.node, walk.fallback)
+    }
+
+    /// One walk from the root towards canonical `path`, for `lookup`, `lookup_path` and each step of
+    /// `resolve_path`.
+    fn walk(&self, path: &str) -> Walk<'_> {
+        let mut walk = Walk {
+            node: Some(self),
+            fallback: Fallback::Inherit,
+            file_ancestor: false,
+            symlink: None,
+        };
+        for_each_ancestor(path, |a| {
+            let Some(n) = walk.node else { return false };
             if n.fallback != Fallback::Inherit {
-                fallback = n.fallback;
+                walk.fallback = n.fallback;
             }
-            node = n.children.get(&a).map(|c| &**c);
-        }
-        if let Some(n) = node
+            walk.node = n.children.get(a).map(|c| &**c);
+            match walk.node.and_then(|n| n.entry.as_deref()) {
+                Some(Entry::File { .. }) if a.len() != path.len() => walk.file_ancestor = true,
+                Some(Entry::Symlink(s)) if walk.symlink.is_none() => walk.symlink = Some(s),
+                _ => {}
+            }
+            true
+        });
+        if let Some(n) = walk.node
             && n.fallback != Fallback::Inherit
         {
-            fallback = n.fallback;
+            walk.fallback = n.fallback;
         }
-        (node, fallback)
+        walk
     }
 
     fn walk_symlinks(&self, visit: &mut dyn FnMut(&Symlink)) {
@@ -171,32 +222,6 @@ impl Node {
         e.files.sort();
         e.directories.sort();
         Some(e)
-    }
-
-    fn first_symlink(&self, path: &Path) -> Option<&Symlink> {
-        let mut node = Some(self);
-        for a in ancestors(path) {
-            let n = node?;
-            node = n.children.get(&a).map(|c| &**c);
-            if let Some(Entry::Symlink(s)) = node.and_then(|n| n.entry.as_deref()) {
-                return Some(s);
-            }
-        }
-        None
-    }
-
-    fn contains_file_ancestor(&self, path: &Path) -> bool {
-        let mut node = Some(self);
-        for a in ancestors(path) {
-            let Some(n) = node else { return false };
-            node = n.children.get(&a).map(|c| &**c);
-            if &a != path
-                && let Some(Entry::File { .. }) = node.and_then(|n| n.entry.as_deref())
-            {
-                return true;
-            }
-        }
-        false
     }
 }
 
@@ -254,9 +279,10 @@ fn compose(
     if overlay.replaces_subtree() {
         base = None;
     }
-    let mut result: Node = base.map(|b| (**b).clone()).unwrap_or_default();
+    let mut result: Node = base.map_or_default(|b| (**b).clone());
     if overlay.fallback != Fallback::Inherit || overlay.replaces_subtree() {
         result.fallback = fallback;
+        result.fallback_path.clone_from(&overlay.fallback_path);
     }
     let previous_listing = match result.entry.as_deref() {
         Some(Entry::Directory { listing, .. }) => Some(listing.clone()),
@@ -341,7 +367,12 @@ fn compose(
 
 /// Parsed `RequestFileSystem` params.
 pub struct RequestParams {
-    pub(crate) kind: Kind,
+    /// Go's `Kind` is a string: an unknown kind is rejected where Go rejects it, not while decoding.
+    kind: String,
+    /// The retained snapshot supplying request entries for `Kind::Snapshot`.
+    pub(crate) snapshot: u64,
+    /// An optional layer or full filesystem applied on top of `Kind::Snapshot`.
+    pub(crate) file_system: Option<Box<RequestParams>>,
     files: Vec<(String, String)>,
     directories: Vec<(String, Entries)>,
     symlinks: Vec<(String, String, bool)>,
@@ -351,12 +382,15 @@ pub struct RequestParams {
 impl RequestParams {
     pub fn parse(v: &Value) -> Result<RequestParams, String> {
         let p = Params(v);
-        let o = p.object().map_err(|e| e.message)?;
-        let kind = match o.get("kind") {
-            Some(Value::String(k)) if k == "full" => Kind::Full,
-            Some(Value::String(k)) if k == "layer" => Kind::Layer,
-            Some(Value::String(k)) => return Err(format!("unknown request filesystem kind {k:?}")),
-            _ => return Err("unknown request filesystem kind \"\"".to_string()),
+        p.object().map_err(|e| e.message)?;
+        let kind = match p.get("kind") {
+            Value::String(k) => k.clone(),
+            _ => String::new(),
+        };
+        let snapshot = p.u64("snapshot").map_err(|e| e.message)?;
+        let file_system = match p.get("fileSystem") {
+            Value::Null => None,
+            nested => Some(Box::new(RequestParams::parse(nested)?)),
         };
         let str_list = |v: &Value, what: &str| -> Result<Vec<String>, String> {
             match v {
@@ -434,11 +468,41 @@ impl RequestParams {
         }
         Ok(RequestParams {
             kind,
+            snapshot,
+            file_system,
             files,
             directories,
             symlinks,
             removed_paths: str_list(p.get("removedPaths"), "removedPaths")?,
         })
+    }
+
+    pub(crate) fn kind(&self) -> Option<Kind> {
+        match self.kind.as_str() {
+            "full" => Some(Kind::Full),
+            "layer" => Some(Kind::Layer),
+            "snapshot" => Some(Kind::Snapshot),
+            _ => None,
+        }
+    }
+
+    /// Go `ReplacesFileSystem`: whether the request includes an explicit full replacement.
+    pub(crate) fn replaces_file_system(&self) -> bool {
+        match self.kind() {
+            Some(Kind::Full) => true,
+            Some(Kind::Snapshot) => {
+                self.file_system.as_ref().is_some_and(|fs| fs.kind() == Some(Kind::Full))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether any entries are supplied directly (Go checks this for a snapshot filesystem).
+    pub(crate) fn has_entries(&self) -> bool {
+        !self.files.is_empty()
+            || !self.directories.is_empty()
+            || !self.symlinks.is_empty()
+            || !self.removed_paths.is_empty()
     }
 }
 
@@ -466,6 +530,21 @@ struct Lookup {
     entry: Option<Arc<Entry>>,
     use_base: bool,
     followed_symlink: bool,
+    /// No request entry, symlink or removal is at or under `path`: every name under it falls back to `base` as
+    /// it is (set only when no symlink is at or above `path`).
+    untouched: bool,
+}
+
+/// What `Node::walk` found on the way to a path.
+struct Walk<'a> {
+    /// The node at the path, if the tree reaches it.
+    node: Option<&'a Node>,
+    /// The innermost fallback other than `Inherit` at or above the path.
+    fallback: Fallback,
+    /// A file entry at a strict ancestor of the path (Go `containsFileAncestor`).
+    file_ancestor: bool,
+    /// The symlink entry closest to the root at the path or an ancestor (Go `firstSymlink`).
+    symlink: Option<&'a Symlink>,
 }
 
 struct Resolved {
@@ -483,7 +562,7 @@ pub fn new_for_update(
     file_changes: &mut FileChangeSummary,
 ) -> Result<RequestFileSystem, String> {
     // Full filesystems never build on a previous request filesystem; layers compact onto it.
-    let layered_base = if params.kind == Kind::Full { None } else { base_request };
+    let layered_base = if params.kind() == Some(Kind::Full) { None } else { base_request };
     let base_fs: Arc<dyn FS> = host;
     let mut fs = RequestFileSystem::new_worker(params, base_fs, current_directory)?;
     if let Some(b) = layered_base {
@@ -493,10 +572,68 @@ pub fn new_for_update(
         fs.base = Arc::clone(&b.base);
         fs.base_ref = b.base_ref.clone();
     }
-    if params.kind == Kind::Layer {
+    if params.kind() == Some(Kind::Layer) {
         add_file_changes(file_changes, params, layered_base, &fs, current_directory);
     }
     Ok(fs)
+}
+
+/// Go `Rebase`: reapplies `file_system`'s request entries over `base`.
+///
+/// `base` is the target snapshot's request filesystem (`None` is `host`, the session filesystem; so is `None` in
+/// the result). `base_contents` is the target snapshot's cached/editor view, used only to report changes relative
+/// to that snapshot; it must not become part of the composed filesystem.
+pub fn rebase(
+    file_system: Option<&Arc<RequestFileSystem>>,
+    base: Option<&Arc<RequestFileSystem>>,
+    host: &Arc<dyn FS>,
+    base_contents: &dyn FS,
+    file_changes: &mut FileChangeSummary,
+) -> Option<Arc<RequestFileSystem>> {
+    let Some(source) = file_system else {
+        return base.cloned();
+    };
+    let mut paths = Arc::clone(&source.paths);
+    let mut kind = source.kind;
+    let mut base_fs = Arc::clone(host);
+    let mut base_ref = FsRef::Host(Arc::clone(host));
+    if let Some(target) = base {
+        base_fs = Arc::clone(&target.base);
+        base_ref = target.base_ref.clone();
+        if source.kind == Kind::Layer {
+            paths = compose(Some(&target.paths), Some(&source.paths), Fallback::Allowed, source.cs)
+                .unwrap_or_default();
+            kind = target.kind;
+        }
+    }
+    let result = RequestFileSystem {
+        kind,
+        base: base_fs,
+        base_ref,
+        current_directory: source.current_directory.clone(),
+        cs: source.cs,
+        paths,
+    };
+    if !base.is_some_and(|target| Arc::ptr_eq(source, target)) {
+        let base_file_system: &dyn FS = match base {
+            Some(target) => &**target,
+            None => &**host,
+        };
+        add_rebase_file_changes(
+            file_changes,
+            source,
+            base_file_system,
+            base.map(|target| &**target),
+            base_contents,
+            &result,
+        );
+        // Listings need not expose every readable entry, so only a self-rebase can
+        // establish that a full replacement preserves all of the target's paths.
+        if source.kind == Kind::Full {
+            file_changes.invalidate_all = true;
+        }
+    }
+    Some(Arc::new(result))
 }
 
 impl RequestFileSystem {
@@ -505,9 +642,12 @@ impl RequestFileSystem {
         base: Arc<dyn FS>,
         current_directory: &str,
     ) -> Result<RequestFileSystem, String> {
+        let Some(kind @ (Kind::Full | Kind::Layer)) = params.kind() else {
+            return Err(format!("unknown request filesystem kind {:?}", params.kind));
+        };
         let cs = base.use_case_sensitive_file_names();
         let mut r = RequestFileSystem {
-            kind: params.kind,
+            kind,
             base_ref: FsRef::Host(Arc::clone(&base)),
             base,
             current_directory: current_directory.to_string(),
@@ -586,8 +726,10 @@ impl RequestFileSystem {
             r.register_directory(&mut root, &d);
         }
         for p in &params.removed_paths {
-            let path = r.to_path(&r.to_absolute_path(p));
-            root.ensure(&path).fallback = Fallback::Missing;
+            let absolute_path = r.to_absolute_path(p);
+            let node = root.ensure(&r.to_path(&absolute_path));
+            node.fallback = Fallback::Missing;
+            node.fallback_path = absolute_path;
         }
         r.paths = compose(None, Some(&Arc::new(root)), Fallback::Allowed, cs).unwrap_or_default();
         Ok(r)
@@ -641,10 +783,11 @@ impl RequestFileSystem {
         let mut seen = FxHashSet::default();
         loop {
             let canonical = self.to_path(&r.path);
-            if self.paths.contains_file_ancestor(&canonical) {
+            let walk = self.paths.walk(&canonical);
+            if walk.file_ancestor {
                 return None;
             }
-            let Some(link) = self.paths.first_symlink(&canonical) else {
+            let Some(link) = walk.symlink else {
                 r.host = self.is_host_path(&r.path);
                 return Some(r);
             };
@@ -717,20 +860,45 @@ impl RequestFileSystem {
         (entry, fallback)
     }
 
+    // requestfilesystem.go:411
     fn lookup_path(&self, path: &str) -> Option<Lookup> {
         let abs = self.to_absolute_path(path);
-        let (entry, fb) = self.local(&abs);
-        if let Some(e) = entry {
+        // tsrs-only: one canonicalization and one walk serve the local lookup and, when no symlink is at or above
+        // the path, the resolution too; Go walks the tree for each step.
+        let canonical = tspath::to_path_cow(&abs, &self.current_directory, self.cs);
+        let walk = self.paths.walk(&canonical);
+        // As `local`.
+        if let Some(e) =
+            walk.node.and_then(|n| n.entry.clone()).filter(|e| !matches!(**e, Entry::Symlink(_)))
+        {
             return Some(Lookup {
                 path: abs,
                 info: e.info(),
                 entry: Some(e),
                 use_base: false,
                 followed_symlink: false,
+                untouched: false,
             });
         }
-        if fb == Fallback::Missing {
+        if walk.fallback == Fallback::Missing {
             return None;
+        }
+        if walk.symlink.is_none() {
+            // `resolve_path` would stop at a file ancestor, follow no symlink and resolve `path` to `abs`, where the
+            // local lookup again finds no entry and a fallback other than `Missing`.
+            if walk.file_ancestor {
+                return None;
+            }
+            // `is_host_path` finds nothing in a tree without symlinks; the check spares it a canonicalization.
+            let host = self.paths.has_symlinks && self.is_host_path(&abs);
+            return Some(Lookup {
+                path: abs,
+                info: None,
+                entry: None,
+                use_base: host || self.kind == Kind::Layer,
+                followed_symlink: false,
+                untouched: walk.node.is_none(),
+            });
         }
         let resolved = self.resolve_path(path)?;
         let mut result = Lookup {
@@ -739,6 +907,7 @@ impl RequestFileSystem {
             entry: None,
             use_base: false,
             followed_symlink: resolved.followed_symlink,
+            untouched: false,
         };
         let (rentry, rfb) = self.local(&resolved.path);
         if !resolved.host
@@ -895,6 +1064,11 @@ impl FS for RequestFileSystem {
         if l.info.as_ref().is_some_and(|i| !i.mode.is_dir()) {
             return empty;
         }
+        if l.use_base && l.untouched {
+            // Nothing under the directory is a request entry or removed: `remove_entries` and
+            // `filter_local_entries` would keep every name.
+            return self.base.get_accessible_entries(&l.path);
+        }
         let result = if l.use_base {
             self.remove_entries(&l.path, &self.base.get_accessible_entries(&l.path))
         } else {
@@ -945,6 +1119,194 @@ impl FS for RequestFileSystem {
             return l.path;
         }
         path.to_string()
+    }
+}
+
+/// Go `addRebaseFileChanges`. `base_fs` is the target snapshot's filesystem: its request filesystem
+/// `base_request`, or the host.
+fn add_rebase_file_changes(
+    summary: &mut FileChangeSummary,
+    source: &RequestFileSystem,
+    base_fs: &dyn FS,
+    base_request: Option<&RequestFileSystem>,
+    base_contents: &dyn FS,
+    rebased: &RequestFileSystem,
+) {
+    // The state Go's recursive closures share.
+    struct Changes<'a> {
+        summary: &'a mut FileChangeSummary,
+        source: &'a RequestFileSystem,
+        base_fs: &'a dyn FS,
+        base_request: Option<&'a RequestFileSystem>,
+        base_contents: &'a dyn FS,
+        rebased: &'a RequestFileSystem,
+    }
+
+    impl Changes<'_> {
+        fn add_change(&mut self, path: &str, kind: FileChangeType) {
+            let uri = tsrs_ls::lsconv::file_name_to_document_uri(path);
+            if kind == FileChangeType::DELETED {
+                if self.base_contents.file_exists(path) || self.base_contents.directory_exists(path)
+                {
+                    self.summary.deleted.add(uri);
+                }
+            } else if kind == FileChangeType::CREATED {
+                self.summary.created.add(uri);
+            } else if self.base_contents.file_exists(path) {
+                self.summary.changed.add(uri);
+            } else {
+                self.summary.created.add(uri);
+            }
+        }
+
+        fn add_change_and_aliases(&mut self, path: &str, kind: FileChangeType) {
+            self.add_change(path, kind);
+            if let Some(base_request) = self.base_request {
+                for alias in base_request.aliases_for_path(path) {
+                    self.add_change(&alias, kind);
+                }
+            }
+        }
+
+        fn add_removed_entries(&mut self, node: Option<&Node>) {
+            let Some(node) = node else { return };
+            match node.entry.as_deref() {
+                Some(Entry::File { file_name, .. }) if !self.rebased.file_exists(file_name) => {
+                    self.add_change_and_aliases(file_name, FileChangeType::DELETED);
+                    return;
+                }
+                Some(Entry::Directory { directory_name, .. })
+                    if !self.rebased.directory_exists(directory_name) =>
+                {
+                    self.add_change_and_aliases(directory_name, FileChangeType::DELETED);
+                    return;
+                }
+                Some(Entry::Symlink(symlink))
+                    if !self.rebased.file_exists(&symlink.link_name)
+                        && !self.rebased.directory_exists(&symlink.link_name) =>
+                {
+                    self.add_change_and_aliases(&symlink.link_name, FileChangeType::DELETED);
+                    return;
+                }
+                _ => {}
+            }
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "order-independent: changes are collected into sets; Go ranges the map too"
+            )]
+            for child in node.children.values() {
+                self.add_removed_entries(Some(child));
+            }
+        }
+
+        fn visit(&mut self, node: &Node) {
+            #[expect(
+                clippy::iter_over_hash_type,
+                reason = "order-independent: changes are collected into sets; Go ranges the map too"
+            )]
+            for (path, child) in &node.children {
+                let is_file = matches!(child.entry.as_deref(), Some(Entry::File { .. }));
+                if child.fallback == Fallback::Missing
+                    && !child.fallback_path.is_empty()
+                    && !is_file
+                {
+                    let base_request = self.base_request;
+                    let previous_fallback =
+                        base_request.map_or(Fallback::Allowed, |b| b.paths.lookup(path).1);
+                    if previous_fallback != Fallback::Missing {
+                        self.add_change_and_aliases(&child.fallback_path, FileChangeType::DELETED);
+                    } else if let Some(base_request) = base_request {
+                        // A tombstone can still have explicit descendants. Reapplying
+                        // it drops target descendants not supplied by the source.
+                        let (previous, _) = base_request.paths.lookup(path);
+                        self.add_removed_entries(previous);
+                    }
+                }
+                match child.entry.as_deref() {
+                    Some(Entry::File { file_name, content }) => {
+                        if self.base_contents.read_file(file_name).as_deref() != Some(&**content) {
+                            self.add_change_and_aliases(file_name, FileChangeType::CHANGED);
+                        }
+                    }
+                    Some(Entry::Directory { directory_name, listing }) => {
+                        if listing.is_some() {
+                            // The snapshot view merges cached files into listings, even
+                            // when omitted explicitly. Compare the supplied listings.
+                            let previous = self.base_fs.get_accessible_entries(directory_name);
+                            let current = self.rebased.get_accessible_entries(directory_name);
+                            if previous.files != current.files
+                                || previous.directories != current.directories
+                                || !equal_symlink_names(&previous, &current)
+                            {
+                                self.add_change_and_aliases(
+                                    directory_name,
+                                    FileChangeType::DELETED,
+                                );
+                                self.add_change_and_aliases(
+                                    directory_name,
+                                    FileChangeType::CREATED,
+                                );
+                            }
+                        }
+                        if self.source.kind == Kind::Full {
+                            let previous =
+                                self.base_contents.get_accessible_entries(directory_name);
+                            for name in &previous.files {
+                                let file_name = tspath::combine_paths(directory_name, &[name]);
+                                if !self.rebased.file_exists(&file_name) {
+                                    self.add_change_and_aliases(
+                                        &file_name,
+                                        FileChangeType::DELETED,
+                                    );
+                                }
+                            }
+                            for name in &previous.directories {
+                                let name = tspath::combine_paths(directory_name, &[name]);
+                                if !self.rebased.directory_exists(&name) {
+                                    self.add_change_and_aliases(&name, FileChangeType::DELETED);
+                                }
+                            }
+                        }
+                    }
+                    Some(Entry::Symlink(symlink)) => {
+                        let unchanged = self.base_request.is_some_and(|b| {
+                            matches!(
+                                b.paths.lookup(path).0.and_then(|n| n.entry.as_deref()),
+                                Some(Entry::Symlink(previous)) if previous == symlink
+                            )
+                        });
+                        if !unchanged {
+                            self.add_change_and_aliases(
+                                &symlink.link_name,
+                                FileChangeType::DELETED,
+                            );
+                            self.add_change_and_aliases(
+                                &symlink.link_name,
+                                FileChangeType::CREATED,
+                            );
+                        }
+                    }
+                    None => {}
+                }
+                self.visit(child);
+            }
+        }
+    }
+
+    let mut changes = Changes { summary, source, base_fs, base_request, base_contents, rebased };
+    changes.visit(&source.paths);
+    let summary = changes.summary;
+    if summary.changed.len() + summary.created.len() + summary.deleted.len() > 0 {
+        summary.includes_watch_change_outside_node_modules = true;
+    }
+}
+
+/// Go `maps.Equal` on two listings' symlink sets (a nil set is empty).
+fn equal_symlink_names(a: &Entries, b: &Entries) -> bool {
+    match (&a.symlinks, &b.symlinks) {
+        (Some(a), Some(b)) => a == b,
+        (Some(s), None) | (None, Some(s)) => s.is_empty(),
+        (None, None) => true,
     }
 }
 
@@ -1107,6 +1469,7 @@ impl FileChangeExpander for RequestFileSystem {
         expand(&mut summary.changed);
         expand(&mut summary.created);
         expand(&mut summary.deleted);
+        expand(&mut summary.disk_changed);
         summary
     }
 }

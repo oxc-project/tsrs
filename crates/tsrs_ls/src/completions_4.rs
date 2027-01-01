@@ -1047,7 +1047,10 @@ fn get_jsdoc_param_annotation(
                             Some(emit_context),
                         );
                         emit_context.set_emit_flags(type_node, EmitFlags::SingleLine);
-                        t = p.emit(type_node, Some(file));
+                        let text = p.emit(type_node, Some(file));
+                        if is_safe_in_jsdoc_tag(&text) {
+                            t = text;
+                        }
                     }
                 }
             }
@@ -1083,7 +1086,7 @@ fn get_jsdoc_param_annotation(
 fn get_jsdoc_param_name_with_initializer(param_name: &str, initializer: P<Node>) -> String {
     let initializer_text = scanner::get_text_of_node(initializer);
     let initializer_text = initializer_text.trim();
-    if initializer_text.contains('\n') || initializer_text.len() > 80 {
+    if !is_safe_in_jsdoc_tag(initializer_text) || initializer_text.len() > 80 {
         return format!("[{param_name}]");
     }
     format!("[{param_name}={initializer_text}]")
@@ -1178,7 +1181,7 @@ fn js_doc_param_pattern_worker(
                 &mut child_counter,
             );
             if element_tags.is_empty() {
-                child_tags = Vec::new();
+                child_tags.clear();
                 break;
             }
             child_tags.extend(element_tags);
@@ -1228,7 +1231,7 @@ fn js_doc_param_element_worker(
         } else {
             element.name().unwrap().text().to_string()
         };
-        if property_name.is_empty() {
+        if property_name.is_empty() || !is_safe_in_jsdoc_tag(&property_name) {
             return Vec::new();
         }
         let param_name = format!("{path}.{property_name}");
@@ -1249,7 +1252,7 @@ fn js_doc_param_element_worker(
         // `{ b: {...} }` or `{ b: [...] }`
         let property_name =
             ast::try_get_text_of_property_name(property_name_node).unwrap_or_default();
-        if property_name.is_empty() {
+        if property_name.is_empty() || !is_safe_in_jsdoc_tag(&property_name) {
             return Vec::new();
         }
         return js_doc_param_pattern_worker(
@@ -1321,7 +1324,6 @@ impl LanguageService {
         case_block: P<Node>,
         file: P<SourceFile>,
         position: u32,
-        options: P<CompilerOptions>,
         program: &'static Program,
         c: &mut Checker,
     ) -> Result<Option<lsproto::CompletionItem>, lsproto::Error> {
@@ -1331,7 +1333,6 @@ impl LanguageService {
         if switch_type.is_union() && switch_type.types().iter().all(|&t| is_literal(t)) {
             // Collect constant values in existing clauses.
             let mut tracker = new_case_clause_tracker(c, clauses);
-            let target = options.get_emit_script_target();
             let quote_preference = lsutil::get_quote_preference(file, self.user_preferences());
             // Tolerate a nil import adder in untitled files.
             let mut import_adder: Option<Box<dyn ImportAdder>> = None;
@@ -1379,8 +1380,7 @@ impl LanguageService {
                     ) else {
                         return Ok(None);
                     };
-                    let Some(expr) =
-                        type_node_to_expression(type_node, target, quote_preference, &factory)
+                    let Some(expr) = type_node_to_expression(type_node, quote_preference, &factory)
                     else {
                         return Ok(None);
                     };
@@ -1447,13 +1447,7 @@ impl LanguageService {
 
             let new_clauses: Vec<P<Node>> = elements
                 .iter()
-                .map(|&element| {
-                    factory.new_case_or_default_clause(
-                        Kind::CaseClause,
-                        Some(element),
-                        factory.new_node_list(Vec::new()),
-                    )
-                })
+                .map(|&element| factory.new_case_clause(element, factory.new_node_list(Vec::new())))
                 .collect();
             let new_line_char = self.format_options().new_line_character.clone();
             let mut printer = create_snippet_printer(
@@ -1462,7 +1456,8 @@ impl LanguageService {
                     new_line: tsrs_core::get_new_line_kind(&new_line_char),
                     ..Default::default()
                 },
-                None, /*emitContext*/
+                None,
+                true,
             );
             let mut texts: Vec<String> = Vec::with_capacity(new_clauses.len());
             texts.extend(new_clauses.iter().enumerate().map(|(i, &clause)| {
@@ -1517,25 +1512,22 @@ impl LanguageService {
 // completions.go:6706
 fn type_node_to_expression(
     type_node: P<Node>,
-    target: tsrs_core::ScriptTarget,
     quote_preference: QuotePreference,
     factory: &NodeFactory,
 ) -> Option<P<Node>> {
     match type_node.kind() {
         Kind::TypeReference => {
             let type_name = type_node.as_type_reference_node().type_name;
-            Some(entity_name_to_expression(type_name, target, quote_preference, factory))
+            Some(entity_name_to_expression(type_name, factory))
         }
         Kind::IndexedAccessType => {
             let object_expression = type_node_to_expression(
                 type_node.as_indexed_access_type_node().object_type,
-                target,
                 quote_preference,
                 factory,
             );
             let index_expression = type_node_to_expression(
                 type_node.as_indexed_access_type_node().index_type,
-                target,
                 quote_preference,
                 factory,
             );
@@ -1578,7 +1570,6 @@ fn type_node_to_expression(
         Kind::ParenthesizedType => {
             let expr = type_node_to_expression(
                 type_node.as_parenthesized_type_node().type_,
-                target,
                 quote_preference,
                 factory,
             )?;
@@ -1587,12 +1578,9 @@ fn type_node_to_expression(
             }
             Some(factory.new_parenthesized_expression(expr))
         }
-        Kind::TypeQuery => Some(entity_name_to_expression(
-            type_node.as_type_query_node().expr_name,
-            target,
-            quote_preference,
-            factory,
-        )),
+        Kind::TypeQuery => {
+            Some(entity_name_to_expression(type_node.as_type_query_node().expr_name, factory))
+        }
         Kind::ImportType => {
             panic!(
                 "Debug Failure. We should not get an import type after calling 'typeToAutoImportableTypeNode'."
@@ -1603,26 +1591,12 @@ fn type_node_to_expression(
 }
 
 // completions.go:6768
-#[expect(
-    clippy::only_used_in_recursion,
-    reason = "The pinned Go function also carries these parameters through recursion without otherwise reading them."
-)]
-fn entity_name_to_expression(
-    entity_name: P<Node>,
-    target: tsrs_core::ScriptTarget,
-    quote_preference: QuotePreference,
-    factory: &NodeFactory,
-) -> P<Node> {
+fn entity_name_to_expression(entity_name: P<Node>, factory: &NodeFactory) -> P<Node> {
     if ast::is_identifier(entity_name) {
         return entity_name;
     }
     factory.new_property_access_expression(
-        entity_name_to_expression(
-            entity_name.as_qualified_name().left,
-            target,
-            quote_preference,
-            factory,
-        ),
+        entity_name_to_expression(entity_name.as_qualified_name().left, factory),
         None, /*questionDotToken*/
         entity_name.as_qualified_name().right,
         NodeFlags::None,
@@ -1675,7 +1649,6 @@ impl SnippetPrinter {
         let node_with_pos = self.writer.base.assign_positions_to_node(node, &self.factory);
         let synthetic_file = printer::create_synthetic_source_file(
             &self.factory,
-            node_with_pos,
             &text,
             source_file.parse_options().clone(),
         );
@@ -1703,17 +1676,22 @@ impl SnippetPrinter {
     }
 }
 
+fn is_safe_in_jsdoc_tag(text: &str) -> bool {
+    !text.contains("*/") && !tsrs_core::stringutil::contains_line_break(text)
+}
+
 // completions.go:6836
 pub(crate) fn create_snippet_printer(
     options: PrinterOptions,
     emit_context: Option<P<EmitContext>>,
+    escape_text: bool,
 ) -> SnippetPrinter {
     let emit_context = emit_context.unwrap_or_else(printer::new_emit_context);
     let base_writer =
         printer::new_change_tracker_writer(options.new_line.get_new_line_character(), None);
     let printer =
         printer::new_printer(options, base_writer.get_print_handlers(), Some(emit_context));
-    let writer = SnippetEmitTextWriter { base: base_writer, escapes: Vec::new() };
+    let writer = SnippetEmitTextWriter { base: base_writer, escape_text, escapes: Vec::new() };
     SnippetPrinter {
         emit_context,
         printer,
@@ -1726,6 +1704,7 @@ pub(crate) fn create_snippet_printer(
 // completions.go:6855
 struct SnippetEmitTextWriter {
     base: ChangeTrackerWriter,
+    escape_text: bool,
     escapes: Vec<TextChange>,
 }
 
@@ -1736,6 +1715,10 @@ impl SnippetEmitTextWriter {
     // to escape it post-formatting.
     // completions.go:6888
     fn escaping_write(&mut self, s: &str, write: impl FnOnce(&mut ChangeTrackerWriter)) {
+        if !self.escape_text {
+            write(&mut self.base);
+            return;
+        }
         let escaped = escape_snippet_text(s);
         if escaped == s {
             write(&mut self.base);

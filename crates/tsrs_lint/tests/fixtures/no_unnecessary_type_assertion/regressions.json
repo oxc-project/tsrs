@@ -1,0 +1,958 @@
+[
+  {
+    "name": "left-operand-nullish-1511",
+    "source": "export function f(value: string | undefined, fallback: string) {\n  value = (value as 'x') ?? fallback;\n  return value;\n}\n",
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 76,
+            "end": 88
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 76,
+            "end": 88
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 81,
+                "end": 88
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 76,
+            "end": 88
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 76,
+            "end": 88
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 81,
+                "end": 88
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "name": "left-operand-or-1511",
+    "source": "export function f(value: string | undefined, fallback: string) {\n  value = (value as 'x') || fallback;\n  return value;\n}\n",
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 76,
+            "end": 88
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 76,
+            "end": 88
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 81,
+                "end": 88
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 76,
+            "end": 88
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 76,
+            "end": 88
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 81,
+                "end": 88
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "name": "left-operand-or-narrows-1511",
+    "source": "export function f(value: string | number | undefined, fallback: string) {\n  value = (value as 'x') || fallback;\n  return value;\n}\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "left-operand-and-1511",
+    "source": "export function f(value: string | undefined, fallback: string | undefined) {\n  value = (value as 'x') && fallback;\n  return value;\n}\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "left-operand-and-narrows-1511",
+    "source": "export function f(value: string | number, fallback: string) {\n  value = (value as string) && fallback;\n  return value;\n}\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "left-operand-or-widens-1511",
+    "source": "export function f(value: 'x' | 'y' | undefined, fallback: 'x') {\n  value = (value as string) || fallback;\n  return value;\n}\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "left-operand-nested-1511",
+    "source": "export function f(value: string | undefined, fallback: string) {\n  value = ((value as 'x') ?? fallback) || 'z';\n  return value;\n}\n",
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 77,
+            "end": 89
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 77,
+            "end": 89
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 82,
+                "end": 89
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 77,
+            "end": 89
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 77,
+            "end": 89
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 82,
+                "end": 89
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "name": "shared-property-any-1514",
+    "source": "export {};\ntype U = { kind: 'a'; p: string | number } | { kind: 'b'; p: string | number };\nconst x: U = { kind: 'a', p: 'x' as any };\n",
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 120,
+            "end": 130
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 120,
+            "end": 130
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 123,
+                "end": 130
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 120,
+            "end": 130
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 120,
+            "end": 130
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 123,
+                "end": 130
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "name": "shared-property-nullable-object-1514",
+    "source": "export {};\ntype U = { kind: 'a'; p: string | number } | { kind: 'b'; p: string | number };\nconst x: U | undefined = { kind: 'a', p: 'x' as any };\n",
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 132,
+            "end": 142
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 132,
+            "end": 142
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 135,
+                "end": 142
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 132,
+            "end": 142
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 132,
+            "end": 142
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 135,
+                "end": 142
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "name": "shared-property-string-key-1514",
+    "source": "export {};\ntype U = { kind: 'a'; p: string | number } | { kind: 'b'; p: string | number };\nconst x: U = { kind: 'a', ['p']: 'x' as string };\n",
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 124,
+            "end": 137
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 124,
+            "end": 137
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 127,
+                "end": 137
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 124,
+            "end": 137
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 124,
+            "end": 137
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 127,
+                "end": 137
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "name": "shared-property-not-assignable-1514",
+    "source": "export {};\ntype U = { kind: 'a'; p: string | number } | { kind: 'b'; p: string | number };\nconst x: U = { kind: 'a', p: true as any };\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "different-property-types-1514",
+    "source": "export {};\nconst x: { kind: 'a'; p: string | number } | { kind: 'b'; p: string | boolean } = { kind: 'a', p: 'x' as any };\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "missing-property-1514",
+    "source": "export {};\nconst x: { kind: 'a'; p: string | number } | { kind: 'b' } = { kind: 'a', p: 'x' as any };\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "method-body-1515",
+    "source": "export {};\ndeclare function register<T>(x: T): void;\ndeclare function consume(x: number): void;\nregister({ run() { consume(1 as any); } });\n",
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 123,
+            "end": 131
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 123,
+            "end": 131
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 124,
+                "end": 131
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 123,
+            "end": 131
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 123,
+            "end": 131
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 124,
+                "end": 131
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "name": "accessor-bodies-1515",
+    "source": "export {};\ndeclare function register<T>(x: T): void;\ndeclare function consume(x: number): void;\nregister({ get a() { consume(1 as any); return 1; }, set a(v: number) { consume(2 as any); } });\n",
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 125,
+            "end": 133
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        },
+        {
+          "kind": 0,
+          "range": {
+            "pos": 176,
+            "end": 184
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 125,
+            "end": 133
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 126,
+                "end": 133
+              }
+            }
+          ]
+        },
+        {
+          "kind": 0,
+          "range": {
+            "pos": 176,
+            "end": 184
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 177,
+                "end": 184
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 125,
+            "end": 133
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        },
+        {
+          "kind": 0,
+          "range": {
+            "pos": 176,
+            "end": 184
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 125,
+            "end": 133
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 126,
+                "end": 133
+              }
+            }
+          ]
+        },
+        {
+          "kind": 0,
+          "range": {
+            "pos": 176,
+            "end": 184
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 177,
+                "end": 184
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "name": "constructor-body-1515",
+    "source": "export {};\ndeclare function register<T>(x: T): void;\ndeclare function consume(x: number): void;\nregister(class { constructor() { consume(1 as any); } });\n",
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 137,
+            "end": 145
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 137,
+            "end": 145
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 138,
+                "end": 145
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 137,
+            "end": 145
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 137,
+            "end": 145
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 138,
+                "end": 145
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "name": "class-method-body-1515",
+    "source": "export {};\ndeclare function register<T>(x: T): void;\ndeclare function consume(x: number): void;\nregister(class { static m() { consume(1 as any); } });\n",
+    "expected": [
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 134,
+            "end": 142
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 134,
+            "end": 142
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 135,
+                "end": 142
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 134,
+            "end": 142
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion"
+        }
+      ],
+      [
+        {
+          "kind": 0,
+          "range": {
+            "pos": 134,
+            "end": 142
+          },
+          "message": {
+            "id": "contextuallyUnnecessary",
+            "description": "This assertion is unnecessary since the receiver accepts the original type of the expression."
+          },
+          "rule": "no-unnecessary-type-assertion",
+          "fixes": [
+            {
+              "text": "",
+              "range": {
+                "pos": 135,
+                "end": 142
+              }
+            }
+          ]
+        }
+      ]
+    ]
+  },
+  {
+    "name": "generic-call-inside-method-1515",
+    "source": "export {};\ndeclare function register<T>(x: T): void;\ndeclare function consume(x: number): void;\nregister({ run() { register(() => consume(1 as any)); } });\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  },
+  {
+    "name": "property-initializer-1515",
+    "source": "export {};\ndeclare function register<T>(x: T): void;\ndeclare function consume(x: number): void;\nregister(class { p = consume(1 as any); });\n",
+    "expected": [
+      [],
+      [],
+      [],
+      []
+    ]
+  }
+]

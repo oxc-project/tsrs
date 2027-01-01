@@ -1,12 +1,10 @@
 use std::collections::hash_map::Entry;
 use std::fmt::Display;
 
-use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 use crate::*;
 
@@ -58,27 +56,37 @@ impl Relation {
     }
 
     // relater.go:106
-    pub(crate) fn set(&self, key: RelationKey, result: RelationComparisonResult) {
+    /// tsrs: returns the result that `result` replaces, if any.
+    pub(crate) fn set(
+        &self,
+        key: RelationKey,
+        result: RelationComparisonResult,
+    ) -> RelationComparisonResult {
         let bits = result.bits() as u64;
         assert!(bits <= RELATION_RESULT_MASK, "relation result bits above {RELATION_RESULT_BITS}");
-        match key {
+        let replaced = match key {
             RelationKey::Pair(k) => {
                 let slot = (k << RELATION_RESULT_BITS) | bits;
                 let mut pairs = self.pairs.borrow_mut();
                 let hash = pair_slot_hash(k);
-                match pairs.find_mut(hash, |&slot| slot >> RELATION_RESULT_BITS == k) {
-                    Some(existing) => *existing = slot,
-                    None => {
-                        pairs.insert_unique(hash, slot, |&slot| {
-                            pair_slot_hash(slot >> RELATION_RESULT_BITS)
-                        });
-                    }
+                if let Some(existing) =
+                    pairs.find_mut(hash, |&slot| slot >> RELATION_RESULT_BITS == k)
+                {
+                    Some(std::mem::replace(existing, slot) & RELATION_RESULT_MASK)
+                } else {
+                    pairs.insert_unique(hash, slot, |&slot| {
+                        pair_slot_hash(slot >> RELATION_RESULT_BITS)
+                    });
+                    None
                 }
             }
             RelationKey::Hashed(k) => {
-                self.hashed.borrow_mut().insert(PackedHashKey::from(k), bits as u8);
+                self.hashed.borrow_mut().insert(PackedHashKey::from(k), bits as u8).map(u64::from)
             }
-        }
+        };
+        replaced.map_or(RelationComparisonResult::None, |bits| {
+            RelationComparisonResult::from_bits_retain(bits as u32)
+        })
     }
 
     // tsrs-only (`--maxMemory`, notes/mem-recycle-checkers.md): drops every cached result and frees the tables.
@@ -168,6 +176,18 @@ impl Checker {
 
     // relater.go:165
     pub(crate) fn are_types_comparable(&mut self, type1: P<Type>, type2: P<Type>) -> bool {
+        const NUMBER_MEMBER: TypeFlags = TypeFlags::NumberLiteral.union(TypeFlags::EnumLiteral);
+        const STRING_MEMBER: TypeFlags = TypeFlags::StringLiteral.union(TypeFlags::EnumLiteral);
+        let flags = type1.flags();
+        if (flags == NUMBER_MEMBER || flags == STRING_MEMBER) && flags == type2.flags() {
+            let literal1 = type1.as_literal_type();
+            let literal2 = type2.as_literal_type();
+            // tsrs-only: unequal enum values are unrelated unless both are the same NaN member.
+            if !literal1.value_equals(literal2) {
+                return literal1.regular_type.get().unwrap()
+                    == literal2.regular_type.get().unwrap();
+            }
+        }
         self.is_type_comparable_to(type1, type2) || self.is_type_comparable_to(type2, type1)
     }
 
@@ -201,6 +221,17 @@ impl Checker {
             return false;
         }
         if relation != self.identity_relation {
+            // tsrs: `is_related_to_ex` starts with the same test. Making it here saves the setup: a property name is
+            // compared with every template key of a type, and Sequelize's `where` types have hundreds of them.
+            if target.flags().intersects(TypeFlags::TemplateLiteral)
+                && self.is_definitely_not_related_to_template_literal(
+                    source,
+                    target.as_template_literal_type(),
+                    relation,
+                )
+            {
+                return false;
+            }
             if relation == self.comparable_relation
                 && !target.flags().intersects(TypeFlags::Never)
                 && self.is_simple_type_related_to(target, source, relation, None)
@@ -234,6 +265,11 @@ impl Checker {
                 if related == RelationComparisonResult::None { "miss" } else { "hit" },
             );
             if related != RelationComparisonResult::None {
+                // Propagate the reliability flags recorded with the cached result so that variance measurement
+                // doesn't lose `Unmeasurable`/`Unreliable` when a probe is answered from the cache.
+                self.reliability_flags |= related
+                    & (RelationComparisonResult::ReportsUnmeasurable
+                        | RelationComparisonResult::ReportsUnreliable);
                 return related.intersects(RelationComparisonResult::Succeeded);
             }
         }
@@ -271,6 +307,23 @@ impl Checker {
         false
     }
 
+    /// Stores a relation result and invalidates memos if its pass/fail outcome flips (a failed check is re-run for
+    /// error reporting and can succeed once previously unfinished members are resolved).
+    #[inline]
+    pub(crate) fn remember_relation(
+        &mut self,
+        relation: P<Relation>,
+        key: RelationKey,
+        result: RelationComparisonResult,
+    ) {
+        let replaced = relation.set(key, result);
+        if replaced != RelationComparisonResult::None
+            && (replaced ^ result).intersects(RelationComparisonResult::Succeeded)
+        {
+            self.forget_answers();
+        }
+    }
+
     // relater.go:205
     /// tsrs: two enum members of one literal kind, and two structured types, answered inline before the worker's
     /// chain of flag tests. Narrowing `kind === SyntaxKind.X` asks the comparable relation about a member against
@@ -291,7 +344,8 @@ impl Checker {
 
         // Two structured or instantiable types (most of the other calls, from is_type_related_to and
         // is_related_to_ex) pass none of the worker's flag tests; only the last one, a target union of undefined,
-        // null and {}, can answer true.
+        // null and {}, can answer true. Template literal and string mapping sources only meet a `string` target's
+        // test. With a plain union target (no enum or boolean flags), only any and never sources pass another test.
         const STRUCTURED: TypeFlags = TypeFlags::Object
             .union(TypeFlags::Union)
             .union(TypeFlags::Intersection)
@@ -299,7 +353,9 @@ impl Checker {
             .union(TypeFlags::Index)
             .union(TypeFlags::IndexedAccess)
             .union(TypeFlags::Conditional)
-            .union(TypeFlags::Substitution);
+            .union(TypeFlags::Substitution)
+            .union(TypeFlags::TemplateLiteral)
+            .union(TypeFlags::StringMapping);
 
         let s = source.flags();
         let t = target.flags();
@@ -311,7 +367,9 @@ impl Checker {
                     error_reporter,
                 );
         }
-        if STRUCTURED.contains(s | t) {
+        if STRUCTURED.contains(s | t)
+            || t == TypeFlags::Union && !s.intersects(TypeFlags::Any | TypeFlags::Never)
+        {
             return t.intersects(TypeFlags::Union)
                 && (relation == self.assignable_relation || relation == self.comparable_relation)
                 && self.is_unknown_like_union_type(target);
@@ -686,7 +744,8 @@ impl Checker {
                 is_identity,
                 false, /*ignoreConstraints*/
             );
-            relation.set(
+            self.remember_relation(
+                relation,
                 id,
                 RelationComparisonResult::Failed | RelationComparisonResult::ComplexityOverflow,
             );
@@ -1438,13 +1497,14 @@ impl Checker {
             if flags.intersects(ObjectFlags::IsWeakTypeComputed) {
                 return flags.intersects(ObjectFlags::IsWeakType);
             }
-            let result = self.signatures_of_structured_type(t, SignatureKind::Call).is_empty()
-                && self.signatures_of_structured_type(t, SignatureKind::Construct).is_empty()
-                && self.index_infos_of_structured_type(t).is_empty()
-                && self.has_properties_of_structured_type(t)
-                && self.every_property_of_structured_type(t, &mut |_, p| {
-                    p.flags().intersects(SymbolFlags::Optional)
-                });
+            let resolved = self.resolve_structured_type_members(t);
+            let result = resolved.signatures().is_empty()
+                && resolved.index_infos().is_empty()
+                && self.get_property_count_of_type(t) != 0
+                && self
+                    .get_layout_properties_of_type(t)
+                    .iter()
+                    .all(|p| p.flags().intersects(SymbolFlags::Optional));
             if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
                 t.object_flags.set(
                     t.object_flags_lazy()
@@ -1753,37 +1813,51 @@ fn intersection_has_matching_recursion_identity(
     target: P<Type>,
     identity: RecursionId,
 ) -> bool {
-    intersection_recursion_keys(c, target).contains(&recursion_key(identity))
+    let key = recursion_key(identity);
+    match c.intersection_recursion_ids.get(&target) {
+        Some(keys) if keys.keys.contains(&key) => true,
+        Some(keys) if keys.pending.is_empty() => false,
+        _ => extend_intersection_recursion_keys(c, target, key),
+    }
 }
 
 /// The `recursion_key`s of the identities of an intersection recursion identity target's constituents (nested
 /// intersections' included). tsrs: kept per intersection; the deeply-nested tests ask about them again and again, and
-/// they never change.
-fn intersection_recursion_keys(c: &mut Checker, target: P<Type>) -> &'static [u64] {
-    if let Some(&keys) = c.intersection_recursion_ids.get(&target) {
-        return keys;
-    }
-    create_intersection_recursion_keys(c, target)
+/// they never change. Go's walk stops at the first constituent that matches, and the first identity computed for an
+/// instantiated mapped constituent instantiates its modifiers type, so they are computed in Go's order and only as far
+/// as a test needs: each instantiation happens when Go makes it.
+pub(crate) struct IntersectionRecursionKeys {
+    /// The keys computed so far, in Go's walk order.
+    keys: Vec<u64>,
+    /// The constituents not reached yet, the next one last.
+    pending: Vec<P<Type>>,
 }
 
+/// Continues the walk of an intersection's constituents past the keys computed so far, to the first one that matches
+/// `key` or to the end.
 #[inline(never)]
-fn create_intersection_recursion_keys(c: &mut Checker, target: P<Type>) -> &'static [u64] {
-    let mut keys = Vec::new();
-    collect_intersection_recursion_keys(c, target, &mut keys);
-    let keys = alloc_slice(&keys);
-    c.intersection_recursion_ids.insert(target, keys);
-    keys
-}
-
-fn collect_intersection_recursion_keys(c: &mut Checker, target: P<Type>, keys: &mut Vec<u64>) {
-    for &t in target.types() {
+fn extend_intersection_recursion_keys(c: &mut Checker, target: P<Type>, key: u64) -> bool {
+    let mut keys =
+        c.intersection_recursion_ids.remove(&target).unwrap_or_else(|| IntersectionRecursionKeys {
+            keys: Vec::new(),
+            pending: target.types().iter().rev().copied().collect(),
+        });
+    let mut found = false;
+    while let Some(t) = keys.pending.pop() {
         let t = get_recursion_identity_target(c, t);
         if t.flags().intersects(TypeFlags::Intersection) {
-            collect_intersection_recursion_keys(c, t, keys);
-        } else {
-            keys.push(recursion_key(get_recursion_identity_from_target(t)));
+            keys.pending.extend(t.types().iter().rev().copied());
+            continue;
+        }
+        let k = recursion_key(get_recursion_identity_from_target(t));
+        keys.keys.push(k);
+        if k == key {
+            found = true;
+            break;
         }
     }
+    c.intersection_recursion_ids.insert(target, keys);
+    found
 }
 
 // relater.go:810
@@ -2064,9 +2138,9 @@ impl Checker {
     }
 
     /// `get_unmatched_property(source, target, require_optional_properties, false)` that also records, for each
-    /// property of `get_properties_of_type(target)` by position, the source property it looked up (`Some(found)`)
-    /// or `None` where it looked nothing up. Nothing is recorded when it walks a lazy member table's declared members
-    /// instead (`found` is then left empty), or past an unmatched property.
+    /// property of `get_layout_properties_of_type(target)` by position (the positions of the same properties in
+    /// `get_properties_of_type(target)`), the source property it looked up (`Some(found)`) or `None` where it looked
+    /// nothing up. Nothing is recorded past an unmatched property.
     #[expect(
         clippy::option_option,
         reason = "The outer option records whether a result is available; the inner option records an absent value."
@@ -2140,15 +2214,23 @@ impl Checker {
         found: Option<&mut Vec<Option<Option<P<Symbol>>>>>,
     ) -> Option<P<Symbol>> {
         let mut props_out = props_out;
-        let lazy_properties =
-            if self.lazy_unmatched { self.get_lazy_properties_in_order(target) } else { None };
-        let lazy = lazy_properties.is_some();
-        let properties: std::borrow::Cow<'static, [P<Symbol>]> = match lazy_properties {
-            Some(properties) => properties.into(),
-            None => self.get_properties_of_type(target).into(),
+        // `get_property_of_type(target, name)` looks the name up in this reduced apparent type.
+        let reduced_target = self.get_reduced_apparent_type(target);
+        let properties = self.get_layout_properties_of_reduced_type(reduced_target);
+        let resolved_target = if reduced_target == target {
+            self.resolved_property_source_of_reduced(target)
+        } else {
+            self.resolved_property_source(reduced_target)
         };
-        // Only full lookups are worth recording (has_property_of_type does not instantiate).
-        let mut found = found.filter(|_| !lazy && !self.lazy_has_prop);
+        // The properties of a union or intersection are what `get_property_of_type` returns for their names (both
+        // come from its property cache), when the list is its own (not that of a further apparent type).
+        let properties_are_answers =
+            reduced_target.flags().intersects(TypeFlags::UnionOrIntersection)
+                && reduced_target
+                    .as_union_or_intersection_type()
+                    .resolved_properties()
+                    .is_some_and(|resolved| std::ptr::eq(resolved, properties));
+        let mut found = found;
         let resolved_source = self.resolved_property_source(source);
         for (i, &target_prop) in properties.iter().enumerate() {
             // tsrs: the flag test first, the declaration-reading test only for a property that is looked up (both
@@ -2159,15 +2241,7 @@ impl Checker {
                     && !target_prop.check_flags().intersects(CheckFlags::Partial))
                 && !is_static_private_identifier_property(target_prop)
             {
-                let source_prop = if (lazy || self.lazy_has_prop) && !match_discriminant_properties
-                {
-                    // notes/mem-lazy.md L9/L10: only whether the source has the property matters below.
-                    if self.has_property_of_type(source, target_prop.name()) {
-                        Some(target_prop)
-                    } else {
-                        None
-                    }
-                } else if let Some(resolved_source) = &resolved_source {
+                let source_prop = if let Some(resolved_source) = &resolved_source {
                     self.get_resolved_property(resolved_source, target_prop.name())
                 } else {
                     self.get_property_of_type(source, target_prop.name())
@@ -2178,26 +2252,24 @@ impl Checker {
                     found.resize(i, None);
                     found.push(Some(source_prop));
                 }
-                // notes/mem-lazy.md L10: a declared member stands in for the target property until the property
-                // itself is returned or its type is needed.
-                let mut target_prop = target_prop;
+                let mut target_prop = Some(target_prop);
+                if source_prop.is_none() || match_discriminant_properties {
+                    let layout_prop = target_prop.unwrap();
+                    target_prop = match &resolved_target {
+                        Some(resolved_target) => {
+                            self.get_resolved_property_at(resolved_target, i, layout_prop)
+                        }
+                        None if properties_are_answers => Some(layout_prop),
+                        None => self.get_property_of_type(target, layout_prop.name()),
+                    };
+                }
                 match source_prop {
-                    None => {
-                        if lazy {
-                            target_prop =
-                                self.get_property_of_type(target, target_prop.name()).unwrap();
-                        }
-                        match props_out.as_deref_mut() {
-                            None => return Some(target_prop),
-                            Some(out) => out.push(target_prop),
-                        }
-                    }
+                    None => match props_out.as_deref_mut() {
+                        None => return target_prop,
+                        Some(out) => out.extend(target_prop),
+                    },
                     Some(source_prop) => {
-                        if match_discriminant_properties {
-                            if lazy {
-                                target_prop =
-                                    self.get_property_of_type(target, target_prop.name()).unwrap();
-                            }
+                        if match_discriminant_properties && let Some(target_prop) = target_prop {
                             let target_type = self.get_type_of_symbol(target_prop);
                             if target_type.flags().intersects(TypeFlags::Unit) {
                                 let source_type = self.get_type_of_symbol(source_prop);
@@ -2224,66 +2296,60 @@ impl Checker {
     }
 }
 
+/// Shorter lists are always walked in full, without `Checker::pick_properties`.
+pub(crate) const MANY_PROPERTIES: usize = 16;
+
 impl Checker {
-    // notes/mem-lazy.md L10: the properties getPropertiesOfType(t) would return, in the same order, but with declared
-    // members in place of the instantiations a lazy member table has not created; None when t has no such table.
-    // Mirrors resolveLazyMembers (declared named members, then addInheritedMembers over each base type's
-    // properties) and getNamedMembers (members declared in the class or interface first, each part sorted with
-    // compareSymbols). A declared member has its instantiation's name, flags and declarations, and names are unique
-    // in a member table, so the order is the same. Kept in the table: bases share it instead of being walked again.
-    fn get_lazy_properties_in_order(&mut self, t: P<Type>) -> Option<Vec<P<Symbol>>> {
-        let reduced = self.get_reduced_apparent_type(t);
-        if !reduced.flags().intersects(TypeFlags::Object) {
+    /// tsrs-only: picks from `properties`, all properties of `target`, those that `source` can have, in the same order,
+    /// if `source` has few members. Looking up any other one finds nothing and has no effect. `None` means that all are
+    /// to be visited.
+    ///
+    /// The design is from ts-rattle (<https://github.com/pingdotgg/ts-rattle>, MIT, Copyright (c) 2026 T3 Tools Inc.;
+    /// `places_to_pair` in its `relater_p2.rt`): go from the source's members to the target's properties, and add those
+    /// that `Object` or `Function` can have.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn pick_properties(
+        &mut self,
+        source: &ResolvedPropertySource,
+        target: P<Type>,
+        properties: &'static [P<Symbol>],
+    ) -> Option<PropertyWalk> {
+        let members = match get_lazy_state(source.t) {
+            Some(lazy) => &lazy.get().layout.get().members,
+            None => source.t.as_structured_type().members()?.get(),
+        };
+        if members.len() * 2 > properties.len() || properties.len() >= usize::from(u16::MAX) {
             return None;
         }
-        let lm = self.get_ready_lazy_member_table(reduced)?;
-        self.lazy_member_stats.unmatched_lazy_walks += 1;
-        if let Some(properties) = lm.ordered_properties.get() {
-            return Some(properties.get().to_vec());
-        }
-        let mut members: Vec<P<Symbol>> = Vec::new();
-        let mut seen: FxHashSet<&'static str> = FxHashSet::default();
-        if let Some(declared_members) =
-            self.resolve_declared_members(reduced.target().unwrap()).declared_members.get()
-        {
-            for (id, symbol) in declared_members.entries() {
-                if self.is_named_member(symbol, id) {
-                    seen.insert(id);
-                    members.push(lm.declared.lookup(id).unwrap_or(symbol));
-                }
+        let filter = self.augment_filter?;
+        // Types with a shared layout share a table. Any other type has its own, valid only for the same property list:
+        // the list can be a different one while the type's members are being resolved.
+        let key = match get_lazy_state(target) {
+            Some(lazy) if lazy.layout.members.len() != properties.len() => return None,
+            Some(lazy) => (true, lazy.layout.id),
+            None => (false, target.id.0),
+        };
+        let list = match self.long_property_lists.entry(key) {
+            Entry::Occupied(list) if key.0 || std::ptr::eq(list.get().properties, properties) => {
+                list.into_mut()
             }
-        }
-        for &base_type in lm.ready.get().unwrap().base_types.get() {
-            let base_properties: std::borrow::Cow<'static, [P<Symbol>]> =
-                match self.get_lazy_properties_in_order(base_type) {
-                    Some(properties) => properties.into(),
-                    None => self.get_properties_of_type(base_type).into(),
-                };
-            for &p in base_properties.iter() {
-                if !is_static_private_identifier_property(p) && seen.insert(p.name()) {
-                    members.push(p);
-                }
+            // Many types are compared only once, so the table is built the second time.
+            entry => {
+                entry.insert_entry(LongPropertyList { properties, names: None });
+                return None;
             }
+        };
+        let names = list.names.get_or_insert_with(|| PropertyNames::new(properties, &filter));
+        let mut places = names.augmented.clone();
+        for i in 0..members.len() {
+            let key = members.hashed_key_at(i);
+            let is_named = |&place: &u16| properties[place as usize].name() == key.name();
+            places.extend(names.places.find(key.index_hash(), is_named));
         }
-        let container = reduced.symbol();
-        let is_class_or_interface_container = container
-            .is_some_and(|c| c.flags().intersects(SymbolFlags::Class | SymbolFlags::Interface));
-        let mut contained: Vec<P<Symbol>> = Vec::new();
-        let mut rest: Vec<P<Symbol>> = Vec::new();
-        for p in members {
-            if is_class_or_interface_container
-                && Self::is_declaration_contained_by(p, container.unwrap())
-            {
-                contained.push(p);
-            } else {
-                rest.push(p);
-            }
-        }
-        self.sort_symbols(&mut contained);
-        self.sort_symbols(&mut rest);
-        contained.extend(rest);
-        let _ = lm.ordered_properties.set(ThinSlice::new(alloc_slice(&contained)));
-        Some(contained)
+        places.sort_unstable();
+        places.dedup();
+        Some(PropertyWalk { epoch: source.epoch, places, next: 0, visits_all: false })
     }
 }
 
@@ -2394,31 +2460,36 @@ impl Checker {
             let prop = self.get_union_or_intersection_property(
                 t, name, false, /*skipObjectFunctionPropertyAugment*/
             );
-            if let Some(prop) =
-                prop.filter(|p| p.check_flags().intersects(CheckFlags::SyntheticProperty))
-            {
-                if tsrs_core::sharedgraph::frozen(prop.get())
-                    && !prop.check_flags().intersects(CheckFlags::IsDiscriminantComputed)
-                {
-                    // Shared graph: a frozen symbol's flags cannot be cached into; compute, don't cache.
-                    return prop.check_flags().contains(CheckFlags::NonUniformAndLiteral) && {
-                        let prop_type = self.get_type_of_symbol(prop);
-                        !self.is_generic_type(prop_type)
-                    };
-                }
-                if !prop.check_flags().intersects(CheckFlags::IsDiscriminantComputed) {
-                    prop.set_check_flags(prop.check_flags() | CheckFlags::IsDiscriminantComputed);
-                    if prop.check_flags().contains(CheckFlags::NonUniformAndLiteral) && {
-                        let prop_type = self.get_type_of_symbol(prop);
-                        !self.is_generic_type(prop_type)
-                    } {
-                        prop.set_check_flags(prop.check_flags() | CheckFlags::IsDiscriminant);
-                    }
-                }
-                return prop.check_flags().intersects(CheckFlags::IsDiscriminant);
-            }
+            return prop.is_some_and(|prop| self.is_discriminant_union_property(prop));
         }
         false
+    }
+
+    /// `is_discriminant_property(Some(union), name)` given what `get_union_or_intersection_property(union, name,
+    /// false)` returns for it (a member of the union's own `get_properties_of_type`).
+    pub(crate) fn is_discriminant_union_property(&mut self, prop: P<Symbol>) -> bool {
+        if !prop.check_flags().intersects(CheckFlags::SyntheticProperty) {
+            return false;
+        }
+        if tsrs_core::sharedgraph::frozen(prop.get())
+            && !prop.check_flags().intersects(CheckFlags::IsDiscriminantComputed)
+        {
+            // Shared graph: a frozen symbol's flags cannot be cached into; compute, don't cache.
+            return prop.check_flags().contains(CheckFlags::NonUniformAndLiteral) && {
+                let prop_type = self.get_type_of_symbol(prop);
+                !self.is_generic_type(prop_type)
+            };
+        }
+        if !prop.check_flags().intersects(CheckFlags::IsDiscriminantComputed) {
+            prop.set_check_flags(prop.check_flags() | CheckFlags::IsDiscriminantComputed);
+            if prop.check_flags().contains(CheckFlags::NonUniformAndLiteral) && {
+                let prop_type = self.get_type_of_symbol(prop);
+                !self.is_generic_type(prop_type)
+            } {
+                prop.set_check_flags(prop.check_flags() | CheckFlags::IsDiscriminant);
+            }
+        }
+        prop.check_flags().intersects(CheckFlags::IsDiscriminant)
     }
 
     // relater.go:1096
@@ -2511,14 +2582,62 @@ impl Checker {
         for &t in types {
             if t.flags().intersects(TypeFlags::Object | TypeFlags::InstantiableNonPrimitive) {
                 for p in self.get_properties_of_type(t).iter().copied() {
-                    let prop_type = self.get_type_of_symbol(p);
-                    if is_unit_type(prop_type) {
+                    if self.is_property_of_unit_type(p) {
                         return p.name().to_string();
                     }
                 }
             }
         }
         String::new()
+    }
+
+    // Reports whether a property has a unit type. Go-compatible history resolves the property's type as Go does
+    // (`isUnitType(c.getTypeOfSymbol(p))`): the instantiations it makes count toward the TS2589 budget of the statement
+    // or expression being checked, so skipping them can drop an error Go reports. Otherwise it does not resolve the
+    // types of methods, which are function types, or instantiate the type of an instantiated or mapped property when the
+    // type it is instantiated from already rules out a unit type.
+    pub(crate) fn is_property_of_unit_type(&mut self, prop: P<Symbol>) -> bool {
+        if tsrs_core::compat::go_compatible_history() {
+            return is_unit_type(self.get_type_of_symbol(prop));
+        }
+        // A method is typed as a function type only when none of the flags getTypeOfSymbol checks before it are set
+        if prop.flags().intersection(
+            SymbolFlags::Method
+                | SymbolFlags::Accessor
+                | SymbolFlags::Variable
+                | SymbolFlags::Property,
+        ) == SymbolFlags::Method
+        {
+            return false;
+        }
+        let check_flags = prop.check_flags();
+        if check_flags.intersects(CheckFlags::Instantiated | CheckFlags::Mapped) {
+            let links = self.value_symbol_links.get(prop);
+            if links.resolved_type.get().is_none() {
+                let uninstantiated = if check_flags.intersects(CheckFlags::Instantiated) {
+                    self.get_type_of_symbol(links.target().unwrap())
+                } else {
+                    let mapped_type = links.containing_type().unwrap();
+                    self.get_template_type_from_mapped_type(
+                        mapped_type.as_mapped_type().target.get().unwrap_or(mapped_type),
+                    )
+                };
+                // An object type other than a mapped type or a generic tuple type never instantiates to a unit type or
+                // to never, so neither does a union containing one. A homomorphic mapped type instantiated for a
+                // primitive is that primitive. A generic tuple type has a variadic element, like
+                // [string, ...T, number], and it normalizes to never when that element is instantiated to never. The
+                // tuple then drops out of a union, so with T = never the union [string, ...T, number] | K is just K,
+                // which can be a unit type.
+                if uninstantiated.distributed_iter().any(|t| {
+                    t.flags().intersects(TypeFlags::Object)
+                        && !t.object_flags().intersects(ObjectFlags::Mapped)
+                        && !Self::is_generic_tuple_type(t)
+                }) {
+                    return false;
+                }
+            }
+        }
+        is_unit_type(self.get_type_of_symbol(prop))
     }
 
     // relater.go:1169
@@ -2591,13 +2710,30 @@ impl Checker {
             let mut matched = false;
             let name = discriminator.name(self, n);
             let known = self.discriminant_property_types(target, types, name);
+            let epoch = self.members_reset_epoch;
             for i in 0..types.len() {
                 if include[i] != Ternary::FALSE {
-                    let target_type = match known.as_ref().and_then(|known| known[i]) {
-                        Some(target_type) => target_type,
-                        None => {
-                            self.get_type_of_property_or_index_signature_of_type(types[i], name)
+                    // An earlier constituent's lookup may have reset members: then ask again.
+                    let target_type = if let Some(target_type) = known
+                        .as_ref()
+                        .filter(|_| self.members_reset_epoch == epoch)
+                        .and_then(|known| known[i].get())
+                    {
+                        target_type
+                    } else {
+                        let target_type =
+                            self.get_type_of_property_or_index_signature_of_type(types[i], name);
+                        // A constituent unknown when the entry was made may be known now (its property resolved
+                        // since).
+                        if let Some(known) = &known
+                            && self.members_reset_epoch == epoch
+                            && self.members_resolving == 0
+                        {
+                            known[i].set(
+                                self.known_property_or_index_type(types[i], HashedName::new(name)),
+                            );
                         }
+                        target_type
                     };
                     if let Some(target_type) = target_type {
                         if discriminator.matches(self, n, target_type) {
@@ -2631,20 +2767,21 @@ impl Checker {
         target
     }
 
-    /// tsrs-only: for a union of eight or more constituents, by constituent, what
-    /// `get_type_of_property_or_index_signature_of_type(constituent, name)` returns when that is known for good and
-    /// asking has no side effects (None where it must be asked). Discriminating a contextual union asks it for each
-    /// discriminant of each object literal, and object literals share their contextual unions. Known: a plain object
-    /// type with resolved members whose member `name` is a value symbol with its type resolved, or one with no such
-    /// member, no index infos and a name that no `Object` or `Function` member has. Computed only with no member
-    /// resolution in progress; dropped when any type's members are reset.
+    /// tsrs-only: for a union, by constituent, what `get_type_of_property_or_index_signature_of_type(constituent,
+    /// name)` returns when that is known for good and asking has no side effects (None where it must be asked).
+    /// Discriminating a contextual union asks it for each discriminant of each object literal or JSX element, and
+    /// they share their contextual unions. Known: a plain object type with resolved members whose member `name` is a
+    /// value symbol with its type resolved, or one with no such member, no index infos and a name that no `Object` or
+    /// `Function` member has; an intersection that is its own reduced apparent type whose property cache without the
+    /// augment holds `name` with its type resolved. Computed only with no member resolution in progress; dropped
+    /// when any type's members are reset.
     fn discriminant_property_types(
         &mut self,
         target: P<Type>,
         types: &[P<Type>],
         name: &str,
-    ) -> Option<std::rc::Rc<[Option<Option<P<Type>>>]>> {
-        if types.len() < 8 {
+    ) -> Option<DiscriminantPropertyTypes> {
+        if types.len() < 2 {
             return None;
         }
         let key = HashedName::new(name);
@@ -2660,11 +2797,20 @@ impl Checker {
         if self.members_resolving != 0 {
             return None;
         }
-        let known: std::rc::Rc<[Option<Option<P<Type>>>]> =
-            types.iter().map(|&t| self.known_property_or_index_type(t, key)).collect();
+        let known: DiscriminantPropertyTypes = types
+            .iter()
+            .map(|&t| std::cell::Cell::new(self.known_property_or_index_type(t, key)))
+            .collect();
         let entries = self.discriminant_property_types.entry((target, key.hash())).or_default();
-        entries.retain(|e| e.0 != name);
-        entries.push((alloc_str(name), epoch, std::rc::Rc::clone(&known)));
+        // The entry holds a checker-owned copy of the name, which later lookups compare against: `name` can be a
+        // symbol name stored in a file's region, which is freed once that file is checked
+        // (notes/mem-free-leaf-files.md). A stale entry for the name keeps its copy.
+        if let Some(e) = entries.iter_mut().find(|e| e.0 == name) {
+            e.1 = epoch;
+            e.2 = std::rc::Rc::clone(&known);
+        } else {
+            entries.push((alloc_str(name), epoch, std::rc::Rc::clone(&known)));
+        }
         Some(known)
     }
 
@@ -2678,6 +2824,9 @@ impl Checker {
         t: P<Type>,
         key: HashedName<'_>,
     ) -> Option<Option<P<Type>>> {
+        if t.flags() == TypeFlags::Intersection {
+            return self.known_intersection_property_type(t, key);
+        }
         if t.flags() != TypeFlags::Object
             || t.object_flags_lazy() & (ObjectFlags::MembersResolved | ObjectFlags::Mapped)
                 != ObjectFlags::MembersResolved
@@ -2686,7 +2835,7 @@ impl Checker {
         {
             return None;
         }
-        match t.as_structured_type().members().and_then(|m| m.lookup_hashed(key)) {
+        match peek_member_hashed(t, key)? {
             Some(prop) if prop.flags().intersects(SymbolFlags::Value) => {
                 self.cached_type_of_value_symbol(prop).map(Some)
             }
@@ -2695,6 +2844,32 @@ impl Checker {
                 && !self.may_be_augment_member(key))
             .then_some(None),
         }
+    }
+
+    /// `known_property_or_index_type` of an intersection that is its own reduced apparent type: the type of a property
+    /// its property cache without the `Object`/`Function` augment already holds, the first table
+    /// `get_property_of_type` reads for it.
+    #[expect(
+        clippy::option_option,
+        reason = "The outer option records whether a result is available; the inner option records an absent value."
+    )]
+    fn known_intersection_property_type(
+        &self,
+        t: P<Type>,
+        key: HashedName<'_>,
+    ) -> Option<Option<P<Type>>> {
+        if t.object_flags()
+            & (ObjectFlags::IsNeverIntersectionComputed | ObjectFlags::IsNeverIntersection)
+            != ObjectFlags::IsNeverIntersectionComputed
+            || t.as_intersection_type().resolved_apparent_type() != Some(t)
+        {
+            return None;
+        }
+        let prop = t.as_union_or_intersection_type().property_cache(true)?.lookup_hashed(key)?;
+        if prop.check_flags().intersects(CheckFlags::ReadPartial) {
+            return None;
+        }
+        self.cached_type_of_value_symbol(prop).map(Some)
     }
 
     // relater.go:1256
@@ -2928,7 +3103,12 @@ impl Checker {
             }
         }
         // The immutable arena slice remains valid if a later resolution replaces the link descriptor.
-        links.variances.get().unwrap()
+        let variances = links.variances.get().unwrap();
+        if variances.is_empty() && !type_parameters.is_empty() {
+            // Empty slice is a circularity placeholder until the outer variance computation finishes (flow memo).
+            self.flow_memo.taint(0);
+        }
+        variances
     }
 
     // relater.go:1437
@@ -3902,7 +4082,9 @@ impl Checker {
                         Some(self.no_type_predicate),
                         self.no_type_predicate,
                     ); // avoid infinite loop
+                    self.flow_memo.open_type_predicates.push(sig);
                     let predicate = self.get_type_predicate_from_body(declaration);
+                    self.flow_memo.open_type_predicates.pop();
                     sig.set_resolved_type_predicate(predicate, self.no_type_predicate);
                 }
             }
@@ -3914,6 +4096,9 @@ impl Checker {
             }
         }
         if sig.resolved_type_predicate(self.no_type_predicate) == Some(self.no_type_predicate) {
+            if self.flow_memo.open_type_predicates.contains(&sig) {
+                self.flow_memo.taint(0);
+            }
             return None;
         }
         sig.resolved_type_predicate(self.no_type_predicate)
@@ -4407,6 +4592,64 @@ impl Checker {
         source_start[..start_len] != target_start[..start_len] || source_suffix != target_suffix
     }
 
+    // isDefinitelyNotRelatedToTemplateLiteral reports whether source cannot be related to the
+    // template literal type target, using only the literal text spans of both types. It must
+    // return true only when isTypeMatchedByTemplateLiteralType(source, target) would return false
+    // and no other branch of the relation could succeed.
+    // relater.go:2376
+    pub(crate) fn is_definitely_not_related_to_template_literal(
+        &self,
+        source: P<Type>,
+        target: &'static TemplateLiteralType,
+        relation: P<Relation>,
+    ) -> bool {
+        let target_texts = target.texts();
+        let last = target_texts.len() - 1;
+        let target_start = target_texts[0];
+        let target_end = target_texts[last];
+        if source.flags().intersects(TypeFlags::StringLiteral) {
+            let value = get_string_literal_value(source);
+            if value.len() < target_start.len() + target_end.len()
+                || !value.starts_with(target_start)
+                || !value.ends_with(target_end)
+            {
+                return true;
+            }
+            // Each non-empty middle text span of the target must occur, in order, in the
+            // remaining source text.
+            let middle = &value[target_start.len()..value.len() - target_end.len()];
+            let mut pos = 0;
+            for &delim in &target_texts[1..last] {
+                if !delim.is_empty() {
+                    let Some(d) = middle[pos..].find(delim) else {
+                        return true;
+                    };
+                    pos += d + delim.len();
+                }
+            }
+            return false;
+        }
+        if source.flags().intersects(TypeFlags::TemplateLiteral) {
+            let s = source.as_template_literal_type();
+            if relation == self.comparable_relation {
+                return Self::template_literal_types_definitely_unrelated(s, target);
+            }
+            let source_texts = s.texts();
+            let source_start = source_texts[0];
+            let source_end = source_texts[source_texts.len() - 1];
+            if source_start.starts_with(target_start) && source_end.ends_with(target_end) {
+                return false;
+            }
+            // Only reject concrete sources; placeholders that are type variables or other
+            // instantiable types can relate through other paths.
+            return s.types().iter().all(|t| {
+                t.flags().intersects(TypeFlags::Primitive)
+                    && !t.flags().intersects(TypeFlags::Instantiable)
+            });
+        }
+        false
+    }
+
     // relater.go:2365
     pub(crate) fn is_type_matched_by_template_literal_type(
         &mut self,
@@ -4545,7 +4788,13 @@ impl Checker {
                 let mut s = seg;
                 let mut p = pos;
                 loop {
-                    if let Some(d) = get_source_text(s)[p..].find(delim) {
+                    let rest = &get_source_text(s)[p..];
+                    // A one-byte delimiter is ASCII: a byte search, without setting up a substring searcher.
+                    let found = match delim.as_bytes() {
+                        &[b] => rest.find(char::from(b)),
+                        _ => rest.find(delim),
+                    };
+                    if let Some(d) = found {
                         p += d;
                         break;
                     }
@@ -4561,11 +4810,7 @@ impl Checker {
                 let source_text = get_source_text(seg);
                 // Consume one code point at a time, matching the string iterator
                 // (`[x, ..._] = s`) rather than UTF-16 code-unit indexing (`s[0]`).
-                // DecodeJSStringRune is required rather than utf8.DecodeRuneInString
-                // because a lone surrogate is stored as an invalid-UTF-8 sentinel;
-                // utf8 would treat that as an error and advance a single byte,
-                // breaking the sentinel into stray bytes, whereas DecodeJSStringRune
-                // pulls the whole sentinel off as one code point.
+                // Each escaped JS code point, including an unpaired surrogate, must stay together.
                 //
                 // This intentionally diverges from Strada, which advances one UTF-16
                 // code unit at a time (`s[0]` semantics) and therefore splits a
@@ -4711,3 +4956,7 @@ pub(crate) fn are_different_plain_literals(a: P<Type>, b: P<Type>) -> bool {
         )
         && a.as_literal_type().regular_type.get() != b.as_literal_type().regular_type.get()
 }
+
+/// By constituent of a union, the type `get_type_of_property_or_index_signature_of_type` gives one name, when known
+/// for good (see `discriminant_property_types`).
+pub(crate) type DiscriminantPropertyTypes = std::rc::Rc<[std::cell::Cell<Option<Option<P<Type>>>>]>;

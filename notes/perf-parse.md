@@ -54,6 +54,11 @@ Peak memory unchanged (2.42-2.48 GB for `--noCheck`); the text copy removal save
    arena. 18.95 -> 17.77 G, heap allocations 11.4 M -> 1.2 M.
 3. `findImportOrRequire` (collectExternalModuleReferences, every file) with two memmem searches instead of a
    stop at every `i` / `r`. 17.77 -> 17.33 G.
+   Fixed 2026-12-23: the `import` search ran to the end of the file again for every `require`, quadratic in a large
+   CommonJS file. Each word now has one forward search, and the node lookup skips statements it has passed (Go
+   searches them from the first one each time). `mui-icons-material/lib/index.js` (2.4 MB): 7.91 -> 0.17 G. A
+   program importing it, `--singleThreaded`: 13.29 -> 5.52 G, 0.64 -> 0.35 s; webpack -0.41% instructions;
+   Compiler, mikro-orm and vscode unchanged; peak RSS unchanged.
 4. `parse_source_file_owned`: the compiler host hands the file's `String` over (leaked as the text, as Go shares
    the string) instead of copying 216 MB into the arena. Instructions within noise; peak -50 MB in most runs.
 5. Scanner: keywords through a compile-time perfect hash (the 85-arm string `match` compiled to length switches
@@ -97,8 +102,41 @@ those scans; the busiest sites are `isStartOfDeclaration` (1.17 M rewinds), `isP
 (0.25 M rewinds, 0.55 M scans), list-element lookaheads for type and class members, and `tryParse` of
 parenthesized arrow functions (23 K rewinds, 0.28 M scans). Same structure as Go; not changed.
 
+## Less speculation and no parent pass for leaves (2026-12-25)
+
+A lookahead snapshots the parser and arena, scans and rewinds. Several had an outcome forced by the current token or by
+the next source byte; these now answer without the snapshot and fall back to Go's lookahead otherwise:
+
+- `is_start_of_declaration`: `var`/`let`/`const`/`function`/`class`/`enum`; `import` before a quote, `{` or a name;
+  `interface`/`type` before a name that no keyword can start.
+- `parse_any_contextual_modifier`: `const` before anything that cannot be `enum`.
+- `is_class_member_start`, `is_type_member_start`: non-keyword names, single-token answers, a name directly followed by
+  `:` or `(`.
+- `is_parenthesized_arrow_function_expression`: `(` directly followed by `(`, `!`, a digit or a quote; `() =>`, `():`
+  and `() {`.
+- `is_start_of_optional_property_or_element_access_chain`: `?.` directly before a name or `[`.
+- `is_await_using_declaration`: `await` before `(` or a name that does not start with `u`.
+- `parse_statement_list_element`: `export` was accepted by `is_list_element`, so its lookahead is not repeated.
+
+Two passes without effect are gone: `finish_leaf_node` skips `overrideParentInImmediateChildren` for names, tokens and
+literals (no children; asserted in debug builds), and the assignment test looks at the token, which
+`parseBinaryExpressionRest` has already rescanned, before classifying the expression.
+
+`ast_oracle bench`, vscode's 9,600 files under `src`, one thread: 8.20 -> 7.68 G instructions (-6.4%), about -5% cycles.
+Release build without PGO, `--noCheck --singleThreaded`, minimum of five serial runs: instructions fall on all 22
+catalog projects, by 0.6-2.9% (vscode 18.88 -> 18.33 G). Peak RSS is unchanged. Full-check wall time is within noise.
+
+Checked with identical AST hashes on 70,109 files and on 240,000 mutated inputs, old parser against new.
+A single-threaded instruction count includes the kernel's file system work: run projects serially with a warm file
+cache, or the noise exceeds changes of this size.
+
 ## Tried and rejected
 
+- More shortcuts like the ones above, each measured alone with `ast_oracle bench` on vscode and formbricks-web: `async`
+  before a name, `(` before `<`, `-`, `+` or `~`: no change. `(` before `{` or `[`, a keyword type that no `.` can
+  follow, `name?:` type members: -0.01% to -0.09% instructions, not worth the code.
+- Skipping the type predicate speculation in `parse_type_or_type_predicate` when the next byte rules out `is`: changes
+  the identifier and node counts, which include the speculatively parsed identifier.
 - memchr3 for multi-line / single-line comment bodies: -0.56 G instructions but +5% cycles (short comment lines;
   the byte loop predicts well). SWAR skipping of eight spaces at a time after line breaks: -0.1 G instructions,
   +1-3% cycles. Both reverted.

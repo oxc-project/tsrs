@@ -88,7 +88,7 @@ pub mod inference_types;
 pub mod jsx_types;
 pub mod links;
 pub mod mapper;
-pub mod merged_symbols;
+pub mod mappercache;
 pub mod nodebuilder_types;
 pub mod printer_types;
 pub mod program;
@@ -140,9 +140,12 @@ pub mod checker_15;
 pub(crate) use checker_15::*;
 pub mod relater_1;
 pub(crate) use relater_1::*;
+mod deadreturn;
 pub(crate) mod flow;
 mod infermemo;
+mod keyofmemo;
 mod relater_2;
+mod sharedresults;
 mod unioncache;
 mod uniontrace;
 pub(crate) use flow::*;
@@ -171,6 +174,7 @@ pub mod emitresolver;
 mod nodebuilderscopes;
 mod nodecopy;
 mod pseudotypenodebuilder;
+pub mod shapetext;
 pub(crate) use emitresolver::*;
 pub(crate) mod nodebuilder_hover;
 pub(crate) use nodebuilder_hover::*;
@@ -181,9 +185,9 @@ pub use tsrs_astnav as astnav;
 pub use checker_09::is_non_deferred_type_reference;
 pub use checker_14::get_mapped_type_modifiers;
 pub use exports::{
-    get_declaration_modifier_flags_from_symbol_exported, get_property_name_from_type_exported,
-    is_distributed_type_parameter, is_tuple_type_exported, is_tuple_type_target,
-    is_type_usable_as_property_name_exported,
+    get_declaration_modifier_flags_from_symbol_exported, get_end_element_count_exported,
+    get_property_name_from_type_exported, is_distributed_type_parameter, is_tuple_type_exported,
+    is_tuple_type_target, is_type_usable_as_property_name_exported,
 };
 pub use nodebuilder::{new_node_builder, new_node_builder_ex};
 pub use nodebuilderimpl_1::try_get_module_specifier_from_declaration;

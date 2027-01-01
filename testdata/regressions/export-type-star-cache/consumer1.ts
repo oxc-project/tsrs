@@ -1,0 +1,10 @@
+import { alpha, beta, Gamma, extraValue, own1 } from "./importer1";
+import type { Delta } from "./importer1";
+import * as ns1 from "./importer1";
+export const a1 = alpha;
+export const b1 = beta();
+export const g1 = new Gamma();
+export const e1 = extraValue + own1;
+export const d1: Delta = { d: 1 };
+export const n1 = ns1.alpha;
+export const n1b = ns1.extraValue;

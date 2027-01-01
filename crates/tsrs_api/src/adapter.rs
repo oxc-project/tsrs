@@ -21,8 +21,16 @@ impl transport::Handler for SessionHandler {
         method: &str,
         params: &[u8],
     ) -> Result<transport::Response, transport::ApiError> {
+        // Go hands each handler the request's context, which the connection's cancellation (its end, or the server's
+        // shutdown) cancels.
+        let (ctx, cancel) = tsrs_core::context::Context::background().with_cancel();
+        let registration = cx.cancel.after_cancel(move || cancel.call());
+        let result = crate::session::with_request_context(&ctx, || {
+            self.0.handle_nested_request(method, params, cx.depth)
+        });
+        registration.stop();
         // Go: errors are CodeInternalError with err.Error().
-        match self.0.handle_nested_request(method, params, cx.depth) {
+        match result {
             // `echo` returns the client's bytes and `batchRequests` can embed an `echo` result: the transport
             // validates those as Go's json.Marshal does. Every other JSON result is `json::marshal` output.
             Ok(crate::Response::Json(s)) if matches!(method, "echo" | "batchRequests") => {

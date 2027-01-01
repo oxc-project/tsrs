@@ -101,6 +101,11 @@ if (isMain(import.meta.url))
             [rsStatus, rsText] = compile(tsrsBinary(), rsOut, env),
             gText = goText.replaceAll(goOut, "<OUT>"),
             rText = rsText.replaceAll(rsOut, "<OUT>");
+        // tsrs also records its build in the tsbuildinfo's `tsrsVersion` (docs/EMIT.md), which tsgo does not write.
+        const output = (rel, file) =>
+            rel.endsWith(".tsbuildinfo")
+                ? Buffer.from(fs.readFileSync(file, "utf8").replace(/,"tsrsVersion":"[^"]*"/, ""))
+                : fs.readFileSync(file);
         const tree = (out) => new Map(fs.existsSync(out) ? [...walk(out)].map((f) => [path.relative(out, f), f]) : []),
             go = tree(goOut),
             rs = tree(rsOut);
@@ -127,7 +132,7 @@ if (isMain(import.meta.url))
             if (!rs.has(rel)) {
                 result.missing++;
                 details.push(`missing: ${rel}`);
-            } else if (fs.readFileSync(file).equals(fs.readFileSync(rs.get(rel)))) result.identical++;
+            } else if (output(rel, file).equals(output(rel, rs.get(rel)))) result.identical++;
             else {
                 result.different++;
                 if (details.length < 5)

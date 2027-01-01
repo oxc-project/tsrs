@@ -7,6 +7,7 @@ use rustc_hash::FxHashSet;
 use tsrs_core::json::Value;
 
 use super::handlers_ls as ls;
+use super::handlers_serialization as ser;
 use super::handlers_symbols::{
     self as sym, AliasQuery, SymbolProperty, SymbolTableProperty, SymbolTypeQuery,
 };
@@ -42,6 +43,13 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
     match method {
         "typeToTypeNode" => return ty::type_to_type_node(h, p),
         "signatureToSignatureDeclaration" => return ty::signature_to_signature_declaration(h, p),
+        "symbolToEntityName" => return ser::symbol_to_entity_name(h, p),
+        "symbolToExpression" => return ser::symbol_to_expression(h, p),
+        "symbolToParameterDeclaration" => return ser::symbol_to_parameter_declaration(h, p),
+        "typeParameterToDeclaration" => return ser::type_parameter_to_declaration(h, p),
+        "indexInfoToIndexSignatureDeclaration" => {
+            return ser::index_info_to_index_signature_declaration(h, p);
+        }
         _ => {}
     }
     json(match method {
@@ -75,6 +83,7 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "getTargetOfType" => ty::resolve_type_property(h, p, TypeProperty::Target),
         "getFreshTypeOfType" => ty::resolve_type_property(h, p, TypeProperty::FreshType),
         "getRegularTypeOfType" => ty::resolve_type_property(h, p, TypeProperty::RegularType),
+        "getOriginOfType" => ty::resolve_type_property(h, p, TypeProperty::Origin),
         "getTypesOfType" => ty::resolve_type_array_property(h, p, TypeArrayProperty::Types),
         "getTypeParametersOfType" => {
             ty::resolve_type_array_property(h, p, TypeArrayProperty::TypeParameters)
@@ -108,19 +117,35 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "getTemplateTypeOfMappedType" => {
             ty::resolve_type_property(h, p, TypeProperty::MappedTemplateType)
         }
+        "getRootOfConditionalType" => ty::get_root_of_conditional_type(h, p),
 
         "getTypeParametersOfSignature" => ty::get_type_parameters_of_signature(h, p),
+        "getTypeArgumentsForResolvedSignature" => {
+            ty::get_type_arguments_for_resolved_signature(h, p)
+        }
         "getParametersOfSignature" => ty::signature_property(h, p, SignatureProperty::Parameters),
         "getThisParameterOfSignature" => {
             ty::signature_property(h, p, SignatureProperty::ThisParameter)
         }
         "getTargetOfSignature" => ty::signature_property(h, p, SignatureProperty::Target),
 
+        "isOptionalParameter" => ty::is_optional_parameter(h, p),
+        "getTypeOfAssignmentPattern" => ty::get_type_of_assignment_pattern(h, p),
+        "isValidPropertyAccess" => ty::is_valid_property_access(h, p),
+        "getSymbolsOfParameterPropertyDeclaration" => {
+            ty::get_symbols_of_parameter_property_declaration(h, p)
+        }
         "getContextualType" => ty::node_type_op(h, p, NodeTypeOp::Contextual),
         "getContextualTypeForArgument" => ty::get_contextual_type_for_argument(h, p),
         "getAwaitedType" => ty::type_op(h, p, "type", TypeOp::Awaited),
         "getBaseTypeOfLiteralType" => ty::type_op(h, p, "type", TypeOp::BaseTypeOfLiteral),
         "getNonNullableType" => ty::type_op(h, p, "objectId", TypeOp::NonNullable),
+        "getNullableType" => ty::get_nullable_type(h, p),
+        "getStringLiteralType" => ty::get_string_literal_type(h, p),
+        "getNumberLiteralType" => ty::get_number_literal_type(h, p),
+        "getBigIntLiteralType" => ty::get_big_int_literal_type(h, p),
+        "getJsxIntrinsicTagNamesAt" => ty::get_jsx_intrinsic_tag_names_at(h, p),
+        "getPrivateIdentifierPropertyOfType" => ty::get_private_identifier_property_of_type(h, p),
         "getTypeFromTypeNode" => ty::node_type_op(h, p, NodeTypeOp::FromTypeNode),
         "getWidenedType" => ty::type_op(h, p, "type", TypeOp::Widened),
         "getParameterType" => ty::signature_parameter_at(h, p, ParameterAt::ParameterType),
@@ -132,6 +157,10 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "getShorthandAssignmentValueSymbol" => sym::get_shorthand_assignment_value_symbol(h, p),
         "getTypeOfSymbolAtLocation" => ty::get_type_of_symbol_at_location(h, p),
         "typeToString" => ty::type_to_string(h, p),
+        "symbolToString" => ty::symbol_to_string(h, p),
+        "symbolToTypeParameterDeclarations" => ser::symbol_to_type_parameter_declarations(h, p),
+        "typePredicateToString" => ser::type_predicate_to_string(h, p),
+        "signatureToString" => ty::signature_to_string(h, p),
         "isContextSensitive" => ty::is_context_sensitive(h, p),
         "getReturnTypeOfSignature" => {
             ty::signature_type_op(h, p, "objectId", SignatureTypeOp::ReturnType)
@@ -169,9 +198,11 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
             sym::get_export_specifier_local_target_symbol(h, p)
         }
         "getAliasedSymbol" => sym::alias_query(h, p, AliasQuery::Aliased),
+        "getSymbolFlags" => sym::get_symbol_flags(h, p),
         "getImmediateAliasedSymbol" => sym::alias_query(h, p, AliasQuery::ImmediateAliased),
         "getTargetSymbol" => sym::alias_query(h, p, AliasQuery::Target),
         "getMergedSymbol" => sym::alias_query(h, p, AliasQuery::Merged),
+        "getRootSymbols" => ty::get_root_symbols(h, p),
         "getSymbolOfNode" => sym::get_symbol_of_node(h, p, false),
         "getSymbolOfDeclarationForChecker" => sym::get_symbol_of_node(h, p, true),
         "getParentOfSymbolForChecker" => sym::alias_query(h, p, AliasQuery::Parent),
@@ -183,6 +214,11 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "getDocumentationComment" => sym::get_documentation_comment(h, p),
         "isArrayType" => ty::type_predicate_op(h, p, TypePredicateOp::IsArray),
         "isReadonlySymbol" => sym::is_readonly_symbol(h, p),
+        "isImplementationOfOverload" => sym::is_implementation_of_overload(h, p),
+        "getPropertySymbolOfDestructuringAssignment" => {
+            sym::get_property_symbol_of_destructuring_assignment(h, p)
+        }
+        "getAmbientModules" => sym::get_ambient_modules(h, p),
         "getReferencesToSymbolInFile" => sym::get_references_to_symbol_in_file(h, p),
         "getReferencedSymbolsForNode" => ls::get_referenced_symbols_for_node(h, p),
         "getSignatureUsages" => ls::get_signature_usages(h, p),
@@ -201,8 +237,11 @@ fn dispatch(h: &dyn CheckerHost, method: &str, p: &Params) -> CheckerResult<Chec
         "getBigIntType" => ty::get_intrinsic_type(h, p, Intrinsic::BigInt),
         "getESSymbolType" => ty::get_intrinsic_type(h, p, Intrinsic::ESSymbol),
         "getNonPrimitiveType" => ty::get_intrinsic_type(h, p, Intrinsic::NonPrimitive),
+        "getFalseType" => ty::get_intrinsic_type(h, p, Intrinsic::False),
+        "getTrueType" => ty::get_intrinsic_type(h, p, Intrinsic::True),
         "getWellKnownSymbols" => ty::get_well_known_symbols(h, p),
         "getWellKnownSignatures" => ty::get_well_known_signatures(h, p),
+        "getProgramStatistics" => ty::get_program_statistics(h, p),
         _ => unreachable!("is_checker_method and dispatch disagree on {method}"),
     })
 }
@@ -235,6 +274,7 @@ const CHECKER_METHODS: &[&str] = &[
     "getTargetOfType",
     "getFreshTypeOfType",
     "getRegularTypeOfType",
+    "getOriginOfType",
     "getTypesOfType",
     "getTypeParametersOfType",
     "getOuterTypeParametersOfType",
@@ -252,15 +292,29 @@ const CHECKER_METHODS: &[&str] = &[
     "getConstraintTypeOfMappedType",
     "getNameTypeOfMappedType",
     "getTemplateTypeOfMappedType",
+    "getRootOfConditionalType",
     "getTypeParametersOfSignature",
+    "getTypeArgumentsForResolvedSignature",
     "getParametersOfSignature",
     "getThisParameterOfSignature",
     "getTargetOfSignature",
+    "isOptionalParameter",
+    "getTypeOfAssignmentPattern",
+    "isValidPropertyAccess",
+    "getSymbolsOfParameterPropertyDeclaration",
     "getContextualType",
     "getContextualTypeForArgument",
     "getAwaitedType",
     "getBaseTypeOfLiteralType",
     "getNonNullableType",
+    "getNullableType",
+    "getStringLiteralType",
+    "getNumberLiteralType",
+    "getBigIntLiteralType",
+    "getFalseType",
+    "getTrueType",
+    "getJsxIntrinsicTagNamesAt",
+    "getPrivateIdentifierPropertyOfType",
     "getTypeFromTypeNode",
     "getWidenedType",
     "getParameterType",
@@ -272,6 +326,15 @@ const CHECKER_METHODS: &[&str] = &[
     "typeToTypeNode",
     "signatureToSignatureDeclaration",
     "typeToString",
+    "symbolToString",
+    "symbolToEntityName",
+    "symbolToExpression",
+    "symbolToParameterDeclaration",
+    "symbolToTypeParameterDeclarations",
+    "typeParameterToDeclaration",
+    "indexInfoToIndexSignatureDeclaration",
+    "typePredicateToString",
+    "signatureToString",
     "isContextSensitive",
     "getReturnTypeOfSignature",
     "getRestTypeOfSignature",
@@ -295,9 +358,11 @@ const CHECKER_METHODS: &[&str] = &[
     "getSignatureFromDeclaration",
     "getExportSpecifierLocalTargetSymbol",
     "getAliasedSymbol",
+    "getSymbolFlags",
     "getImmediateAliasedSymbol",
     "getTargetSymbol",
     "getMergedSymbol",
+    "getRootSymbols",
     "getSymbolOfNode",
     "getSymbolOfDeclarationForChecker",
     "getParentOfSymbolForChecker",
@@ -309,6 +374,9 @@ const CHECKER_METHODS: &[&str] = &[
     "getDocumentationComment",
     "isArrayType",
     "isReadonlySymbol",
+    "isImplementationOfOverload",
+    "getPropertySymbolOfDestructuringAssignment",
+    "getAmbientModules",
     "getReferencesToSymbolInFile",
     "getReferencedSymbolsForNode",
     "getSignatureUsages",
@@ -328,6 +396,7 @@ const CHECKER_METHODS: &[&str] = &[
     "getNonPrimitiveType",
     "getWellKnownSymbols",
     "getWellKnownSignatures",
+    "getProgramStatistics",
 ];
 
 pub fn is_checker_method(method: &str) -> bool {

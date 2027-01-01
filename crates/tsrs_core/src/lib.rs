@@ -17,9 +17,9 @@ pub(crate) use ptr::alloc_slice_aligned4;
 pub use ptr::{
     ArenaStringBuilder, OptionSliceCell, OptionThinSliceCell, P, PACK_BITS, PKey, PSliceCell,
     PSlot, PackedStr, SP, SliceCell, ThinSlice, ThinSliceCell, alloc, alloc_slice,
-    alloc_slice_recycled, alloc_slice_scratch, alloc_str, alloc_str_scratch, alloc_vec,
-    alloc_vec_scratch, arena_checkpoint, arena_pin, arena_rewind, arena_rewindable, free_raw,
-    free_slice_ptr,
+    alloc_slice_recycled, alloc_slice_scratch, alloc_str, alloc_str_scratch, alloc_uninit_slice,
+    alloc_vec, alloc_vec_scratch, arena_checkpoint, arena_pin, arena_rewind, arena_rewindable,
+    free_raw, free_slice_ptr,
 };
 
 pub mod frozen;
@@ -27,6 +27,7 @@ pub use frozen::{FrozenCell, FrozenRef, FrozenRefMut, OwnedCell, OwnedTaggedStrC
 
 pub mod collections;
 pub mod compat;
+pub mod cores;
 pub mod debug;
 pub mod fast;
 pub mod festats;
@@ -41,6 +42,8 @@ pub mod phases;
 pub mod runslots;
 pub mod semver;
 pub mod sharedgraph;
+pub mod sigmask;
+pub mod stdout;
 pub mod stringutil;
 pub mod tspath;
 pub mod utf8;

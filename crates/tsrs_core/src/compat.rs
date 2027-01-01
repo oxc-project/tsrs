@@ -17,26 +17,37 @@ const GO: u8 = 2;
 static MODE: AtomicU8 = AtomicU8::new(UNSET);
 
 /// Whether checker caches keep typescript-go's history-dependent behaviour. Explicit assignments override `--fast`.
+#[inline]
 pub fn go_compatible_history() -> bool {
     // A plain flag set before any checker exists; nothing is published through it.
     match MODE.load(Ordering::Relaxed) {
-        UNSET => {
-            let go = std::env::var("TSRS_CHECKER_ASSIGNMENT")
-                .ok()
-                .filter(|v| !v.is_empty())
-                .map_or_else(|| !crate::fast::enabled(), |v| v == "go");
-            // Racing first readers see the same configuration, set before any checker starts.
-            MODE.store(if go { GO } else { CANONICAL }, Ordering::Relaxed);
-            go
-        }
+        UNSET => init_go_compatible_history(),
         mode => mode == GO,
     }
+}
+
+#[cold]
+#[inline(never)]
+fn init_go_compatible_history() -> bool {
+    let go = std::env::var("TSRS_CHECKER_ASSIGNMENT")
+        .ok()
+        .filter(|v| !v.is_empty())
+        .map_or_else(|| !crate::fast::enabled(), |v| v == "go");
+    // Racing first readers see the same configuration, set before any checker starts.
+    MODE.store(if go { GO } else { CANONICAL }, Ordering::Relaxed);
+    go
 }
 
 /// Sets the mode (the `--checkerAssignment` option). Call before creating checkers.
 pub fn set_go_compatible_history(on: bool) {
     // See `go_compatible_history`.
     MODE.store(if on { GO } else { CANONICAL }, Ordering::Relaxed);
+}
+
+/// The traversal can change TS2589, so the checker and build-info cache must agree.
+#[inline]
+pub fn fast_union_traversal() -> bool {
+    crate::fast::enabled() && !go_compatible_history()
 }
 
 /// Selects the checker history required by tsgo reference baselines.

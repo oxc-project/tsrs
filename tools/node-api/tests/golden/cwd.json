@@ -1,0 +1,35 @@
+{
+  "relative[.].currentDirectory": "<PROCESS_DIR>",
+  "relative[.].resolve": {
+    "resolvedModule": {
+      "resolvedFileName": "<PROCESS_DIR>/src/api/sync/api.ts",
+      "extension": ".ts",
+      "resolvedUsingTsExtension": false,
+      "resolvedUsingExtraExtensions": false,
+      "isExternalLibraryImport": false
+    }
+  },
+  "relative[test/..].currentDirectory": "<PROCESS_DIR>",
+  "relative[test/..].resolve": {
+    "resolvedModule": {
+      "resolvedFileName": "<PROCESS_DIR>/src/api/sync/api.ts",
+      "extension": ".ts",
+      "resolvedUsingTsExtension": false,
+      "resolvedUsingExtraExtensions": false,
+      "isExternalLibraryImport": false
+    }
+  },
+  "resolved.sync": {
+    "resolvedModule": {
+      "resolvedFileName": "/src/a.ts",
+      "extension": ".ts",
+      "resolvedUsingTsExtension": false,
+      "resolvedUsingExtraExtensions": false,
+      "isExternalLibraryImport": false
+    }
+  },
+  "trailingSlash.async.currentDirectory": "<TREE>",
+  "trailingSlash.sync.currentDirectory": "<TREE>",
+  "unresolved.async": {},
+  "unresolved.sync": {}
+}

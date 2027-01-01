@@ -1,0 +1,12 @@
+import { alpha, Gamma } from "./dup";
+import { alpha as alpha2, Gamma as Gamma2 } from "./dup-outer";
+import { fromA, fromB } from "./cyc-b";
+import { fromA as fromA2, fromB as fromB2 } from "./cyc-a";
+import { legacyValue, extraValue } from "./legacy-hub";
+import type { LegacyOptions } from "./legacy-hub";
+export const a4 = alpha + alpha2;
+export const g4 = new Gamma();
+export const g5 = Gamma2;
+export const c4 = fromA + fromB + fromA2 + fromB2;
+export const l4 = legacyValue + extraValue;
+export const o5: LegacyOptions = { on: true };

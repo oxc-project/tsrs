@@ -1,6 +1,5 @@
 use tsrs_core::tspath::Path;
-use tsrs_core::{CompilerOptions, ModuleKind, ResolutionMode};
-use tsrs_module::{ModeAwareCache, ResolvedModule};
+use tsrs_module::ModeAwareCache;
 
 use crate::*;
 
@@ -10,6 +9,10 @@ pub use tsrs_tsoptions::{ParsedCommandLine, SourceOutputAndProjectReference};
 /// `ast.HasFileName` parameters are `P<SourceFile>`.
 pub trait Program: Send + Sync {
     fn options(&self) -> P<CompilerOptions>;
+    /// Whether callers may ask this program's checkers for suggestion diagnostics.
+    fn wants_suggestions(&self) -> bool {
+        true
+    }
     fn source_files(&self) -> &'static [P<SourceFile>];
     fn bind_source_files(&self);
     fn file_exists(&self, file_name: &str) -> bool;
@@ -69,11 +72,30 @@ pub trait Program: Send + Sync {
         true
     }
 
+    /// Member names shared by all checkers during a one-shot, JavaScript-only `--noCheck` emit.
+    fn js_emit_const_enum_names(&self) -> Option<&FxHashSet<&'static str>> {
+        None
+    }
+
     /// Not in Go: where tsgo's compiler, at its default checker count, type checks `file`: the checker's index and the
     /// file's index in the program (each checker visits its files in program order). None when it does not type check
     /// the file, or for an external project/API pool with no fixed assignment (then every declaring file counts as
     /// visited first).
     fn tsgo_default_check_slot(&self, _file: P<SourceFile>) -> Option<(u32, u32)> {
         None
+    }
+
+    /// Not in Go: `file`'s position in the order the program collects its files' diagnostics, and whether it has
+    /// collected them yet; None when it reports none of them (a file it does not type check, such as a declaration
+    /// file under `skipLibCheck`) or does not say. Read by shared results (sharedresults.rs) when a checker reports a
+    /// diagnostic in another file.
+    fn diagnostics_slot(&self, _file: P<SourceFile>) -> Option<(u32, bool)> {
+        None
+    }
+
+    /// Not in Go: whether a `// @ts-ignore` comment hides `diagnostic` in its file, so that it never reaches the
+    /// output and no `@ts-expect-error` depends on it. Read by shared results (sharedresults.rs).
+    fn hidden_by_ts_ignore(&self, _diagnostic: P<Diagnostic>) -> bool {
+        false
     }
 }

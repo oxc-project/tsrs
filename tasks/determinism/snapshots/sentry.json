@@ -1,0 +1,24 @@
+{
+  "format_version": 1,
+  "typescript_commit": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7",
+  "reference": {
+    "package": "typescript",
+    "version": "7.1.2",
+    "native_package": "@typescript/typescript-linux-x64",
+    "native_version": "7.1.2",
+    "binary_sha256": "f76823e3c40a8aa7536129bb806afdc6d5c4ecde6d59cf5f275940ad5bc9176f"
+  },
+  "input": {
+    "overlay": null,
+    "project": {
+      "commit": "8dd7ca92a1d8dc717eacb352d04ed38a68d91d42",
+      "install": "pnpm --pm-on-fail=ignore dlx pnpm@12.10.1 install --frozen-lockfile --ignore-scripts && pnpm --pm-on-fail=ignore dlx --package=typescript@7.1.0-beta tsc --build static/packages/icons static/packages/scraps/tsconfig.test.json static/packages/search-syntax",
+      "name": "sentry",
+      "project": ".",
+      "repo": "https://github.com/getsentry/sentry.git"
+    },
+    "suite": null
+  },
+  "exit_code": 0,
+  "diagnostics": []
+}

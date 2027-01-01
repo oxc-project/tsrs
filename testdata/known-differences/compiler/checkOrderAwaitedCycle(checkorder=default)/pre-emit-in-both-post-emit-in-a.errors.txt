@@ -1,0 +1,28 @@
+error TS-1: Pre-emit (4) and post-emit (3) diagnostic counts do not match! This can indicate that a semantic _error_ was added by the emit resolver - such an error may not be reflected on the command line or in the editor, but may be captured in a baseline here!
+a.ts(5,11): error TS2322: Type 'string' is not assignable to type 'number'.
+a.ts(5,23): error TS1062: Type is referenced directly or indirectly in the fulfillment callback of its own 'then' method.
+b.ts(2,11): error TS2322: Type 'string' is not assignable to type 'number'.
+
+
+!!! error TS-1: Pre-emit (4) and post-emit (3) diagnostic counts do not match! This can indicate that a semantic _error_ was added by the emit resolver - such an error may not be reflected on the command line or in the editor, but may be captured in a baseline here!
+!!! related TS-1: The excess diagnostics are:
+!!! related TS1062 b.ts:2:23: Type is referenced directly or indirectly in the fulfillment callback of its own 'then' method.
+==== a.ts (2 errors) ====
+    type S = string | Promise<S>;
+    declare const s: S;
+    declare const p: Promise<S>;
+    async function f1() {
+        const a: number = await p;
+              ~
+!!! error TS2322: Type 'string' is not assignable to type 'number'.
+                          ~~~~~~~
+!!! error TS1062: Type is referenced directly or indirectly in the fulfillment callback of its own 'then' method.
+    }
+    
+==== b.ts (1 errors) ====
+    async function f2() {
+        const b: number = await s;
+              ~
+!!! error TS2322: Type 'string' is not assignable to type 'number'.
+    }
+    

@@ -1,0 +1,1 @@
+a.ts(21,10): error TS2678: Type '1' is not comparable to type 'true'.

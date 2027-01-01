@@ -1,10 +1,8 @@
 //! Native type-aware linting on the tsrs AST and checker.
-#![expect(
-    clippy::multiple_crate_versions,
-    reason = "regress 0.11 uses hashbrown 0.16; the compiler uses hashbrown 0.17"
-)]
 
+pub mod cli;
 mod go_quote;
+pub mod incremental;
 pub mod payload;
 pub mod protocol;
 pub mod registry;
@@ -47,6 +45,7 @@ mod rules {
     pub mod no_unsafe_argument;
     pub mod no_unsafe_assignment;
     pub mod no_unsafe_call;
+    pub mod no_unsafe_class_instance_assignment;
     pub mod no_unsafe_enum_assignment;
     pub mod no_unsafe_enum_comparison;
     pub mod no_unsafe_member_access;
@@ -68,7 +67,6 @@ mod rules {
     pub mod prefer_return_this_type;
     pub mod prefer_string_starts_ends_with;
     pub mod promise_function_async;
-    mod regexp_unicode;
     pub mod related_getter_setter_pairs;
     pub mod require_array_sort_compare;
     pub mod require_await;

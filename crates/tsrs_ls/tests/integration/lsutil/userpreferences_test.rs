@@ -48,7 +48,7 @@ fn source12_user_preferences_parsing_edge_cases() {
     assert_eq!(base.clone().with_config(&invalid_boolean), expected);
 
     let enums = config(
-        r#"{"quotePreference":"SINGLE","jsxAttributeCompletionStyle":"BRACES","organizeImportsCaseFirst":"LOWER","includeInlayParameterNameHints":"ALL","organizeImportsTypeOrder":"FIRST","workspaceSymbolsScope":"CURRENTPROJECT"}"#,
+        r#"{"quotePreference":"SINGLE","jsxAttributeCompletionStyle":"BRACES","organizeImportsCaseFirst":"LOWER","includeInlayParameterNameHints":"ALL","organizeImportsTypeOrder":"FIRST","workspaceSymbolsScope":"CURRENTPROJECT","indentStyle":"BLOCK"}"#,
     );
     let mut expected = base.clone();
     expected.quote_preference = QuotePreference::Single;
@@ -57,6 +57,7 @@ fn source12_user_preferences_parsing_edge_cases() {
     expected.inlay_hints.include_inlay_parameter_name_hints = IncludeInlayParameterNameHints::All;
     expected.organize_imports_type_order = OrganizeImportsTypeOrder::First;
     expected.workspace_symbols_scope = WorkspaceSymbolsScope::CURRENT_PROJECT;
+    expected.format_code_settings.editor_settings.indent_style = IndentStyle::Block;
     assert_eq!(base.clone().with_config(&enums), expected);
 
     let primary_null = config(r#"{"suggest":{"jsdoc":{"enabled":null},"completeJSDocs":false}}"#);
@@ -69,11 +70,10 @@ fn source12_user_preferences_parsing_edge_cases() {
     assert_eq!(base.clone().with_config(&case_sensitivity_null), expected);
 
     let numeric_and_array = config(
-        r#"{"maximumHoverLength":9.8,"indentStyle":1.7,"autoImportFileExcludePatterns":["first",false,3,"second"]}"#,
+        r#"{"maximumHoverLength":9.8,"autoImportFileExcludePatterns":["first",false,3,"second"]}"#,
     );
     let mut expected = base.clone();
     expected.maximum_hover_length = 9;
-    expected.format_code_settings.editor_settings.indent_style = IndentStyle::BLOCK;
     expected.auto_import_file_exclude_patterns = Some(vec!["first".into(), "second".into()]);
     assert_eq!(base.clone().with_config(&numeric_and_array), expected);
 
@@ -93,7 +93,6 @@ fn fill_non_zero_value(field: FieldMut<'_>) {
     match field {
         // core.Tristate is a uint8: SetUint(1)
         FieldMut::Tristate(f) => *f = Tristate::False,
-        FieldMut::IndentStyle(f) => *f = IndentStyle(1),
         FieldMut::OrganizeImportsSort(f) => *f = OrganizeImportsSort::Ordinal,
         FieldMut::OrganizeImportsCaseFirst(f) => *f = OrganizeImportsCaseFirst::Lower,
         FieldMut::OrganizeImportsTypeOrder(f) => *f = OrganizeImportsTypeOrder::Last,
@@ -105,6 +104,7 @@ fn fill_non_zero_value(field: FieldMut<'_>) {
         FieldMut::JsxAttributeCompletionStyle(f) => *f = JsxAttributeCompletionStyle::Braces,
         FieldMut::IncludeInlayParameterNameHints(f) => *f = IncludeInlayParameterNameHints::All,
         FieldMut::SemicolonPreference(f) => *f = SemicolonPreference::Insert,
+        FieldMut::IndentStyle(f) => *f = IndentStyle::Block,
         FieldMut::ImportModuleSpecifierPreference(f) => {
             *f = ImportModuleSpecifierPreference::Relative;
         }

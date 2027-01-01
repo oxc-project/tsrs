@@ -425,7 +425,17 @@ function verify(m, reference) {
   );
   run("tools/regressions.sh", ["target/debug/tsrs"], { env });
   run("node", [join(automationRoot, "tools/port/build-published.mjs")], { env });
-  run("cargo", ["check", "--locked", "-p", "tsrs_wasm", "--target", "wasm32-wasip1"], {
+  run("cargo", [
+      "check",
+      "--locked",
+      "-p",
+      "tsrs_wasm",
+      "-p",
+      "tsrs_lint",
+      "--lib",
+      "--target",
+      "wasm32-wasip1",
+    ], {
     env: { ...env, TSRS_TS_VERSION: m.version },
   });
   const candidate = join(root, "target/published/debug/tsrs");

@@ -1,5 +1,4 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 
@@ -72,6 +71,19 @@ impl NodeBuilder {
         self.propagate_verbosity_out();
         self.exit_context_check();
         let encountered_error = self.impl_.ctx().encountered_error.get();
+        // tsrs-only: the caller prints `any` without a word for a missing result.
+        if encountered_error
+            && let Some(node) = result
+            && self.impl_.prints_shape_text()
+        {
+            self.pop_context();
+            return Some(self.impl_.e.add_synthetic_leading_comment(
+                node,
+                Kind::MultiLineCommentTrivia,
+                "elided",
+                false, /*hasTrailingNewLine*/
+            ));
+        }
         self.pop_context();
         if encountered_error {
             return None;
@@ -172,6 +184,7 @@ impl NodeBuilder {
         self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result =
             self.impl_.serialize_type_for_declaration(c, Some(declaration), None, symbol, true);
+        self.impl_.mark_constant(c, result, declaration);
         self.exit_context(Some(result))
     }
 
@@ -395,7 +408,7 @@ impl NodeBuilder {
 
     // SymbolToTypeParameterDeclarations implements NodeBuilderInterface.
     // nodebuilder.go:249
-    fn symbol_to_type_parameter_declarations(
+    pub(crate) fn symbol_to_type_parameter_declarations(
         &self,
         c: &mut Checker,
         symbol: P<Symbol>,
@@ -488,6 +501,17 @@ pub fn new_node_builder_ex(
     e: P<EmitContext>,
     id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
 ) -> P<NodeBuilder> {
+    // Hover reads identifier bindings even when the caller did not supply a map.
+    let id_to_symbol = id_to_symbol
+        .unwrap_or_else(|| P::new_in(e.factory.is_scratch(), RefCell::new(FxHashMap::default())));
+    new_node_builder_with_symbol_map(ch, e, Some(id_to_symbol))
+}
+
+pub fn new_node_builder_with_symbol_map(
+    ch: &Checker,
+    e: P<EmitContext>,
+    id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
+) -> P<NodeBuilder> {
     let impl_ = new_node_builder_impl(ch, e, id_to_symbol);
     P::new_in(
         e.factory.is_scratch(),
@@ -505,6 +529,10 @@ impl Checker {
     pub(crate) fn get_node_builder(&mut self) -> (P<NodeBuilder>, Box<dyn FnMut(&mut Checker)>) {
         let release_nodes: Box<dyn FnMut(&mut Checker)> = Box::new(|c: &mut Checker| {
             c.type_to_string_nodebuilder.unwrap().emit_context().factory.release_arenas(); // Allow any allocated nodes to be freed if they're no longer in a cache
+            if c.type_to_string_nodebuilder.unwrap().impl_.ctx.get().is_none() {
+                // Nested operations return during the outermost operation, so only the outermost one clears.
+                c.type_to_string_nodebuilder.unwrap().emit_context().clear_display_type_arguments();
+            }
         });
         if let Some(node_builder) = self.type_to_string_nodebuilder {
             return (node_builder, release_nodes);

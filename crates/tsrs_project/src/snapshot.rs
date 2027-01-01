@@ -25,8 +25,13 @@ use crate::configfileregistry::ConfigFileRegistry;
 use crate::dirty::Shared;
 use crate::filechange::FileChangeSummary;
 use crate::logging::{LogTree, Logger, new_log_tree};
-use crate::overlayfs::{FileHandle, FsRef, OverlayMap, layer_overlay_file_system};
-use crate::parsecache::{parse_cache_key_for_duplicate, parse_cache_key_for_file};
+use crate::overlayfs::{
+    FileHandle, FsRef, LayeredFileSystem, OverlayMap, layer_overlay_file_system,
+};
+use crate::parsecache::{
+    content_mapped_parse_cache_key_for_duplicate, content_mapped_parse_cache_key_for_file,
+    parse_cache_key_for_duplicate, parse_cache_key_for_file,
+};
 use crate::project::{ID, ProgramUpdateKind, Project, SyntheticProjectID};
 use crate::projectcollection::{ProjectCollection, new_project_collection, open_file_paths};
 use crate::projectcollectionbuilder::new_project_collection_builder;
@@ -49,7 +54,7 @@ pub struct Snapshot {
     converters: Arc<Converters>,
 
     // Immutable state, cloned between snapshots
-    pub(crate) fs: Arc<SnapshotFS>,
+    pub fs: Arc<SnapshotFS>,
     pub project_collection: Arc<ProjectCollection>,
     pub config_file_registry: Arc<ConfigFileRegistry>,
     pub(crate) auto_imports: Option<Arc<autoimport::Registry>>,
@@ -163,7 +168,9 @@ pub trait ModuleResolverFactory: Send + Sync {
 pub struct APICreateProgramRequest {
     pub root_file_names: Vec<String>,
     pub compiler_options: Option<P<CompilerOptions>>,
-    pub project_references: Vec<ProjectReference>,
+    // Go's nil-able slice: the project's command line keeps nil apart from empty (the API omits nil references and
+    // answers `[]` for empty ones).
+    pub project_references: Option<Vec<ProjectReference>>,
     pub config_file_parsing_diagnostics: Vec<P<Diagnostic>>,
     pub module_resolver_factory: Option<Arc<dyn ModuleResolverFactory>>,
     pub module_resolver_id: u64,
@@ -254,25 +261,25 @@ pub struct ResourceRequest {
 pub struct SnapshotChange {
     // Go embeds ResourceRequest.
     pub(crate) resource_request: ResourceRequest,
-    pub(crate) reason: UpdateReason,
+    pub reason: UpdateReason,
     // fs overrides the session filesystem for this snapshot. It is used by API
     // snapshots that supply their own memory or cache filesystem.
     pub(crate) fs: Option<FsRef>,
     pub(crate) file_system_override: bool,
     pub(crate) replace_file_system: bool,
     // fileChanges are the changes that have occurred since the last snapshot.
-    pub(crate) file_changes: FileChangeSummary,
+    pub file_changes: FileChangeSummary,
     // compilerOptionsForInferredProjects is the compiler options to use for inferred projects.
     // It should only be set the value in the next snapshot should be changed. If nil, the
     // value from the previous snapshot will be copied to the new snapshot.
     pub(crate) compiler_options_for_inferred_projects: Option<P<CompilerOptions>>,
     pub(crate) content_mapper_contributions: Option<ContentMapperContributions>,
-    pub(crate) new_config: Option<UserPreferences>,
+    pub new_config: Option<UserPreferences>,
     // ataChanges contains ATA-related changes to apply to projects in the new snapshot.
-    pub(crate) ata_changes: FxHashMap<ID, Arc<ATAStateChange>>,
+    pub ata_changes: FxHashMap<ID, Arc<ATAStateChange>>,
     pub(crate) api_request: Option<Arc<APISnapshotRequest>>,
     // cleanFileCache triggers cleaning of cached files not referenced by any open project.
-    pub(crate) clean_file_cache: bool,
+    pub clean_file_cache: bool,
 }
 
 // ATAStateChange represents a change to a project's ATA state.
@@ -305,7 +312,7 @@ impl Drop for LogOnPanic<'_> {
 
 impl Snapshot {
     // snapshot.go:115
-    pub(crate) fn overlays(&self) -> OverlayMap {
+    pub fn overlays(&self) -> OverlayMap {
         snapshot_overlays(&self.fs)
     }
 
@@ -353,6 +360,8 @@ impl Snapshot {
         let previous_open_files = overlay_file_handles(previous_overlays);
         let open_files = overlay_file_handles(overlays);
         if file_changes.has_excessive_watch_events() {
+            file_changes = fs.expand_created_cache_entries(file_changes);
+            file_changes = self.fs.expand_realpath_aliases(file_changes);
             let invalidate_start = Instant::now();
             if file_changes.invalidate_all {
                 fs.invalidate_cache();
@@ -399,6 +408,7 @@ impl Snapshot {
                 &previous_open_files,
                 &open_files,
             );
+            file_changes = fs.expand_created_cache_entries(file_changes);
             file_changes = self.fs.expand_realpath_aliases(file_changes);
             file_changes = fs.mark_dirty_files(file_changes);
             file_changes = fs.convert_open_and_close_to_changes(
@@ -469,6 +479,9 @@ impl Snapshot {
 
     // snapshot.go:275
     // FileSystem returns the filesystem backing this snapshot.
+    pub fn file_system(&self) -> Arc<dyn LayeredFileSystem> {
+        Arc::clone(&self.fs.fs)
+    }
 
     // snapshot.go:281
     // HasFileSystemOverride reports whether this snapshot uses an API-supplied
@@ -481,6 +494,12 @@ impl Snapshot {
             Arc::<SnapshotFS>::clone(&self.fs),
             Arc::clone(&self.host.to_path),
         ))
+    }
+
+    // snapshot.go:313
+    pub fn content_mapper_extensions(&self) -> Vec<String> {
+        let (extensions, _) = self.content_mapper_watch_state();
+        extensions
     }
 
     // snapshot.go:431
@@ -683,7 +702,9 @@ impl Snapshot {
             Arc::clone(&store.options),
             &custom_config_file_name,
             Arc::clone(&store.parse_cache),
+            Arc::clone(&store.content_mapped_parse_cache),
             Arc::clone(&store.extended_config_cache),
+            store.content_mapper_host.clone(),
             client,
         );
 
@@ -706,7 +727,8 @@ impl Snapshot {
                 project_collection_builder.update_inferred_project(
                     command_line.file_names().to_vec(),
                     Some(options),
-                    command_line.project_references().to_vec(),
+                    (!command_line.project_references_is_nil())
+                        .then(|| command_line.project_references().to_vec()),
                     command_line.errors.clone(),
                     command_line.content_mappers().to_vec(),
                     &logger.fork("DidChangeCompilerOptionsForInferredProjects"),
@@ -735,6 +757,14 @@ impl Snapshot {
                 api_error = project_collection_builder
                     .handle_api_request(api_request, &logger.fork("HandleAPIRequest"))
                     .err();
+            }
+
+            if change.reason == UpdateReason::IdleCleanDiskCache {
+                let retain: Set<Path> = Set::default();
+                project_collection_builder.cleanup_configured_projects(
+                    Some(&retain),
+                    &logger.fork("cleanupConfiguredProjects"),
+                );
             }
 
             for uri in &change.resource_request.documents {
@@ -771,7 +801,9 @@ impl Snapshot {
         let (api_error, project_collection, config_file_registry) = match built {
             Ok(built) => built,
             Err(panic) => {
-                project_collection_builder.parse_cache_journal.roll_back(&store.parse_cache);
+                project_collection_builder
+                    .parse_cache_journal
+                    .roll_back(&store.parse_cache, &store.content_mapped_parse_cache);
                 std::panic::resume_unwind(panic);
             }
         };
@@ -806,14 +838,16 @@ impl Snapshot {
             if !projects_with_new_program_structure.is_empty() || change.clean_file_cache {
                 let clean_files_start = Instant::now();
                 let mut removed_files = 0;
-                let projects = project_collection.projects();
+                // Each host's seen files, read once for the whole sweep instead of once per cached file and project
+                // (Go reads the field in `seenFile` for each pair).
+                let seen_files: Vec<_> = project_collection
+                    .projects()
+                    .iter()
+                    .filter_map(|project| project.host.as_ref()?.source_fs.seen_files())
+                    .collect();
                 fs.cache_files.range(|entry| {
-                    if projects.iter().any(|project| {
-                        project
-                            .host
-                            .as_ref()
-                            .is_some_and(|host| host.source_fs.seen_file(&entry.key()))
-                    }) {
+                    let path = entry.key();
+                    if seen_files.iter().any(|seen| seen.load(&path).is_some()) {
                         return true;
                     }
                     entry.delete();
@@ -940,6 +974,8 @@ impl Snapshot {
         }
 
         auto_import_host.dispose();
+        // The hosts frozen above still reference the builder; everything they read from now on is in `snapshot_fs`.
+        fs.release();
 
         logger.logf(format_args!(
             "Finished cloning snapshot {} into snapshot {} in {:?}",
@@ -1001,7 +1037,9 @@ impl Snapshot {
                 continue;
             };
             if store.program_counter.deref(program) {
-                // (Content mappers are not ported: no program has a content mapper project.)
+                if let Some(content_mapper_project) = program.content_mapper_project() {
+                    let _ = content_mapper_project.close();
+                }
                 // This program is no longer referenced by any snapshot.
                 // Mark its checker pool as discarded so its idle-cleanup timer stops
                 // keeping the pool alive, allowing the pool and any idle checkers it
@@ -1010,10 +1048,28 @@ impl Snapshot {
                     checker_pool.discard();
                 }
                 for &file in program.source_files() {
-                    store.parse_cache.deref(&parse_cache_key_for_file(file));
+                    if !file.is_content_mapper_failure_stub()
+                        && !file.is_content_mapper_supplemental()
+                    {
+                        if file.content_mapper().is_empty() {
+                            store.parse_cache.deref(&parse_cache_key_for_file(file));
+                        } else {
+                            store
+                                .content_mapped_parse_cache
+                                .deref(&content_mapped_parse_cache_key_for_file(file));
+                        }
+                    }
                 }
                 for file in program.duplicate_source_files() {
-                    store.parse_cache.deref(&parse_cache_key_for_duplicate(file));
+                    if !file.is_content_mapper_failure_stub {
+                        if file.content_mapper.is_empty() {
+                            store.parse_cache.deref(&parse_cache_key_for_duplicate(file));
+                        } else {
+                            store
+                                .content_mapped_parse_cache
+                                .deref(&content_mapped_parse_cache_key_for_duplicate(file));
+                        }
+                    }
                 }
             }
         }
@@ -1059,6 +1115,16 @@ impl tsrs_ls::Host for Snapshot {
         Some(handle.content().to_string())
     }
 
+    fn read_file_text(&self, file_name: &str) -> Option<tsrs_ls::FileText> {
+        struct HandleText(Arc<dyn FileHandle>);
+        impl AsRef<str> for HandleText {
+            fn as_ref(&self) -> &str {
+                self.0.content()
+            }
+        }
+        Some(tsrs_ls::FileText::new(HandleText(self.get_file(file_name)?)))
+    }
+
     // snapshot.go:240
     fn converters(&self) -> Arc<Converters> {
         Arc::clone(&self.converters)
@@ -1067,6 +1133,11 @@ impl tsrs_ls::Host for Snapshot {
     // snapshot.go:232
     fn get_preferences(&self, _active_file: &str) -> UserPreferences {
         self.user_preferences.clone()
+    }
+
+    // snapshot.go:239
+    fn get_workspace_folders(&self) -> &[tsrs_ls::WorkspaceFolder] {
+        &self.host.options.initial_workspace_folders
     }
 
     // snapshot.go:225

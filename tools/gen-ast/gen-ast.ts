@@ -153,7 +153,7 @@ const SURFACE = [
     ["","fn","CallExpression","clone_node for_each_child visit_each_child"],
     ["","fn","CallSignatureDeclaration","clone_node for_each_child visit_each_child"],
     ["","fn","CaseBlock","clone_node for_each_child visit_each_child"],
-    ["","fn","CaseOrDefaultClause","clone_node for_each_child visit_each_child"],
+    ["","fn","CaseClause","clone_node for_each_child visit_each_child"],
     ["","fn","CatchClause","clone_node for_each_child visit_each_child"],
     ["","fn","ClassDeclaration","clone_node for_each_child set_modifiers visit_each_child"],
     ["","fn","ClassExpression","clone_node for_each_child set_modifiers visit_each_child"],
@@ -167,6 +167,7 @@ const SURFACE = [
     ["","fn","ContinueStatement","clone_node for_each_child visit_each_child"],
     ["","fn","DebuggerStatement","clone_node"],
     ["","fn","Decorator","clone_node for_each_child visit_each_child"],
+    ["","fn","DefaultClause","clone_node for_each_child visit_each_child"],
     ["","fn","DeleteExpression","clone_node for_each_child visit_each_child"],
     ["","fn","DoStatement","clone_node for_each_child visit_each_child"],
     ["","fn","ElementAccessExpression","clone_node for_each_child visit_each_child"],
@@ -381,7 +382,7 @@ const SURFACE = [
     ["omit","fn","InterfaceDeclaration","flow_node local_symbol set_flow_node set_local_symbol set_symbol symbol"],
     ["omit","fn","IterationStatementBase","flow_node set_flow_node statement"],
     ["omit","fn","JSDocCommentBase","text"],
-    ["omit","fn","JSDocSignature","full_signature locals next_container set_full_signature set_locals set_next_container set_parameters set_symbol set_type set_type_parameters symbol"],
+    ["omit","fn","JSDocSignature","set_symbol symbol"],
     ["omit","fn","JSDocTagBase","comment tag_name"],
     ["omit","fn","JSDocTypeLiteral","set_symbol symbol"],
     ["omit","fn","JsxAttribute","set_symbol symbol"],
@@ -851,7 +852,7 @@ function header() {
     w("use crate::nodeflags::NodeFlags;");
     w("use crate::symbol::{Symbol, SymbolTable};");
     w("use crate::tokenflags::TokenFlags;");
-    w("use crate::visitor::{required_child, same_map_nodes, NodeVisitor};");
+    w("use crate::visitor::{required_child, required_nilable_child, same_map_nodes, NodeVisitor};");
     w();
 }
 
@@ -1019,6 +1020,9 @@ function genNewFactory(node: NodeType) {
             if (kinds.length === 0) throw new Error(`${node.name}: no canonical kinds`);
             w(`        assert!(matches!(kind, ${kinds.map(kind => `Kind::${kind}`).join(" | ")}), "Invalid node kind for ${node.name}");`);
         }
+        if (node.name === "ArrowFunction") {
+            w(`        let equals_greater_than_token = equals_greater_than_token.or_else(|| Some(self.new_token(Kind::EqualsGreaterThanToken)));`);
+        }
         const values = new Map<string, string>();
         for (const p of params) {
             if (p.m.isKindParam() || isNodeFlagsMember(p.m)) continue;
@@ -1151,7 +1155,7 @@ function genVisitEachChild(node: NodeType) {
         const access = `self.${f.rust}()`;
         const opt = f.ty.startsWith("Option");
         if (m.type.kind === "list" && m.type.listKind === "raw") {
-            w(`        let ${paramName(m)} = same_map_nodes(${access}, |n| v.visit_node_hooked(Some(n)).expect("visitor removed a raw list element"));`);
+            w(`        let ${paramName(m)} = same_map_nodes(${access}, |n| required_child(v.visit_node_hooked(Some(n))));`);
             args.push(paramName(m));
             continue;
         }
@@ -1162,8 +1166,13 @@ function genVisitEachChild(node: NodeType) {
         else call = "v.visit_node_hooked";
         if (m.visit === "modifiers") call = "v.visit_modifiers_hooked";
         const local = `${paramName(m)}_`;
-        if (opt) w(`        let ${local} = ${call}(${access});`);
-        else w(`        let ${local} = required_child(${call}(Some(${access})), ${access});`);
+        // Go wraps every required (non-optional) child in requiredChild.
+        if (m.optional) {
+            if (!opt) throw new Error(`optional child ${node.name}.${m.name} has non-optional Rust type ${f.ty}`);
+            w(`        let ${local} = ${call}(${access});`);
+        }
+        else if (opt) w(`        let ${local} = required_nilable_child(${access}, ${call}(${access}));`);
+        else w(`        let ${local} = required_child(${call}(Some(${access})));`);
         args.push(local);
     }
     w(`        v.factory.update_${snake(node.name)}(node, ${args.join(", ")})`);
@@ -1410,6 +1419,7 @@ function genNodeImpl() {
     // The flow node of every kind is read and written through `Node::flow_node()` / `set_flow_node()`
     // (identifiers keep theirs packed, without a `FlowNodeBase`), so this one is crate-private.
     const baseAccessors: [string, string][] = [
+        ["case_or_default_clause_data", "CaseOrDefaultClauseBase"],
         ["flow_node_base", "FlowNodeBase"],
         ["declaration_data", "DeclarationBase"],
         ["exportable_data", "ExportableBase"],

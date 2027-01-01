@@ -91,8 +91,13 @@ impl<'a> MissingMemberFixer<'a> {
         if let Some(declaration) = declaration {
             kind = declaration.kind();
         }
-        let declaration_name =
-            create_declaration_name(self.factory(), self.type_checker, Some(symbol), declaration);
+        let declaration_name = create_declaration_name(
+            self.factory(),
+            self.type_checker,
+            Some(symbol),
+            declaration,
+            quote_preference,
+        );
         let modifiers = self.create_modifiers(symbol, declaration);
 
         let mut flags = Flags::NoTruncation;
@@ -855,17 +860,46 @@ pub fn create_declaration_name(
     type_checker: &Checker,
     symbol: Option<P<Symbol>>,
     declaration: Option<P<Node>>,
+    quote_preference: QuotePreference,
 ) -> Option<P<Node>> {
+    let property_name = |name: &'static str| {
+        if tsrs_scanner::is_identifier_text(name, tsrs_core::LanguageVariant::Standard) {
+            factory.new_identifier(name)
+        } else {
+            factory.new_string_literal(
+                name,
+                if quote_preference == QuotePreference::Single {
+                    TokenFlags::SingleQuote
+                } else {
+                    TokenFlags::None
+                },
+            )
+        }
+    };
     if let Some(symbol) = symbol
         && symbol.check_flags().intersects(CheckFlags::Mapped)
     {
         let name_type = type_checker.get_name_type_of_symbol(symbol);
+        if let Some(number) = name_type
+            && number.flags().intersects(checker::TypeFlags::NumberLiteral)
+        {
+            let name = alloc_str(&checker::get_property_name_from_type_exported(number));
+            if let Some(digits) = name.strip_prefix('-') {
+                return Some(factory.new_computed_property_name(
+                    factory.new_prefix_unary_expression(
+                        Kind::MinusToken,
+                        factory.new_numeric_literal(digits, TokenFlags::None),
+                    ),
+                ));
+            }
+            return Some(factory.new_numeric_literal(name, TokenFlags::None));
+        }
         if let Some(name_type) = name_type
             && checker::is_type_usable_as_property_name_exported(name_type)
         {
-            return Some(factory.new_identifier(alloc_str(
-                &checker::get_property_name_from_type_exported(name_type),
-            )));
+            return Some(property_name(alloc_str(&checker::get_property_name_from_type_exported(
+                name_type,
+            ))));
         }
     }
     if let Some(declaration) = declaration
@@ -874,7 +908,7 @@ pub fn create_declaration_name(
         return Some(name.clone_node(factory));
     }
     if let Some(symbol) = symbol {
-        return Some(factory.new_identifier(symbol.name()));
+        return Some(property_name(symbol.name()));
     }
     None
 }

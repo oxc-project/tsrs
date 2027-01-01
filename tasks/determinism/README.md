@@ -2,8 +2,8 @@
 
 This Rust task checks that tsrs reports the same ordered errors and exit status as
 the matching npm Go compiler, across checker assignments, checker counts, and
-repeated runs. Every project in `bench/projects.json` is covered: currently 19
-projects and 456 comparisons. Compiler errors are valid results; compiler crashes
+repeated runs. Every project in `bench/projects.json` is covered: currently 22
+projects and 528 comparisons. Compiler errors are valid results; compiler crashes
 and incomplete runs always fail.
 
 These comparisons check parity, stability across configurations, and repeated-run stability separately.
@@ -118,19 +118,19 @@ target/debug/tsrs_determinism regressions
 target/debug/tsrs_determinism regressions --projects union-too-complex-cross-product
 ```
 
-First it runs `-p <fixture> --pretty false --singleThreaded --fast` and compares the full
-combined output with the fixture's committed `expected.txt`, normalizing CRLF and
-the absolute fixture directory to `<dir>`. As in `tools/regressions.sh`, the
-`expected.txt` comparison ignores trailing newlines; schedule comparisons retain
-them. It then compares the full ordered output and exit status with that checked
-single-threaded run under 2 and 4 checkers:
+First it runs `-p <fixture> --pretty false --singleThreaded` (default mode) and compares the full
+combined output with the fixture's committed `expected.txt`, Go's output, normalizing CRLF and
+the absolute fixture directory to `<dir>`. Then it runs the same with `--fast` and compares it
+with `expected.fast.txt` where the fixture has one (fast history that prints something other than
+Go), else with `expected.txt`. As in `tools/regressions.sh`, these comparisons ignore trailing
+newlines; schedule comparisons retain them. It then compares the full ordered output and exit
+status with the checked single-threaded `--fast` run under 2 and 4 checkers:
 three unnamed scheduler runs and one run each for `random:1` through `random:6`, all with `--fast`.
-That is 19 invocations per fixture. Crashes, timeouts and incomplete runs fail.
+That is 20 invocations per fixture. Crashes, timeouts and incomplete runs fail.
 
-These fixtures retain their existing expectations because some exercise intentional
-canonical-history differences from Go. Go history is tested in the benchmark
-snapshot matrix. The regression sweep uses the same CLI invocation as
-`tools/regressions.sh`; it includes resolution traces and never rewrites expectations.
+Schedules are compared in fast history only: in default mode, as in Go, a few fixtures print
+different diagnostics at different checker counts. The regression sweep uses the same CLI
+invocations as `tools/regressions.sh`; it includes resolution traces and never rewrites expectations.
 Results default to `target/determinism/regressions/`, with a separate summary and
 per-fixture logs, JSON and diffs. CI runs the sweep in the same determinism job,
 including when a benchmark comparison fails, and uploads it with the benchmark results.
@@ -151,7 +151,11 @@ It then compares every supported baseline (`--baselines all`) with upstream twic
 tsgo's single-threaded checker history with eager members, and in fast mode with canonical
 history, lazy members and work stealing. Last, it repeats the fixtures in
 `testdata/checker-determinism.txt` at 4 and 8 checkers, with ten fast-scheduler
-runs and eight seeded random assignments per count. Every run compares with the
+runs and eight seeded random assignments per count. Baselines listed in `testdata/known-differences.txt` are still
+compared: an output that is one the entry accepts (`testdata/known-differences/`) is reported as `known` (lists
+`known.txt` and `<baseline>-known.txt`) and doesn't fail the run, while any other difference, a harness error, an
+`expected` entry whose baseline matches (`stale`) or, on a full run, an entry that names no compared baseline does.
+Every run compares with the
 upstream baselines, so a crash shared by all schedules still fails. Add new
 upstream scheduling reproductions to that list.
 
@@ -220,10 +224,14 @@ alphabetical order.
 | Option | Default |
 | --- | --- |
 | `--tsrs BIN` | `target/debug/tsrs` (used by `check` and `regressions`) |
-| `--work-dir DIR` | `bench/.work` |
+| `--work-dir DIR` | `tsrs-determinism-work` in the system temporary directory |
 | `--snapshots-dir DIR` | `tasks/determinism/snapshots` |
 | `--out-dir DIR` | `target/determinism` (`target/determinism/regressions` for the regression sweep) |
 | `--timeout SECONDS` | `900` |
 
 Relative paths are resolved from the repository root. Snapshot generation requires
-the root pnpm dependencies; `check` uses the committed reference provenance.
+the root pnpm dependencies; `check` uses the committed reference provenance. Keep the
+work directory outside the checkout, as CI does: a benchmark project under it resolves
+packages it does not declare from the repository's own `node_modules`. Storybook's
+`vite-plus/versions` import then finds tsrs's `vite-plus`, the `@ts-expect-error` above it
+goes unused, and the reference reports a TS2578 that the committed snapshot does not have.

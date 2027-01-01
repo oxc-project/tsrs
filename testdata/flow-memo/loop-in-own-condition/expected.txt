@@ -1,0 +1,2 @@
+a.ts(11,17): error TS2322: Type 'string | false | null' is not assignable to type 'string | null'.
+  Type 'boolean' is not assignable to type 'string'.

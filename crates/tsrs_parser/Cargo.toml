@@ -1,10 +1,16 @@
 [package]
 name = "tsrs_parser"
-version.workspace = true
+version = "7.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = true
+categories.workspace = true
+keywords.workspace = true
+repository.workspace = true
+readme.workspace = true
+include = ["/src", "/build.rs", "/LICENSE", "/NOTICE"]
+description = "TypeScript and JavaScript parser for tsrs"
 
 [lints]
 workspace = true
@@ -20,6 +26,10 @@ bitflags.workspace = true
 [dev-dependencies]
 tsrs_vfs.workspace = true
 mimalloc-safe.workspace = true
+
+# As in tsrs_lint: without this, a separate build crashes on ARMv8.0 CPUs (issue #1457).
+[target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dev-dependencies]
+mimalloc-safe = { workspace = true, features = ["no_opt_arch"] }
 
 [lib]
 test = false

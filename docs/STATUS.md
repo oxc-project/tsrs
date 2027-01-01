@@ -5,6 +5,91 @@ change are identified separately from measurements of the packaged release. For 
 see the [compatibility table](COMPATIBILITY.md); detailed investigations are indexed in the
 [engineering notes](../notes/README.md). The early development log follows the release entries.
 
+## 7.1.0-beta.tsrs3
+
+Package version `7.1.0-beta.tsrs3`; TypeScript stays at `7.1.0-beta` (`3e9236361fa9`). This is the first
+TypeScript-aligned release under npm's `latest` tag, replacing `0.25.0-ts7.1.0-beta` as the default install. The
+[release notes](releases/7.1.0-beta.tsrs3.md) cover suggestion diagnostics no longer failing `oxlint --type-check`,
+message chains in lint type errors, two lint performance changes and six compiler fixes that match tsgo.
+
+## 7.1.0-beta.tsrs2
+
+Package version `7.1.0-beta.tsrs2`; TypeScript stays at `7.1.0-beta` (`3e9236361fa9`). This is the first npm release
+with TypeScript-aligned versions: `7.1.0-beta.tsrs1` reached crates.io, but its npm release stopped at the
+installed-package smoke test. Prereleases publish under npm's `next` tag, so `latest` stays on `0.25.0-ts7.1.0-beta`.
+The [release notes](releases/7.1.0-beta.tsrs2.md) cover the linter's default fast preset, diagnostics limited to
+linted files under `oxlint --type-check`, the `no-misused-promises` `flagUnions` option, a project-reference panic fix
+and PGO/BOLT training under `--fast`. Release binaries build with Rust 1.100.0, now the crates' minimum Rust version.
+
+## 0.25.0
+
+Package version `0.25.0-ts7.1.0-beta`; TypeScript stays at `7.1.0-beta` (`3e9236361fa9`).
+The [release notes](releases/0.25.0.md) cover Windows ARM64 packages (`@tsrs/win32-arm64`), concurrent tsconfig
+programs in headless lint, and two command-line fixes. The type checker is unchanged from 0.24.0.
+
+The [release dry run](https://github.com/oxc-project/tsrs/actions/runs/42937173948) at `181538bf` built eight native
+targets and WASM, assembled ten packages and skipped publication. Windows ARM64 trained on all 15,448 conformance
+variants with no failures, crashes or timeouts, merged its profile and passed the installed-package CLI/SDK smoke
+([notes](../notes/perf-pgo.md#2026-11-11-windows-arm64-release-dry-run-passes)). The GNU Linux conformance and
+Fourslash gates passed on the BOLT-optimized binaries, and the Node API smoke passed 25 of 25 steps on both GNU targets.
+
+## 0.24.0
+
+Package version `0.24.0-ts7.1.0-beta`; TypeScript stays at `7.1.0-beta` (`3e9236361fa9`).
+The [release notes](releases/0.24.0.md) cover language-server program reuse after edits in projects with synthetic
+imports, type checking before lint rules to preserve diagnostic locations, per-program loader cleanup,
+request-scoped caching of referenced tsconfigs and bound declaration files in the linter, the Unicode JSDoc
+indentation panic fix, and Rust dependency updates (#940, #944, #948, #949, #950, #951, #955). Shared declaration
+files can increase peak memory on some workloads; the individual changes' measurements are linked from the notes.
+Windows ARM64 remains deferred.
+
+Preparation checks on `37cd452c` with the version changes passed the dev CLI/runner build, all-target Clippy,
+source checks, release-version consistency, local documentation links, and CLI compilation smoke checks in default
+and fast modes. `Cargo.lock` changes only the 43 workspace package versions. These checks predate the inclusion
+of #948 and #955. Compiler conformance was not rerun because this worktree has no `ts-ref` checkout. Packaging
+is unchanged; no release dry run was performed for this version bump.
+
+## 0.23.0
+
+Package version `0.23.0-ts7.1.0-beta`; TypeScript stays at `7.1.0-beta` (`3e9236361fa9`).
+The [release notes](releases/0.23.0.md) cover whole-program type checking in both lint modes, loose-file checking,
+project-reference discovery, faster language-server requests, lint fixes and rebuild memory fixes. Windows x64
+stays supported; Windows ARM64 awaits npm setup and a passing native release dry run.
+
+[Oxlint's program tests](https://github.com/oxc-project/oxc/pull/28912) at `582b5756` exercised the lint changes
+on `28e42fc6b`: six snapshots gained errors from unlisted files in the same tsconfig. Default mode, fast mode and
+a repeat run matched. All 124 lint tests passed on the rebased `33db0ae496fa`.
+
+The [release dry run](https://github.com/oxc-project/tsrs/actions/runs/42287456170/attempts/2) at `87138a91` built
+seven native targets and WASM, assembled nine packages and skipped publication. Installed-package CLI/SDK smokes
+passed on GNU Linux, macOS and Windows x64; Node API smokes ran on GNU Linux and macOS. Musl checks ran `--version`;
+WASM passed 14 tests under Node. Linux x64 passed the unchanged Fourslash gate on one retry after a shutdown EOF
+whose cause remains unconfirmed.
+
+## 0.22.0
+
+The package version is `0.22.0-ts7.1.0-beta`, retaining TypeScript `7.1.0-beta` at `3e9236361fa9`.
+The [release notes](releases/0.22.0.md) lead with one run for type-aware lint and type checking: under the fast preset,
+`oxlint --type-aware --type-check` reports the same type errors as `tsrs --noEmit`, so it can replace a separate
+typecheck. They also cover content mappers in the language server, the Node API and the linter, fast-mode build info
+that keeps interface caches on incremental edits, and two fast-mode checker shortcuts
+([#854](https://github.com/oxc-project/tsrs/pull/854), [#875](https://github.com/oxc-project/tsrs/pull/875),
+[#883](https://github.com/oxc-project/tsrs/pull/883), [#885](https://github.com/oxc-project/tsrs/pull/885),
+[#897](https://github.com/oxc-project/tsrs/pull/897), [#900](https://github.com/oxc-project/tsrs/pull/900),
+[#902](https://github.com/oxc-project/tsrs/pull/902)).
+
+## 0.21.0
+
+The package version is `0.21.0-ts7.1.0-beta`, retaining TypeScript `7.1.0-beta` at `3e9236361fa9`.
+The [release notes](releases/0.21.0.md) cover the type-aware linter for Oxlint (`tsrs --lint` and the npm
+`tsrs-lint` command, with lint in PGO training), lint on the program's checker pool, request-scoped lint file
+reads, `TSRS_LIB_PATH` in the linter, checker allocation and key-property changes, and the language-server session fix
+([#624](https://github.com/oxc-project/tsrs/pull/624), [#829](https://github.com/oxc-project/tsrs/pull/829),
+[#833](https://github.com/oxc-project/tsrs/pull/833), [#837](https://github.com/oxc-project/tsrs/pull/837),
+[#848](https://github.com/oxc-project/tsrs/pull/848), [#857](https://github.com/oxc-project/tsrs/pull/857),
+[#859](https://github.com/oxc-project/tsrs/pull/859), [#862](https://github.com/oxc-project/tsrs/pull/862),
+[#874](https://github.com/oxc-project/tsrs/pull/874)).
+
 ## 0.20.1
 
 The package version is `0.20.1-ts7.1.0-beta`, retaining TypeScript `7.1.0-beta` at `3e9236361fa9`.

@@ -61,7 +61,10 @@ output on the conformance suite or one of the measured projects.
    later part of the same walk can be deeper than Go's; if a walk that used the memo reaches the limit, it is redone
    without the memo.
 7. **Faithful `sharedFlows`.** Go records only the last shared node of a frame's iteration; a hit at a node that does
-   not end the iteration records nothing (a later visit computes or hits again).
+   not end the iteration records nothing (a later visit computes or hits again). Under a reduce label a later visit
+   computes another type than the one Go recorded, so a walk that used the memo and then finds an unrecorded shared node
+   under a reduce label is redone without the memo. In the other direction, a shared node recorded under a reduce label
+   counts as transient: Go reuses its type for the rest of the walk, but a later walk may compute the full one.
 
 What it does not need: the result is the same object as Go's (every type constructor on the way is interned once
 condition 4 holds), so union order and printed types are unchanged; diagnostics produced inside skipped sub-walks

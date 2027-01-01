@@ -3,6 +3,11 @@ use tsrs_vfs::bundled::*;
 use tsrs_vfs::FS;
 use tsrs_vfs::osvfs;
 
+// TestingLibPath returns the path to the source bundled libs directory.
+fn testing_lib_path() -> String {
+    tsrs_core::tspath::normalize_slashes(concat!(env!("CARGO_MANIFEST_DIR"), "/libs"))
+}
+
 #[test]
 fn test_testing_lib_path() {
     let p = testing_lib_path();
@@ -17,7 +22,7 @@ fn test_testing_lib_path() {
 #[test]
 fn test_embedded_libs() {
     #[cfg(feature = "noembed")]
-    tsrs_vfs::bundled::noembed::use_testing_lib_path();
+    tsrs_vfs::bundled::noembed::use_testing_lib_path(testing_lib_path());
     let fs = wrap_fs(osvfs::fs());
 
     let mut files = fs.get_accessible_entries(&lib_path()).files;
@@ -52,7 +57,7 @@ fn test_embedded_contents_match_source() {
 #[test]
 fn test_default_lib_path() {
     #[cfg(feature = "noembed")]
-    tsrs_vfs::bundled::noembed::use_testing_lib_path();
+    tsrs_vfs::bundled::noembed::use_testing_lib_path(testing_lib_path());
     assert_eq!(default_lib_path_from(None), lib_path());
     assert_eq!(default_lib_path_from(Some(String::new())), lib_path());
     assert_eq!(default_lib_path_from(Some("/x/../libs".to_string())), "/libs");
@@ -72,7 +77,7 @@ fn test_noembed_executable_realpath_uses_compiler_path_spelling() {
 #[test]
 #[cfg(feature = "noembed")]
 fn test_noembed() {
-    tsrs_vfs::bundled::noembed::use_testing_lib_path();
+    tsrs_vfs::bundled::noembed::use_testing_lib_path(testing_lib_path());
     assert!(is_bundled("bundled:///libs/lib.d.ts"));
     assert!(embedded_file("bundled:///libs/lib.d.ts").is_none());
     let fs = wrap_fs(osvfs::fs());

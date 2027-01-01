@@ -108,6 +108,35 @@ test("write error texts equal native", async () => {
     }
 });
 
+// Regression: in-memory write errors (path through a file or target is an implicit directory) are reported as
+// TS5033 and emit nothing, instead of exiting 0 and writing under a regular file (issue #1044).
+test("in-memory write errors report TS5033", async () => {
+    const cases = [
+        {
+            name: "outDir is a regular file",
+            files: {
+                "/src/a.ts": "export const a = 1;\n",
+                "/src/dist": "This is a regular file.\n",
+                "/src/tsconfig.json": JSON.stringify({ compilerOptions: { outDir: "dist", types: [], skipLibCheck: true }, files: ["a.ts"] }),
+            },
+        },
+        {
+            name: "emitted file path is an implicit directory",
+            files: {
+                "/src/a.ts": "export const a = 1;\n",
+                "/src/dist/a.js/nested": "x\n",
+                "/src/tsconfig.json": JSON.stringify({ compilerOptions: { outDir: "dist", types: [], skipLibCheck: true }, files: ["a.ts"] }),
+            },
+        },
+    ];
+    for (const { name, files } of cases) {
+        const r = await tsc(["-p", ".", "--pretty", "false"], { cwd: "/src", files });
+        assert.equal(r.exitCode, 2, name);
+        assert.match(r.stdout, /TS5033/, name);
+        assert.deepEqual(r.files, {}, name);
+    }
+});
+
 // Regression: watch mode starts (and never exits) instead of being refused, in any spelling, or `--watch false`
 // is refused. The module has no file watcher; native tsrs watches (so it is not run here: it would not exit).
 test("--watch is refused in every spelling; --watch false runs", async () => {
@@ -115,7 +144,8 @@ test("--watch is refused in every spelling; --watch false runs", async () => {
     try {
         for (const args of [["a.ts", "--watch"], ["a.ts", "-w"], ["a.ts", "--WATCH"], ["@args.txt"]]) {
             const r = await tsc([...args, "--noEmit"], { cwd: dir });
-            assert.equal(r.stdout, "error: watch mode (--watch) on this platform is not supported by tsrs.\n", args.join(" "));
+            assert.equal(r.stderr, "error: watch mode (--watch) on this platform is not supported by tsrs.\n", args.join(" "));
+            assert.equal(r.stdout, "", args.join(" "));
             assert.equal(r.exitCode, 5); // ExitStatus::NotImplemented
         }
         const ok = await tsc(["a.ts", "--watch", "false", "--noEmit"], { cwd: dir });
@@ -131,6 +161,81 @@ test("JSON diagnostics with -b are refused", async () => {
     const r = await tsc(["-b"], { files: { "/p/tsconfig.json": "{}", "/p/a.ts": "export const a = 1;\n" }, cwd: "/p", diagnostics: "json" });
     assert.equal(r.exitCode, 1);
     assert.equal(r.stdout, "error: diagnostics as JSON are not supported with --build\n");
+});
+
+// `tsc -b` twice, natively on disk and in memory, with `edits` made before the second build, which in memory gets the
+// first build's outputs back. Both second builds must print the same, exit the same and change the same outputs to the
+// same bytes. Returns the in-memory second build.
+async function rebuild(sources, edits) {
+    const dir = project(sources);
+    try {
+        const abs = (files) => Object.fromEntries(Object.entries(files).map(([f, text]) => [path.join(dir, f), text]));
+        const read = () => Object.fromEntries(Object.entries(tree(dir)).map(([f, data]) => [path.join(dir, f), data.toString("utf8")]));
+        const changed = (files, before) => Object.fromEntries(Object.entries(files).filter(([f, text]) => before[f] !== text));
+        const args = ["-b", ".", "--pretty", "false"];
+        const first = await tsc(args, { cwd: dir, files: abs(sources) });
+        assert.equal(runNative(args, dir).exitCode, 0);
+        const built = read();
+        assert.deepEqual(first.files, changed(built, abs(sources)));
+        // Native compares modification times: date the first build a minute back, so an edit is newer than it.
+        const old = new Date(Date.now() - 60_000);
+        for (const f of Object.keys(built)) fs.utimesSync(f, old, old);
+        for (const [f, text] of Object.entries(abs(edits))) fs.writeFileSync(f, text);
+        const passed = { ...built, ...abs(edits) };
+        const r = await tsc(args, { cwd: dir, files: passed });
+        const n = runNative(args, dir);
+        assert.equal(r.stdout, n.stdout);
+        assert.equal(r.exitCode, n.exitCode);
+        const [memory, native] = [changed(r.files, passed), changed(read(), passed)];
+        assert.deepEqual(Object.keys(memory).sort(), Object.keys(native).sort());
+        for (const f of Object.keys(native)) assert.equal(memory[f], native[f], f);
+        return { ...r, files: Object.fromEntries(Object.entries(r.files).map(([f, text]) => [path.relative(dir, f), text])) };
+    } finally {
+        rm(dir);
+    }
+}
+
+const COMPOSITE = { composite: true, outDir: "dist", types: [], skipLibCheck: true };
+const oneProject = (options = COMPOSITE) => ({
+    "tsconfig.json": JSON.stringify({ compilerOptions: options, files: ["a.ts"] }),
+    "a.ts": "export const x: number = 1;\n",
+});
+const REFERENCES = {
+    "tsconfig.json": JSON.stringify({ files: [], references: [{ path: "core" }, { path: "app" }] }),
+    "core/tsconfig.json": JSON.stringify({ compilerOptions: COMPOSITE, files: ["index.ts"] }),
+    "core/index.ts": "export function f(): number { return 1; }\n",
+    "app/tsconfig.json": JSON.stringify({ compilerOptions: COMPOSITE, files: ["main.ts"], references: [{ path: "../core" }] }),
+    "app/main.ts": 'import { f } from "../core/index";\nexport const n: number = f();\n',
+};
+
+// Regression: every in-memory file had the same modification time, so `-b` took an edited input for no newer than
+// the build info passed back with it and reported the project up to date (issue #1042), with the default build info
+// name and with one that does not end in .tsbuildinfo.
+test("-b in memory rebuilds an edited input, as native", async () => {
+    for (const options of [COMPOSITE, { ...COMPOSITE, tsBuildInfoFile: "dist/build-state" }]) {
+        const r = await rebuild(oneProject(options), { "a.ts": 'export const x: number = "wrong";\n' });
+        assert.match(r.stdout, /^a\.ts\(1,14\): error TS2322/);
+        assert.equal(r.exitCode, 2);
+    }
+});
+
+// Regression: `-b` in memory re-emits a project whose files did not change, which native reports up to date.
+test("-b in memory re-emits nothing when nothing changed, as native", async () => {
+    const r = await rebuild(oneProject(), {});
+    assert.deepEqual(r.files, {});
+    assert.equal(r.exitCode, 0);
+});
+
+// Regression: with project references in memory, an upstream edit is missed, or the downstream project is not
+// rechecked when the upstream declarations change, or is re-emitted when they do not.
+test("-b in memory rechecks a downstream project only when upstream declarations change, as native", async () => {
+    const body = await rebuild(REFERENCES, { "core/index.ts": "export function f(): number { return 2; }\n" });
+    assert.deepEqual(Object.keys(body.files).sort(), ["core/dist/index.js", "core/dist/tsconfig.tsbuildinfo"]);
+    assert.equal(body.exitCode, 0);
+    const types = await rebuild(REFERENCES, { "core/index.ts": "export function f(): string { return ''; }\n" });
+    assert.match(types.stdout, /^app\/main\.ts\(2,14\): error TS2322/);
+    assert.ok("core/dist/index.d.ts" in types.files && "app/dist/tsconfig.tsbuildinfo" in types.files, JSON.stringify(Object.keys(types.files)));
+    assert.equal(types.exitCode, 2);
 });
 
 // Regression: a symlinked current directory prints other paths than native tsrs (native uses the real cwd).

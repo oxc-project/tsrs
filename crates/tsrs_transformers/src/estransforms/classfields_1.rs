@@ -7,7 +7,7 @@
 // to `visitInNewClassLexicalEnvironment`). Part 2 is classfields_2.rs.
 
 use super::*;
-use printer::{EmitFlags, PrivateIdentifierKind};
+use printer::PrivateIdentifierKind;
 use tsrs_core::TextPos;
 
 bitflags::bitflags! {
@@ -224,31 +224,32 @@ pub(crate) fn new_class_fields_transformer(opts: &TransformOptions) -> Option<P<
         Some(opts.context),
     );
     let ec = tx.emit_context();
-    let _ = tx.modifier_visitor.set(
-        ec.new_node_visitor(Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit_modifier(n))),
-    );
-    let _ = tx.discarded_value_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ =
+        tx.modifier_visitor.set(ec.get().new_node_visitor(Rc::new(
+            move |_: &mut NodeVisitor, n: P<Node>| tx.visit_modifier(n),
+        )));
+    let _ = tx.discarded_value_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_discarded_value(n),
     )));
-    let _ = tx.heritage_clause_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.heritage_clause_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_heritage_clause(n),
     )));
-    let _ = tx.assignment_target_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.assignment_target_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_assignment_target(n),
     )));
-    let _ = tx.class_element_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.class_element_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_class_element(n),
     )));
-    let _ = tx.accessor_field_result_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.accessor_field_result_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_accessor_field_result(n),
     )));
-    let _ = tx.array_assignment_element_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.array_assignment_element_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_array_assignment_element(n),
     )));
-    let _ = tx.object_assignment_element_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.object_assignment_element_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_object_assignment_element(n),
     )));
-    let _ = tx.substitution_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.substitution_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_for_substitution(n),
     )));
 
@@ -1599,6 +1600,7 @@ impl ClassFieldsTransformer {
                         assign_receiver,
                         expression,
                         Kind::EqualsToken,
+                        false,
                     );
                     self.emit_context().set_original(expression, node);
                     expression.set_loc(node.loc());
@@ -1774,17 +1776,22 @@ impl ClassFieldsTransformer {
     // classfields.go:1283
     fn visit_call_expression(&self, node: P<Node>) -> Option<P<Node>> {
         let call = node.as_call_expression();
-        if ast::is_property_access_expression(call.expression)
-            && ast::is_private_identifier(call.expression.as_property_access_expression().name())
+        let expression = ast::skip_outer_expressions(call.expression, OuterExpressionKinds::All);
+        if ast::is_property_access_expression(expression)
+            && ast::is_private_identifier(expression.as_property_access_expression().name())
             && self
-                .access_private_identifier(call.expression.as_property_access_expression().name())
+                .access_private_identifier(expression.as_property_access_expression().name())
                 .is_some()
         {
             // obj.#x()
 
             // Transform call expressions of private names to properly bind the `this` parameter.
-            let (this_arg, target) = self.create_call_binding(call.expression);
-            let visited_target = self.visitor().visit_node(Some(target)).unwrap();
+            let (this_arg, target) = self.create_call_binding(expression);
+            let visited_target = self.factory().restore_outer_expressions(
+                Some(call.expression),
+                self.visitor().visit_node(Some(target)).unwrap(),
+                OuterExpressionKinds::All,
+            );
             let visited_this_arg = self.visitor().visit_node(Some(this_arg)).unwrap();
             let visited_args = self.visitor().visit_nodes(Some(call.arguments)).unwrap();
             let mut all_args: Vec<P<Node>> = Vec::with_capacity(1 + visited_args.nodes().len());
@@ -1851,17 +1858,21 @@ impl ClassFieldsTransformer {
     // classfields.go:1338
     fn visit_tagged_template_expression(&self, node: P<Node>) -> Option<P<Node>> {
         let tt = node.as_tagged_template_expression();
-        if ast::is_property_access_expression(tt.tag)
-            && ast::is_private_identifier(tt.tag.as_property_access_expression().name())
-            && self
-                .access_private_identifier(tt.tag.as_property_access_expression().name())
-                .is_some()
+        let tag = ast::skip_outer_expressions(tt.tag, OuterExpressionKinds::All);
+        if ast::is_property_access_expression(tag)
+            && ast::is_private_identifier(tag.as_property_access_expression().name())
+            && self.access_private_identifier(tag.as_property_access_expression().name()).is_some()
         {
             // Bind the `this` correctly for tagged template literals when the tag is a private identifier property access.
-            let (this_arg, target) = self.create_call_binding(tt.tag);
+            let (this_arg, target) = self.create_call_binding(tag);
+            let visited_target = self.factory().restore_outer_expressions(
+                Some(tt.tag),
+                self.visitor().visit_node(Some(target)).unwrap(),
+                OuterExpressionKinds::All,
+            );
             let bind_expr = self.factory().new_call_expression(
                 self.factory().new_property_access_expression(
-                    self.visitor().visit_node(Some(target)).unwrap(),
+                    visited_target,
                     None,
                     self.factory().new_identifier("bind"),
                     NodeFlags::None,
@@ -2099,6 +2110,7 @@ impl ClassFieldsTransformer {
                         left.expression().unwrap(),
                         b.right(),
                         b.operator_token.kind(),
+                        false,
                     );
                     self.emit_context().set_original(result, node);
                     result.set_loc(node.loc());
@@ -2243,8 +2255,29 @@ impl ClassFieldsTransformer {
         receiver: P<Node>,
         right: P<Node>,
         operator: Kind,
+        suppress_receiver_comments: bool,
     ) -> P<Node> {
         let mut receiver = self.visitor().visit_node(Some(receiver)).unwrap();
+        if ast::is_logical_or_coalescing_assignment_operator(operator) {
+            let (read_expression, initialize_expression) =
+                self.create_copiable_receiver_expr(receiver);
+            let initialize_expression = initialize_expression.unwrap_or(read_expression);
+            let setter_receiver = read_expression.clone_node(self.factory());
+            return self.factory().new_binary_expression(
+                None,
+                self.create_private_identifier_access_helper(info, initialize_expression),
+                None,
+                self.factory()
+                    .new_token(get_non_assignment_operator_for_compound_assignment(operator)),
+                self.create_private_identifier_assignment(
+                    info,
+                    setter_receiver,
+                    right,
+                    Kind::EqualsToken,
+                    true,
+                ),
+            );
+        }
         let mut right = self.visitor().visit_node(Some(right)).unwrap();
 
         if ast::is_compound_assignment(operator) {
@@ -2269,6 +2302,9 @@ impl ClassFieldsTransformer {
             receiver,
             tsrs_core::TextRange::from_text_pos(TextPos::Synthetic, receiver.end()),
         );
+        if suppress_receiver_comments {
+            self.emit_context().add_emit_flags(receiver, EmitFlags::NoComments);
+        }
 
         match info.kind {
             PrivateIdentifierKind::Accessor => self.factory().new_class_private_field_set_helper(

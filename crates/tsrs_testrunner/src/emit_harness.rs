@@ -1,8 +1,7 @@
 // The emit parts of the Go harness (docs/EMIT.md section 8): harnessutil/recorderfs.go (OutputRecorderFS),
 // harnessutil.go's compileFilesWithHost (pre-/post-emit programs) and newCompilationResult (output ordering), and
-// tsbaseline/js_emit_baseline.go (DoJSEmitBaseline with DtsFileErrors and the noCheck repeat).
-//
-// Only used under `--baselines js`; the default mode keeps the single type-check program in compile.rs.
+// tsbaseline/js_emit_baseline.go (DoJSEmitBaseline with DtsFileErrors and the noCheck repeat). Every test compiles
+// through compileFilesWithHost, as Go's runner does, whichever baselines are compared.
 
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -102,33 +101,42 @@ pub struct EmitOutputs {
 // harnessutil.go:626 (from the pre-emit program on). Returns the diagnostics and the emit result of the post-emit
 // program.
 pub(crate) fn compile_files_with_host_emit(
-    host: Arc<dyn CompilerHost>,
+    host: &Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
     harness_options: &HarnessOptions,
-    create_program: &dyn Fn(
-        Arc<dyn CompilerHost>,
-        P<ParsedCommandLine>,
-    ) -> &'static dyn compiler::ProgramLike,
+    create_program: &crate::compile::CreateProgram,
 ) -> (Vec<P<tsrs_ast::Diagnostic>>, &'static compiler::Program, compiler::EmitResult) {
     let ctx = &compiler::Context::default();
 
     let mut pre_errors = Vec::new();
     let mut pre_compiler_options: CompilerOptions = (*config.compiler_options().unwrap()).clone();
     pre_compiler_options.trace_resolution = Tristate::False;
+    // harnessutil.go passes the config's base directory and case sensitivity to the pre-emit program.
     let mut pre_config = tsrs_tsoptions::new_parsed_command_line(
         P::new(pre_compiler_options),
         config.file_names().to_vec(),
-        Vec::new(),
-        tsrs_core::tspath::ComparePathsOptions::default(),
+        config.project_references().to_vec(),
+        tsrs_core::tspath::ComparePathsOptions {
+            current_directory: config.get_current_directory().to_string(),
+            use_case_sensitive_file_names: config.use_case_sensitive_file_names(),
+        },
     );
+    pre_config.parsed_config.content_mappers = Arc::clone(&config.parsed_config.content_mappers);
     pre_config.config_file = config.config_file;
     pre_config.errors.clone_from(&config.errors);
-    let pre_program = create_program(Arc::clone(&host), P::new(pre_config));
+    let pre_config = P::new(pre_config);
+    let pre_program = create_program(Arc::clone(host), pre_config);
     pre_errors.extend(pre_program.get_config_file_parsing_diagnostics());
     pre_errors.extend(pre_program.get_program_diagnostics());
     pre_errors.extend(pre_program.get_syntactic_diagnostics(ctx, None));
-    pre_errors.extend(pre_program.get_semantic_diagnostics(ctx, None));
-    pre_errors.extend(pre_program.get_global_diagnostics(ctx));
+    pre_errors.extend(crate::compile::get_checker_diagnostics(
+        ctx,
+        host,
+        pre_config,
+        pre_program,
+        &harness_options.check_order,
+        create_program,
+    ));
     if harness_options.capture_suggestions {
         pre_errors.extend(pre_program.get_suggestion_diagnostics(ctx, None));
     }
@@ -137,15 +145,28 @@ pub(crate) fn compile_files_with_host_emit(
     }
     let pre_errors = compiler::sort_and_deduplicate_diagnostics(&pre_errors);
 
-    let post_program = create_program(host, config);
-    // Go `postProgram.Emit` returns nil only on cancellation.
-    let emit_result = post_program.emit(ctx, compiler::EmitOptions::default()).unwrap_or_default();
+    let post_program = create_program(Arc::clone(host), config);
+    post_program.program().prepare_one_shot_js_emit();
+    let emit_result = crate::compile::emit_in_order(
+        ctx,
+        host,
+        config,
+        post_program,
+        &harness_options.check_order,
+        create_program,
+    );
     let mut post_errors = Vec::new();
     post_errors.extend(post_program.get_config_file_parsing_diagnostics());
     post_errors.extend(post_program.get_program_diagnostics());
     post_errors.extend(post_program.get_syntactic_diagnostics(ctx, None));
-    post_errors.extend(post_program.get_semantic_diagnostics(ctx, None));
-    post_errors.extend(post_program.get_global_diagnostics(ctx));
+    post_errors.extend(crate::compile::get_checker_diagnostics(
+        ctx,
+        host,
+        config,
+        post_program,
+        &harness_options.check_order,
+        create_program,
+    ));
     if post_program.options().get_emit_declarations() {
         post_errors.extend(post_program.get_declaration_diagnostics(ctx, None));
     }
@@ -276,7 +297,8 @@ fn get_output_path(
     path: &str,
     ext: &str,
 ) -> String {
-    let mut path = tspath::resolve_path(host.get_current_directory(), &[path]);
+    let file_path = tspath::resolve_path(host.get_current_directory(), &[path]);
+    let mut path = file_path.clone();
     let lowercase_ext = ext.to_ascii_lowercase();
     let out_dir = if lowercase_ext == ".d.ts"
         || lowercase_ext == ".d.mts"
@@ -306,7 +328,11 @@ fn get_output_path(
         }
     }
     if ext == tspath::get_declaration_emit_extension_for_path(&path) {
-        return outputpaths::change_to_declaration_extension(&path, program);
+        let declaration_path = outputpaths::change_to_declaration_extension(&file_path, program);
+        return tspath::combine_paths(
+            &tspath::get_directory_path(&path),
+            &[&tspath::get_base_file_name(&declaration_path)],
+        );
     }
     tspath::change_extension(&path, ext)
 }
@@ -413,8 +439,6 @@ pub(crate) fn do_js_emit_baseline(
     let decl_file_context =
         prepare_declaration_compilation_context(to_be_compiled, other_files, result, options)?;
     if let Some((decl_input_files, decl_other_files)) = decl_file_context {
-        // compileDeclarationFiles (js_emit_baseline.go:283): Go passes a tsconfig that carries only the config file
-        // (and its content mappers; this runner skips runExternalCode tests, so there are none).
         let tsconfig = result.program.command_line().config_file.map(|config_file| {
             let mut c = tsrs_tsoptions::new_parsed_command_line(
                 P::new(tsrs_core::CompilerOptions::default()),
@@ -423,6 +447,8 @@ pub(crate) fn do_js_emit_baseline(
                 tsrs_core::tspath::ComparePathsOptions::default(),
             );
             c.config_file = Some(config_file);
+            c.parsed_config.content_mappers =
+                Arc::clone(&result.program.command_line().parsed_config.content_mappers);
             P::new(c)
         });
         let decl_result =
@@ -520,14 +546,14 @@ fn prepare_declaration_compilation_context(
             if outputs.dts.is_empty() && !options.no_emit.is_true() {
                 return Err("panic: Expected at least one declaration file to be emitted when emitDeclarationOnly:true and no errors were generated".to_string());
             }
-        } else if outputs.dts.len()
-            != outputs
-                .js
-                .values()
-                .filter(|f| !tspath::file_extension_is(&f.unit_name, tspath::EXTENSION_JSON))
-                .count()
+        } else if program.get_source_files().iter().all(|file| file.content_mapper().is_empty())
+            && outputs.dts.len()
+                != outputs
+                    .js
+                    .values()
+                    .filter(|f| !tspath::file_extension_is(&f.unit_name, tspath::EXTENSION_JSON))
+                    .count()
         {
-            // (content mappers are not supported, so no source file has one)
             return Err("panic: There were no errors and declFiles generated did not match number of js files generated".to_string());
         }
     }
@@ -568,9 +594,10 @@ fn prepare_declaration_compilation_context(
             || tspath::has_json_file_extension(&file.unit_name)
         {
             dts_files.push(file.clone());
-        } else if program.get_source_file(&file.unit_name).is_some()
+        } else if let Some(source) = program.get_source_file(&file.unit_name)
             && (tspath::has_ts_file_extension(&file.unit_name)
-                || (tspath::has_js_file_extension(&file.unit_name) && options.get_allow_js()))
+                || (tspath::has_js_file_extension(&file.unit_name) && options.get_allow_js())
+                || !source.content_mapper().is_empty())
             && let Some(decl_file) = find_result_code_file(&file.unit_name)?
             && !find_unit(&decl_file.unit_name, decl_input_files)
             && !find_unit(&decl_file.unit_name, decl_other_files)

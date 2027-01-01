@@ -35,6 +35,9 @@ pub fn can_produce_diagnostics(node: P<Node>) -> bool {
         || ast::is_parameter_declaration(node)
         || ast::is_type_parameter_declaration(node)
         || ast::is_expression_with_type_arguments(node)
+        || (ast::is_type_reference_node(node)
+            && ast::is_heritage_clause(node.parent().unwrap())
+            && !ast::is_class_expression(node.parent().unwrap().parent().unwrap()))
         || ast::is_import_equals_declaration(node)
         || ast::is_type_alias_declaration(node)
         || ast::is_js_type_alias_declaration(node)
@@ -110,10 +113,7 @@ pub fn is_enclosing_declaration(node: P<Node>) -> bool {
 
 // util.go:122
 pub fn is_always_type(node: P<Node>) -> bool {
-    if node.kind() == Kind::InterfaceDeclaration {
-        return true;
-    }
-    false
+    node.kind() == Kind::InterfaceDeclaration
 }
 
 // util.go:129

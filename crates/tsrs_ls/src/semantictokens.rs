@@ -545,11 +545,9 @@ fn reclassify_by_type(c: &mut Checker, node: P<Node>, tt: TokenType) -> TokenTyp
         let has_call_signatures =
             test(c, &|c, t| !c.get_signatures_of_type(t, SignatureKind::Call).is_empty());
         if has_call_signatures {
-            // Go reads `objType.Properties()`, resolved by the signature queries above; with lazy member tables they
-            // may have been answered without resolving.
             let has_no_properties = !test(c, &|c, t| {
                 t.data().as_object_type().is_some()
-                    && c.has_properties_of_structured_type_exported(t)
+                    && !c.get_structured_type_properties_exported(t).is_empty()
             });
             if has_no_properties || is_expression_in_call_expression(node) {
                 if tt == TOKEN_TYPE_PROPERTY {

@@ -1,7 +1,5 @@
 // esdecorator.go lines 1231-end (class elements, expressions, descriptors, metadata).
 
-use printer::EmitFlags;
-
 use super::*;
 
 // esdecorator.go:1232

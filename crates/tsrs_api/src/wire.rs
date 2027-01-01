@@ -171,7 +171,13 @@ impl DocumentIdentifier {
                 "DocumentIdentifier: expected string or object, got null",
             )),
             Value::Object(o) => match o.get("uri") {
-                Some(Value::String(u)) if !u.is_empty() => Ok(DocumentIdentifier::Uri(u.clone())),
+                // proto.go: the uri decodes as an lsproto.DocumentUri (its normalization and validation).
+                Some(Value::String(u)) if !u.is_empty() => {
+                    match tsrs_lsproto::DocumentUri::from_json_string(u) {
+                        Ok(uri) => Ok(DocumentIdentifier::Uri(uri.0)),
+                        Err(err) => Err(ApiError::invalid_request(err)),
+                    }
+                }
                 Some(_) => Err(ApiError::invalid_request(
                     "DocumentIdentifier: uri must be a non-empty string",
                 )),
@@ -187,10 +193,10 @@ impl DocumentIdentifier {
     pub(crate) fn parse_list(v: &[Value], key: &str) -> ApiResult<Vec<DocumentIdentifier>> {
         v.iter().map(|d| DocumentIdentifier::parse(d, key)).collect()
     }
-    /// Go `ToFileName`.
-    pub(crate) fn to_file_name(&self) -> String {
+    /// Go `ToFileName`: a file name is rooted with `tspath.ToRootedFilePath(fileName, cwd)`.
+    pub(crate) fn to_file_name(&self, cwd: &str) -> String {
         match self {
-            DocumentIdentifier::FileName(f) => f.clone(),
+            DocumentIdentifier::FileName(f) => tsrs_core::tspath::to_rooted_path(f, cwd),
             DocumentIdentifier::Uri(u) => tsrs_lsproto::DocumentUri(u.clone()).file_name(),
         }
     }

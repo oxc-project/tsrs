@@ -5,7 +5,9 @@ use tsrs_lsproto as lsproto;
 use tsrs_lsproto::jsonrpc;
 use tsrs_lsproto::{Error, ErrorCode, ErrorTag, Json, Message, ResponseMessage};
 
-use tsrs_lsp::server::{Reader, ServerOptions, Writer, new_server, to_writer};
+use tsrs_lsp::server::{
+    Reader, ServerOptions, Writer, get_initial_workspace_roots, new_server, to_writer,
+};
 
 // server_test.go:16
 struct ShutdownTestReader;
@@ -55,6 +57,7 @@ fn options(out: Box<dyn Writer>) -> ServerOptions {
         typings_location: String::new(),
         parse_cache: None,
         npm_install: None,
+        spawn: None,
         progress_delay: std::time::Duration::ZERO,
         set_parent_process_id: None,
     }
@@ -197,7 +200,47 @@ fn write_loop_recovers_from_unserializable_response() {
     );
 }
 
-// server_test.go:41
+// server_test.go:43
+#[test]
+fn test_get_content_mapper_workspace_roots() {
+    // no workspace
+    let roots = get_initial_workspace_roots(&lsproto::InitializeParams::default());
+    assert_eq!(roots, Vec::<String>::new());
+
+    // all file workspace folders (decoded: the generated `name` field is private)
+    let folder = |uri: &str, name: &str| {
+        lsproto::unmarshal::<lsproto::WorkspaceFolder>(
+            format!(r#"{{"uri":"{uri}","name":"{name}"}}"#).as_bytes(),
+        )
+        .unwrap()
+    };
+    let folders = vec![
+        folder("file:///home/first", "first"),
+        folder("untitled:ignored", "ignored"),
+        folder("file:///home/second", "second"),
+    ];
+    let roots = get_initial_workspace_roots(&lsproto::InitializeParams {
+        root_uri: lsproto::DocumentUriOrNull {
+            document_uri: Some(lsproto::DocumentUri("file:///fallback".to_string())),
+        },
+        workspace_folders: Some(lsproto::WorkspaceFoldersOrNull {
+            workspace_folders: Some(folders),
+        }),
+        ..Default::default()
+    });
+    assert_eq!(roots, ["/home/first", "/home/second"]);
+
+    // root URI fallback
+    let roots = get_initial_workspace_roots(&lsproto::InitializeParams {
+        root_uri: lsproto::DocumentUriOrNull {
+            document_uri: Some(lsproto::DocumentUri("file:///home/root".to_string())),
+        },
+        ..Default::default()
+    });
+    assert_eq!(roots, ["/home/root"]);
+}
+
+// server_test.go:77
 // TestServerShutdownNoDeadlock verifies that operations after shutdown
 // don't block.
 #[test]
@@ -256,7 +299,10 @@ fn server_shutdown_no_deadlock() {
         client: None,
         logger: Some(logger),
         npm_executor: None,
+        spawner: None,
+        content_mapper_logger: None,
         parse_cache: None,
+        content_mapped_parse_cache: None,
     });
     server.set_session_for_test(std::sync::Arc::clone(&session));
 
@@ -362,8 +408,8 @@ fn completion_resolve_snaps_client_data_position() {
     let _ = close_client.close();
 }
 
-// Not a Go test (Go panics on each, ending the session). A client's bad input gets an error, and the server keeps
-// answering: URIs `file_name` cannot use (in document requests and notifications, file renames, watched file events
+// Not a Go test (Go panics on some of these, ending the session). A client's bad input gets an error, and the server
+// keeps answering: URIs that do not decode (in document requests and notifications, file renames, watched file events
 // and call hierarchy items), a change after the close of the same document, a completion item without a rooted file
 // name and a code lens without data.
 #[test]
@@ -412,8 +458,9 @@ fn bad_client_input_does_not_end_the_session() {
     };
     open(&good);
 
-    // Go now accepts a non-file URI with an authority and no path, such as `foo://host`.
-    for bad in ["", "not a uri", "relative/path.ts", "file://"] {
+    // Go now accepts a non-file URI with an authority and no path, such as `foo://host`, and decoding gives a
+    // schemeless or path-less URI ("", "not a uri", "relative/path.ts", "file://") a file scheme and a rooted path.
+    for bad in ["file:////server/share", "file:///%zz", "1abc:x"] {
         let uri = lsproto::DocumentUri::from(bad);
         let (msg, _) = hover(&uri);
         assert!(is_invalid_params(&msg), "hover {bad:?}: {:?}", msg.error);
@@ -440,11 +487,8 @@ fn bad_client_input_does_not_end_the_session() {
             },
         );
         assert!(is_invalid_params(&msg), "willRenameFiles {bad:?}: {:?}", msg.error);
-        let item = lsproto::CallHierarchyItem {
-            name: "abc".to_string(),
-            uri: uri.clone(),
-            ..Default::default()
-        };
+        let item =
+            lsproto::CallHierarchyItem { name: "abc".to_string(), uri, ..Default::default() };
         let (msg, _) = client.send_request(
             lsproto::CALL_HIERARCHY_OUTGOING_CALLS_INFO,
             lsproto::CallHierarchyOutgoingCallsParams { item, ..Default::default() },
@@ -522,10 +566,10 @@ fn document_requests_before_initialized_get_an_error() {
     let _ = close_client.close();
 }
 
-// Not a Go test (Go panics in `FileName` when the session starts). A rootUri the server cannot use falls back to the
-// server's directory.
+// Not a Go test. A rootUri without a scheme decodes as a file URI (`not a uri` becomes `file:///not%20a%20uri`, as
+// in Go, which normalizes URIs while decoding them), and the session starts and answers for files outside that root.
 #[test]
-fn a_bad_root_uri_falls_back_to_the_server_directory() {
+fn a_schemeless_root_uri_starts_the_session() {
     use crate::lsptestutil::{acknowledge_registrations, new_lsp_client, test_server_options};
 
     let files = [
@@ -723,6 +767,22 @@ fn will_rename_files_leaves_unrelated_unresolved_imports_alone() {
     ];
     let (edits, _) = will_rename_files(&files, &[("/home/projects/a.ts", "/home/projects/a2.ts")]);
     assert_eq!(edits, vec![("file:///home/projects/b.ts".to_string(), "./a2".to_string())]);
+}
+
+// file_rename.go:385: a file moved into a directory named `^` gets its absolute name in a reference path, because the
+// relative path `^/x.ts` would start with a root.
+#[test]
+fn will_rename_files_into_caret_directory() {
+    let files = [
+        ("/home/projects/tsconfig.json", "{}"),
+        ("/home/projects/a.ts", "/// <reference path=\"./x.ts\" />\nexport {};\n"),
+        ("/home/projects/x.ts", "declare const x: number;\n"),
+    ];
+    let (edits, _) = will_rename_files(&files, &[("/home/projects/x.ts", "/home/projects/^/x.ts")]);
+    assert_eq!(
+        edits,
+        vec![("file:///home/projects/a.ts".to_string(), "/home/projects/^/x.ts".to_string())]
+    );
 }
 
 // Not a Go test (Go computes each rename on its own, so `./b` in a.ts got both `../src/b` and `../lib/b` here). The

@@ -36,7 +36,7 @@ fn private_listener_has_private_permissions_and_cleans_up() -> io::Result<()> {
     let listener = PipeListener::bind_private("ignored-name")?;
     let socket_path = listener.path().to_path_buf();
     let directory = socket_path.parent().unwrap().to_path_buf();
-    assert!(directory.file_name().unwrap().to_string_lossy().starts_with("tsgo-api-"));
+    assert!(directory.file_name().unwrap().to_string_lossy().starts_with("typescript-api-"));
     assert_eq!(mode(&directory), 0o700);
     assert_eq!(mode(&socket_path), 0o600);
     drop(listener);

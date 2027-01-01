@@ -34,7 +34,7 @@ fn run(args: &[&str]) -> (bool, String) {
 fn too_complex_union_reports_at_every_site_whatever_the_assignment() {
     let expected = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../testdata/regressions/union-too-complex-cross-product/expected.txt"),
+            .join("../../testdata/regressions/union-too-complex-cross-product/expected.fast.txt"),
     )
     .unwrap();
     assert_eq!(run(&["--singleThreaded"]), (false, expected.clone()), "--singleThreaded");

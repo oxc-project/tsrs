@@ -346,6 +346,9 @@ fn is_node_prefix_of(shorter: P<Node>, longer: P<Node>) -> bool {
 }
 fn is_inside_jsx(mut node: Option<P<Node>>) -> bool {
     while let Some(n) = node {
+        if ast::is_function_like_declaration(n) {
+            return false;
+        }
         if matches!(
             n.kind(),
             Kind::JsxExpression
@@ -388,14 +391,7 @@ fn has_side_effects(node: P<Node>) -> bool {
             true
         }
         Kind::PostfixUnaryExpression | Kind::YieldExpression => true,
-        Kind::BinaryExpression => matches!(
-            node.as_binary_expression().operator_token.kind(),
-            Kind::EqualsToken
-                | Kind::PlusEqualsToken
-                | Kind::MinusEqualsToken
-                | Kind::AsteriskEqualsToken
-                | Kind::SlashEqualsToken
-        ),
+        Kind::BinaryExpression => ast::is_assignment_expression(node, false),
         Kind::PropertyAccessExpression | Kind::CallExpression | Kind::ParenthesizedExpression => {
             has_side_effects(node.expression().unwrap())
         }
@@ -456,31 +452,6 @@ impl TypeInfo {
     }
     fn has_no_nullable_types(&self) -> bool {
         !self.is_nullish()
-    }
-    fn can_be_undefined_like(&self) -> bool {
-        self.parts.is_empty()
-            || self.has_undefined
-            || self.has_void
-            || self.has_any
-            || self.has_unknown
-    }
-    fn can_be_nullish_like(&self) -> bool {
-        self.has_null || self.can_be_undefined_like()
-    }
-    fn is_always_undefined_like(&self) -> bool {
-        !self.parts.is_empty()
-            && !self.is_any_or_unknown()
-            && self
-                .parts
-                .iter()
-                .all(|p| p.flags().intersects(TypeFlags::Undefined | TypeFlags::Void))
-    }
-    fn is_always_nullish_like(&self) -> bool {
-        !self.parts.is_empty()
-            && !self.is_any_or_unknown()
-            && self.parts.iter().all(|p| {
-                p.flags().intersects(TypeFlags::Null | TypeFlags::Undefined | TypeFlags::Void)
-            })
     }
 }
 struct Options {
@@ -850,7 +821,7 @@ impl ChainProcessor<'_, '_> {
         }
     }
     fn should_skip_by_type(&mut self, node: P<Node>) -> bool {
-        let i = self.get_type_info(get_base_identifier(node));
+        let i = self.get_type_info(node);
         if self.opts.require_nullish && i.has_explicit_nullish() {
             return false;
         }
@@ -1052,7 +1023,20 @@ impl ChainProcessor<'_, '_> {
             .skip(1)
             .all(|op| op.compared_expr.is_none_or(|n| self.contains_optional_chain(n)))
     }
-    fn parse_operand(node: P<Node>, operator: Kind) -> Operand {
+    fn is_global_reference(&mut self, node: P<Node>) -> bool {
+        if !ast::is_identifier(node) {
+            return false;
+        }
+        let Some(symbol) = self.ctx.checker.get_symbol_at_location_exported(node) else {
+            return true;
+        };
+        let source_file = self.ctx.source_file;
+        !symbol.declarations().iter().any(|&declaration| {
+            ast::get_source_file_of_node(declaration) == Some(source_file)
+                && ast::find_ancestor(declaration, ast::is_global_scope_augmentation).is_none()
+        })
+    }
+    fn parse_operand(&mut self, node: P<Node>, operator: Kind) -> Operand {
         let and = is_and(operator);
         let unwrapped = unwrap_for_comparison(node);
         if unwrapped.kind() == Kind::ThisKeyword {
@@ -1079,12 +1063,28 @@ impl ChainProcessor<'_, '_> {
         {
             return Operand::invalid(node);
         }
+        if unwrapped.kind() == Kind::BinaryExpression
+            && !matches!(
+                unwrapped.as_binary_expression().operator_token.kind(),
+                Kind::EqualsEqualsToken
+                    | Kind::EqualsEqualsEqualsToken
+                    | Kind::ExclamationEqualsToken
+                    | Kind::ExclamationEqualsEqualsToken
+            )
+        {
+            return Operand::invalid(node);
+        }
         if unwrapped.kind() == Kind::BinaryExpression {
             let bin = unwrapped.as_binary_expression();
             let op = bin.operator_token.kind();
-            let pair = if is_nullish(bin.right()) || bin.right().kind() == Kind::StringLiteral {
+            let is_guard_value = |value: P<Node>| {
+                is_null(value)
+                    || is_undefined_identifier(value)
+                    || value.kind() == Kind::StringLiteral
+            };
+            let pair = if is_guard_value(bin.right()) {
                 Some((bin.left, bin.right()))
-            } else if is_nullish(bin.left) || bin.left.kind() == Kind::StringLiteral {
+            } else if is_guard_value(bin.left) {
                 Some((bin.right(), bin.left))
             } else {
                 None
@@ -1094,21 +1094,24 @@ impl ChainProcessor<'_, '_> {
                 if expr.kind() == Kind::TypeOfExpression
                     && value.kind() == Kind::StringLiteral
                     && value.text() == "undefined"
-                    && (and
+                {
+                    let typeof_operand = expr.expression().unwrap();
+                    if self.is_global_reference(ast::skip_parentheses(typeof_operand)) {
+                        return Operand::invalid(node);
+                    }
+                    if and
                         && matches!(
                             op,
                             Kind::ExclamationEqualsEqualsToken | Kind::ExclamationEqualsToken
                         )
                         || !and
-                            && matches!(
-                                op,
-                                Kind::EqualsEqualsEqualsToken | Kind::EqualsEqualsToken
-                            ))
-                {
-                    return Operand::new(TypeofCheck, node, expr.expression().unwrap());
+                            && matches!(op, Kind::EqualsEqualsEqualsToken | Kind::EqualsEqualsToken)
+                    {
+                        return Operand::new(TypeofCheck, node, typeof_operand);
+                    }
                 }
                 let null = is_null(value);
-                let undef = is_undefined(value);
+                let undef = is_undefined_identifier(value);
                 if and {
                     match op {
                         Kind::ExclamationEqualsEqualsToken if null => {
@@ -1173,17 +1176,6 @@ impl ChainProcessor<'_, '_> {
         }
         if unwrapped.kind() == Kind::BinaryExpression {
             let bin = unwrapped.as_binary_expression();
-            if matches!(
-                bin.operator_token.kind(),
-                Kind::LessThanToken
-                    | Kind::GreaterThanToken
-                    | Kind::LessThanEqualsToken
-                    | Kind::GreaterThanEqualsToken
-                    | Kind::InKeyword
-                    | Kind::InstanceOfKeyword
-            ) {
-                return Operand::invalid(node);
-            }
             let left = ast::skip_parentheses(bin.left);
             let right = ast::skip_parentheses(bin.right());
             if is_access(left) && is_access(right) || !is_access(left) && !is_access(right) {
@@ -1272,17 +1264,23 @@ impl ChainProcessor<'_, '_> {
             .iter()
             .enumerate()
             .map(|(i, &n)| {
-                let op = Self::parse_operand(n, operator);
+                let op = self.parse_operand(n, operator);
+                let more_operands = i < operand_nodes.len() - 1;
                 let disallow_falsy_literal = is_and(operator) && op.typ == Plain
                     || operator == Kind::BarBarToken && op.typ == Not;
-                if i < operand_nodes.len() - 1
+                if more_operands
                     && disallow_falsy_literal
                     && self.has_falsy_literal_type(op.compared_expr.unwrap())
                 {
-                    Operand::invalid(n)
-                } else {
-                    op
+                    return Operand::invalid(n);
                 }
+                if more_operands
+                    && matches!(op.typ, Plain | Not)
+                    && self.should_skip_by_type(op.compared_expr.unwrap())
+                {
+                    return Operand::invalid(n);
+                }
+                op
             })
             .collect();
         let chains = if is_and(operator) {
@@ -1448,7 +1446,7 @@ impl ChainProcessor<'_, '_> {
         use NodeComparisonResult as C;
         let mut chain: Vec<Operand> = Vec::new();
         let mut last = None;
-        for &op in operands {
+        for (index, &op) in operands.iter().enumerate() {
             if !matches!(
                 op.typ,
                 Not | Comparison
@@ -1460,7 +1458,8 @@ impl ChainProcessor<'_, '_> {
                     | StrictEqualNull
                     | StrictEqualUndef
                     | EqualNull
-            ) {
+            ) || (op.typ == Plain && index + 1 < operands.len())
+            {
                 if chain.len() >= 2 {
                     break;
                 }
@@ -1611,13 +1610,12 @@ impl ChainProcessor<'_, '_> {
             return Vec::new();
         }
         for (i, op) in chain.iter().enumerate() {
-            if op.typ == Plain && i == 0 {
-                let expr = op.compared_expr.unwrap();
-                if self.should_skip_by_type(expr)
-                    || self.would_change_return_type(expr) && !self.opts.unsafe_fixes
-                {
-                    return Vec::new();
-                }
+            if op.typ == Plain
+                && i == 0
+                && self.would_change_return_type(op.compared_expr.unwrap())
+                && !self.opts.unsafe_fixes
+            {
+                return Vec::new();
             }
             if op.typ == TypeofCheck
                 && op.compared_expr.is_some_and(|n| !self.includes_nullish(n))
@@ -1712,12 +1710,26 @@ impl ChainProcessor<'_, '_> {
         false
     }
     fn is_safe_trailing_comparison_value(&mut self, operator: Kind, value: P<Node>) -> bool {
-        let i = self.get_type_info(value);
+        let ty = crate::utils::get_constrained_type_at_location(self.ctx.checker, value);
+        let parts = crate::utils::union_type_parts(&ty);
+        let maybe_undefined = TypeFlags::Any
+            | TypeFlags::Unknown
+            | TypeFlags::InstantiableNonPrimitive
+            | TypeFlags::Undefined
+            | TypeFlags::Void;
         match operator {
-            Kind::EqualsEqualsToken => !i.can_be_nullish_like(),
-            Kind::EqualsEqualsEqualsToken => !i.can_be_undefined_like(),
-            Kind::ExclamationEqualsToken => i.is_always_nullish_like(),
-            Kind::ExclamationEqualsEqualsToken => i.is_always_undefined_like(),
+            Kind::EqualsEqualsToken => {
+                !parts.iter().any(|p| p.flags().intersects(maybe_undefined | TypeFlags::Null))
+            }
+            Kind::EqualsEqualsEqualsToken => {
+                !parts.iter().any(|p| p.flags().intersects(maybe_undefined))
+            }
+            Kind::ExclamationEqualsToken => {
+                parts.iter().all(|p| p.flags().intersects(TypeFlags::Undefined | TypeFlags::Null))
+            }
+            Kind::ExclamationEqualsEqualsToken => {
+                parts.iter().all(|p| p.flags().intersects(TypeFlags::Undefined))
+            }
             Kind::LessThanToken
             | Kind::GreaterThanToken
             | Kind::LessThanEqualsToken

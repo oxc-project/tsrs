@@ -1,3 +1,5 @@
+use std::mem::MaybeUninit;
+
 use bitflags::bitflags;
 use rustc_hash::FxHashSet;
 use tsrs_ast as ast;
@@ -6,7 +8,7 @@ use tsrs_ast::{
     Diagnostic, DiagnosticExt, FlowFlags, FlowList, FlowNode, Kind, ModifierFlags, Node, NodeFlags,
     NodeList, SourceFile, Symbol, SymbolFlags, SymbolTable,
 };
-use tsrs_core::{OwnedCell, P, PatternKind, alloc_str, tspath};
+use tsrs_core::{OwnedCell, P, PatternKind, alloc_str, alloc_uninit_slice, tspath};
 use tsrs_diagnostics as diagnostics;
 use tsrs_diagnostics::Message;
 use tsrs_scanner as scanner;
@@ -49,6 +51,7 @@ pub struct ExpandoAssignmentInfo {
 
 struct Binder {
     file: P<SourceFile>,
+    has_parse_diagnostics: bool,
     unreachable_flow: P<FlowNode>,
 
     container: Option<P<Node>>,
@@ -77,6 +80,12 @@ struct Binder {
     // Go appends to file.BindDiagnostics on every report; they are collected here and stored on the
     // file once binding completes (nothing reads them in between).
     bind_diagnostics: Vec<P<Diagnostic>>,
+
+    seen_common_js_module_indicator: bool,
+
+    /// Unused slots for one-element `symbol.declarations` slices. The arena aligns most allocations to 8 bytes, so
+    /// a slice that holds a single 4-byte handle would waste as much again.
+    single_declarations: &'static mut [MaybeUninit<P<Node>>],
 }
 
 struct ActiveLabel {
@@ -125,9 +134,8 @@ pub fn enable_lazy_dts() {
 /// diagnostics of files it does not check (only lists of such files are lazy), and `--extendedDiagnostics` counts only
 /// the symbols of lists bound while their file was bound (lists bound here, on first read, are not counted).
 fn bind_lazy_list(record: &LazyNodeList, file: P<SourceFile>, nodes: &'static [P<Node>]) {
-    let ctx = *record.bind_context().expect("a deferred list's binder state");
-    let mut b = Binder::new_for_lazy_list(file, ctx.unreachable_flow);
-    b.bind_lazy_members(ctx, nodes, false);
+    let ctx = record.bind_context().expect("a deferred list's binder state");
+    Binder::new_for_lazy_list(file, &ctx).bind_each(nodes);
 }
 
 fn new_flow_node_value(
@@ -140,9 +148,18 @@ fn new_flow_node_value(
 }
 
 impl Binder {
-    fn new_for_lazy_list(file: P<SourceFile>, unreachable_flow: P<FlowNode>) -> Binder {
-        let mut b = Binder::new_with(file, unreachable_flow, Vec::new());
-        b.symbol_count = 0;
+    /// A binder in the state recorded at a deferred lazy list, to bind the list's members. Its container chain is
+    /// empty: the members' containers are chained among themselves but not into the file's chain. Lists deferred one
+    /// after another record the same `last_container`, so two threads forcing two of them would write that node's
+    /// `next_container` at once (a data race that `ThreadSanitizer` reported in `fileregions::force_shared_lists`).
+    /// Only declaration files have lazy lists, and the chain is read only for emitted files (`tsrs_printer` name
+    /// generator), so nothing reads these links. The file's own binder links them in (`force_pending_lazy_list`).
+    fn new_for_lazy_list(file: P<SourceFile>, ctx: &LazyBindContext) -> Binder {
+        let mut b = Binder::new_with(file, ctx.unreachable_flow, Vec::new());
+        b.container = ctx.container;
+        b.this_container = ctx.this_container;
+        b.block_scope_container = ctx.block_scope_container;
+        b.current_flow = ctx.current_flow;
         b
     }
 
@@ -159,6 +176,7 @@ impl Binder {
     ) -> Binder {
         Binder {
             file,
+            has_parse_diagnostics: !file.diagnostics().is_empty(),
             unreachable_flow,
             container: None,
             this_container: None,
@@ -183,7 +201,17 @@ impl Binder {
             not_const_enum_only_modules: FxHashSet::default(),
             expando_assignments: Vec::new(),
             bind_diagnostics,
+            seen_common_js_module_indicator: false,
+            single_declarations: &mut [],
         }
+    }
+
+    fn new_single_declaration(&mut self, declaration: P<Node>) -> &'static [P<Node>] {
+        if self.single_declarations.is_empty() {
+            self.single_declarations = alloc_uninit_slice::<_, 8>();
+        }
+        let slot = self.single_declarations.split_off_first_mut().unwrap();
+        std::slice::from_ref(slot.write(declaration))
     }
 
     fn container(&self) -> P<Node> {
@@ -1198,7 +1226,7 @@ impl Binder {
 
     fn bind_source_file_if_external_module(&mut self) {
         Self::set_export_context_flag(self.file.as_node());
-        if ast::is_external_or_common_js_module(self.file) {
+        if self.is_external_or_common_js_module() {
             self.bind_source_file_as_external_module();
         } else if ast::is_json_source_file(self.file) {
             self.bind_source_file_as_external_module();
@@ -1477,21 +1505,29 @@ impl Binder {
     fn bind_call_expression(&mut self, node: P<Node>) {
         // We're only inspecting call expressions to detect CommonJS modules, so we can skip
         // this check if we've already seen the module indicator
-        if self.file.common_js_module_indicator.get().is_none()
+        if !self.seen_common_js_module_indicator
             && ast::is_require_call(node, false /*requireStringLiteralLikeArgument*/)
         {
             self.set_common_js_module_indicator(node);
         }
     }
 
-    fn set_common_js_module_indicator(&mut self, node: P<Node>) -> bool {
-        if let Some(external_module_indicator) = self.file.external_module_indicator.get()
-            && external_module_indicator != self.file.as_node()
-        {
+    // setCommonJSModuleIndicator reports whether node's file is a CommonJS module, which the
+    // parser has already determined. The file symbol is created at the first CommonJS construct
+    // in the walk, rather than up front, to preserve symbol creation order.
+    fn set_common_js_module_indicator(&mut self, _node: P<Node>) -> bool {
+        if self.file.common_js_module_indicator.get().is_none() {
+            assert!(
+                self.file
+                    .external_module_indicator
+                    .get()
+                    .is_some_and(|indicator| indicator != self.file.as_node()),
+                "parser missed a CommonJS module indicator"
+            );
             return false;
         }
-        if self.file.common_js_module_indicator.get().is_none() {
-            self.file.common_js_module_indicator.set(Some(node));
+        if !self.seen_common_js_module_indicator {
+            self.seen_common_js_module_indicator = true;
             if self.file.external_module_indicator.get().is_none() {
                 self.bind_source_file_as_external_module();
             }
@@ -1499,8 +1535,17 @@ impl Binder {
         true
     }
 
+    // isExternalOrCommonJSModule is like ast.IsExternalOrCommonJSModule, but a CommonJS file only
+    // counts as a module once the walk has reached its first CommonJS construct.
+    fn is_external_or_common_js_module(&self) -> bool {
+        self.file.external_module_indicator.get().is_some() || self.seen_common_js_module_indicator
+    }
+
     fn bind_class_like_declaration(&mut self, node: P<Node>) {
         let name = node.name();
+        if !node.flags().intersects(NodeFlags::Ambient) {
+            self.check_strict_mode_eval_or_arguments(node, name);
+        }
         match node.kind() {
             Kind::ClassDeclaration => {
                 self.bind_block_scoped_declaration(
@@ -1670,6 +1715,7 @@ impl Binder {
             symbol = self.lookup_entity(parent, self.container());
         }
         if let Some(symbol) = get_initializer_symbol(symbol) {
+            self.file.has_expando_assignments.set(true);
             if ast::has_dynamic_name(node) {
                 self.bind_anonymous_declaration(
                     node,
@@ -1988,11 +2034,7 @@ impl Binder {
             Kind::ModuleDeclaration => {
                 self.declare_module_member(node, symbol_flags, symbol_excludes);
             }
-            Kind::SourceFile
-                if ast::is_external_or_common_js_module(
-                    self.container().as_source_file().as_p(),
-                ) =>
-            {
+            Kind::SourceFile if self.is_external_or_common_js_module() => {
                 self.declare_module_member(node, symbol_flags, symbol_excludes);
             }
             _ => {
@@ -2074,16 +2116,30 @@ impl Binder {
     // [Yield] or [Await] contexts, respectively.
     fn check_contextual_identifier(&mut self, node: P<Node>) {
         // Report error only if there are no parse errors in file
-        if self.file.diagnostics().is_empty()
-            && !node.flags().intersects(NodeFlags::Ambient)
-            && !node.flags().intersects(NodeFlags::JSDoc)
+        if self.has_parse_diagnostics {
+            return;
+        }
+        let ident = node.as_identifier();
+        let text_len = ident.text_len();
+        if !(3..=10).contains(&text_len) {
+            return;
+        }
+        let original_keyword_kind = match ident.text() {
+            "let" => Kind::LetKeyword,
+            "await" => Kind::AwaitKeyword,
+            "yield" => Kind::YieldKeyword,
+            "public" => Kind::PublicKeyword,
+            "static" => Kind::StaticKeyword,
+            "package" => Kind::PackageKeyword,
+            "private" => Kind::PrivateKeyword,
+            "interface" => Kind::InterfaceKeyword,
+            "protected" => Kind::ProtectedKeyword,
+            "implements" => Kind::ImplementsKeyword,
+            _ => return,
+        };
+        if !node.flags().intersects(NodeFlags::Ambient | NodeFlags::JSDoc)
             && !ast::is_identifier_name(node)
         {
-            // strict mode identifiers
-            let original_keyword_kind = scanner::get_identifier_token(node.text());
-            if original_keyword_kind == Kind::Identifier {
-                return;
-            }
             self.check_contextual_keyword(node, original_keyword_kind);
         }
     }
@@ -2286,7 +2342,7 @@ impl Binder {
 
     fn get_strict_mode_eval_or_arguments_message(&self, node: P<Node>) -> &'static Message {
         // Provide specialized messages to help the user understand why we think they're in strict mode
-        if ast::get_containing_class(node).is_some() {
+        if ast::is_class_like(node) || ast::get_containing_class(node).is_some() {
             return &diagnostics::CODE_CONTAINED_IN_A_CLASS_IS_EVALUATED_IN_JAVA_SCRIPT_S_STRICT_MODE_WHICH_DOES_NOT_ALLOW_THIS_USE_OF_0_FOR_MORE_INFORMATION_SEE_HTTPS_COLON_SLASH_SLASHDEVELOPER_MOZILLA_ORG_SLASHEN_US_SLASHDOCS_SLASH_WEB_SLASH_JAVA_SCRIPT_SLASH_REFERENCE_SLASH_STRICT_MODE;
         }
         if self.file.external_module_indicator.get().is_some() {
@@ -2447,13 +2503,17 @@ impl Binder {
                     );
                 }
             }
-            if self.file.common_js_module_indicator.get().is_some() {
+            assert!(
+                self.seen_common_js_module_indicator
+                    == self.file.common_js_module_indicator.get().is_some(),
+                "binder missed a CommonJS module indicator"
+            );
+            if self.seen_common_js_module_indicator {
                 self.declare_common_js_variable("module");
                 self.declare_common_js_variable("exports");
             }
         }
-        if ast::is_source_file(node)
-            && ast::is_external_or_common_js_module(node.as_source_file().as_p())
+        if ast::is_source_file(node) && self.is_external_or_common_js_module()
             || ast::is_ambient_module(node)
         {
             Self::bind_common_js_type_exports(node.symbol().unwrap());
@@ -2468,7 +2528,7 @@ impl Binder {
         if (*locals).get(name).is_none() {
             let symbol = self
                 .new_symbol(SymbolFlags::FunctionScopedVariable | SymbolFlags::ModuleExports, name);
-            symbol.set_declarations(&[self.file.as_node()]);
+            symbol.set_declarations_static(self.new_single_declaration(self.file.as_node()));
             symbol.set_value_declaration(Some(self.file.as_node()));
             if name == "module" {
                 let exports_property =
@@ -2629,90 +2689,32 @@ impl Binder {
     }
 
     /// A declaration is about to merge into a symbol whose earlier declaration has a deferred member list: bind that
-    /// list first, so the symbol's tables get their entries in source order (as if it had never been lazy).
+    /// list first, so the symbol's tables get their entries in source order (as if it had never been lazy). The
+    /// members are bound by a binder of their own in the state recorded at the list (as a later reader's would be,
+    /// `bind_lazy_list`); containers they add to the container chain are linked in where the list is, before the
+    /// containers bound after it, and their symbols and bind diagnostics count as this binder's.
     fn force_pending_lazy_list(&mut self, record: &'static LazyNodeList) {
         let file = self.file;
         record.force_inline(file, &mut |nodes| {
             let ctx = record.bind_context().expect("a deferred list's binder state");
-            self.bind_lazy_members(*ctx, nodes, true);
+            let mut b = Binder::new_for_lazy_list(file, &ctx);
+            b.last_container = ctx.last_container;
+            let next = ctx
+                .last_container
+                .and_then(|c| c.locals_container_data().unwrap().next_container.get());
+            b.bind_each(nodes);
+            if b.last_container != ctx.last_container
+                && let Some(last) = b.last_container
+            {
+                last.locals_container_data().unwrap().next_container.set(next);
+                // The list was the end of the chain so far: what it added is the end now.
+                if self.last_container == ctx.last_container && next.is_none() {
+                    self.last_container = Some(last);
+                }
+            }
+            self.symbol_count += b.symbol_count;
+            self.bind_diagnostics.append(&mut b.bind_diagnostics);
         });
-    }
-
-    /// Binds the members of a deferred lazy list with the binder state recorded at the list, then puts this binder's
-    /// state back. With `splice` (the file's own binder, `force_pending_lazy_list`), containers the members add to the
-    /// container chain are linked in where the list is, before the containers bound after it.
-    ///
-    /// Without it (a list forced after its file was bound, on any thread: `bind_lazy_list`), the members' containers
-    /// are chained among themselves but not into the file's chain. Lists deferred one after another record the same
-    /// `last_container`, so two threads forcing two of them would write that node's `next_container` at once (a data
-    /// race that `ThreadSanitizer` reported in `fileregions::force_shared_lists`). Only declaration files have lazy lists, and
-    /// the chain is read only for emitted files (`tsrs_printer` name generator), so nothing reads these links.
-    fn bind_lazy_members(&mut self, ctx: LazyBindContext, nodes: &'static [P<Node>], splice: bool) {
-        let saved = (
-            self.container,
-            self.this_container,
-            self.block_scope_container,
-            self.last_container,
-            self.current_flow,
-            self.unreachable_flow,
-            self.current_break_target,
-            self.current_continue_target,
-            self.current_return_target,
-            self.current_true_target,
-            self.current_false_target,
-            self.current_exception_target,
-            self.pre_switch_case_flow,
-        );
-        let saved_labels = std::mem::take(&mut self.active_label_list);
-        let saved_in_assignment_pattern = self.in_assignment_pattern;
-        self.container = ctx.container;
-        self.this_container = ctx.this_container;
-        self.block_scope_container = ctx.block_scope_container;
-        self.last_container = if splice { ctx.last_container } else { None };
-        self.current_flow = ctx.current_flow;
-        self.unreachable_flow = ctx.unreachable_flow;
-        self.current_break_target = None;
-        self.current_continue_target = None;
-        self.current_return_target = None;
-        self.current_true_target = None;
-        self.current_false_target = None;
-        self.current_exception_target = None;
-        self.pre_switch_case_flow = None;
-        self.in_assignment_pattern = false;
-        let next = if splice {
-            ctx.last_container.and_then(|c| c.locals_container_data().unwrap().next_container.get())
-        } else {
-            None
-        };
-        self.bind_each(nodes);
-        let last = self.last_container;
-        if splice
-            && last != ctx.last_container
-            && let Some(last) = last
-        {
-            last.locals_container_data().unwrap().next_container.set(next);
-        }
-        (
-            self.container,
-            self.this_container,
-            self.block_scope_container,
-            self.last_container,
-            self.current_flow,
-            self.unreachable_flow,
-            self.current_break_target,
-            self.current_continue_target,
-            self.current_return_target,
-            self.current_true_target,
-            self.current_false_target,
-            self.current_exception_target,
-            self.pre_switch_case_flow,
-        ) = saved;
-        self.active_label_list = saved_labels;
-        self.in_assignment_pattern = saved_in_assignment_pattern;
-        // The list was the end of the chain so far: what it added is the end now.
-        if splice && saved.3 == ctx.last_container && next.is_none() {
-            self.last_container = last;
-        }
     }
 
     fn bind_each_child(&mut self, node: P<Node>) {
@@ -3221,18 +3223,21 @@ impl Binder {
             if !self.current_flow().flags.get().intersects(FlowFlags::Unreachable)
                 && i != clauses.len() - 1
             {
-                clause.as_case_or_default_clause().set_fallthrough_flow_node(self.current_flow);
+                clause
+                    .case_or_default_clause_data()
+                    .unwrap()
+                    .set_fallthrough_flow_node(self.current_flow);
             }
             i += 1;
         }
     }
 
     fn bind_case_or_default_clause(&mut self, node: P<Node>) {
-        let clause = node.as_case_or_default_clause();
-        if let Some(expression) = clause.expression() {
+        let clause = node.case_or_default_clause_data().unwrap();
+        if node.kind() == Kind::CaseClause {
             let save_current_flow = self.current_flow;
             self.current_flow = self.pre_switch_case_flow;
-            self.bind(expression);
+            self.bind(node.expression());
             self.current_flow = save_current_flow;
         }
         self.bind_each(clause.statements().nodes());
@@ -3741,7 +3746,9 @@ impl Binder {
         }
         symbol.flags.set(symbol.flags.get() | symbol_flags);
         node.declaration_data().unwrap().symbol.set(Some(symbol));
-        if !symbol.declarations().contains(&node) {
+        if symbol.declarations().is_empty() {
+            symbol.set_declarations_static(self.new_single_declaration(node));
+        } else if !symbol.declarations().contains(&node) {
             symbol.append_declarations(&[node]);
         }
         // On merge of const enum module with class or function, reset const enum only flag (namespaces will already recalculate)
@@ -3913,26 +3920,43 @@ fn contains_narrowable_reference(expr: P<Node>) -> bool {
     false
 }
 
-fn is_narrowable_reference(node: P<Node>) -> bool {
-    match node.kind() {
-        Kind::Identifier | Kind::ThisKeyword | Kind::SuperKeyword | Kind::MetaProperty => true,
-        Kind::PropertyAccessExpression
-        | Kind::ParenthesizedExpression
-        | Kind::NonNullExpression => is_narrowable_reference(node.expression().unwrap()),
-        Kind::ElementAccessExpression => {
-            let expr = node.as_element_access_expression();
-            ast::is_string_or_numeric_literal_like(expr.argument_expression())
-                || ast::is_entity_name_expression(expr.argument_expression())
-                    && is_narrowable_reference(expr.expression())
+fn is_narrowable_reference(mut node: P<Node>) -> bool {
+    loop {
+        match node.kind() {
+            Kind::Identifier | Kind::ThisKeyword | Kind::SuperKeyword | Kind::MetaProperty => {
+                return true;
+            }
+            Kind::PropertyAccessExpression => {
+                node = node.as_property_access_expression().expression;
+            }
+            Kind::ParenthesizedExpression => {
+                node = node.as_parenthesized_expression().expression();
+            }
+            Kind::NonNullExpression => {
+                node = node.as_non_null_expression().expression();
+            }
+            Kind::ElementAccessExpression => {
+                let expr = node.as_element_access_expression();
+                if ast::is_string_or_numeric_literal_like(expr.argument_expression()) {
+                    return true;
+                }
+                if !ast::is_entity_name_expression(expr.argument_expression()) {
+                    return false;
+                }
+                node = expr.expression();
+            }
+            Kind::BinaryExpression => {
+                let expr = node.as_binary_expression();
+                let op = expr.operator_token().kind();
+                if op == Kind::CommaToken {
+                    node = expr.right();
+                    continue;
+                }
+                return ast::is_assignment_operator(op)
+                    && ast::is_left_hand_side_expression(expr.left());
+            }
+            _ => return false,
         }
-        Kind::BinaryExpression => {
-            let expr = node.as_binary_expression();
-            expr.operator_token().kind() == Kind::CommaToken
-                && is_narrowable_reference(expr.right())
-                || ast::is_assignment_operator(expr.operator_token().kind())
-                    && ast::is_left_hand_side_expression(expr.left())
-        }
-        _ => false,
     }
 }
 

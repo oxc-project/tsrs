@@ -5,7 +5,6 @@
 
 // esdecorator.go lines 1-1230 (types, constructor, lexical state, visitors, class transform, constructor).
 
-use printer::EmitFlags;
 use tsrs_core::collections::OrderedMap;
 
 use super::*;
@@ -129,7 +128,7 @@ pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<P<
     );
     let ec = tx.base.emit_context();
     let mk = |f: fn(&EsDecoratorTransformer, P<Node>) -> Option<P<Node>>| {
-        ec.new_node_visitor(Rc::new(move |_: &mut NodeVisitor, n: P<Node>| f(&tx, n)))
+        ec.get().new_node_visitor(Rc::new(move |_: &mut NodeVisitor, n: P<Node>| f(&tx, n)))
     };
     let _ = tx.outer_this_visitor.set(mk(EsDecoratorTransformer::outer_this_visit));
     let _ = tx.discarded_visitor.set(mk(EsDecoratorTransformer::discarded_value_visit));
@@ -149,17 +148,17 @@ pub(crate) fn new_es_decorator_transformer(opts: &TransformOptions) -> Option<P<
     let _ = tx
         .object_assignment_visitor
         .set(mk(EsDecoratorTransformer::visit_object_assignment_element));
-    let _ = tx.static_only_modifier_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.static_only_modifier_visitor.set(ec.get().new_node_visitor(Rc::new(
         |_: &mut NodeVisitor, node: P<Node>| {
             if node.kind() == Kind::StaticKeyword { Some(node) } else { None }
         },
     )));
-    let _ = tx.async_only_modifier_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.async_only_modifier_visitor.set(ec.get().new_node_visitor(Rc::new(
         |_: &mut NodeVisitor, node: P<Node>| {
             if node.kind() == Kind::AsyncKeyword { Some(node) } else { None }
         },
     )));
-    let _ = tx.accessor_stripping_modifier_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.accessor_stripping_modifier_visitor.set(ec.get().new_node_visitor(Rc::new(
         |_: &mut NodeVisitor, node: P<Node>| {
             if node.kind() == Kind::AccessorKeyword { None } else { Some(node) }
         },
@@ -1200,13 +1199,7 @@ impl EsDecoratorTransformer {
     fn emit_member_info_declarations(&self, ci: P<ClassInfo>, is_static: bool) -> Vec<P<Node>> {
         let f = self.base.factory();
         let mut stmts: Vec<P<Node>> = Vec::new();
-        #[expect(
-            clippy::needless_collect,
-            reason = "release the member-info borrow before constructing declarations, as in the original traversal"
-        )]
-        let entries: Vec<(P<Node>, P<MemberInfo>)> =
-            ci.member_infos.borrow().iter().map(|(k, v)| (*k, *v)).collect();
-        stmts = entries.into_iter().fold(stmts, |mut stmts, (member, mi)| {
+        stmts = ci.member_infos.borrow().iter().fold(stmts, |mut stmts, (&member, &mi)| {
             if ast::is_static(member) != is_static {
                 return stmts;
             }

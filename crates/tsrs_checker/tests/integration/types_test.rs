@@ -1,6 +1,5 @@
 use tsrs_ast::Symbol;
 use tsrs_ast::SymbolFlags;
-use tsrs_checker::mapper::new_simple_type_mapper;
 use tsrs_checker::*;
 use tsrs_core::P;
 use tsrs_core::alloc_vec;

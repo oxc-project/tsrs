@@ -1,5 +1,5 @@
-//! The union front cache (`TSRS_UNION_CACHE`, on by default, off under Go-compatible history; docs/DEBUGGING.md,
-//! notes/perf-union-inference.md).
+//! The union front cache (`TSRS_UNION_CACHE`, on by default in every mode; docs/DEBUGGING.md,
+//! notes/perf-union-inference.md, notes/perf-union-cache-default.md).
 //!
 //! Most `getUnionType` calls build a union of a few types that was built before. Without the cache every such call
 //! flattens, sorts (`compareTypes` is structural), reduces literals, builds and hashes the type-list key and looks it up
@@ -14,9 +14,9 @@
 //!   cache never changes the number or the ids of the types created;
 //! - instantiated nothing (`instantiation_count` and `total_instantiation_count` unchanged), so the TS2589 budget sees
 //!   the same counts with or without the cache;
-//! - did not take one of the two reductions whose answer reads state that can still change (string literals matched by
-//!   template literals: relations and inference; constrained type variables: base constraints, which read circularity
-//!   state), counted by `impure`;
+//! - did not take one of the two reductions whose answer reads state that can still change (a string literal that
+//!   passes the text test of a template literal: relations and inference; constrained type variables: base constraints,
+//!   which read circularity state), counted by `impure`;
 //! - and did not return `errorType`: TS2590 "too complex to represent" reports at `currentNode` and caches nothing,
 //!   so every such call must run again (an `any` input that is an error type returns it too and is not stored either).
 //!
@@ -28,7 +28,7 @@
 //! never freed while their checker lives, so a handle in a key is never reused for another type.
 //!
 //! `TSRS_UNION_CACHE=shadow` computes the uncached answer at every hit as well and panics if it is a different object.
-//! `TSRS_UNION_CACHE=0` turns the cache off, `=1` forces it on under Go-compatible history too.
+//! `TSRS_UNION_CACHE=0` turns the cache off.
 //! `TSRS_UNION_CACHE_STATS=1` prints the totals (lookups, hits, stores, why misses were not stored, calls that bypass
 //! the cache) on stderr at exit; `TSRS_UNION_CACHE_BITS=<n>` sets the table size (default 10; larger tables cost RSS,
 //! notes/perf-union-inference.md).
@@ -56,8 +56,7 @@ fn env_mode() -> Option<UnionCacheMode> {
 }
 
 /// The mode of the indexed-access memo (`TSRS_IA_MEMO`, `checker_13.rs`
-/// `get_indexed_access_type_by_union_memoized`): on unless turned off or under Go-compatible history, like
-/// the union front cache.
+/// `get_indexed_access_type_by_union_memoized`): on unless turned off or under Go-compatible history.
 pub fn indexed_access_memo_mode() -> UnionCacheMode {
     static MODE: OnceLock<UnionCacheMode> = OnceLock::new();
     *MODE.get_or_init(|| match std::env::var("TSRS_IA_MEMO").as_deref() {
@@ -69,13 +68,9 @@ pub fn indexed_access_memo_mode() -> UnionCacheMode {
     })
 }
 
-/// The mode for a checker created now: the environment's; by default on, except under Go-compatible history.
+/// The mode for a checker created now: the environment's; by default on.
 pub fn union_cache_mode() -> UnionCacheMode {
-    match env_mode() {
-        Some(mode) => mode,
-        None if tsrs_core::compat::go_compatible_history() => UnionCacheMode::Off,
-        None => UnionCacheMode::On,
-    }
+    env_mode().unwrap_or(UnionCacheMode::On)
 }
 
 fn stats_on() -> bool {
@@ -163,6 +158,13 @@ impl UnionFrontCache {
             stats: mode != UnionCacheMode::Off && (stats_on() || mode == UnionCacheMode::Shadow),
             long: LongKeys::default(),
         }
+    }
+
+    /// Clears all entries while keeping `slots.len()`: an active `get_union_type_front_cached` holds an index into it.
+    #[cold]
+    pub(crate) fn clear(&mut self) {
+        self.slots.fill(Slot::default());
+        self.long = LongKeys::default();
     }
 }
 

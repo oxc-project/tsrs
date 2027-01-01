@@ -16,6 +16,17 @@
 //!   paths this one took, so it does not touch them either; a frame that read `flowTypeCache` (which is reset) is
 //!   used only while the same cache is current.
 //!
+//! Reusing a result later also requires everything the walk read to be final. Most cached values in Go are written
+//! once. The exceptions fall into two groups:
+//! - State visible before it is finished: member tables, declared members, base types, enum member values, and
+//!   in-progress intersection or unknown-like union checks (`has_unfinished_members`), plus individual provisional
+//!   results (a type predicate, variances, an awaited type, a computed property name, an untyped contextual parameter,
+//!   or an IIFE placeholder signature). Reading one of these, or anything while a member table is being built, taints
+//!   all active frames (`taint(0)`).
+//! - Values overwritten later: a re-entrantly resolved symbol, expression, or type node (`note_replaced_type`), a
+//!   failed relation re-run for error reporting (`remember_relation`), or a re-entrant subtype reduction. If the new
+//!   value differs, all memo entries are cleared (`forget_answers`).
+//!
 //! Taint is tracked with serial numbers. Every frame, walk, loop-stack entry and type resolution takes one; a taint
 //! event carries the serial of its source and taints the active frames that are younger than the source (they
 //! consumed it). A loop label's frame is older than its stack entry, so the loop result, which Go caches for good, is
@@ -155,6 +166,11 @@ impl FrameTaint {
 pub struct FlowMemo {
     pub(crate) mode: FlowMemoMode,
     slots: Vec<Slot>,
+    /// One byte per slot: a fingerprint of the slot's (flow node, key), 0 while the slot is empty. A lookup reads the
+    /// tag first and reads the slot only when the tags match. Most lookups miss (about 7 in 8 on flow-heavy projects),
+    /// and the tags (4 KB) stay in cache where the slots (128 KB) mostly do not: the slot load was the walk's biggest
+    /// stall (notes/perf-flow-memo-tags.md).
+    tags: Vec<u8>,
     /// Shadow mode: the full reference key of each slot, to prove that no two references share a hashed key.
     shadow_keys: Vec<Option<Box<[u8]>>>,
     /// Shadow mode: where each slot's value came from (reference node, depth), for reports.
@@ -162,9 +178,23 @@ pub struct FlowMemo {
     pub(crate) shadow_origin_next: (Option<P<Node>>, u32),
     serial: u32,
     regs: Regs,
-    /// Identifies the current `Checker::flow_type_cache` (a new one per reset, and when an entry changes); saved and
-    /// restored with it. Within one, an expression's cached type never changes. Starts at a value serials never take.
+    /// Identifies the current `Checker::flow_type_cache`: the serial of its reset; saved and restored with it. Starts
+    /// at a value serials never take.
     pub(crate) type_cache_epoch: u32,
+    /// The expressions that `get_type_of_expression` is evaluating.
+    open_expressions: Vec<P<Node>>,
+    /// Expressions whose `flow_type_cache` entry came from transient state and outlives it (`end_expression`).
+    unfinished_expressions: FxHashSet<P<Node>>,
+    /// Active IIFE parameter-typing calls that temporarily set `resolved_signature` to `any_signature`.
+    pub(crate) untyped_iife_parameters: u32,
+    /// Signatures currently having their bodies inspected for a type predicate (temporarily marked as having none).
+    pub(crate) open_type_predicates: Vec<P<Signature>>,
+    /// Go caches the last `isReachableFlowNode` result and clears it when passing a reduce label. However, an
+    /// unchecked `switch` or call reached below that label can run nested reachability checks (without the label) and
+    /// repopulate the cache, which the outer walk may then hit. Because those results depend on every intermediate
+    /// check, the memo is not consulted while `below_reduce_labels > 0` or while `last_flow_node` holds one.
+    pub(crate) last_reachable_by_chance: bool,
+    pub(crate) below_reduce_labels: u32,
     /// Checkpoints that the active frames of keyed walks iterated past.
     pub(crate) checkpoints: Vec<P<FlowNode>>,
     /// Shadow mode: memo answers waiting for the frame that found them to end.
@@ -177,12 +207,19 @@ impl FlowMemo {
         FlowMemo {
             mode: mode_from_env(),
             slots: Vec::new(),
+            tags: Vec::new(),
             shadow_keys: Vec::new(),
             shadow_origin: Vec::new(),
             shadow_origin_next: (None, 0),
             serial: 1,
             regs: FRESH_REGS,
             type_cache_epoch: UNTAINTED,
+            open_expressions: Vec::new(),
+            unfinished_expressions: FxHashSet::default(),
+            untyped_iife_parameters: 0,
+            open_type_predicates: Vec::new(),
+            last_reachable_by_chance: false,
+            below_reduce_labels: 0,
             checkpoints: Vec::new(),
             shadow_hits: Vec::new(),
             key_buf: Vec::new(),
@@ -303,6 +340,32 @@ impl FlowMemo {
         }
     }
 
+    /// Starts tracking `get_type_of_expression` for `node`; returns the current transient taint for `end_expression`.
+    #[inline]
+    pub(crate) fn begin_expression(&mut self, node: P<Node>) -> u32 {
+        self.open_expressions.push(node);
+        std::mem::replace(&mut self.regs.transient, UNTAINTED)
+    }
+
+    /// Finishes tracking `node` (`is_cached` means it will be stored in `Checker::flow_type_cache`). If a transient
+    /// result is cached in a `flow_type_cache` that outlives the transient state (e.g. `(q => p = q)(p)` in a loop
+    /// caching `any` for `q`), Go keeps returning it there, while a nested evaluation with a different cache (such as
+    /// for a return type) computes a different answer that only applies inside that cache.
+    #[inline]
+    pub(crate) fn end_expression(&mut self, taint_around: u32, node: P<Node>, is_cached: bool) {
+        self.open_expressions.pop();
+        let source = self.regs.transient;
+        let outlives_source =
+            source == 0 || self.type_cache_epoch == UNTAINTED || source >= self.type_cache_epoch;
+        // Re-entrant evaluation (the outer type will overwrite it) or an expression cached from transient state.
+        if self.open_expressions.contains(&node) || self.unfinished_expressions.contains(&node) {
+            self.taint(0);
+        } else if is_cached && source != UNTAINTED && outlives_source {
+            self.unfinished_expressions.insert(node);
+        }
+        self.taint(taint_around);
+    }
+
     #[inline]
     pub(crate) fn taint_reference(&mut self, source: u32) {
         if source < self.regs.reference {
@@ -310,11 +373,16 @@ impl FlowMemo {
         }
     }
 
-    fn slot_index(&self, flow: P<FlowNode>, key: u128) -> usize {
-        let h = (flow.key() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    /// The slot of (flow node, key) and its tag: the index takes bits 32.. of the hash (at most 24 of them), the tag
+    /// the top byte, never 0.
+    #[inline]
+    fn slot_index(&self, flow: P<FlowNode>, key: u128) -> (usize, u8) {
+        let h = ((flow.key() as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
             ^ (key as u64)
-            ^ ((key >> 64) as u64).rotate_left(29);
-        (h.wrapping_mul(0xFF51_AFD7_ED55_8CCD) >> 32) as usize & (self.slots.len() - 1)
+            ^ ((key >> 64) as u64).rotate_left(29))
+        .wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+        let tag = (h >> 56) as u8;
+        ((h >> 32) as usize & (self.slots.len() - 1), tag | u8::from(tag == 0))
     }
 
     #[inline]
@@ -322,7 +390,12 @@ impl FlowMemo {
         if self.slots.is_empty() {
             return None;
         }
-        let slot = &self.slots[self.slot_index(flow, key)];
+        let (i, tag) = self.slot_index(flow, key);
+        // Different tags: the slot holds another (flow node, key) or nothing.
+        if self.tags[i] != tag {
+            return None;
+        }
+        let slot = &self.slots[i];
         if slot.flow == Some(flow) && slot.key == key {
             return slot.t.map(|t| MemoHit {
                 t,
@@ -345,22 +418,30 @@ impl FlowMemo {
     ) {
         if self.slots.is_empty() {
             self.slots = vec![Slot::default(); 1 << table_bits()];
+            self.tags = vec![0; 1 << table_bits()];
             if self.mode == FlowMemoMode::Shadow {
                 self.shadow_keys = vec![None; 1 << table_bits()];
                 self.shadow_origin = vec![(None, 0); 1 << table_bits()];
             }
         }
-        let i = self.slot_index(flow, key);
+        let (i, tag) = self.slot_index(flow, key);
         self.slots[i] = Slot { key, flow: Some(flow), t: Some(t), height, epoch, count_reset };
+        self.tags[i] = tag;
         if self.mode == FlowMemoMode::Shadow {
             self.shadow_keys[i] = Some(self.key_buf.clone().into_boxed_slice());
             self.shadow_origin[i] = self.shadow_origin_next;
         }
     }
 
+    /// Clears all memo entries.
+    #[cold]
+    pub(crate) fn forget(&mut self) {
+        self.tags.fill(0);
+    }
+
     /// Shadow mode: the answer `lookup` found, with what its slot holds now.
     pub(crate) fn shadow_hit(&self, flow: P<FlowNode>, key: u128, hit: MemoHit) -> ShadowHit {
-        let i = self.slot_index(flow, key);
+        let (i, _) = self.slot_index(flow, key);
         ShadowHit {
             flow,
             hit,
@@ -458,6 +539,22 @@ impl Checker {
         }
         if frame.instantiation_count == 0 || self.instantiation_count != frame.instantiation_count {
             self.flow_memo.add_flags(FLAG_COUNT_RESET);
+        }
+        self.taint_unfinished_members();
+    }
+
+    /// True while a member table or `early_marked` check is only partly built and visible to re-entrant callers (for
+    /// example, `interface T { [k]: string }` has no `a` member yet while the function computing `k` runs).
+    #[inline]
+    pub(crate) const fn has_unfinished_members(&self) -> bool {
+        self.members_resolving != 0 || self.member_tables_resolving != 0 || self.early_marked != 0
+    }
+
+    /// Taints active flow memo frames when unfinished member or `early_marked` state may have been observed.
+    #[inline]
+    pub(crate) fn taint_unfinished_members(&mut self) {
+        if self.has_unfinished_members() {
+            self.flow_memo.taint(0);
         }
     }
 
@@ -601,10 +698,36 @@ impl Checker {
         let counters_ok =
             self.active_mappers.is_empty() && (!hit.count_reset || self.instantiation_count == 0);
         !f.memo_faithful.get()
+            && !self.flow_memo.last_reachable_by_chance
+            && self.flow_memo.below_reduce_labels == 0
             && self.flow_loop_stack.is_empty()
             && cache_ok
             && counters_ok
             && f.impure_shared.get() == 0
+    }
+
+    /// Caches a resolved type and invalidates memos if it replaces a different one.
+    #[inline]
+    pub(crate) fn remember_type(&mut self, remembered: &Cell<Option<P<Type>>>, t: P<Type>) {
+        self.note_replaced_type(remembered.replace(Some(t)), t);
+    }
+
+    /// Invalidates memos if `t` replaces a different `previous` type: a re-entrant resolution finishes the inner call
+    /// first, and as in Go the outer result overwrites it, leaving memo entries built from the inner type stale.
+    #[inline]
+    pub(crate) fn note_replaced_type(&mut self, previous: Option<P<Type>>, t: P<Type>) {
+        if previous.is_some_and(|previous| previous != t) {
+            self.forget_answers();
+        }
+    }
+
+    /// Clears the flow, inference and `keyof` memos after a cached value they may have read is replaced.
+    #[cold]
+    pub(crate) fn forget_answers(&mut self) {
+        self.flow_memo.forget();
+        self.flow_memo.taint(0); // active frames may have read the old value
+        self.infer_memo.forget();
+        self.keyof_memo.forget();
     }
 
     /// Go's `saveFlowTypeCache := c.flowTypeCache; c.flowTypeCache = nil`, with the memo's bookkeeping.

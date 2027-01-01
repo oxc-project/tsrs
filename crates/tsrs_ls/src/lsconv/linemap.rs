@@ -16,7 +16,8 @@ pub fn compute_lsp_line_starts(text: &str) -> Arc<LSPLineMap> {
     // This is like core.ComputeLineStarts, but only considers "\n", "\r", and "\r\n" as line breaks,
     // and reports when the text is ASCII-only.
     let bytes = text.as_bytes();
-    let mut line_starts: Vec<u32> = Vec::with_capacity(memchr_count(bytes) + 1);
+    let mut line_starts: Vec<u32> =
+        Vec::with_capacity(memchr::memchr_iter(b'\n', bytes).count() + 1);
     let mut ascii_only = true;
 
     let text_len = u32::try_from(bytes.len()).expect("source text exceeds u32 positions");
@@ -45,14 +46,6 @@ pub fn compute_lsp_line_starts(text: &str) -> Arc<LSPLineMap> {
     line_starts.push(line_start);
 
     Arc::new(LSPLineMap { line_starts, ascii_only })
-}
-
-#[expect(
-    clippy::naive_bytecount,
-    reason = "a specialized search is a performance change that requires measurements"
-)]
-fn memchr_count(bytes: &[u8]) -> usize {
-    bytes.iter().filter(|&&b| b == b'\n').count()
 }
 
 impl LSPLineMap {

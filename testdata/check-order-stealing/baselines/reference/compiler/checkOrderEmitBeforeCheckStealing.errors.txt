@@ -1,0 +1,40 @@
+main.ts(12,5): error TS2502: '"each"' is referenced directly or indirectly in its own type annotation.
+main.ts(18,1): error TS2615: Type of property '"each"' circularly references itself in mapped type '{ [P in keyof ListWidget]: undefined extends ListWidget[P] ? never : P; }'.
+
+
+==== a.ts (0 errors) ====
+    export const a = [1, 2, 3].map(n => n * 2);
+    
+==== b.ts (0 errors) ====
+    export function b<T>(x: T): T[] { return [x]; }
+    
+==== c.ts (0 errors) ====
+    export class C { m(): number { return 1; } }
+    
+==== d.ts (0 errors) ====
+    export const d = { x: [1], y: "y" };
+    
+==== main.ts (2 errors) ====
+    import { a } from "./a";
+    import { b } from "./b";
+    import { C } from "./c";
+    import { d } from "./d";
+    export const all = [a, b, C, d];
+    
+    type NonOptionalKeys<T> = { [P in keyof T]: undefined extends T[P] ? never : P }[keyof T];
+    type Child<T> = { [P in NonOptionalKeys<T>]: T[P] }
+    
+    export interface ListWidget {
+        "type": "list",
+        "each": Child<ListWidget>;
+        ~~~~~~
+!!! error TS2502: '"each"' is referenced directly or indirectly in its own type annotation.
+    }
+    
+    type ListChild = Child<ListWidget>
+    
+    declare let x: ListChild;
+    x.type;
+    ~
+!!! error TS2615: Type of property '"each"' circularly references itself in mapped type '{ [P in keyof ListWidget]: undefined extends ListWidget[P] ? never : P; }'.
+    

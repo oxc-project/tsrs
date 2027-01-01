@@ -1,11 +1,9 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::fmt::Display;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 impl Checker {
     // Return the type-only declaration node (if any) for the given alias symbol (non-transitively)
@@ -47,7 +45,8 @@ impl Checker {
             let Some(node) = node else {
                 panic!("Unexpected nil in getImmediateAliasedSymbol");
             };
-            let target = self.get_target_of_alias_declaration(Some(node));
+            let target = self
+                .get_target_of_alias_declaration(Some(node), true /*dontRecursivelyResolve*/);
             links.immediate_target.set(target);
         }
         links.immediate_target.get()
@@ -179,24 +178,24 @@ impl Checker {
         &mut self,
         ctx: &Context,
         source_file: P<SourceFile>,
-        statements: std::ops::Range<usize>,
+        range: std::ops::Range<usize>,
     ) -> (Vec<P<Diagnostic>>, Vec<P<Diagnostic>>) {
         debug_assert!(source_file.is_declaration_file());
         self.check_not_canceled();
         let saved_checking_file = self.checking_file.replace(source_file);
         self.ctx = Some(ctx.clone());
-        // Only what this piece adds is handed back: this checker may already hold diagnostics located in the file from
-        // checking its own files (a symbol-level check reports at every declaration of the symbol); those the owner
-        // finds for itself when it checks the file, exactly as it does for a file that is not split.
-        let before: rustc_hash::FxHashSet<P<Diagnostic>> =
-            self.diagnostics.get_diagnostics_for_file(source_file).into_iter().collect();
-        let suggestions_before: rustc_hash::FxHashSet<P<Diagnostic>> =
-            self.suggestion_diagnostics.get_diagnostics_for_file(source_file).into_iter().collect();
+        let statements = &source_file.statements.nodes()[range.clone()];
+        let span = statements
+            .first()
+            .zip(statements.last())
+            .map(|(first, last)| TextRange::from_text_pos(first.pos(), last.end()));
+        self.diagnostics.begin_file_piece(source_file, span);
+        self.suggestion_diagnostics.begin_file_piece(source_file, span);
         if !self.source_file_links.get(source_file).type_checked.get() {
             if crate::uniontrace::enabled() {
-                crate::uniontrace::report_check_file(self, source_file, Some(&statements));
+                crate::uniontrace::report_check_file(self, source_file, Some(&range));
             }
-            self.check_source_elements(&source_file.statements.nodes()[statements]);
+            self.check_source_elements(statements);
             self.check_deferred_nodes(source_file);
             self.produce_deferred_diagnostics();
             self.reported_unreachable_nodes.clear();
@@ -207,15 +206,9 @@ impl Checker {
         self.flush_too_complex_reports();
         self.ctx = None;
         self.checking_file = saved_checking_file;
-        let added = |all: Vec<P<Diagnostic>>, before: &rustc_hash::FxHashSet<P<Diagnostic>>| {
-            all.into_iter().filter(|d| !before.contains(d)).collect::<Vec<_>>()
-        };
         (
-            added(self.diagnostics.get_diagnostics_for_file(source_file), &before),
-            added(
-                self.suggestion_diagnostics.get_diagnostics_for_file(source_file),
-                &suggestions_before,
-            ),
+            self.diagnostics.finish_file_piece(source_file),
+            self.suggestion_diagnostics.finish_file_piece(source_file),
         )
     }
 
@@ -279,8 +272,8 @@ impl Checker {
             }
         }
 
-        if !self.within_unreachable_code
-            && self.compiler_options.allow_unreachable_code != Tristate::True
+        if self.reports_unreachable_code
+            && !self.within_unreachable_code
             && self.check_source_element_unreachable(node)
         {
             self.within_unreachable_code = true;
@@ -728,10 +721,10 @@ impl Checker {
                             self.marker_sub_type_for_check,
                         ),
                     );
-                    let save_variance_type_parameter = type_parameter;
+                    let save_variance_type_parameter = self.variance_type_parameter;
                     self.variance_type_parameter = Some(type_parameter);
                     self.check_type_assignable_to(source, target, Some(node), Some(&diagnostics::TYPE_0_IS_NOT_ASSIGNABLE_TO_TYPE_1_AS_IMPLIED_BY_VARIANCE_ANNOTATION));
-                    self.variance_type_parameter = Some(save_variance_type_parameter);
+                    self.variance_type_parameter = save_variance_type_parameter;
                 }
             }
         }
@@ -909,6 +902,9 @@ impl Checker {
                 }
                 Kind::CallSignature => {
                     self.error(Some(node), &diagnostics::CALL_SIGNATURE_WHICH_LACKS_RETURN_TYPE_ANNOTATION_IMPLICITLY_HAS_AN_ANY_RETURN_TYPE, &[]);
+                }
+                Kind::IndexSignature => {
+                    self.error(Some(node), &diagnostics::INDEX_SIGNATURE_WHICH_LACKS_TYPE_ANNOTATION_IMPLICITLY_HAS_AN_ANY_TYPE, &[]);
                 }
                 _ => {}
             }
@@ -1290,8 +1286,9 @@ impl Checker {
                     self.check_type_argument_constraints(node, &type_parameters);
                 }
             }
-            let symbol = self.get_resolved_symbol_or_nil(node);
-            if let Some(symbol) = symbol {
+            if self.wants_suggestions
+                && let Some(symbol) = self.get_resolved_symbol_or_nil(node)
+            {
                 let declarations = symbol.declarations();
                 if declarations
                     .iter()
@@ -1503,7 +1500,7 @@ impl Checker {
         predicate_variable_node: P<Node>,
         predicate_variable_name: &str,
     ) -> bool {
-        if pattern.elements().iter().any(|&element| {
+        pattern.elements().iter().any(|&element| {
             let Some(name) = element.name() else {
                 return false;
             };
@@ -1515,21 +1512,13 @@ impl Checker {
                 );
                 return true;
             }
-            if (ast::is_array_binding_pattern(name) || ast::is_object_binding_pattern(name))
+            (ast::is_array_binding_pattern(name) || ast::is_object_binding_pattern(name))
                 && self.check_if_type_predicate_variable_is_declared_in_binding_pattern(
                     name,
                     predicate_variable_node,
                     predicate_variable_name,
                 )
-            {
-                return true;
-            }
-
-            false
-        }) {
-            return true;
-        }
-        false
+        })
     }
 
     // checker.go:3178
@@ -2170,7 +2159,10 @@ impl Checker {
                         }
                         return;
                     }
-                    if ast::node_is_present(subsequent_node.body()) {
+                    // Abstract methods can't have an implementation in the same class, so the next method can't be a misnamed one.
+                    if ast::node_is_present(subsequent_node.body())
+                        && !ast::has_syntactic_modifier(node, ModifierFlags::Abstract)
+                    {
                         let name_str = tsrs_scanner::declaration_name_to_string(name);
                         c.error(
                             error_node,
@@ -3174,7 +3166,7 @@ impl Checker {
             self.check_source_elements(clause.statements());
             if self.compiler_options.no_fallthrough_cases_in_switch.is_true()
                 && let Some(flow_node) =
-                    clause.as_case_or_default_clause().fallthrough_flow_node.get()
+                    clause.case_or_default_clause_data().unwrap().fallthrough_flow_node.get()
                 && self.is_reachable_flow_node(flow_node)
             {
                 self.error(Some(clause), &diagnostics::FALLTHROUGH_CASE_IN_SWITCH, &[]);
@@ -3272,7 +3264,7 @@ impl Checker {
                 let block_locals = node.as_catch_clause().block.locals();
                 if let Some(block_locals) = block_locals {
                     let caught_names: Vec<&'static str> =
-                        node.locals().map(|locals| locals.keys()).unwrap_or_default();
+                        node.locals().map_or_default(|locals| locals.keys());
                     for caught_name in caught_names {
                         if let Some(block_local) = block_locals.lookup(caught_name)
                             && let Some(value_declaration) = block_local.value_declaration()
@@ -3318,6 +3310,13 @@ impl Checker {
                 node,
                 &diagnostics::A_CLASS_DECLARATION_WITHOUT_THE_DEFAULT_MODIFIER_MUST_HAVE_A_NAME,
                 &[],
+            );
+        }
+        if !Self::container_allows_block_scoped_variable(node.parent().unwrap()) {
+            self.grammar_error_on_node(
+                node,
+                &diagnostics::X_0_DECLARATIONS_CAN_ONLY_BE_DECLARED_INSIDE_A_BLOCK,
+                &[&"class"],
             );
         }
         self.check_class_like_declaration(node);

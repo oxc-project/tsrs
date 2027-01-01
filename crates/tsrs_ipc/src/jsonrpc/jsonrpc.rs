@@ -7,6 +7,7 @@
 
 use std::fmt;
 
+use rustc_hash::FxHashMap;
 use tsrs_core::json::{self, Value};
 
 use crate::Error;
@@ -101,9 +102,10 @@ pub struct ResponseError {
 impl ResponseError {
     // jsonrpc.go:104
     fn string(&self) -> String {
-        if json::marshal(self.data.as_ref().unwrap_or(&Value::Null)).is_err() {
-            // Go prints the nil []byte json.Marshal returned with its error.
-            return format!("[{}]: {}\n[]", self.code, self.message);
+        if let Ok(data) = json::marshal(self.data.as_ref().unwrap_or(&Value::Null))
+            && self.data.is_some()
+        {
+            return format!("[{}]: {}\n{}", self.code, self.message, data);
         }
         format!("[{}]: {}", self.code, self.message)
     }
@@ -171,6 +173,9 @@ pub struct Message {
     pub params: Option<Value>,
     pub result: Option<Value>,
     pub error: Option<ResponseError>,
+    // The literals of the numbers in a decoded `result` that its raw json.Value keeps in Go and the parsed value
+    // cannot (`json::Decoded::lexemes`), by JSON pointer within `result`. Not written by `marshal`.
+    pub result_lexemes: FxHashMap<String, String>,
 }
 
 impl Message {
@@ -225,7 +230,9 @@ impl Message {
         let text = tsrs_core::utf8::basic::from_utf8(data)
             .map_err(|_| Error::new("jsontext: invalid UTF-8 within message"))?;
         let mut m = Message::default();
-        let members = match json::unmarshal(text).map_err(Error::new)? {
+        let decoded = json::unmarshal_with_lexemes(text).map_err(Error::new)?;
+        let result_lexemes = decoded.member_lexemes("result");
+        let members = match decoded.value {
             Value::Object(members) => members,
             Value::Null => return Ok(m),
             v => return Err(unmarshal_error(&v, None, "jsonrpc.Message", "", "")),
@@ -250,6 +257,7 @@ impl Message {
                 _ => {}
             }
         }
+        m.result_lexemes = result_lexemes;
         Ok(m)
     }
 }

@@ -55,14 +55,7 @@ impl DeclarationTransformer {
         node: P<Node>,
         params: Option<P<NodeList>>,
     ) -> Option<P<NodeList>> {
-        if !self
-            .resolver
-            .get_effective_declaration_flags(
-                self.emit_context().parse_node(Some(node)).unwrap(),
-                ModifierFlags::Private,
-            )
-            .is_empty()
-        {
+        if self.omits_types_of(node) {
             return None;
         }
         let mut type_parameters = self.visitor().visit_nodes(params);
@@ -71,12 +64,11 @@ impl DeclarationTransformer {
         }
         let old_error_name_node = self.state.error_name_node.get();
         self.state.error_name_node.set(node.name());
-        let mut old_diag: Option<GetSymbolAccessibilityDiagnostic> = None;
+        let mut old_diag = SymbolAccessibilityDiagnosticContext::default();
         if !self.suppress_new_diagnostic_contexts.get() {
-            old_diag = Some(self.state.get_symbol_accessibility_diagnostic.borrow().clone());
+            old_diag = self.state.diagnostic_context.borrow().clone();
             if can_produce_diagnostics(node) {
-                *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-                    create_get_symbol_accessibility_diagnostic_for_node(node);
+                *self.state.diagnostic_context.borrow_mut() = diagnostic_context_for_node(node);
             }
         }
 
@@ -86,7 +78,7 @@ impl DeclarationTransformer {
                 node,
                 self.enclosing_declaration.get(),
                 DECLARATION_EMIT_NODE_BUILDER_FLAGS,
-                DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS,
+                self.internal_flags(),
                 self.tracker.get(),
             )
         {
@@ -95,22 +87,14 @@ impl DeclarationTransformer {
 
         self.state.error_name_node.set(old_error_name_node);
         if !self.suppress_new_diagnostic_contexts.get() {
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() = old_diag.unwrap();
+            *self.state.diagnostic_context.borrow_mut() = old_diag;
         }
         type_parameters
     }
 
     // transform.go:2399
     pub(crate) fn update_param_list(&self, node: P<Node>, params: P<NodeList>) -> P<NodeList> {
-        if !self
-            .resolver
-            .get_effective_declaration_flags(
-                self.emit_context().parse_node(Some(node)).unwrap(),
-                ModifierFlags::Private,
-            )
-            .is_empty()
-            || params.nodes().is_empty()
-        {
+        if self.omits_types_of(node) || params.nodes().is_empty() {
             return self.factory().new_node_list(Vec::new());
         }
         let mut results = Vec::with_capacity(params.nodes().len());
@@ -120,10 +104,9 @@ impl DeclarationTransformer {
 
     // transform.go:2410
     pub(crate) fn ensure_parameter(&self, p: P<Node>) -> P<Node> {
-        let old_diag = self.state.get_symbol_accessibility_diagnostic.borrow().clone();
+        let old_diag = self.state.diagnostic_context.borrow().clone();
         if !self.suppress_new_diagnostic_contexts.get() {
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-                create_get_symbol_accessibility_diagnostic_for_node(p);
+            *self.state.diagnostic_context.borrow_mut() = diagnostic_context_for_node(p);
         }
         let param = p.as_parameter_declaration();
         let mut question_token = None;
@@ -143,7 +126,7 @@ impl DeclarationTransformer {
             self.ensure_type(p, true),
             self.ensure_no_initializer(p),
         );
-        *self.state.get_symbol_accessibility_diagnostic.borrow_mut() = old_diag;
+        *self.state.diagnostic_context.borrow_mut() = old_diag;
         result
     }
 
@@ -212,14 +195,13 @@ impl DeclarationTransformer {
                 ),
             ))
         } else {
-            let old_diag = self.state.get_symbol_accessibility_diagnostic.borrow().clone();
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-                create_get_symbol_accessibility_diagnostic_for_node(decl);
+            let old_diag = self.state.diagnostic_context.borrow().clone();
+            *self.state.diagnostic_context.borrow_mut() = diagnostic_context_for_node(decl);
             self.check_entity_name_visibility(
                 import_equals.module_reference,
                 self.enclosing_declaration.get(),
             );
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() = old_diag;
+            *self.state.diagnostic_context.borrow_mut() = old_diag;
             Some(decl)
         }
     }
@@ -424,6 +406,10 @@ impl DeclarationTransformer {
                 return result;
             }
         }
+        if ast::is_no_substitution_template_literal(name_expr) {
+            // template literals aren't valid module export names
+            return self.factory().new_string_literal(name_expr.text(), TokenFlags::None);
+        }
         name_expr
     }
 }
@@ -454,7 +440,7 @@ impl DeclarationTransformer {
         expression: Option<P<Node>>,
     ) -> Option<P<Node>> {
         let expression = expression?;
-        let (_, mut cleanup_diagnostic_context) = self.setup_diagnostic_context(expression);
+        let (_, saved_diag) = self.setup_diagnostic_context(expression);
         if ast::get_assignment_declaration_kind(expression) == JSDeclarationKind::ModuleExports
             && self.state.current_source_file.get().unwrap().common_js_module_indicator().is_some()
         {
@@ -471,14 +457,14 @@ impl DeclarationTransformer {
             }
         }
         let result = self.cjs_export_assignment_visitor().visit_each_child(Some(expression)); // recur through the whole tree, looking for module.exports=
-        cleanup_diagnostic_context();
+        self.restore_diagnostic_context(saved_diag);
         result
     }
 
     // transform.go:2707
     pub(crate) fn visit_nested_expression(&self, expression: Option<P<Node>>) -> Option<P<Node>> {
         let expression = expression?;
-        let (_, mut cleanup_diagnostic_context) = self.setup_diagnostic_context(expression);
+        let (_, saved_diag) = self.setup_diagnostic_context(expression);
         match ast::get_assignment_declaration_kind(expression) {
             JSDeclarationKind::Property => {
                 self.transform_expando_assignment(expression);
@@ -526,7 +512,7 @@ impl DeclarationTransformer {
             _ => {}
         }
         let result = self.expression_visitor().visit_each_child(Some(expression)); // recur through the whole tree, looking for special assignments
-        cleanup_diagnostic_context();
+        self.restore_diagnostic_context(saved_diag);
         result
     }
 
@@ -547,6 +533,10 @@ impl DeclarationTransformer {
         let Some(declaration) = self.resolver.get_referenced_value_declaration(ns) else {
             return;
         };
+        // tsrs-only: an `export as namespace f` of another file. Go dereferences a nil parent for it.
+        if ast::is_source_file(declaration) {
+            return;
+        }
 
         if self.should_strip_internal(Some(declaration)) {
             return;
@@ -618,7 +608,7 @@ impl DeclarationTransformer {
         }
         let local_name = local_name.unwrap();
 
-        let (_, mut cleanup_diagnostic_context) = self.setup_diagnostic_context(node);
+        let (_, saved_diag) = self.setup_diagnostic_context(node);
 
         let preexisting_expando_has_export = self
             .expando_members
@@ -633,7 +623,7 @@ impl DeclarationTransformer {
             // alias-like, emit an `export {name}` or `export {name as alias}`
             let result = self.transform_binary_expression_to_export_declaration(node, export_name);
             self.expando_members.borrow_mut().entry(host_id).or_default().push(result);
-            cleanup_diagnostic_context();
+            self.restore_diagnostic_context(saved_diag);
             return;
         }
 
@@ -702,7 +692,7 @@ impl DeclarationTransformer {
         self.expando_members.borrow_mut().entry(host_id).or_default().extend(statements);
 
         self.enclosing_declaration.set(old_enclosing);
-        cleanup_diagnostic_context();
+        self.restore_diagnostic_context(saved_diag);
     }
 
     fn add_export_modifier_to_expando_members(&self, host_id: NodeId) {
@@ -757,7 +747,7 @@ impl DeclarationTransformer {
             modifier_flags ^= ModifierFlags::Export;
         }
 
-        let (_, mut cleanup_diagnostic_context) = self.setup_diagnostic_context(declaration);
+        let (_, saved_diag) = self.setup_diagnostic_context(declaration);
 
         let modifiers = self.factory().new_modifier_list(
             ast::create_modifiers_from_modifier_flags(modifier_flags, |k| {
@@ -798,7 +788,7 @@ impl DeclarationTransformer {
         } else {
             let result = self.transform_top_level_declaration(declaration);
             self.expando_hosts.borrow_mut().insert(id, result);
-            cleanup_diagnostic_context();
+            self.restore_diagnostic_context(saved_diag);
             return;
         }
 
@@ -828,7 +818,7 @@ impl DeclarationTransformer {
             let block = self.create_full_expando_block(id);
             self.late_statement_replacement_map.borrow_mut().insert(id, block);
         }
-        cleanup_diagnostic_context();
+        self.restore_diagnostic_context(saved_diag);
     }
 
     // transform.go:2931

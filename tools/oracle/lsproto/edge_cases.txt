@@ -109,3 +109,6 @@ BooleanOrHoverOptions	{}
 BooleanOrHoverOptions	"nope"
 ProgressParams	{"token":1,"value":{"kind":"end"}}
 ProgressParams	{"token":"t","value":{"kind":"report","percentage":5}}
+WorkspaceEdit	{"changes":{"/a.ts":[],"file:///a.ts":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":0}},"newText":"x"}]}}
+WorkspaceEdit	{"changes":{"file:///b.ts":[],"file://":[],"file:///":7}}
+ApplyWorkspaceEditParams	{"edit":{"changes":{"x/a b.ts":[],"file:///x/a%20b.ts":[]}}}

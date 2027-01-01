@@ -22,6 +22,15 @@ pub fn program_to_snapshot(
     old_program: Option<P<Program>>,
     hash_with_text: bool,
 ) -> P<Snapshot> {
+    program_to_snapshot_with_options(program, old_program, hash_with_text, true)
+}
+
+pub fn program_to_snapshot_with_options(
+    program: &'static CompilerProgram,
+    old_program: Option<P<Program>>,
+    hash_with_text: bool,
+    include_ambient_references: bool,
+) -> P<Snapshot> {
     if let Some(old_program) = old_program
         && old_program.program.is_some_and(|p| std::ptr::eq(p, program))
     {
@@ -39,6 +48,7 @@ pub fn program_to_snapshot(
         program,
         old_program,
         snapshot,
+        include_ambient_references,
         global_file_removed: false,
         has_deleted_files: false,
         global_scope_lost: false,
@@ -47,6 +57,7 @@ pub fn program_to_snapshot(
     if to.snapshot.can_use_incremental_state() {
         to.reuse_from_old_program();
         to.compute_program_file_changes();
+        to.handle_global_file_order_change();
         to.handle_file_delete();
         to.handle_global_scope_change();
         to.handle_pending_emit();
@@ -63,12 +74,15 @@ struct FileChange {
     emit_diagnostics: Option<DiagnosticsCache>,
     semantic_diagnostics: Option<DiagnosticsCache>,
     emit_signature: Option<EmitSignature>,
+    // tsrs-only: the file changed and its old or new text declares an interface, or the old text is unknown.
+    declares_interface_before_or_after: bool,
 }
 
 struct ToProgramSnapshot {
     program: &'static CompilerProgram,
     old_program: Option<P<Program>>,
     snapshot: P<Snapshot>,
+    include_ambient_references: bool,
     global_file_removed: bool,
     // Files of the old state that the new program does not have (compute_program_file_changes).
     has_deleted_files: bool,
@@ -87,6 +101,38 @@ fn for_each_deleted_file(
         }
         true
     });
+}
+
+// programtosnapshot.go:225
+pub fn global_file_order_changed(old_snapshot: &Snapshot, new_snapshot: &Snapshot) -> bool {
+    // tsrs-only: the same program order has the same files affecting the global scope in the same order, the answer
+    // below; a watch cycle that keeps the file list skips the file info lookups.
+    if old_snapshot.file_order == new_snapshot.file_order {
+        return false;
+    }
+    let is_shared_global = |path: &Path| {
+        let old_info = old_snapshot.file_infos.load(path);
+        let new_info = new_snapshot.file_infos.load(path);
+        old_info.is_some_and(|info| info.affects_global_scope)
+            && new_info.is_some_and(|info| info.affects_global_scope)
+    };
+    let mut old_index = 0;
+    for path in &new_snapshot.file_order {
+        if !is_shared_global(path) {
+            continue;
+        }
+        while old_index < old_snapshot.file_order.len()
+            && !is_shared_global(&old_snapshot.file_order[old_index])
+        {
+            old_index += 1;
+        }
+        if old_index == old_snapshot.file_order.len() || old_snapshot.file_order[old_index] != *path
+        {
+            return true;
+        }
+        old_index += 1;
+    }
+    false
 }
 
 impl ToProgramSnapshot {
@@ -198,6 +244,15 @@ impl ToProgramSnapshot {
             })
         };
         let new_options = self.snapshot.options();
+        let canonical_diagnostics = self.program.uses_canonical_diagnostics();
+        let include_ambient_references = self.include_ambient_references;
+        let empty_ambient_module_files: AmbientModuleFiles =
+            Arc::new((Vec::new(), rustc_hash::FxHashSet::default(), Arc::new(Set::default())));
+        let needs_checker_references = |file: P<SourceFile>| {
+            include_ambient_references
+                || !file.imports().is_empty()
+                || !file.module_augmentations().is_empty()
+        };
         // programtosnapshot.go:91: Go queues the per-file work on a work group and lets each function store into the
         // snapshot's sync maps. Here the per-file work runs on the program's worker pool and only reads shared state;
         // its results are stored in file order afterwards, so the maps are filled in the same order as a sequential run.
@@ -218,15 +273,36 @@ impl ToProgramSnapshot {
             let implied_node_format =
                 self.program.get_source_file_meta_data(file.path()).implied_node_format;
             let affects_global_scope = file_affects_global_scope(file);
+            // tsrs-only: the same version has the same text, so the old state's answer still holds.
+            let declares_interface = canonical_diagnostics.then(|| {
+                old_file_info
+                    .as_ref()
+                    .filter(|old_file_info| old_file_info.version == version)
+                    .and_then(|old_file_info| old_file_info.declares_interface)
+                    .unwrap_or_else(|| contains_interface_declaration(file))
+            });
             let mut signature = String::new();
             let old_references = old.and_then(|old| old.referenced_map.get_references(file.path()));
             let new_references = if keeps_references(file) {
                 old_references.clone()
             } else {
                 let checker_references = checker_references.unwrap_or_else(|| {
+                    if !needs_checker_references(file) {
+                        return CheckerReferences {
+                            import_files: Vec::new(),
+                            augmentation_files: Vec::new(),
+                            ambient_module_files: Arc::clone(&empty_ambient_module_files),
+                        };
+                    }
                     let mut checker =
                         self.program.get_type_checker_for_file_exclusive(&Context::default(), file);
-                    checker_references_of(file, &mut checker, &ambient_module_files_by_checker)
+                    checker_references_of(
+                        file,
+                        &mut checker,
+                        &ambient_module_files_by_checker,
+                        include_ambient_references,
+                        &empty_ambient_module_files,
+                    )
                 });
                 referenced_files_of(
                     self.program,
@@ -242,6 +318,7 @@ impl ToProgramSnapshot {
                 emit_diagnostics: None,
                 semantic_diagnostics: None,
                 emit_signature: None,
+                declares_interface_before_or_after: false,
             };
             if let Some(old) = old {
                 if let Some(old_file_info) = old_file_info {
@@ -270,9 +347,14 @@ impl ToProgramSnapshot {
                             change.add_to_change_set = true;
                         }
                     }
+                    change.declares_interface_before_or_after = change.add_to_change_set
+                        && declares_interface.is_some_and(|declares| {
+                            declares || old_file_info.declares_interface != Some(false)
+                        });
                     signature = old_file_info.signature;
                 } else {
                     change.add_to_change_set = true;
+                    change.declares_interface_before_or_after = declares_interface == Some(true);
                 }
                 // Only this file's own entry in the change set matters, and the parallel phase does not write the set.
                 if !change.add_to_change_set && !self.snapshot.changed_files_set.has(file.path()) {
@@ -313,7 +395,13 @@ impl ToProgramSnapshot {
                 signature.clone_from(&version);
             }
             (
-                FileInfo { version, signature, affects_global_scope, implied_node_format },
+                FileInfo {
+                    version,
+                    signature,
+                    affects_global_scope,
+                    implied_node_format,
+                    declares_interface,
+                },
                 new_references,
                 change,
             )
@@ -328,18 +416,28 @@ impl ToProgramSnapshot {
                 // work on the worker pool. Without a pool of its own the program locks per file.
                 let checker_references: Vec<std::sync::OnceLock<CheckerReferences>> =
                     files.iter().map(|_| std::sync::OnceLock::new()).collect();
-                let looked_up: Vec<usize> =
-                    (0..files.len()).filter(|&i| !keeps_references(files[i])).collect();
+                let looked_up: Vec<usize> = (0..files.len())
+                    .filter(|&i| !keeps_references(files[i]) && needs_checker_references(files[i]))
+                    .collect();
                 let looked_up_files: Vec<P<SourceFile>> =
                     looked_up.iter().map(|&i| files[i]).collect();
-                let batched =
-                    self.program.for_each_checker_group(&looked_up_files, |checker, j, file| {
-                        let _ = checker_references[looked_up[j]].set(checker_references_of(
-                            file,
-                            checker,
-                            &ambient_module_files_by_checker,
-                        ));
-                    });
+                let batched = if looked_up_files.is_empty() {
+                    true
+                } else {
+                    self.program.for_each_checker_group(
+                        &tsrs_compiler::Context::default(),
+                        &looked_up_files,
+                        |checker, j, file| {
+                            let _ = checker_references[looked_up[j]].set(checker_references_of(
+                                file,
+                                checker,
+                                &ambient_module_files_by_checker,
+                                include_ambient_references,
+                                &empty_ambient_module_files,
+                            ));
+                        },
+                    )
+                };
                 let checker_references: Vec<Option<CheckerReferences>> = checker_references
                     .into_iter()
                     .map(|r| if batched { r.into_inner() } else { None })
@@ -347,7 +445,7 @@ impl ToProgramSnapshot {
                 if !batched {
                     // Create the checker pool before the parallel loop: its lazy initialization runs on the worker pool, and a
                     // worker that steals another file's function while initializing would re-enter the pool's OnceLock.
-                    if let Some(&first) = files.first() {
+                    if let Some(&first) = looked_up_files.first() {
                         drop(
                             self.program
                                 .get_type_checker_for_file_exclusive(&Context::default(), first),
@@ -365,7 +463,6 @@ impl ToProgramSnapshot {
 
         // Hash the actual virtual slots, not the deduplicated reference sets: an export alias can change edge
         // multiplicities without changing any source. The same lazily initialized table serves diagnostic reporting.
-        let canonical_diagnostics = self.program.uses_canonical_diagnostics();
         if canonical_diagnostics {
             let mut hash = xxhash_rust::xxh3::Xxh3::new();
             for &file in files {
@@ -383,20 +480,10 @@ impl ToProgramSnapshot {
         }
         // Source/order/option changes can change a merge's declarations even when its slots remain equal.
         // tsrs-only: a changed file moves a report site only by adding or removing a declaration of a merged
-        // interface, so it counts when its new or old text declares an interface. Without the old text (a program
-        // loaded from build info) every changed file counts. Counting every changed file made a comment edit in
-        // a watch recheck every checked file that declares an interface: 690 -> 70 ms per edit on vscode (#391).
-        let declares_interface_before_or_after = |file: P<SourceFile>| {
-            contains_interface_declaration(file.as_node())
-                || match old_compiler_program {
-                    Some(old_program) => {
-                        old_program.get_source_file_by_path(file.path()).is_some_and(|old_file| {
-                            old_file != file && contains_interface_declaration(old_file.as_node())
-                        })
-                    }
-                    None => true,
-                }
-        };
+        // interface, so it counts when its new or old text declares an interface. The old answer comes from the old
+        // state's file info (build info `tsrsInterfaceFiles`); when it is unknown, the file counts. Counting every
+        // changed file made each edit recheck every checked file that declares an interface: 690 -> 70 ms per
+        // watch edit on vscode (#391).
         let refresh_interface_diagnostics = reporting_policy_changed
             || canonical_diagnostics
                 && old.is_some_and(|old| {
@@ -405,15 +492,15 @@ impl ToProgramSnapshot {
                         || old.options().skip_default_lib_check
                             != new_options.skip_default_lib_check
                         || !deleted_files.is_empty()
-                        || files.iter().zip(&results).any(|(&file, (_, _, change))| {
-                            change.add_to_change_set && declares_interface_before_or_after(file)
-                        })
+                        || results
+                            .iter()
+                            .any(|(_, _, change)| change.declares_interface_before_or_after)
                 });
         for (&file, (info, new_references, mut change)) in files.iter().zip(results) {
             if refresh_interface_diagnostics
                 && change.semantic_diagnostics.is_some()
                 && !self.program.skip_type_checking(file, false)
-                && contains_interface_declaration(file.as_node())
+                && info.declares_interface.unwrap_or_else(|| contains_interface_declaration(file))
             {
                 change.semantic_diagnostics = None;
             }
@@ -487,6 +574,21 @@ impl ToProgramSnapshot {
         }
     }
 
+    // programtosnapshot.go:214
+    fn handle_global_file_order_change(&self) {
+        let Some(old_program) = self.old_program else {
+            return;
+        };
+        if !global_file_order_changed(&old_program.snapshot, &self.snapshot) {
+            return;
+        }
+        for &file in self.program.get_source_files() {
+            self.snapshot.add_file_to_change_set(file.path().clone());
+            self.snapshot.semantic_diagnostics_per_file.delete(file.path());
+            self.snapshot.emit_diagnostics_per_file.delete(file.path());
+        }
+    }
+
     // programtosnapshot.go:180
     fn handle_global_scope_change(&self) {
         if self.old_program.is_none() || self.global_file_removed {
@@ -546,8 +648,30 @@ impl ToProgramSnapshot {
     }
 }
 
-fn contains_interface_declaration(node: P<Node>) -> bool {
-    ast::is_interface_declaration(node) || node.for_each_child(&mut contains_interface_declaration)
+fn contains_interface_declaration(file: P<SourceFile>) -> bool {
+    fn in_node(node: P<Node>) -> bool {
+        ast::is_interface_declaration(node) || node.for_each_child(&mut in_node)
+    }
+    fn in_statements(statements: &[P<Node>]) -> bool {
+        statements.iter().any(|&statement| {
+            ast::is_interface_declaration(statement)
+                || ast::is_module_declaration(statement) && in_module_body(statement)
+        })
+    }
+    fn in_module_body(module: P<Node>) -> bool {
+        match module.as_module_declaration().body() {
+            Some(body) if ast::is_module_block(body) => in_statements(body.statements()),
+            Some(body) if ast::is_module_declaration(body) => in_module_body(body),
+            _ => false,
+        }
+    }
+    // A declaration file declares interfaces only in its statements and its module bodies. Walking its classes and
+    // type literals too would parse the member lists the fast preset leaves lazy in declaration files.
+    if file.is_declaration_file() {
+        in_statements(file.statements().nodes())
+    } else {
+        in_node(file.as_node())
+    }
 }
 
 // programtosnapshot.go:235
@@ -647,6 +771,8 @@ fn checker_references_of(
     file: P<SourceFile>,
     checker: &mut Checker,
     ambient_module_files_by_checker: &AmbientModuleFilesByChecker,
+    include_ambient_references: bool,
+    empty_ambient_module_files: &AmbientModuleFiles,
 ) -> CheckerReferences {
     let mut import_files: Vec<P<SourceFile>> = Vec::new();
     let mut augmentation_files: Vec<P<SourceFile>> = Vec::new();
@@ -665,29 +791,36 @@ fn checker_references_of(
             module_name,
         );
     }
-    // From ambient modules. A checker's ambient modules and their declarations are fixed once it is initialized,
-    // so their declaring files are collected once per checker and only filtered per file.
-    let key = std::ptr::from_ref::<Checker>(&*checker) as usize;
-    let declaring_files = ambient_module_files_by_checker.lock().unwrap().get(&key).cloned();
-    let ambient_module_files = declaring_files.unwrap_or_else(|| {
-        let mut declaring_files = Vec::new();
-        let mut seen: rustc_hash::FxHashSet<P<SourceFile>> = rustc_hash::FxHashSet::default();
-        declaring_files.extend(
-            checker
-                .get_ambient_modules()
-                .into_iter()
-                .flat_map(|ambient_module| ambient_module.declarations().iter().copied())
-                .filter_map(ast::get_source_file_of_node)
-                .filter(|&file| seen.insert(file)),
-        );
-        let mut paths = Set::default();
-        paths.m.reserve(declaring_files.len());
-        paths.m.extend(declaring_files.iter().map(|f| f.path().clone()));
-        let declaring_files =
-            std::sync::Arc::new((declaring_files, seen, std::sync::Arc::new(paths)));
-        ambient_module_files_by_checker.lock().unwrap().insert(key, Arc::clone(&declaring_files));
-        declaring_files
-    });
+    let ambient_module_files = if include_ambient_references {
+        // From ambient modules. A checker's ambient modules and their declarations are fixed once it is initialized,
+        // so their declaring files are collected once per checker and only filtered per file.
+        let key = std::ptr::from_ref::<Checker>(&*checker) as usize;
+        let declaring_files = ambient_module_files_by_checker.lock().unwrap().get(&key).cloned();
+        declaring_files.unwrap_or_else(|| {
+            let mut declaring_files = Vec::new();
+            let mut seen: rustc_hash::FxHashSet<P<SourceFile>> = rustc_hash::FxHashSet::default();
+            declaring_files.extend(
+                checker
+                    .get_ambient_modules()
+                    .into_iter()
+                    .flat_map(|ambient_module| ambient_module.declarations().iter().copied())
+                    .filter_map(ast::get_source_file_of_node)
+                    .filter(|&file| seen.insert(file)),
+            );
+            let mut paths = Set::default();
+            paths.m.reserve(declaring_files.len());
+            paths.m.extend(declaring_files.iter().map(|f| f.path().clone()));
+            let declaring_files =
+                std::sync::Arc::new((declaring_files, seen, std::sync::Arc::new(paths)));
+            ambient_module_files_by_checker
+                .lock()
+                .unwrap()
+                .insert(key, Arc::clone(&declaring_files));
+            declaring_files
+        })
+    } else {
+        Arc::clone(empty_ambient_module_files)
+    };
     CheckerReferences { import_files, augmentation_files, ambient_module_files }
 }
 
@@ -744,11 +877,12 @@ fn referenced_files_of(
         // An old set whose shared part has the same paths, minus the same file, is equal when the own parts are: both
         // own parts leave out the rest of the shared paths. Comparing the shared parts once per pair of sets instead
         // of once per file matters when every file shares several hundred ambient module files.
-        let same_shared = old.shared().is_some_and(|(old_shared, old_skip)| {
-            old_skip == file_is_ambient.then(|| file.path())
-                && shared_ambient_paths.same(old_shared, ambient_paths)
+        let old_own = old.split_parts().and_then(|(old_own, old_shared, old_skip)| {
+            (old_skip == file_is_ambient.then(|| file.path())
+                && shared_ambient_paths.same(old_shared, ambient_paths))
+            .then_some(old_own)
         });
-        let equal = if same_shared {
+        let equal = if let Some(old_own) = old_own {
             let mut own: Vec<&Path> = import_files
                 .iter()
                 .chain(&augmentation_files)
@@ -758,7 +892,7 @@ fn referenced_files_of(
                 .collect();
             own.sort_unstable();
             own.dedup();
-            own.len() == old.own().len() && own.iter().all(|p| old.own().has(p))
+            own.len() == old_own.len() && own.iter().all(|p| old_own.has(p))
         } else {
             references_equal(
                 program,

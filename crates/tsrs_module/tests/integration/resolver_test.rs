@@ -7,7 +7,7 @@ use std::sync::{Condvar, Mutex, mpsc};
 use std::time::{Duration, SystemTime};
 
 use tsrs_core::collections::new_ordered_map_with_size_hint;
-use tsrs_core::{CompilerOptions, ModuleKind, ModuleResolutionKind, P, ScriptTarget};
+use tsrs_core::{CompilerOptions, ModuleKind, ModuleResolutionKind, P, ScriptTarget, Tristate};
 use tsrs_vfs::{Entries, FS, FileInfo, vfstest};
 
 use tsrs_module::packagejson::InfoCacheEntryExt;
@@ -151,6 +151,135 @@ fn test_resolve_dynamic_dotted_directory() {
     assert_eq!(resolved, TARGET);
 }
 
+// A type root under a dynamic (non-`file:`) URI, such as a document in a virtual workspace. The file encoding and
+// the directory encoding of `~ts-uri-escape~thing.d.ts` differ: the file encoding keeps the `.d.ts` extension
+// outside the escape. Go `getCandidateFromTypeRoot` (resolver.go:659) keeps both encodings, and the directory
+// lookup uses the directory encoding (resolver.go:1823). The expected traces come from tsgo at the pinned commit.
+const DYNAMIC_TYPE_ROOT: &str = "^/~ts-uri~/custom/ts-nul-authority/types";
+const DYNAMIC_TYPE_ROOT_FILE: &str = "^/~ts-uri~/custom/ts-nul-authority/types/~ts-uri-escape~7e74732d7572692d6573636170657e7468696e67~.d.ts";
+const DYNAMIC_TYPE_ROOT_INDEX: &str = "^/~ts-uri~/custom/ts-nul-authority/types/~ts-uri-escape~7e74732d7572692d6573636170657e7468696e672e642e7473~/index.d.ts";
+
+// Resolves `~ts-uri-escape~thing.d.ts` from `$CWD/a.ts` with the type root `$ROOT`, where only `target` exists. The
+// result is the resolved file name and the trace. In the trace, `$NAME`, `$CWD`, `$FILE`, `$DIRECTORY` and `$ROOT`
+// replace the name and the paths.
+fn resolve_in_dynamic_type_root(target: &str, module: bool) -> (String, Vec<String>) {
+    const CWD: &str = "^/~ts-uri~/custom/ts-nul-authority/";
+    const NAME: &str = "~ts-uri-escape~thing.d.ts";
+    let fs = vfstest::from_map(
+        [
+            (format!("{DYNAMIC_TYPE_ROOT}/keep"), ""),
+            (target.to_string(), "declare const value: number;"),
+        ],
+        true,
+    );
+    let resolver = new_resolver(ResolverOptions::new(
+        host(fs, CWD),
+        P::new(CompilerOptions {
+            module_resolution: ModuleResolutionKind::BUNDLER,
+            type_roots: Some(vec![DYNAMIC_TYPE_ROOT.to_string()]),
+            trace_resolution: Tristate::True,
+            ..Default::default()
+        }),
+    ));
+    let source = format!("{CWD}a.ts");
+    let (resolved, trace) = if module {
+        let (resolved, trace) =
+            resolver.resolve_module_name(NAME, &source, ModuleKind::COMMON_JS, None).unwrap();
+        (resolved.resolved_file_name.to_string(), trace)
+    } else {
+        let (resolved, trace) =
+            resolver.resolve_type_reference_directive(NAME, &source, ModuleKind::COMMON_JS, None);
+        (resolved.resolved_file_name.to_string(), trace)
+    };
+    let directory = DYNAMIC_TYPE_ROOT_INDEX.strip_suffix("/index.d.ts").unwrap();
+    let trace = trace
+        .iter()
+        .map(|t| {
+            format!("{}|{}", t.message.key(), t.args.join("|"))
+                .replace(DYNAMIC_TYPE_ROOT_FILE, "$FILE")
+                .replace(directory, "$DIRECTORY")
+                .replace(DYNAMIC_TYPE_ROOT, "$ROOT")
+                .replace(CWD, "$CWD/")
+                .replace(NAME, "$NAME")
+        })
+        .collect();
+    (resolved, trace)
+}
+
+fn trace_lines(expected: &str) -> Vec<String> {
+    expected.lines().map(str::trim).filter(|line| !line.is_empty()).map(String::from).collect()
+}
+
+#[test]
+fn test_dynamic_type_root_directory_uses_directory_encoding() {
+    let (resolved, trace) = resolve_in_dynamic_type_root(DYNAMIC_TYPE_ROOT_INDEX, false);
+    assert_eq!(resolved, DYNAMIC_TYPE_ROOT_INDEX);
+    assert_eq!(
+        trace,
+        trace_lines(
+            "
+            Resolving_type_reference_directive_0_containing_file_1_root_directory_2_6116|$NAME|$CWD/a.ts|$ROOT
+            Resolving_with_primary_search_path_0_6121|$ROOT
+            File_name_0_has_a_1_extension_stripping_it_6132|$FILE|.d.ts
+            File_0_does_not_exist_6096|$FILE
+            File_0_does_not_exist_6096|$FILE.d.ts
+            File_0_does_not_exist_6096|$DIRECTORY/package.json
+            File_0_exists_use_it_as_a_name_resolution_result_6097|$DIRECTORY/index.d.ts
+            Resolving_real_path_for_0_result_1_6130|$DIRECTORY/index.d.ts|$DIRECTORY/index.d.ts
+            Type_reference_directive_0_was_successfully_resolved_to_1_primary_Colon_2_6119|$NAME|$DIRECTORY/index.d.ts|true
+            "
+        )
+    );
+}
+
+#[test]
+fn test_dynamic_type_root_file_uses_file_encoding() {
+    let (resolved, trace) = resolve_in_dynamic_type_root(DYNAMIC_TYPE_ROOT_FILE, false);
+    assert_eq!(resolved, DYNAMIC_TYPE_ROOT_FILE);
+    assert_eq!(
+        trace,
+        trace_lines(
+            "
+            Resolving_type_reference_directive_0_containing_file_1_root_directory_2_6116|$NAME|$CWD/a.ts|$ROOT
+            Resolving_with_primary_search_path_0_6121|$ROOT
+            File_name_0_has_a_1_extension_stripping_it_6132|$FILE|.d.ts
+            File_0_exists_use_it_as_a_name_resolution_result_6097|$FILE
+            Resolving_real_path_for_0_result_1_6130|$FILE|$FILE
+            Type_reference_directive_0_was_successfully_resolved_to_1_primary_Colon_2_6119|$NAME|$FILE|true
+            "
+        )
+    );
+}
+
+// Go `resolveFromTypeRoot` (resolver.go:678): the module resolution fallback builds the same candidate.
+#[test]
+fn test_dynamic_type_root_module_fallback_uses_directory_encoding() {
+    let (resolved, trace) = resolve_in_dynamic_type_root(DYNAMIC_TYPE_ROOT_INDEX, true);
+    assert_eq!(resolved, DYNAMIC_TYPE_ROOT_INDEX);
+    assert_eq!(
+        trace,
+        trace_lines(
+            "
+            Resolving_module_0_from_1_6086|$NAME|$CWD/a.ts
+            Explicitly_specified_module_resolution_kind_Colon_0_6087|Bundler
+            Resolving_in_0_mode_with_conditions_1_6402|CJS|'require', 'types'
+            File_0_does_not_exist_6096|$CWD/package.json
+            Loading_module_0_from_node_modules_folder_target_file_types_Colon_1_6098|$NAME|TypeScript, JavaScript, Declaration, JSON
+            Searching_all_ancestor_node_modules_directories_for_preferred_extensions_Colon_0_6417|TypeScript, Declaration
+            Directory_0_does_not_exist_skipping_all_lookups_in_it_6148|$CWD/node_modules
+            Searching_all_ancestor_node_modules_directories_for_fallback_extensions_Colon_0_6418|JavaScript, JSON
+            Directory_0_does_not_exist_skipping_all_lookups_in_it_6148|$CWD/node_modules
+            File_name_0_has_a_1_extension_stripping_it_6132|$FILE|.d.ts
+            File_0_does_not_exist_6096|$FILE
+            File_0_does_not_exist_6096|$FILE.d.ts
+            File_0_does_not_exist_6096|$DIRECTORY/package.json
+            File_0_exists_use_it_as_a_name_resolution_result_6097|$DIRECTORY/index.d.ts
+            Module_name_0_was_successfully_resolved_to_1_6089|$NAME|$DIRECTORY/index.d.ts
+            "
+        )
+    );
+}
+
 #[test]
 fn test_root_dirs_rejects_unrepresentable_disk_segments() {
     for source in [
@@ -252,6 +381,31 @@ fn test_generated_dynamic_entrypoint_specifier_resolves_encoded_file() {
     let (resolved, _) =
         resolver.resolve_module_name(SPECIFIER, SOURCE, ModuleKind::ES_NEXT, None).unwrap();
     assert_eq!(resolved.resolved_file_name, FILE);
+}
+
+#[test]
+fn test_package_patterns_with_overlapping_prefix_and_trailer() {
+    let fs = vfstest::from_map(
+        [
+            ("/repo/index.ts", ""),
+            ("/repo/package.json", r##"{"imports":{"#a*a":"./specific.ts","#*":"./*.ts"}}"##),
+            ("/repo/a.ts", ""),
+            ("/repo/specific.ts", ""),
+            (
+                "/repo/node_modules/pkg/package.json",
+                r#"{"exports":{"./*/index":"./src/*/index.d.ts"}}"#,
+            ),
+        ],
+        true,
+    );
+    let resolver = new_resolver(ResolverOptions::new(host(fs, "/repo"), bundler_options()));
+    let resolve = |name| {
+        resolver.resolve_module_name(name, "/repo/index.ts", ModuleKind::ES_NEXT, None).unwrap().0
+    };
+
+    assert!(!resolve("pkg/index").is_resolved());
+    assert_eq!(resolve("#a").resolved_file_name, "/repo/a.ts");
+    assert_eq!(resolve("#aa").resolved_file_name, "/repo/specific.ts");
 }
 
 // Regression test for https://github.com/microsoft/TypeScript/tsc/issues/3526.
@@ -702,4 +856,228 @@ fn test_resolve_peer_dependency_nil_contents_race() {
             .expect("resolver panicked due to nil Contents dereference");
         assert!(second_result.1, "{:?} failed to resolve pkg", second_result.0);
     });
+}
+
+// resolver_test.go TestExtraExtensionResolution
+#[test]
+fn test_extra_extension_resolution() {
+    for use_case_sensitive_file_names in [true, false] {
+        let fs = vfstest::from_map(
+            [
+                ("/project/blob.toml", ""),
+                ("/project/other.toml", ""),
+                ("/project/other.d.toml.ts", ""),
+                ("/project/not-mapped.toml", ""),
+                ("/project/other.part.d.toml.ts", ""),
+                ("/project/other.d.part.toml.ts", ""),
+            ],
+            use_case_sensitive_file_names,
+        );
+        let host = host(fs, "/project");
+        let mut options = ResolverOptions::new(
+            host,
+            P::new(CompilerOptions {
+                module_resolution: ModuleResolutionKind::BUNDLER,
+                ..Default::default()
+            }),
+        );
+        options.extra_extensions = vec![".toml".to_string(), ".part.toml".to_string()];
+        let resolver = new_resolver(options);
+        let data = resolver.get_resolution_data().clone_data();
+        let clone = data.get().new_resolver(host);
+        for rebound in [&resolver, &clone] {
+            let resolve = |name: &str| {
+                rebound
+                    .resolve_module_name(name, "/project/main.ts", ModuleKind::ES_NEXT, None)
+                    .unwrap()
+                    .0
+            };
+            let mapped = resolve("./blob.toml");
+            assert_eq!(mapped.resolved_file_name, "/project/blob.toml");
+            assert!(mapped.resolved_using_extra_extensions);
+            let other = resolve("./other.toml");
+            assert_eq!(other.resolved_file_name, "/project/other.toml");
+            assert!(other.resolved_using_extra_extensions);
+            let composite = resolve("./other.part.toml");
+            assert_eq!(composite.resolved_file_name, "/project/other.d.part.toml.ts");
+            assert!(!composite.resolved_using_extra_extensions);
+            let unfiltered = resolve("./not-mapped.toml");
+            assert_eq!(unfiltered.resolved_file_name, "/project/not-mapped.toml");
+            assert!(unfiltered.resolved_using_extra_extensions);
+        }
+    }
+}
+
+// resolver_test.go TestExtraExtensionTypeReferenceDirectives
+#[test]
+fn test_extra_extension_type_reference_directives() {
+    let fs = vfstest::from_map(
+        [
+            ("/project/file.box", ""),
+            ("/project/shimmed.box", ""),
+            ("/project/shimmed.d.box.ts", ""),
+            ("/project/types/pkg/package.json", r#"{"types":"./index.box"}"#),
+            ("/project/types/pkg/index.box", ""),
+            ("/project/types/shimmed-pkg/package.json", r#"{"types":"./index.box"}"#),
+            ("/project/types/shimmed-pkg/index.box", ""),
+            ("/project/types/shimmed-pkg/index.d.box.ts", ""),
+        ],
+        true,
+    );
+    let host = host(fs, "/project");
+    for (type_roots, name, expected) in [
+        (vec![], "./file.box", ""),
+        (vec![], "./shimmed.box", "/project/shimmed.d.box.ts"),
+        (vec!["/project/types"], "pkg", ""),
+        (vec!["/project/types"], "shimmed-pkg", "/project/types/shimmed-pkg/index.d.box.ts"),
+    ] {
+        let mut options = ResolverOptions::new(
+            host,
+            P::new(CompilerOptions {
+                type_roots: Some(type_roots.into_iter().map(str::to_string).collect()),
+                ..Default::default()
+            }),
+        );
+        options.extra_extensions = vec![".box".to_string()];
+        let resolver = new_resolver(options);
+        let (result, _) = resolver.resolve_type_reference_directive(
+            name,
+            "/project/main.ts",
+            ModuleKind::NONE,
+            None,
+        );
+        assert_eq!(result.resolved_file_name, expected, "{name}");
+    }
+}
+
+// resolver_test.go TestExtraExtensionModuleFromTypeRoots
+#[test]
+fn test_extra_extension_module_from_type_roots() {
+    let fs = vfstest::from_map([("/project/types/data.box", "")], true);
+    let mut options = ResolverOptions::new(
+        host(fs, "/project"),
+        P::new(CompilerOptions {
+            module_resolution: ModuleResolutionKind::BUNDLER,
+            type_roots: Some(vec!["/project/types".to_string()]),
+            ..Default::default()
+        }),
+    );
+    options.extra_extensions = vec![".box".to_string()];
+    let resolver = new_resolver(options);
+    let (result, _) = resolver
+        .resolve_module_name("data.box", "/project/main.ts", ModuleKind::ES_NEXT, None)
+        .unwrap();
+    assert_eq!(result.resolved_file_name, "/project/types/data.box");
+    assert!(result.resolved_using_extra_extensions);
+}
+
+// resolver_test.go TestExtraExtensionModuleSuffixes
+#[test]
+fn test_extra_extension_module_suffixes() {
+    for (name, target, has_source) in [
+        ("suffixed source", "/project/blob.native.toml", true),
+        ("declaration fallback", "/project/blob.d.toml.native.ts", false),
+    ] {
+        let mut files = vec![("/project/blob.d.toml.native.ts", "")];
+        if has_source {
+            files.push(("/project/blob.native.toml", ""));
+            files.push(("/project/blob.toml", ""));
+        }
+        let fs = vfstest::from_map(files, true);
+        let mut options = ResolverOptions::new(
+            host(fs, "/project"),
+            P::new(CompilerOptions {
+                module_resolution: ModuleResolutionKind::BUNDLER,
+                module_suffixes: Some(vec![".native".to_string(), String::new()]),
+                ..Default::default()
+            }),
+        );
+        options.extra_extensions = vec![".toml".to_string()];
+        let resolver = new_resolver(options);
+        let (result, _) = resolver
+            .resolve_module_name("./blob.toml", "/project/main.ts", ModuleKind::ES_NEXT, None)
+            .unwrap();
+        assert_eq!(result.resolved_file_name, target, "{name}");
+        assert_eq!(result.resolved_using_extra_extensions, has_source, "{name}");
+    }
+}
+
+// resolver_test.go TestCompoundExtraExtensionModuleSuffixes
+#[test]
+fn test_compound_extra_extension_module_suffixes() {
+    let native = || Some(vec![".native".to_string(), String::new()]);
+    for (name, target, suffixes, has_source, only_shorter) in [
+        ("no suffix fallback", "/project/blob.d.part.toml.ts", None, false, false),
+        (
+            "empty suffix fallback",
+            "/project/blob.d.part.toml.ts",
+            Some(vec![String::new()]),
+            false,
+            false,
+        ),
+        ("native suffix fallback", "/project/blob.d.part.toml.native.ts", native(), false, false),
+        (
+            "native-only suffix fallback",
+            "/project/blob.d.part.toml.native.ts",
+            Some(vec![".native".to_string()]),
+            false,
+            false,
+        ),
+        ("suffixed source", "/project/blob.native.part.toml", native(), true, false),
+        ("shorter extension fallback", "/project/blob.part.d.toml.ts", None, false, true),
+        (
+            "shorter empty suffix fallback",
+            "/project/blob.part.d.toml.ts",
+            Some(vec![String::new()]),
+            false,
+            true,
+        ),
+        (
+            "shorter native suffix fallback",
+            "/project/blob.part.d.toml.native.ts",
+            native(),
+            false,
+            true,
+        ),
+        (
+            "shorter native-only suffix fallback",
+            "/project/blob.part.d.toml.native.ts",
+            Some(vec![".native".to_string()]),
+            false,
+            true,
+        ),
+    ] {
+        let mut files = vec![
+            ("/project/blob.part.d.toml.ts", ""),
+            ("/project/blob.d.part.toml.ts", ""),
+            ("/project/blob.part.d.toml.native.ts", ""),
+            ("/project/blob.d.part.toml.native.ts", ""),
+        ];
+        if only_shorter {
+            files.retain(|(path, _)| {
+                *path != "/project/blob.d.part.toml.ts"
+                    && *path != "/project/blob.d.part.toml.native.ts"
+            });
+        }
+        if has_source {
+            files.push(("/project/blob.native.part.toml", ""));
+            files.push(("/project/blob.part.toml", ""));
+        }
+        let fs = vfstest::from_map(files, true);
+        let mut options = ResolverOptions::new(
+            host(fs, "/project"),
+            P::new(CompilerOptions {
+                module_resolution: ModuleResolutionKind::BUNDLER,
+                module_suffixes: suffixes,
+                ..Default::default()
+            }),
+        );
+        options.extra_extensions = vec![".toml".to_string(), ".part.toml".to_string()];
+        let resolver = new_resolver(options);
+        let (result, _) = resolver
+            .resolve_module_name("./blob.part.toml", "/project/main.ts", ModuleKind::ES_NEXT, None)
+            .unwrap();
+        assert_eq!(result.resolved_file_name, target, "{name}");
+        assert_eq!(result.resolved_using_extra_extensions, has_source, "{name}");
+    }
 }

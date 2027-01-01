@@ -10,6 +10,7 @@ mod change {
     mod trackerimpl_test;
 }
 mod completions_smoke_test;
+mod file_rename_test;
 mod findallreferences_test;
 mod format {
     mod api_test;
@@ -30,3 +31,5 @@ mod lsutil {
 }
 mod refs_smoke_test;
 mod string_completions_test;
+
+mod concurrent_test;

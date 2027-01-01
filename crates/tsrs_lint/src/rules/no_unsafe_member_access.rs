@@ -55,12 +55,21 @@ impl NoUnsafeMemberAccess {
         }
         let mut parent = node.parent().expect("member parent");
         while parent.kind() != Kind::SourceFile {
-            if parent.kind() == Kind::HeritageClause {
+            let ancestor = parent.parent().expect("member ancestor");
+            if parent.kind() == Kind::HeritageClause
+                && (parent.as_heritage_clause().token == Kind::ImplementsKeyword
+                    || ancestor.kind() == Kind::InterfaceDeclaration)
+            {
                 return State::Safe;
             }
-            parent = parent.parent().expect("member ancestor");
+            parent = ancestor;
         }
-        let expression = node.expression().unwrap();
+        let mut expression = node.expression().unwrap();
+        // Parentheses end an optional chain, so `(a?.b).c` is a separate ChainExpression in ESTree.
+        let inner = ast::skip_parentheses(expression);
+        if !ast::is_optional_chain(inner) {
+            expression = inner;
+        }
         if ast::is_access_expression(expression)
             && self.check_member_expression(expression, context) == State::Unsafe
         {

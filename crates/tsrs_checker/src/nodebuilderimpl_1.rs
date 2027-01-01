@@ -1,5 +1,4 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use tsrs_ast as ast;
 use tsrs_ast::*;
@@ -27,11 +26,6 @@ pub(crate) fn new_node_builder_impl(
     // A builder whose emit context is a per-file scratch one (emit's requests) dies with that file, and so do its
     // state and caches (notes/mem-emit-regions.md).
     let scratch = e.factory.is_scratch();
-    // The map is shared with the caller (Go map semantics): language service code reads it back.
-    let id_to_symbol = match id_to_symbol {
-        Some(id_to_symbol) => id_to_symbol,
-        None => P::new_in(scratch, RefCell::new(FxHashMap::default())),
-    };
     let b = P::new_in(
         scratch,
         NodeBuilderImpl {
@@ -41,6 +35,7 @@ pub(crate) fn new_node_builder_impl(
             links: tsrs_core::LinkStore::new_scratch(scratch),
             symbol_links: tsrs_core::LinkStore::new_scratch(scratch),
             ctx: Cell::new(None),
+            shape_types: Cell::new(0),
             clone_binding_name_visitor: std::cell::OnceCell::new(),
             id_to_symbol,
             checker_slot: P::new_in(scratch, CheckerSlot::default()),
@@ -231,10 +226,10 @@ impl NodeBuilderImpl {
         }
     }
 
-    // nodebuilderimpl.go:272
+    // nodebuilderimpl.go:273
     pub(crate) fn append_reference_to_type(
         &self,
-        c: &mut Checker,
+        _c: &mut Checker,
         root: P<Node>,
         ref_: P<Node>,
     ) -> P<Node> {
@@ -277,22 +272,15 @@ impl NodeBuilderImpl {
             );
         } else if is_type_reference_node(root) {
             let type_ref = root.as_type_reference_node();
-            let type_arguments = root.type_argument_list();
-            if self.ctx().flags.get().intersects(Flags::UseInstantiationExpressions)
-                && type_arguments.is_some()
-                && !type_arguments.unwrap().nodes().is_empty()
-            {
-                let access = self.create_access_expression(type_ref.type_name);
-                let mut expr =
-                    self.create_expression_with_type_arguments(c, access, type_arguments);
-                expr = get_access_stack(ref_).into_iter().fold(expr, |mut expr, id| {
-                    expr = self.f.new_property_access_expression(expr, None, id, NodeFlags::None);
-
-                    expr
-                });
-                return expr;
-            }
             let mut type_name: P<Node> = type_ref.type_name;
+            if self.ctx().flags.get().intersects(Flags::UseInstantiationExpressions)
+                && let Some(type_arguments) = root.type_argument_list()
+                && !type_arguments.nodes().is_empty()
+            {
+                // The root's type arguments belong to its last name, ahead of the
+                // appended names.
+                self.e.set_display_type_arguments(get_last_identifier(type_name), type_arguments);
+            }
             type_name = get_access_stack(ref_).into_iter().fold(type_name, |mut type_name, id| {
                 type_name = self.f.new_qualified_name(type_name, id);
 
@@ -300,17 +288,19 @@ impl NodeBuilderImpl {
             });
             return self.f.update_type_reference_node(root, type_name, ref_.type_argument_list());
         }
-        let mut expr = self.create_access_expression(root);
-        expr = get_access_stack(ref_).into_iter().fold(expr, |mut expr, id| {
-            expr = self.f.new_property_access_expression(expr, None, id, NodeFlags::None);
-
-            expr
-        });
-        expr
+        debug::fail_bad_syntax_kind(&root.kind_string(), &[])
     }
 }
 
-// nodebuilderimpl.go:325
+// nodebuilderimpl.go:322
+pub(crate) fn get_last_identifier(name: P<Node>) -> P<Node> {
+    if is_qualified_name(name) {
+        return name.as_qualified_name().right;
+    }
+    name
+}
+
+// nodebuilderimpl.go:329
 fn get_access_stack(ref_: P<Node>) -> Vec<P<Node>> {
     let mut state: P<Node> = ref_.as_type_reference_node().type_name;
     let mut ids: Vec<P<Node>> = vec![];
@@ -323,7 +313,7 @@ fn get_access_stack(ref_: P<Node>) -> Vec<P<Node>> {
     ids
 }
 
-// nodebuilderimpl.go:337
+// nodebuilderimpl.go:368
 pub(crate) fn is_class_instance_side(c: &mut Checker, t: P<Type>) -> bool {
     t.symbol().is_some()
         && t.symbol().unwrap().flags().intersects(SymbolFlags::Class)
@@ -500,14 +490,7 @@ impl NodeBuilderImpl {
             resolved_symbol = c.resolve_alias(symbol);
         }
 
-        if c.is_symbol_accessible(
-            Some(symbol),
-            self.ctx().enclosing_declaration.get(),
-            meaning,
-            false,
-        )
-        .accessibility
-            != SymbolAccessibility::Accessible
+        if !c.symbol_is_visible(Some(symbol), self.ctx().enclosing_declaration.get(), meaning, true)
         {
             return None;
         }
@@ -685,9 +668,10 @@ impl NodeBuilderImpl {
             c.object_types_without_abstract_construct_signatures.insert(t, t);
             return t;
         }
+        let members = c.get_members(t);
         let type_copy = c.new_anonymous_type(
             t.symbol(),
-            st.members(),
+            members,
             st.call_signatures(),
             &construct_signatures,
             st.index_infos(),
@@ -890,7 +874,9 @@ impl NodeBuilderImpl {
                 if import_mode_override == RESOLUTION_MODE_NONE {
                     // If ultimately we can only name the symbol with a reference that dives into a `node_modules` folder, we should error
                     // since declaration files with these kinds of references are liable to fail when published :(
-                    self.ctx().encountered_error.set(true);
+                    if !self.prints_shape_text() {
+                        self.ctx().encountered_error.set(true);
+                    }
                     self.tracker().report_likely_unsafe_import_required_error(
                         old_specifier_result.specifier,
                         symbol.name(),
@@ -906,6 +892,7 @@ impl NodeBuilderImpl {
             let lit = self
                 .f
                 .new_literal_type_node(self.new_string_literal(c, specifier_result.specifier));
+            self.mark_module(lit, chain[0], chain.get(1).copied());
             let ctx = self.ctx();
             ctx.approximate_length
                 .set(ctx.approximate_length.get() + specifier_result.specifier.len() + 10); // specifier + import("")
@@ -924,50 +911,47 @@ impl NodeBuilderImpl {
                 ));
             }
 
-            let split_node = get_topmost_indexed_access_type(non_root_parts.unwrap());
-            let split = split_node.as_indexed_access_type_node();
-            let qualifier = split.object_type.as_type_reference_node().type_name;
-            return Some(self.f.new_indexed_access_type_node(
-                self.f.new_import_type_node(
-                    is_type_of,
-                    lit,
-                    attributes,
-                    Some(qualifier),
-                    type_parameter_nodes,
-                ),
-                split.index_type,
-            ));
+            let mut access = non_root_parts.unwrap();
+            let mut indices = Vec::new();
+            while is_indexed_access_type_node(access) {
+                let indexed = access.as_indexed_access_type_node();
+                indices.push(indexed.index_type);
+                access = indexed.object_type;
+            }
+            let (is_type_of, qualifier) = if is_parenthesized_type_node(access) {
+                (true, access.as_parenthesized_type_node().type_.as_type_query_node().expr_name)
+            } else {
+                (is_type_of, access.as_type_reference_node().type_name)
+            };
+            let mut rebuilt = self.f.new_import_type_node(
+                is_type_of,
+                lit,
+                attributes,
+                Some(qualifier),
+                type_parameter_nodes,
+            );
+            for index in indices.into_iter().rev() {
+                rebuilt = self.f.new_indexed_access_type_node(rebuilt, index);
+            }
+            return Some(rebuilt);
         }
 
         let entity_name =
             self.create_access_from_symbol_chain(c, &chain, chain.len() - 1, 0, type_arguments);
         if is_indexed_access_type_node(entity_name) {
+            self.mark_module(entity_name, chain[0], None);
             return Some(entity_name); // Indexed accesses can never be `typeof`
         }
-        if is_entity_name(entity_name) {
-            if is_type_of {
-                return Some(self.f.new_type_query_node(entity_name, None));
-            }
-            return Some(self.f.new_type_reference_node(entity_name, type_arguments));
-        }
-        if is_type_of && is_expression_with_type_arguments(entity_name) {
-            let expr = entity_name.as_expression_with_type_arguments();
-            return Some(self.f.new_type_query_node(
-                self.f.deep_clone_node(Some(expr.expression)).unwrap(),
-                expr.type_arguments.get(),
-            ));
-        }
-        Some(entity_name)
+        assert!(is_entity_name(entity_name));
+        let node = if is_type_of {
+            self.f.new_type_query_node(entity_name, type_arguments)
+        } else {
+            self.f.new_type_reference_node(entity_name, type_arguments)
+        };
+        // Declared here, or imported, unless the name is one that this file cannot write.
+        self.mark_module(node, chain[0], None);
+        Some(node)
     }
-}
-
-// nodebuilderimpl.go:745
-fn get_topmost_indexed_access_type(node: P<Node>) -> P<Node> {
-    let object_type = node.as_indexed_access_type_node().object_type;
-    if is_indexed_access_type_node(object_type) {
-        return get_topmost_indexed_access_type(object_type);
-    }
-    node
 }
 
 impl NodeBuilderImpl {
@@ -1033,7 +1017,8 @@ impl NodeBuilderImpl {
             }
         }
 
-        if symbol_name.is_empty() {
+        let use_export_name = symbol_name.is_empty();
+        if use_export_name {
             let mut name: Option<P<Node>> = None;
             let declarations = symbol.declarations().to_vec();
             for d in declarations {
@@ -1092,11 +1077,33 @@ impl NodeBuilderImpl {
                 return self.f.new_indexed_access_type_node(lhs, self.f.new_literal_type_node(lit));
             }
             return self.f.new_indexed_access_type_node(
-                self.f.new_type_reference_node(lhs, type_parameter_nodes),
+                self.f.new_type_reference_node(
+                    lhs,
+                    self.reference_type_arguments(lhs, type_parameter_nodes),
+                ),
                 self.f.new_literal_type_node(lit),
             );
         }
 
+        let export_name = if use_export_name { symbol.name() } else { &symbol_name };
+        if index > stopper
+            && !tsrs_scanner::is_identifier_text(export_name, LanguageVariant::Standard)
+        {
+            let mut lhs = self.create_access_from_symbol_chain(
+                c,
+                chain,
+                index - 1,
+                stopper,
+                override_type_arguments,
+            );
+            if !is_indexed_access_type_node(lhs) {
+                lhs = self.f.new_parenthesized_type_node(self.f.new_type_query_node(lhs, None));
+            }
+            return self.f.new_indexed_access_type_node(
+                lhs,
+                self.f.new_literal_type_node(self.new_string_literal(c, export_name)),
+            );
+        }
         let identifier = self.new_identifier(c, &symbol_name, Some(symbol));
         self.e.add_emit_flags(identifier, EmitFlags::NoAsciiEscaping);
 
@@ -1108,19 +1115,20 @@ impl NodeBuilderImpl {
                 stopper,
                 override_type_arguments,
             );
-            if !self.ctx().flags.get().intersects(Flags::UseInstantiationExpressions)
-                || is_entity_name(lhs)
-                    && (type_parameter_nodes.is_none()
-                        || type_parameter_nodes.unwrap().nodes().is_empty())
-            {
-                return self.f.new_qualified_name(lhs, identifier);
+            if is_indexed_access_type_node(lhs) {
+                return self.f.new_indexed_access_type_node(
+                    lhs,
+                    self.f.new_literal_type_node(self.new_string_literal(c, export_name)),
+                );
             }
-            let access = self.create_access_expression(lhs);
-            return self.create_expression_with_type_arguments(
-                c,
-                self.f.new_property_access_expression(access, None, identifier, NodeFlags::None),
-                type_parameter_nodes,
-            );
+            if self.ctx().flags.get().intersects(Flags::UseInstantiationExpressions)
+                && index < chain.len() - 1
+                && let Some(type_parameter_nodes) = type_parameter_nodes
+                && !type_parameter_nodes.nodes().is_empty()
+            {
+                self.e.set_display_type_arguments(identifier, type_parameter_nodes);
+            }
+            return self.f.new_qualified_name(lhs, identifier);
         }
         identifier
     }
@@ -1185,6 +1193,7 @@ impl NodeBuilderImpl {
             self.e.add_emit_flags(identifier, EmitFlags::NoAsciiEscaping);
             let ctx = self.ctx();
             ctx.approximate_length.set(ctx.approximate_length.get() + 1 + symbol_name.len());
+            self.set_display_type_arguments_if_any(identifier, type_parameter_nodes);
             if index > 0 {
                 let result = self.f.new_property_access_expression(
                     self.create_expression_from_symbol_chain(c, chain, index - 1),
@@ -1193,9 +1202,9 @@ impl NodeBuilderImpl {
                     NodeFlags::None,
                 );
                 self.e.add_emit_flags(result, EmitFlags::NoIndentation);
-                return self.create_expression_with_type_arguments(c, result, type_parameter_nodes);
+                return result;
             }
-            return self.create_expression_with_type_arguments(c, identifier, type_parameter_nodes);
+            return identifier;
         }
 
         if starts_with_square_bracket(&symbol_name) {
@@ -1214,7 +1223,7 @@ impl NodeBuilderImpl {
                 &literal_text,
                 symbol_name.as_bytes()[0] == b'\'',
             ));
-        } else if jsnum::from_string(&symbol_name).string() == symbol_name {
+        } else if jsnum::is_numeric_literal_name(&symbol_name) {
             // TODO: the follwing in strada would assert if the number is negative, but no such assertion exists here
             // Moreover, what's even guaranteeing the name *isn't* -1 here anyway? Needs double-checking.
             let ctx = self.ctx();
@@ -1227,16 +1236,13 @@ impl NodeBuilderImpl {
             ctx.approximate_length.set(ctx.approximate_length.get() + symbol_name.len());
             let e = self.new_identifier(c, &symbol_name, Some(symbol));
             self.e.add_emit_flags(e, EmitFlags::NoAsciiEscaping);
+            self.set_display_type_arguments_if_any(e, type_parameter_nodes);
             expression = Some(e);
         }
         let ctx = self.ctx();
         ctx.approximate_length.set(ctx.approximate_length.get() + 2); // []
         let lhs = self.create_expression_from_symbol_chain(c, chain, index - 1);
-        self.create_expression_with_type_arguments(
-            c,
-            self.f.new_element_access_expression(lhs, None, expression.unwrap(), NodeFlags::None),
-            type_parameter_nodes,
-        )
+        self.f.new_element_access_expression(lhs, None, expression.unwrap(), NodeFlags::None)
     }
 }
 
@@ -1284,11 +1290,11 @@ impl NodeBuilderImpl {
                     _ => String::new(),
                 };
                 if !tsrs_scanner::is_identifier_text(&name, LanguageVariant::Standard)
-                    && !is_numeric_literal_name(&name)
+                    && !jsnum::is_numeric_literal_name(&name)
                 {
                     return checker::Checker::value_to_string(value.unwrap());
                 }
-                if is_numeric_literal_name(&name) && name.starts_with('-') {
+                if jsnum::is_numeric_literal_name(&name) && name.starts_with('-') {
                     return format!("[{name}]");
                 }
                 return name;
@@ -1539,7 +1545,11 @@ impl NodeBuilderImpl {
                         SortedSymbolNamePair { sym: symbol, name: String::new() }
                     })
                     .collect();
-                parent_specifiers.sort_by(|a, b| Self::sort_by_best_name(c, a, b));
+                // The comparator is not a total order when some parents have no specifier, so the algorithm decides
+                // the winner (and `sort_by` may panic).
+                tsrs_core::goslices::sort_stable_func(&mut parent_specifiers, |a, b| {
+                    Self::sort_by_best_name(c, a, b)
+                });
                 for pair in &parent_specifiers {
                     let parent = pair.sym;
                     let parent_chain = self.get_symbol_chain(
@@ -1775,10 +1785,10 @@ impl NodeBuilderImpl {
         } else if resolution_mode == RESOLUTION_MODE_NONE {
             resolution_mode = c.program.get_default_resolution_mode_for_file(context_file);
         }
-        let cache_key = tsrs_module::ModeAwareCacheKey {
-            name: context_file.get().path().as_str(),
-            mode: resolution_mode,
-        };
+        let cache_key = tsrs_module::ModeAwareCacheKey::new(
+            context_file.get().path().as_str(),
+            resolution_mode,
+        );
         let links = self.symbol_links.get(symbol);
         if links.specifier_cache.is_nil() {
             links.specifier_cache.make();
@@ -1865,10 +1875,21 @@ impl NodeBuilderImpl {
         {
             return None;
         }
-        let rewrites = ctx.host.content_mapper_extension_rewrites();
+        let all_rewrites = ctx.host.content_mapper_extension_rewrites();
         let case_sensitive = ctx.host.use_case_sensitive_file_names();
-        if tspath::should_rewrite_extension(specifier, &rewrites, case_sensitive) {
-            let (rewritten, _) = tspath::rewrite_extension(specifier, &rewrites, case_sensitive);
+        let mut rewrites: &[tspath::ExtensionRewrite] = &all_rewrites;
+        if let Some(enclosing_file) = ctx.enclosing_file.get() {
+            let host = ctx.host;
+            rewrites = tsrs_tsoptions::filematcher::rewrites_for_import(
+                rewrites,
+                enclosing_file.file_name(),
+                specifier,
+                Some(&|file_name: &str| host.content_mapper_extension_for_file_name(file_name)),
+                case_sensitive,
+            );
+        }
+        if tspath::should_rewrite_extension(specifier, rewrites, case_sensitive) {
+            let (rewritten, _) = tspath::rewrite_extension(specifier, rewrites, case_sensitive);
             return Some(rewritten);
         }
         None
@@ -2028,9 +2049,11 @@ impl NodeBuilderImpl {
             let original = range_;
             range_ = range_.clone_node(&self.f); // if `range` is synthesized or originates in another file, copy it so it definitely has synthetic positions
             range_.set_loc(TextRange::synthetic());
-            let symbol = self.id_to_symbol.borrow().get(&original).copied();
-            if let Some(symbol) = symbol {
-                self.id_to_symbol.borrow_mut().insert(range_, symbol);
+            if let Some(id_to_symbol) = self.id_to_symbol {
+                let mut map = id_to_symbol.borrow_mut();
+                if let Some(&symbol) = map.get(&original) {
+                    map.insert(range_, symbol);
+                }
             }
         }
         let Some(location) = location else {
@@ -2448,7 +2471,7 @@ impl NodeBuilderImpl {
         let target_symbol = c.get_target_symbol(symbol).unwrap();
         if target_symbol
             .flags()
-            .intersects(SymbolFlags::Class | SymbolFlags::Interface | SymbolFlags::Alias)
+            .intersects(SymbolFlags::Class | SymbolFlags::Interface | SymbolFlags::TypeAlias)
         {
             let mut results: Vec<P<Node>> = Vec::new();
             let params = c.get_local_type_parameters_of_class_or_interface_or_type_alias(symbol);
@@ -2567,13 +2590,17 @@ impl NodeBuilderImpl {
             Kind::Identifier => {
                 let cloned = self.f.deep_clone_node(Some(name)).unwrap();
                 self.e.set_emit_flags(cloned, EmitFlags::NoAsciiEscaping);
-                self.id_to_symbol.borrow_mut().insert(cloned, parameter_symbol);
+                if let Some(id_to_symbol) = self.id_to_symbol {
+                    id_to_symbol.borrow_mut().insert(cloned, parameter_symbol);
+                }
                 cloned
             }
             Kind::QualifiedName => {
                 let cloned = self.f.deep_clone_node(Some(name.as_qualified_name().right)).unwrap();
                 self.e.set_emit_flags(cloned, EmitFlags::NoAsciiEscaping);
-                self.id_to_symbol.borrow_mut().insert(cloned, parameter_symbol);
+                if let Some(id_to_symbol) = self.id_to_symbol {
+                    id_to_symbol.borrow_mut().insert(cloned, parameter_symbol);
+                }
                 cloned
             }
             _ => self.clone_binding_name(c, name),

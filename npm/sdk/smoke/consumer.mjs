@@ -10,7 +10,8 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const root = require("tsrs");
-assert.match(root.version, /^\d+\.\d+\.\d+.*-ts/);
+// Release versions (tools/release/version.mjs): X.Y.P on a stable TypeScript pin, X.Y.0-beta.N or X.Y.0-rc.N otherwise.
+assert.match(root.version, /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(?:0|[1-9]\d*|0-(?:beta|rc)\.[1-9]\d*)$/);
 assert.match(root.typescriptCommit, /^[0-9a-f]{40}$/);
 
 const sync = await import("tsrs/sync");
@@ -38,7 +39,7 @@ function writeProject(dir) {
 }
 
 const results = [];
-// An unhandled rejection would terminate Node (the unpatched vscode-jsonrpc did this on a failed write); record it
+// An unhandled rejection would terminate Node (vscode-jsonrpc before 10.0.0 did this on a failed write); record it
 // as a failure instead so the remaining steps still run.
 const unhandled = [];
 process.on("unhandledRejection", reason => unhandled.push(String(reason?.message ?? reason)));

@@ -130,21 +130,33 @@ fn region_free_lists_and_rewinds_stay_in_the_region() {
         unsafe { free!(a) };
         let b = P::new_recycled([3u64, 4]);
         assert_eq!(b.addr(), a_addr);
-        // A value that needs drop is not recycled in a region: its drop entry stays.
+        // A value that needs drop is dropped when it is freed in a region (its drop entry is taken off), and its
+        // block is recycled.
         let c = P::new(Rc::clone(&counter));
         let c_addr = c.addr();
-        // SAFETY: c is no longer accessed; its region retains the drop entry for the Rc payload.
+        assert_eq!(Rc::strong_count(&counter), 2);
+        // SAFETY: c is no longer accessed after this call.
         unsafe { free!(c) };
+        assert_eq!(Rc::strong_count(&counter), 1);
         let d = P::new_recycled(Rc::clone(&counter));
-        assert_ne!(d.addr(), c_addr);
+        assert_eq!(d.addr(), c_addr);
         let cp = arena_checkpoint();
         let _spec = P::new(Rc::clone(&counter));
         // A destructor was registered since `cp`: the rewind keeps the value for the region to drop.
         arena_rewind(cp);
+        assert_eq!(Rc::strong_count(&counter), 3);
+        // A free since a checkpoint keeps it from rewinding: the drop list may have changed.
+        let e = P::new(Rc::clone(&counter));
+        let cp = arena_checkpoint();
+        let _kept = P::new(Rc::clone(&counter));
+        // SAFETY: e is no longer accessed after this call.
+        unsafe { free!(e) };
+        assert!(!tsrs_core::arena_rewindable(&cp));
+        arena_rewind(cp);
         assert_eq!(Rc::strong_count(&counter), 4);
     }
     drop(region);
-    // `c`, `d` and the value allocated after the checkpoint were all dropped.
+    // The value the rewind kept, `d` and `_kept` were dropped with the region, `c` and `e` when they were freed.
     assert_eq!(Rc::strong_count(&counter), 1);
 }
 
@@ -268,4 +280,98 @@ fn small_regions_share_slabs_and_trim() {
     drop(a);
     assert!(Region::containing(y.addr()).unwrap().ptr_eq(&b));
     assert_eq!(*y, [8; 4]);
+}
+
+/// A registered region in the large slabs (`Region::new_in_large_slabs`, which a build uses for the files it shares)
+/// is found by address beside standard-slab regions on the same thread, keeps its values across their frees and its
+/// own trim, and leaves the registry when dropped.
+#[test]
+fn large_slab_regions_stay_registered_beside_standard_slab_regions() {
+    use tsrs_core::arena::Region;
+    let short = Region::new(64 << 10);
+    let long = Region::new_in_large_slabs(4 << 10);
+    let (x, y) = {
+        let _s = short.enter();
+        let x = P::new([1u64; 4]);
+        let _l = long.enter();
+        (x, P::new([2u64; 4]))
+    };
+    assert!(Region::containing(x.addr()).unwrap().ptr_eq(&short));
+    assert!(Region::containing(y.addr()).unwrap().ptr_eq(&long));
+    drop(short);
+    long.trim();
+    assert!(Region::containing(y.addr()).unwrap().ptr_eq(&long));
+    assert_eq!(*y, [2; 4]);
+    let addr = y.addr();
+    drop(long);
+    assert!(Region::containing(addr).is_none());
+}
+
+/// What one thread's resident memory grows by over `cycles` short-lived regions, each of which leaves one small
+/// region made by `long_lived` behind (as a `tsc -b` builder leaves a shared declaration file behind each program).
+fn growth(long_lived: fn(usize) -> tsrs_core::arena::Region, cycles: usize) -> usize {
+    use tsrs_core::arena::Region;
+    std::thread::spawn(move || {
+        let resident = || {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            tsrs_core::memsplit::process_memory()
+        };
+        let before = resident();
+        let mut kept = Vec::with_capacity(cycles);
+        for i in 0..cycles {
+            let short = Region::new_scratch(48 << 10);
+            {
+                let _s = short.enter();
+                let data = tsrs_core::alloc_slice(&vec![i as u8; 40 << 10]);
+                assert_eq!(data[0], i as u8);
+            }
+            let long = long_lived(4 << 10);
+            {
+                let _s = long.enter();
+                P::new([i as u64; 8]);
+            }
+            long.trim();
+            kept.push(long);
+            drop(short);
+        }
+        let after = resident();
+        drop(kept);
+        after.saturating_sub(before)
+    })
+    .join()
+    .unwrap()
+}
+
+/// A region that outlives the regions made around it on the same thread must not keep their standard slabs
+/// resident once they are freed: `Region::new_in_large_slabs` carves it from the thread's large slabs. Made with
+/// `Region::new`, each such region sits in a standard slab beside the freed regions and keeps it.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "re-runs itself in a child process and measures resident memory, which Miri's isolation forbids"
+)]
+fn long_lived_regions_in_large_slabs_do_not_keep_freed_slabs() {
+    const CYCLES: usize = 4096;
+    // The measure needs freed slabs to be reused, which `TSRS_ARENA_POISON=1` turns off.
+    if std::env::var_os("TSRS_ARENA_POISON").is_some_and(|v| v == "1")
+        || !crate::isolated::in_child(
+            "arena_test::long_lived_regions_in_large_slabs_do_not_keep_freed_slabs",
+        )
+    {
+        return;
+    }
+    let separate = growth(tsrs_core::arena::Region::new_in_large_slabs, CYCLES);
+    let shared = growth(tsrs_core::arena::Region::new, CYCLES);
+    // 4,096 cycles of 40 KiB: about 160 MiB if every freed slab stays; the long-lived regions themselves are 16 MiB.
+    assert!(
+        shared > 100 << 20,
+        "regions in standard slabs should keep the freed slabs (grew {} MiB)",
+        shared >> 20
+    );
+    assert!(
+        separate < shared / 3,
+        "large slabs grew {} MiB, standard slabs {} MiB",
+        separate >> 20,
+        shared >> 20
+    );
 }

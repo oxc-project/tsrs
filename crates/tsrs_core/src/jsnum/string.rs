@@ -2,6 +2,7 @@ use std::fmt;
 
 use super::big;
 use super::jsnum::*;
+use crate::stringutil;
 
 impl Number {
     // https://tc39.es/ecma262/2024/multipage/ecmascript-data-types-and-values.html#sec-numeric-types-number-tostring
@@ -43,7 +44,7 @@ pub fn from_string(s: &str) -> Number {
     // Rust's decimal float parser. Its accepted decimal forms already include
     // leading zeros, an omitted integer/fractional part and signed exponents.
 
-    let s = s.trim_matches(is_str_white_space);
+    let s = trim_str_white_space(s);
 
     match s {
         "" => return Number(0.0),
@@ -82,6 +83,32 @@ pub fn from_string(s: &str) -> Number {
     Number(f.copysign(sign))
 }
 
+// IsNumericLiteralName reports whether name is the canonical string form of a number.
+pub fn is_numeric_literal_name(name: &str) -> bool {
+    // The intent of numeric names is that
+    //     - they are names with text in a numeric form, and that
+    //     - setting properties/indexing with them is always equivalent to doing so with the numeric literal 'numLit',
+    //         acquired by applying the abstract 'ToNumber' operation on the name's text.
+    //
+    // The subtlety is in the latter portion, as we cannot reliably say that anything that looks like a numeric literal is a numeric name.
+    // In fact, it is the case that the text of the name must be equal to 'ToString(numLit)' for this to hold.
+    //
+    // Consider the property name '"0xF00D"'. When one indexes with '0xF00D', they are actually indexing with the value of 'ToString(0xF00D)'
+    // according to the ECMAScript specification, so it is actually as if the user indexed with the string '"61453"'.
+    // Thus, the text of all numeric literals equivalent to '61543' such as '0xF00D', '0xf00D', '0170015', etc. are not valid numeric names
+    // because their 'ToString' representation is not equal to their original text.
+    // This is motivated by ECMA-262 sections 9.3.1, 9.8.1, 11.1.5, and 11.2.1.
+    //
+    // Here, we test whether 'ToString(ToNumber(name))' is exactly equal to 'name'.
+    // The '+' prefix operator is equivalent here to applying the abstract ToNumber operation.
+    // Applying the 'toString()' method on a number gives us the abstract ToString operation on a number.
+    //
+    // Note that this accepts the values 'Infinity', '-Infinity', and 'NaN', and that this is intentional.
+    // This is desired behavior, because when indexing with them as numeric entities, you are indexing
+    // with the strings '"Infinity"', '"-Infinity"', and '"NaN"' respectively.
+    from_string(name).string() == name
+}
+
 fn cut_prefix<'a>(s: &'a str, prefix: &str) -> (&'a str, bool) {
     match s.strip_prefix(prefix) {
         Some(rest) => (rest, true),
@@ -89,7 +116,30 @@ fn cut_prefix<'a>(s: &'a str, prefix: &str) -> (&'a str, bool) {
     }
 }
 
-fn is_str_white_space(r: char) -> bool {
+// Go: strings.TrimFunc(s, isStrWhiteSpace). Escaped JS code points are never white space.
+fn trim_str_white_space(s: &str) -> &str {
+    let b = s.as_bytes();
+    let mut start = 0;
+    while start < b.len() {
+        let (r, size) = stringutil::decode_rune(&b[start..]);
+        if !is_str_white_space(r) {
+            break;
+        }
+        start += size;
+    }
+    let mut end = b.len();
+    while end > start {
+        let (r, size) = stringutil::decode_last_rune(&b[start..end]);
+        if !is_str_white_space(r) {
+            break;
+        }
+        end -= size;
+    }
+    // Both cuts sit next to a whole white-space rune, so they fall on char boundaries.
+    &s[start..end]
+}
+
+fn is_str_white_space(r: stringutil::Rune) -> bool {
     // This is different than stringutil.IsWhiteSpaceLike.
 
     // https://tc39.es/ecma262/2024/multipage/ecmascript-language-lexical-grammar.html#prod-LineTerminator
@@ -97,18 +147,14 @@ fn is_str_white_space(r: char) -> bool {
 
     match r {
         // LineTerminator
-        '\n' | '\r' | '\u{2028}' | '\u{2029}'
+        0x000A | 0x000D | 0x2028 | 0x2029
         // WhiteSpace
-        | '\t' | '\u{000B}' | '\u{000C}' | '\u{FEFF}' => return true,
+        | 0x0009 | 0x000B | 0x000C | 0xFEFF => return true,
         _ => {}
     }
 
     // WhiteSpace (unicode.Zs)
-    matches!(
-        r,
-        '\u{0020}' | '\u{00A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}' | '\u{202F}' | '\u{205F}' | '\u{3000}'
-    )
+    matches!(r, 0x0020 | 0x00A0 | 0x1680 | 0x2000..=0x200A | 0x202F | 0x205F | 0x3000)
 }
 
 fn try_parse_int(s: &str) -> Option<Number> {

@@ -547,5 +547,103 @@
         "rule": "strict-void-return"
       }
     ]
+  },
+  {
+    "name": "constrained-union-parameters",
+    "options": null,
+    "source": "export {};\ndeclare function optional<T extends (() => void) | undefined>(callback: T): void;\noptional(async () => {});\noptional(() => 1);\noptional(() => {});\ndeclare function mixed<T extends (() => void) | (() => Promise<void>)>(callback: T): void;\nmixed(async () => {});\ndeclare const overloaded: { <T extends (() => void) | ((x: 1) => void)>(callback: T): void; (callback: string): void };\noverloaded(() => 1);\noverloaded(async () => {});\n",
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 102,
+          "end": 116
+        },
+        "message": {
+          "id": "asyncFunc",
+          "description": "Async function used in a context where a void function is expected."
+        },
+        "rule": "strict-void-return"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 134,
+          "end": 135
+        },
+        "message": {
+          "id": "nonVoidReturn",
+          "description": "Value returned in a context where a void return is expected."
+        },
+        "rule": "strict-void-return"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 409,
+          "end": 410
+        },
+        "message": {
+          "id": "nonVoidReturn",
+          "description": "Value returned in a context where a void return is expected."
+        },
+        "rule": "strict-void-return"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 424,
+          "end": 438
+        },
+        "message": {
+          "id": "asyncFunc",
+          "description": "Async function used in a context where a void function is expected."
+        },
+        "rule": "strict-void-return"
+      }
+    ]
+  },
+  {
+    "name": "generic-overloads",
+    "options": null,
+    "source": "export {};\ntype EventName = 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i' | 'j' | 'k' | 'l' | 'm' | 'n' | 'o' | 'p';\ntype Hook = {\n  [K in EventName]: (event: Record<K, 1> | Record<K, 2>) => void;\n}[EventName];\ninterface On {\n  (pattern: 'start', hook: () => void): void;\n  <P extends string, M extends Hook>(pattern: P, matcher: M, hook: NoInfer<M>): void;\n}\ndeclare const on: On;\ninterface NewOn {\n  new (pattern: 'start', hook: () => void): object;\n  new <P extends string, M extends Hook>(pattern: P, matcher: M, hook: NoInfer<M>): object;\n}\ndeclare const newOn: NewOn;\non('start', () => {});\non('start', () => {}, () => {});\nnew newOn('start', () => {}, () => {});\non('start', () => 1);\non('start', () => {}, async () => {});\nnew newOn('start', () => {}, async () => {});\n",
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 694,
+          "end": 695
+        },
+        "message": {
+          "id": "nonVoidReturn",
+          "description": "Value returned in a context where a void return is expected."
+        },
+        "rule": "strict-void-return"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 720,
+          "end": 734
+        },
+        "message": {
+          "id": "asyncFunc",
+          "description": "Async function used in a context where a void function is expected."
+        },
+        "rule": "strict-void-return"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 766,
+          "end": 780
+        },
+        "message": {
+          "id": "asyncFunc",
+          "description": "Async function used in a context where a void function is expected."
+        },
+        "rule": "strict-void-return"
+      }
+    ]
   }
 ]

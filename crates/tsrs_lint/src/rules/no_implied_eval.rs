@@ -18,15 +18,16 @@ fn get_callee_name(node: P<Node>) -> &'static str {
         return node.text();
     }
     if ast::is_access_expression(node) {
-        let expression = node.expression().unwrap();
-        if expression.kind() == Kind::Identifier && GLOBAL_CANDIDATES.contains(&expression.text()) {
+        let object = ast::skip_parentheses(node.expression().unwrap());
+        if object.kind() == Kind::Identifier && GLOBAL_CANDIDATES.contains(&object.text()) {
             if node.kind() == Kind::PropertyAccessExpression {
                 let name = node.as_property_access_expression().name();
                 if name.kind() == Kind::Identifier {
                     return name.text();
                 }
             } else {
-                let argument = node.as_element_access_expression().argument_expression;
+                let argument =
+                    ast::skip_parentheses(node.as_element_access_expression().argument_expression);
                 if argument.kind() == Kind::StringLiteral {
                     return argument.text();
                 }
@@ -69,13 +70,24 @@ fn is_function(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
     is_function_type(context, node)
 }
 
+// Upstream only resolves lexical references, so a timer reached through a member access is always
+// treated as global.
+fn is_local_function(context: &mut RuleContext<'_>, callee: P<Node>) -> bool {
+    callee.kind() == Kind::Identifier
+        && context.checker.get_symbol_at_location_exported(callee).is_some_and(|symbol| {
+            symbol.declarations().iter().any(|&declaration| {
+                ast::get_source_file_of_node(declaration) == Some(context.source_file)
+            })
+        })
+}
+
 impl Rule for NoImpliedEval {
     fn listens_to(&self, listener: Listener) -> bool {
         matches!(listener, Listener::Enter(Kind::CallExpression | Kind::NewExpression))
     }
 
     fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
-        let callee = node.expression().unwrap();
+        let callee = ast::skip_parentheses(node.expression().unwrap());
         let name = get_callee_name(callee);
         if name.is_empty() {
             return;
@@ -109,22 +121,18 @@ impl Rule for NoImpliedEval {
         let Some(&handler) = node.arguments().first() else {
             return;
         };
-        if EVAL_LIKE_FUNCTIONS.contains(&name) && !is_function(context, handler) {
-            let symbol = context.checker.get_symbol_at_location_exported(callee);
-            if !symbol.is_some_and(|symbol| {
-                symbol.declarations().iter().any(|&declaration| {
-                    ast::get_source_file_of_node(declaration) == Some(context.source_file)
-                })
-            }) {
-                context.report_node(
-                    handler,
-                    RuleMessage {
-                        id: "noImpliedEvalError".into(),
-                        description: "Implied eval.".into(),
-                        help: "Consider passing a function.".into(),
-                    },
-                );
-            }
+        if EVAL_LIKE_FUNCTIONS.contains(&name)
+            && !is_function(context, handler)
+            && !is_local_function(context, callee)
+        {
+            context.report_node(
+                handler,
+                RuleMessage {
+                    id: "noImpliedEvalError".into(),
+                    description: "Implied eval.".into(),
+                    help: "Consider passing a function.".into(),
+                },
+            );
         }
     }
 }

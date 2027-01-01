@@ -5,7 +5,8 @@
 // - its own region: what `CreateProgram` allocated (the cloned file list and resolution data of a reused program,
 //   or everything a full build allocated on the calling thread);
 // - the base region: the full build's region, shared by every version cloned from it (`UpdateProgram` hands the
-//   shared processed-file data and the symlink cache to the next version);
+//   shared processed-file data to the next version);
+// - a share of the full build's loader regions (`tsrs_compiler::ProgramRegions`), which also hold the symlink cache;
 // - the regions of its source files (each parsed file version has one, see parsecache.rs);
 // - through its checker pool, the checkers' regions.
 //
@@ -30,8 +31,7 @@ pub struct ProgramOwner {
 }
 
 impl ProgramOwner {
-    // `full_build`: the program does not share data with an older version; `base` is then its own region, which
-    // also becomes the owner of the shared processed-file data (`Program::get_symlink_cache` routes there).
+    // `full_build`: the program does not share data with an older version; `base` is then its own region.
     pub(crate) fn new(
         program: &'static Program,
         checker_pool: Option<Arc<CheckerPoolImpl>>,
@@ -40,7 +40,6 @@ impl ProgramOwner {
         full_build: bool,
     ) -> ProgramOwner {
         if full_build {
-            base.adopt_owner(processed_files_addr(program));
             // The data shared by every version cloned from this build lives exactly as long as `base` (each
             // version's owner holds `base`), so it is freed with it. Before this it was leaked per full build.
             let shared = tsrs_compiler::shared_program_data(program);
@@ -63,11 +62,6 @@ impl ProgramOwner {
         });
         ProgramOwner { program, checker_pool, region, base, files }
     }
-}
-
-// The address `Program::get_symlink_cache` routes by (`Program` derefs to its shared `processedFiles`).
-fn processed_files_addr(program: &'static Program) -> usize {
-    std::ptr::from_ref(&**program).cast::<()>() as usize
 }
 
 impl Drop for ProgramOwner {

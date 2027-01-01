@@ -2,7 +2,7 @@ use std::sync::{Mutex, OnceLock};
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::{self as ast, Diagnostic, DiagnosticsCollection, Node, new_compiler_diagnostic};
-use tsrs_core::tspath::Path;
+use tsrs_core::tspath::{self, Path};
 use tsrs_core::{ModuleKind, P};
 use tsrs_diagnostics as diagnostics;
 use tsrs_tsoptions as tsoptions;
@@ -150,7 +150,9 @@ impl IncludeProcessor {
             && ast::is_external_or_common_js_module(source_file)
         {
             let meta_data = program.get_source_file_meta_data(&path);
-            let package_json = format!("{}/package.json", meta_data.package_json_directory);
+            // includeprocessor.go:168 (`ResolveFile`): a root directory gives `C:/package.json`, not `C://package.json`.
+            let package_json =
+                tspath::resolve_file(&meta_data.package_json_directory, "package.json");
             match program.get_implied_node_format_for_emit(source_file) {
                 ModuleKind::ES_NEXT => {
                     if meta_data.package_json_type == "module" {
@@ -196,17 +198,18 @@ impl FileIncludeData {
         self.processing_diagnostics.push(d);
     }
 
+    /// `file_include_reasons` are the reasons recorded for `file` so far. Go reads `fileIncludeReasons[file]`, which
+    /// its walk fills as it goes; tsrs's walk buffers the reasons and moves them into `self.file_include_reasons`
+    /// only when it ends, so the caller passes the buffered ones.
     pub(crate) fn add_processing_diagnostics_for_file_casing(
         &mut self,
         file: Path,
+        file_include_reasons: &[P<FileIncludeReason>],
         existing_casing: &str,
         current_casing: &str,
         reason: Option<P<FileIncludeReason>>,
     ) {
-        let already_referenced = self
-            .file_include_reasons
-            .get(&file)
-            .is_some_and(|reasons| reasons.iter().any(|r| r.is_referenced_file()));
+        let already_referenced = file_include_reasons.iter().any(|r| r.is_referenced_file());
         if !is_referenced_file(reason) && already_referenced {
             self.add_processing_diagnostic(ProcessingDiagnostic::explaining(IncludeExplainingDiagnostic {
                 file: Some(file),

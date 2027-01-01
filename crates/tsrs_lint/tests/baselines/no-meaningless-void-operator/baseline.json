@@ -1,0 +1,1202 @@
+{
+  "Name": "no-meaningless-void-operator",
+  "Suites": {
+    "TestNoMeaninglessVoidOperatorRule": {
+      "TSConfig": "tsconfig.minimal.json",
+      "Valid": [
+        {
+          "Code": "\n(() => {})();\n\nfunction foo() {}\nfoo(); // nothing to discard\n\nfunction bar() {\n  return 2;\n}\nvoid bar(); // discarding a number\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare function fail(): never; void fail();",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "void 0; void (0x0 as number);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const promise: Promise<void>; void promise; void new Promise<void>(() => {});",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const thenable: { then(onFulfilled: () => void): void }; void thenable;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "void import('./file'); export {};",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare function getValue(): string; void (getValue() as string);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: number; void (x = 1);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: number; () => void (x = 1);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: number; void (x += 1);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: number; declare let y: number; void (x = y = 1);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: string; declare function getValue(): string; void (x = getValue());",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const obj: { prop: number }; void (obj.prop = 1);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: number; declare let y: number; void ((x = 1), (y = 2));",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: undefined; () => void (((x = undefined)));",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: void; declare function fn(): void; void (x = fn());",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: undefined; void (x ??= undefined);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: undefined; void ((x = undefined) as undefined);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: undefined; void (<undefined>(x = undefined));",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: undefined; void ((x = undefined) satisfies undefined);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: undefined; void ((x = undefined), (x = undefined));",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: undefined; void ((x = undefined)!, ((x = undefined) as undefined));",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: undefined; void ((x = undefined)!);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "checkNever": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare let x: never; declare function fail(): never; void (x = fail());",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "checkNever": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare function run(): void; void (run() as unknown);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        }
+      ],
+      "Invalid": [
+        {
+          "Code": "void (() => {})();",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            " (() => {})();"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOperator",
+              "Line": 1,
+              "Column": 1,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "meaninglessVoidOperator",
+                "description": "void operator shouldn't be used on void; it should convey that a return value is being ignored"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 0,
+                "end": 17
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "end": 4,
+                    "pos": 0
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator"
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction foo() {}\nvoid foo();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\nfunction foo() {}\n foo();\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOperator",
+              "Line": 3,
+              "Column": 1,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOperator",
+                "description": "void operator shouldn't be used on void; it should convey that a return value is being ignored"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 19,
+                "end": 29
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 19,
+                    "end": 23
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "declare function fail(): never;\nvoid fail();",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOperator",
+              "Line": 2,
+              "Column": 1,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "removeVoid",
+                  "Output": "declare function fail(): never;\n fail();"
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "checkNever": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 32,
+                "end": 43
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "removeVoid",
+                    "description": "Remove 'void'"
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 32,
+                        "end": 36
+                      }
+                    }
+                  ]
+                }
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOperator",
+                "description": "void operator shouldn't be used on never; it should convey that a return value is being ignored"
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\nconst foo = (() => {}) as (() => void) | undefined;\nvoid foo?.();\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\nconst foo = (() => {}) as (() => void) | undefined;\n foo?.();\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOperator",
+              "Line": 3,
+              "Column": 1,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 53,
+                "end": 65
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 53,
+                    "end": 57
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOperator",
+                "description": "void operator shouldn't be used on void | undefined; it should convey that a return value is being ignored"
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "declare let x: undefined; declare function fn(): void; void ((x = undefined), fn());",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare let x: undefined; declare function fn(): void;  ((x = undefined), fn());"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOperator",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 55,
+                "end": 83
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 55,
+                    "end": 59
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOperator",
+                "description": "void operator shouldn't be used on void; it should convey that a return value is being ignored"
+              }
+            }
+          ]
+        },
+        {
+          "Code": "function handler(): void {} void handler; export {};",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function handler(): void {}  handler; export {};"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 28,
+                "end": 40
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 28,
+                    "end": 32
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "function bar(x: number) { void x; }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function bar(x: number) {  x; }"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 26,
+                "end": 32
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 26,
+                    "end": 30
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "function bar(x: never) { void x; }",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "function bar(x: never) {  x; }"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "checkNever": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 25,
+                "end": 31
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 25,
+                    "end": 29
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "declare const obj: { value: number } | undefined; (void (0, obj?.value)!);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const obj: { value: number } | undefined; ( (0, obj?.value)!);"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 72,
+                "pos": 51
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 51,
+                    "end": 55
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "const result = void 1;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 15,
+                "end": 21
+              },
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "const result = void (import('./file') as unknown); export {};",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "end": 49,
+                "pos": 15
+              },
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              }
+            }
+          ]
+        },
+        {
+          "Code": "void function() {};",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "( function() {});"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 0,
+                "end": 18
+              },
+              "fixes": [
+                {
+                  "text": "(",
+                  "range": {
+                    "pos": 0,
+                    "end": 4
+                  }
+                },
+                {
+                  "text": ")",
+                  "range": {
+                    "pos": 18,
+                    "end": 18
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "void { a: 1, b: 2 };",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "( { a: 1, b: 2 });"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "(",
+                  "range": {
+                    "pos": 0,
+                    "end": 4
+                  }
+                },
+                {
+                  "text": ")",
+                  "range": {
+                    "end": 19,
+                    "pos": 19
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 0,
+                "end": 19
+              }
+            }
+          ]
+        },
+        {
+          "Code": "if (true) void /* keep */ async function() {};",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "if (true) ( /* keep */ async function() {});"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 10,
+                "end": 45
+              },
+              "fixes": [
+                {
+                  "text": "(",
+                  "range": {
+                    "pos": 10,
+                    "end": 14
+                  }
+                },
+                {
+                  "text": ")",
+                  "range": {
+                    "pos": 45,
+                    "end": 45
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator"
+            }
+          ]
+        },
+        {
+          "Code": "void class {}.name;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "( class {}.name);"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 18,
+                "pos": 0
+              },
+              "fixes": [
+                {
+                  "text": "(",
+                  "range": {
+                    "end": 4,
+                    "pos": 0
+                  }
+                },
+                {
+                  "text": ")",
+                  "range": {
+                    "pos": 18,
+                    "end": 18
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "void \"use strict\";",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "( \"use strict\");"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 0,
+                "end": 17
+              },
+              "fixes": [
+                {
+                  "text": "(",
+                  "range": {
+                    "pos": 0,
+                    "end": 4
+                  }
+                },
+                {
+                  "text": ")",
+                  "range": {
+                    "end": 17,
+                    "pos": 17
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "run()\nvoid { a: 1 };\nrun()\nvoid [1, 2];",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "run()\n;( { a: 1 });\nrun()\n; [1, 2];"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "meaninglessVoidOnNonCall",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 6,
+                "end": 19
+              },
+              "fixes": [
+                {
+                  "text": ";(",
+                  "range": {
+                    "pos": 6,
+                    "end": 10
+                  }
+                },
+                {
+                  "text": ")",
+                  "range": {
+                    "end": 19,
+                    "pos": 19
+                  }
+                }
+              ]
+            },
+            {
+              "message": {
+                "id": "meaninglessVoidOnNonCall",
+                "description": "void operator is useless here; it should only discard a call's return value"
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 27,
+                "end": 38
+              },
+              "fixes": [
+                {
+                  "text": ";",
+                  "range": {
+                    "end": 31,
+                    "pos": 27
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator"
+            }
+          ]
+        },
+        {
+          "Code": "void /** @type {unknown} */ (run());\n/** @returns {void} */\nfunction run() {}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "repro.js",
+          "Output": [
+            " /** @type {unknown} */ (run());\n/** @returns {void} */\nfunction run() {}\n"
+          ],
+          "Errors": [
+            {
+              "MessageId": "meaninglessVoidOperator",
+              "Line": 1,
+              "Column": 1,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "./tsconfig.checkJs.json",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "repro.js",
+              "range": {
+                "pos": 0,
+                "end": 35
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 0,
+                    "end": 4
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-meaningless-void-operator",
+              "message": {
+                "id": "meaninglessVoidOperator",
+                "description": "void operator shouldn't be used on void; it should convey that a return value is being ignored"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

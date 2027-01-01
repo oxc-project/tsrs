@@ -40,9 +40,9 @@ impl OutputPathsHost for EmitHost {
         OutputPathsHost::common_source_directory(self.program)
     }
 
-    fn content_mapper_extensions(&self) -> Vec<String> {
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
         let _outer = tsrs_core::arena::escape_scratch();
-        OutputPathsHost::content_mapper_extensions(self.program)
+        OutputPathsHost::content_mapper_extension_for_file_name(self.program, file_name)
     }
 
     fn content_mapper_extension_rewrites(&self) -> Vec<tsrs_core::tspath::ExtensionRewrite> {
@@ -116,12 +116,12 @@ impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for EmitHost {
         )
     }
 
-    fn exports_module_name_cache(
+    fn module_name_cache(
         &self,
         options: &tsrs_core::CompilerOptions,
-    ) -> Option<&tsrs_modulespecifiers::ExportsModuleNameCache> {
+    ) -> Option<&tsrs_modulespecifiers::ModuleNameCache> {
         let _outer = tsrs_core::arena::escape_scratch();
-        tsrs_modulespecifiers::ModuleSpecifierGenerationHost::exports_module_name_cache(
+        tsrs_modulespecifiers::ModuleSpecifierGenerationHost::module_name_cache(
             self.program,
             options,
         )
@@ -206,6 +206,12 @@ impl tsrs_transformers::EmitHost for EmitHost {
         self.program.content_mapper_extension_rewrites()
     }
 
+    // emitHost.go:114
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        let _outer = tsrs_core::arena::escape_scratch();
+        self.program.content_mapper_extension_for_file_name(file_name)
+    }
+
     // emitHost.go:122
     fn use_case_sensitive_file_names(&self) -> bool {
         let _outer = tsrs_core::arena::escape_scratch();
@@ -246,15 +252,6 @@ impl tsrs_transformers::EmitHost for EmitHost {
     // emitHost.go:134
     fn get_emit_resolver(&self) -> Resolver {
         self.emit_resolver
-    }
-
-    // emitHost.go:83
-    fn get_project_reference_from_source(
-        &self,
-        path: &Path,
-    ) -> Option<P<tsrs_tsoptions::SourceOutputAndProjectReference>> {
-        let _outer = tsrs_core::arena::escape_scratch();
-        self.program.get_project_reference_from_source(path)
     }
 
     // emitHost.go:138

@@ -13,7 +13,7 @@
 //   5 Append    path \0 data                  -> ""
 //   6 Remove    path                          -> "" (recursive; a missing path is not an error)
 //   7 Chtimes   path \0 atime ns \0 mtime ns   -> ""
-// Write errors are the texts native tsrs prints (Rust's `io::Error` display, "<strerror> (os error N)").
+// Write errors are the texts native tsrs prints (Go's `fs.PathError`, "mkdir <dir>: not a directory").
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -176,7 +176,7 @@ fn fs_error(e: HostError) -> FsError {
 
 fn error_text(e: HostError) -> String {
     match e {
-        HostError::NotFound => "No such file or directory (os error 2)".to_string(),
+        HostError::NotFound => "no such file or directory".to_string(),
         HostError::Other(text) => text,
     }
 }

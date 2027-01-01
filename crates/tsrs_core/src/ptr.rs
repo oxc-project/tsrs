@@ -18,6 +18,7 @@
 use crate::arena::{self, Arena, Checkpoint};
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::mem::MaybeUninit;
 use std::ops::Deref;
 
 thread_local! {
@@ -240,7 +241,8 @@ impl<T> P<T> {
         {
             let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::base().addr());
             debug_assert!(
-                off < crate::reserve::RESERVE && off & 7 == 0 && off != 0,
+                (crate::reserve::RESERVE_START..crate::reserve::RESERVE).contains(&off)
+                    && off & 7 == 0,
                 "P::from_arena outside the arena"
             );
             // SAFETY: `r` is an arena object (this function's contract), and the reservation's first granule is never
@@ -423,7 +425,8 @@ impl<T> P<T> {
     #[track_caller]
     pub fn from_static(r: &'static T) -> P<T> {
         let off = std::ptr::from_ref::<T>(r).addr().wrapping_sub(crate::reserve::base().addr());
-        if off >= crate::reserve::RESERVE || off & 7 != 0 || off == 0 {
+        if !(crate::reserve::RESERVE_START..crate::reserve::RESERVE).contains(&off) || off & 7 != 0
+        {
             from_static_failed(std::any::type_name::<T>(), std::ptr::from_ref::<T>(r).addr());
         }
         P(
@@ -482,9 +485,15 @@ impl<T: ?Sized> P<T> {
     {
         // SAFETY: a handle is the offset of a live arena object from the base of the reservation it lives in.
         unsafe {
-            &*crate::reserve::base()
-                .add((self.0.get() as usize) << crate::reserve::UNIT_SHIFT)
-                .cast::<T>()
+            if crate::reserve::BASE_ADDR == 0 {
+                &*std::ptr::with_exposed_provenance::<T>(
+                    (self.0.get() as usize) << crate::reserve::UNIT_SHIFT,
+                )
+            } else {
+                &*crate::reserve::base()
+                    .add((self.0.get() as usize) << crate::reserve::UNIT_SHIFT)
+                    .cast::<T>()
+            }
         }
     }
 
@@ -1186,6 +1195,13 @@ pub fn alloc_slice<T: Copy>(items: &[T]) -> &'static [T] {
     s
 }
 
+/// `N` unwritten arena slots, for a caller that hands them out one at a time. The caller must not keep them past the
+/// allocation scope they were made in.
+#[inline]
+pub fn alloc_uninit_slice<T: Copy, const N: usize>() -> &'static mut [MaybeUninit<T>] {
+    with_arena(|a| a.alloc_slice_copy(&[MaybeUninit::uninit(); N]))
+}
+
 /// `alloc_slice` in the thread's scratch region if one is entered (see `P::new_scratch`), else like `alloc_slice`.
 #[inline]
 pub fn alloc_slice_scratch<T: Copy>(items: &[T]) -> &'static [T] {
@@ -1262,9 +1278,10 @@ pub fn alloc_slice_recycled<T: Copy>(items: &[T]) -> &'static [T] {
 /// `arena::MAX_FREE_SIZE`, alignment <= 8; other sizes are ignored).
 ///
 /// Use the `free!` / `free_slice!` macros, which pass the block as an address: a `P<T>` / `&T` argument would
-/// be a live, protected reference to the memory while it is overwritten. Destructors do not run. The caller
-/// has proved that nothing reachable or live points to the block: the next `new_recycled` /
-/// `alloc_slice_recycled` of that size reuses it. With `TSRS_ARENA_POISON=1` the block is filled with
+/// be a live, protected reference to the memory while it is overwritten. Destructors do not run in a thread arena.
+/// In a region, a value whose type needs drop is dropped now, instead of when the region is freed. The caller has
+/// proved that nothing reachable or live points to the block: the next `new_recycled` / `alloc_slice_recycled` of
+/// that size reuses it. With `TSRS_ARENA_POISON=1` the block is filled with
 /// `arena::POISON` instead and never reused.
 ///
 /// A function that frees a block must not have received it as a reference parameter (`&T`, `&[T]`): a

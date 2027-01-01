@@ -313,7 +313,7 @@ pub struct WorkspaceFolder {
 
     // The name of the workspace folder. Used to refer to this
     // workspace folder in the user interface.
-    name: String,
+    pub name: String,
 }
 
 impl Json for WorkspaceFolder {
@@ -3089,6 +3089,10 @@ pub struct InlineValueParams {
     // An optional token that a server can use to report work done progress.
     work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    partial_result_token: Option<IntegerOrString>,
+
     // The text document.
     text_document: TextDocumentIdentifier,
 
@@ -3111,8 +3115,9 @@ impl Json for InlineValueParams {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(4);
+        let mut w = ObjectWriter::new(5);
         w.opt("workDoneToken", self.work_done_token.as_ref());
+        w.opt("partialResultToken", self.partial_result_token.as_ref());
         w.field("textDocument", &self.text_document);
         w.field("range", &self.range);
         w.field("context", &self.context);
@@ -3129,6 +3134,9 @@ impl Json for InlineValueParams {
             match k {
                 "workDoneToken" => {
                     s.work_done_token = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "partialResultToken" => {
+                    s.partial_result_token = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "textDocument" => {
                     seen |= 1 << 0;
@@ -3212,6 +3220,10 @@ pub struct InlayHintParams {
     // An optional token that a server can use to report work done progress.
     work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    partial_result_token: Option<IntegerOrString>,
+
     // The text document.
     pub text_document: TextDocumentIdentifier,
 
@@ -3230,8 +3242,9 @@ impl Json for InlayHintParams {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(3);
+        let mut w = ObjectWriter::new(4);
         w.opt("workDoneToken", self.work_done_token.as_ref());
+        w.opt("partialResultToken", self.partial_result_token.as_ref());
         w.field("textDocument", &self.text_document);
         w.field("range", &self.range);
         w.finish()
@@ -3247,6 +3260,9 @@ impl Json for InlayHintParams {
             match k {
                 "workDoneToken" => {
                     s.work_done_token = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "partialResultToken" => {
+                    s.partial_result_token = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "textDocument" => {
                     seen |= 1 << 0;
@@ -3775,6 +3791,10 @@ pub struct InlineCompletionParams {
     // An optional token that a server can use to report work done progress.
     work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    partial_result_token: Option<IntegerOrString>,
+
     // Additional information about the context in which inline completions were
     // requested.
     context: InlineCompletionContext,
@@ -3797,10 +3817,11 @@ impl Json for InlineCompletionParams {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(4);
+        let mut w = ObjectWriter::new(5);
         w.field("textDocument", &self.text_document);
         w.field("position", &self.position);
         w.opt("workDoneToken", self.work_done_token.as_ref());
+        w.opt("partialResultToken", self.partial_result_token.as_ref());
         w.field("context", &self.context);
         w.finish()
     }
@@ -3823,6 +3844,9 @@ impl Json for InlineCompletionParams {
                 }
                 "workDoneToken" => {
                     s.work_done_token = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "partialResultToken" => {
+                    s.partial_result_token = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "context" => {
                     seen |= 1 << 2;
@@ -19951,6 +19975,9 @@ pub struct InitializationOptions {
     // RunExternalCode allows configured content mappers to launch external plugin processes. The client should set this only for trusted workspaces. It mirrors the --runExternalCode CLI flag.
     pub run_external_code: Option<bool>,
 
+    // If set, replaces a bare `node` command in a content mapper's `exec`.
+    pub node_executable_path: Option<String>,
+
     // The level at which we track flaky diagnostics, if at all.
     pub track_flaky_diagnostics: Option<DiagnosticFlakeLogLevel>,
 }
@@ -19960,7 +19987,7 @@ impl Json for InitializationOptions {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(7);
+        let mut w = ObjectWriter::new(8);
         w.opt("disablePushDiagnostics", self.disable_push_diagnostics.as_ref());
         w.opt(
             "codeLensShowLocationsCommandName",
@@ -19970,6 +19997,7 @@ impl Json for InitializationOptions {
         w.opt("enableTelemetry", self.enable_telemetry.as_ref());
         w.opt("logVerbosity", self.log_verbosity.as_ref());
         w.opt("runExternalCode", self.run_external_code.as_ref());
+        w.opt("nodeExecutablePath", self.node_executable_path.as_ref());
         w.opt("trackFlakyDiagnostics", self.track_flaky_diagnostics.as_ref());
         w.finish()
     }
@@ -19998,6 +20026,9 @@ impl Json for InitializationOptions {
                 }
                 "runExternalCode" => {
                     s.run_external_code = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "nodeExecutablePath" => {
+                    s.node_executable_path = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "trackFlakyDiagnostics" => {
                     s.track_flaky_diagnostics = opt_non_null(k, v, Self::GO_TYPE)?;
@@ -20877,6 +20908,9 @@ pub struct ContentMapperManifest {
 
     // Default source-to-runtime output extension mappings.
     pub output_extensions: Option<OrderedMap<String, String>>,
+
+    // Default source extensions handled by the mapper.
+    pub extensions: Option<Vec<String>>,
 }
 
 impl Json for ContentMapperManifest {
@@ -20884,7 +20918,7 @@ impl Json for ContentMapperManifest {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(7);
+        let mut w = ObjectWriter::new(8);
         w.field("name", &self.name);
         w.opt("version", self.version.as_ref());
         w.field("exec", &self.exec);
@@ -20892,6 +20926,7 @@ impl Json for ContentMapperManifest {
         w.opt("compilerOptions", self.compiler_options.as_ref());
         w.opt("dynamicConfig", self.dynamic_config.as_ref());
         w.opt("outputExtensions", self.output_extensions.as_ref());
+        w.opt("extensions", self.extensions.as_ref());
         w.finish()
     }
 
@@ -20925,6 +20960,9 @@ impl Json for ContentMapperManifest {
                 }
                 "outputExtensions" => {
                     s.output_extensions = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "extensions" => {
+                    s.extensions = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 _ => {}
             }
@@ -20985,7 +21023,7 @@ pub struct ContentMapperContribution {
     pub contributor_id: String,
 
     // File extensions handled by this content mapper.
-    pub extensions: Vec<String>,
+    pub extensions: Option<Vec<String>>,
 
     // When present, contributes this mapper to inferred projects.
     pub inferred_project_contribution: Option<InferredProjectContentMapperContribution>,
@@ -20998,7 +21036,7 @@ impl Json for ContentMapperContribution {
     fn to_json(&self) -> Value {
         let mut w = ObjectWriter::new(3);
         w.field("contributorId", &self.contributor_id);
-        w.field("extensions", &self.extensions);
+        w.opt("extensions", self.extensions.as_ref());
         w.opt("inferredProjectContribution", self.inferred_project_contribution.as_ref());
         w.finish()
     }
@@ -21016,8 +21054,7 @@ impl Json for ContentMapperContribution {
                     s.contributor_id = field(k, v)?;
                 }
                 "extensions" => {
-                    seen |= 1 << 1;
-                    s.extensions = field_non_null(k, v, Self::GO_TYPE)?;
+                    s.extensions = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "inferredProjectContribution" => {
                     s.inferred_project_contribution = opt_non_null(k, v, Self::GO_TYPE)?;
@@ -21025,7 +21062,7 @@ impl Json for ContentMapperContribution {
                 _ => {}
             }
         }
-        check_required(seen, &["contributorId", "extensions"], Self::GO_TYPE)?;
+        check_required(seen, &["contributorId"], Self::GO_TYPE)?;
         Ok(s)
     }
 }
@@ -24507,18 +24544,20 @@ impl Method {
     // A request to resolve the incoming calls for a given `CallHierarchyItem`.
     //
     // Since: 3.16.0
-    const CALL_HIERARCHY_INCOMING_CALLS: Method = Method("callHierarchy/incomingCalls");
+    pub const CALL_HIERARCHY_INCOMING_CALLS: Method = Method("callHierarchy/incomingCalls");
     // A request to resolve the outgoing calls for a given `CallHierarchyItem`.
     //
     // Since: 3.16.0
-    const CALL_HIERARCHY_OUTGOING_CALLS: Method = Method("callHierarchy/outgoingCalls");
+    pub const CALL_HIERARCHY_OUTGOING_CALLS: Method = Method("callHierarchy/outgoingCalls");
     // Since: 3.16.0
-    const TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL: Method = Method("textDocument/semanticTokens/full");
+    pub const TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL: Method =
+        Method("textDocument/semanticTokens/full");
     // Since: 3.16.0
     const TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_DELTA: Method =
         Method("textDocument/semanticTokens/full/delta");
     // Since: 3.16.0
-    const TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE: Method = Method("textDocument/semanticTokens/range");
+    pub const TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE: Method =
+        Method("textDocument/semanticTokens/range");
     // Since: 3.16.0
     const WORKSPACE_SEMANTIC_TOKENS_REFRESH: Method = Method("workspace/semanticTokens/refresh");
     // A request to show a document. This request might open an
@@ -24661,7 +24700,7 @@ impl Method {
     // Request to resolve additional information for a given completion item.The request's
     // parameter is of type CompletionItem the response
     // is of type CompletionItem or a Thenable that resolves to such.
-    const COMPLETION_ITEM_RESOLVE: Method = Method("completionItem/resolve");
+    pub const COMPLETION_ITEM_RESOLVE: Method = Method("completionItem/resolve");
     // Request to request hover information at a given text document position. The request's
     // parameter is of type TextDocumentPosition the response is of
     // type Hover or a Thenable that resolves to such.
@@ -24736,7 +24775,7 @@ impl Method {
     // A request to test and perform the setup necessary for a rename.
     //
     // Since: 3.16 - support for default behavior
-    const TEXT_DOCUMENT_PREPARE_RENAME: Method = Method("textDocument/prepareRename");
+    pub const TEXT_DOCUMENT_PREPARE_RENAME: Method = Method("textDocument/prepareRename");
     // A request send from the client to the server to execute a command. The request might return
     // a workspace edit which the client will apply to the workspace.
     const WORKSPACE_EXECUTE_COMMAND: Method = Method("workspace/executeCommand");
@@ -30434,8 +30473,7 @@ impl WorkspaceEditClientCapabilities {
             change_annotation_support: self
                 .change_annotation_support
                 .as_ref()
-                .map(|v| v.resolve())
-                .unwrap_or_default(),
+                .map_or_default(|v| v.resolve()),
             metadata_support: self.metadata_support.unwrap_or_default(),
             snippet_edit_support: self.snippet_edit_support.unwrap_or_default(),
         }
@@ -30565,21 +30603,12 @@ impl WorkspaceSymbolClientCapabilities {
     fn resolve(&self) -> ResolvedWorkspaceSymbolClientCapabilities {
         ResolvedWorkspaceSymbolClientCapabilities {
             dynamic_registration: self.dynamic_registration.unwrap_or_default(),
-            symbol_kind: self
-                .symbol_kind
-                .as_ref()
-                .map(ClientSymbolKindOptions::resolve)
-                .unwrap_or_default(),
-            tag_support: self
-                .tag_support
-                .as_ref()
-                .map(ClientSymbolTagOptions::resolve)
-                .unwrap_or_default(),
+            symbol_kind: self.symbol_kind.as_ref().map_or_default(ClientSymbolKindOptions::resolve),
+            tag_support: self.tag_support.as_ref().map_or_default(ClientSymbolTagOptions::resolve),
             resolve_support: self
                 .resolve_support
                 .as_ref()
-                .map(ClientSymbolResolveOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(ClientSymbolResolveOptions::resolve),
         }
     }
 }
@@ -30891,38 +30920,30 @@ impl WorkspaceClientCapabilities {
             workspace_edit: self
                 .workspace_edit
                 .as_ref()
-                .map(WorkspaceEditClientCapabilities::resolve)
-                .unwrap_or_default(),
+                .map_or_default(WorkspaceEditClientCapabilities::resolve),
             did_change_configuration: self
                 .did_change_configuration
                 .as_ref()
-                .map(|v| v.resolve())
-                .unwrap_or_default(),
+                .map_or_default(|v| v.resolve()),
             did_change_watched_files: self
                 .did_change_watched_files
                 .as_ref()
-                .map(|v| v.resolve())
-                .unwrap_or_default(),
-            symbol: self
-                .symbol
-                .as_ref()
-                .map(WorkspaceSymbolClientCapabilities::resolve)
-                .unwrap_or_default(),
-            execute_command: self.execute_command.as_ref().map(|v| v.resolve()).unwrap_or_default(),
+                .map_or_default(|v| v.resolve()),
+            symbol: self.symbol.as_ref().map_or_default(WorkspaceSymbolClientCapabilities::resolve),
+            execute_command: self.execute_command.as_ref().map_or_default(|v| v.resolve()),
             workspace_folders: self.workspace_folders.unwrap_or_default(),
             configuration: self.configuration.unwrap_or_default(),
-            semantic_tokens: self.semantic_tokens.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            code_lens: self.code_lens.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            file_operations: self.file_operations.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            inline_value: self.inline_value.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            inlay_hint: self.inlay_hint.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            diagnostics: self.diagnostics.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            folding_range: self.folding_range.as_ref().map(|v| v.resolve()).unwrap_or_default(),
+            semantic_tokens: self.semantic_tokens.as_ref().map_or_default(|v| v.resolve()),
+            code_lens: self.code_lens.as_ref().map_or_default(|v| v.resolve()),
+            file_operations: self.file_operations.as_ref().map_or_default(|v| v.resolve()),
+            inline_value: self.inline_value.as_ref().map_or_default(|v| v.resolve()),
+            inlay_hint: self.inlay_hint.as_ref().map_or_default(|v| v.resolve()),
+            diagnostics: self.diagnostics.as_ref().map_or_default(|v| v.resolve()),
+            folding_range: self.folding_range.as_ref().map_or_default(|v| v.resolve()),
             text_document_content: self
                 .text_document_content
                 .as_ref()
-                .map(|v| v.resolve())
-                .unwrap_or_default(),
+                .map_or_default(|v| v.resolve()),
         }
     }
 }
@@ -30961,7 +30982,7 @@ pub struct ResolvedTextDocumentFilterClientCapabilities {
     // The client supports Relative Patterns.
     //
     // Since: 3.18.0
-    relative_pattern_support: bool,
+    pub relative_pattern_support: bool,
 }
 
 impl TextDocumentFilterClientCapabilities {
@@ -31083,19 +31104,16 @@ impl ClientCompletionItemOptions {
             tag_support: self
                 .tag_support
                 .as_ref()
-                .map(CompletionItemTagOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(CompletionItemTagOptions::resolve),
             insert_replace_support: self.insert_replace_support.unwrap_or_default(),
             resolve_support: self
                 .resolve_support
                 .as_ref()
-                .map(ClientCompletionItemResolveOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(ClientCompletionItemResolveOptions::resolve),
             insert_text_mode_support: self
                 .insert_text_mode_support
                 .as_ref()
-                .map(ClientCompletionItemInsertTextModeOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(ClientCompletionItemInsertTextModeOptions::resolve),
             label_details_support: self.label_details_support.unwrap_or_default(),
         }
     }
@@ -31203,20 +31221,17 @@ impl CompletionClientCapabilities {
             completion_item: self
                 .completion_item
                 .as_ref()
-                .map(ClientCompletionItemOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(ClientCompletionItemOptions::resolve),
             completion_item_kind: self
                 .completion_item_kind
                 .as_ref()
-                .map(ClientCompletionItemOptionsKind::resolve)
-                .unwrap_or_default(),
+                .map_or_default(ClientCompletionItemOptionsKind::resolve),
             insert_text_mode: self.insert_text_mode.unwrap_or_default(),
             context_support: self.context_support.unwrap_or_default(),
             completion_list: self
                 .completion_list
                 .as_ref()
-                .map(CompletionListCapabilities::resolve)
-                .unwrap_or_default(),
+                .map_or_default(CompletionListCapabilities::resolve),
         }
     }
 }
@@ -31293,8 +31308,7 @@ impl ClientSignatureInformationOptions {
             parameter_information: self
                 .parameter_information
                 .as_ref()
-                .map(|v| v.resolve())
-                .unwrap_or_default(),
+                .map_or_default(|v| v.resolve()),
             active_parameter_support: self.active_parameter_support.unwrap_or_default(),
             no_active_parameter_support: self.no_active_parameter_support.unwrap_or_default(),
         }
@@ -31328,8 +31342,7 @@ impl SignatureHelpClientCapabilities {
             signature_information: self
                 .signature_information
                 .as_ref()
-                .map(ClientSignatureInformationOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(ClientSignatureInformationOptions::resolve),
             context_support: self.context_support.unwrap_or_default(),
         }
     }
@@ -31497,19 +31510,11 @@ impl DocumentSymbolClientCapabilities {
     fn resolve(&self) -> ResolvedDocumentSymbolClientCapabilities {
         ResolvedDocumentSymbolClientCapabilities {
             dynamic_registration: self.dynamic_registration.unwrap_or_default(),
-            symbol_kind: self
-                .symbol_kind
-                .as_ref()
-                .map(ClientSymbolKindOptions::resolve)
-                .unwrap_or_default(),
+            symbol_kind: self.symbol_kind.as_ref().map_or_default(ClientSymbolKindOptions::resolve),
             hierarchical_document_symbol_support: self
                 .hierarchical_document_symbol_support
                 .unwrap_or_default(),
-            tag_support: self
-                .tag_support
-                .as_ref()
-                .map(ClientSymbolTagOptions::resolve)
-                .unwrap_or_default(),
+            tag_support: self.tag_support.as_ref().map_or_default(ClientSymbolTagOptions::resolve),
             label_support: self.label_support.unwrap_or_default(),
         }
     }
@@ -31643,23 +31648,17 @@ impl CodeActionClientCapabilities {
             code_action_literal_support: self
                 .code_action_literal_support
                 .as_ref()
-                .map(ClientCodeActionLiteralOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(ClientCodeActionLiteralOptions::resolve),
             is_preferred_support: self.is_preferred_support.unwrap_or_default(),
             disabled_support: self.disabled_support.unwrap_or_default(),
             data_support: self.data_support.unwrap_or_default(),
             resolve_support: self
                 .resolve_support
                 .as_ref()
-                .map(ClientCodeActionResolveOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(ClientCodeActionResolveOptions::resolve),
             honors_change_annotations: self.honors_change_annotations.unwrap_or_default(),
             documentation_support: self.documentation_support.unwrap_or_default(),
-            tag_support: self
-                .tag_support
-                .as_ref()
-                .map(CodeActionTagOptions::resolve)
-                .unwrap_or_default(),
+            tag_support: self.tag_support.as_ref().map_or_default(CodeActionTagOptions::resolve),
         }
     }
 }
@@ -31702,8 +31701,7 @@ impl CodeLensClientCapabilities {
             resolve_support: self
                 .resolve_support
                 .as_ref()
-                .map(ClientCodeLensResolveOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(ClientCodeLensResolveOptions::resolve),
         }
     }
 }
@@ -31927,9 +31925,8 @@ impl FoldingRangeClientCapabilities {
             folding_range_kind: self
                 .folding_range_kind
                 .as_ref()
-                .map(ClientFoldingRangeKindOptions::resolve)
-                .unwrap_or_default(),
-            folding_range: self.folding_range.as_ref().map(|v| v.resolve()).unwrap_or_default(),
+                .map_or_default(ClientFoldingRangeKindOptions::resolve),
+            folding_range: self.folding_range.as_ref().map_or_default(|v| v.resolve()),
         }
     }
 }
@@ -32005,8 +32002,7 @@ impl PublishDiagnosticsClientCapabilities {
             tag_support: self
                 .tag_support
                 .as_ref()
-                .map(ClientDiagnosticsTagOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(ClientDiagnosticsTagOptions::resolve),
             code_description_support: self.code_description_support.unwrap_or_default(),
             data_support: self.data_support.unwrap_or_default(),
             version_support: self.version_support.unwrap_or_default(),
@@ -32244,8 +32240,7 @@ impl InlayHintClientCapabilities {
             resolve_support: self
                 .resolve_support
                 .as_ref()
-                .map(ClientInlayHintResolveOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(ClientInlayHintResolveOptions::resolve),
         }
     }
 }
@@ -32294,8 +32289,7 @@ impl DiagnosticClientCapabilities {
             tag_support: self
                 .tag_support
                 .as_ref()
-                .map(ClientDiagnosticsTagOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(ClientDiagnosticsTagOptions::resolve),
             code_description_support: self.code_description_support.unwrap_or_default(),
             data_support: self.data_support.unwrap_or_default(),
             dynamic_registration: self.dynamic_registration.unwrap_or_default(),
@@ -32336,7 +32330,7 @@ pub struct ResolvedTextDocumentClientCapabilities {
     // Defines which filters the client supports.
     //
     // Since: 3.18.0
-    filters: ResolvedTextDocumentFilterClientCapabilities,
+    pub filters: ResolvedTextDocumentFilterClientCapabilities,
     // Capabilities specific to the `textDocument/completion` request.
     pub completion: ResolvedCompletionClientCapabilities,
     // Capabilities specific to the `textDocument/hover` request.
@@ -32433,98 +32427,68 @@ pub struct ResolvedTextDocumentClientCapabilities {
 impl TextDocumentClientCapabilities {
     fn resolve(&self) -> ResolvedTextDocumentClientCapabilities {
         ResolvedTextDocumentClientCapabilities {
-            synchronization: self.synchronization.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            filters: self.filters.as_ref().map(|v| v.resolve()).unwrap_or_default(),
+            synchronization: self.synchronization.as_ref().map_or_default(|v| v.resolve()),
+            filters: self.filters.as_ref().map_or_default(|v| v.resolve()),
             completion: self
                 .completion
                 .as_ref()
-                .map(CompletionClientCapabilities::resolve)
-                .unwrap_or_default(),
-            hover: self.hover.as_ref().map(HoverClientCapabilities::resolve).unwrap_or_default(),
+                .map_or_default(CompletionClientCapabilities::resolve),
+            hover: self.hover.as_ref().map_or_default(HoverClientCapabilities::resolve),
             signature_help: self
                 .signature_help
                 .as_ref()
-                .map(SignatureHelpClientCapabilities::resolve)
-                .unwrap_or_default(),
-            declaration: self.declaration.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            definition: self.definition.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            type_definition: self.type_definition.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            implementation: self.implementation.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            references: self.references.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            document_highlight: self
-                .document_highlight
-                .as_ref()
-                .map(|v| v.resolve())
-                .unwrap_or_default(),
+                .map_or_default(SignatureHelpClientCapabilities::resolve),
+            declaration: self.declaration.as_ref().map_or_default(|v| v.resolve()),
+            definition: self.definition.as_ref().map_or_default(|v| v.resolve()),
+            type_definition: self.type_definition.as_ref().map_or_default(|v| v.resolve()),
+            implementation: self.implementation.as_ref().map_or_default(|v| v.resolve()),
+            references: self.references.as_ref().map_or_default(|v| v.resolve()),
+            document_highlight: self.document_highlight.as_ref().map_or_default(|v| v.resolve()),
             document_symbol: self
                 .document_symbol
                 .as_ref()
-                .map(DocumentSymbolClientCapabilities::resolve)
-                .unwrap_or_default(),
+                .map_or_default(DocumentSymbolClientCapabilities::resolve),
             code_action: self
                 .code_action
                 .as_ref()
-                .map(CodeActionClientCapabilities::resolve)
-                .unwrap_or_default(),
-            code_lens: self
-                .code_lens
-                .as_ref()
-                .map(CodeLensClientCapabilities::resolve)
-                .unwrap_or_default(),
-            document_link: self.document_link.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            color_provider: self.color_provider.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            formatting: self.formatting.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            range_formatting: self
-                .range_formatting
-                .as_ref()
-                .map(|v| v.resolve())
-                .unwrap_or_default(),
-            on_type_formatting: self
-                .on_type_formatting
-                .as_ref()
-                .map(|v| v.resolve())
-                .unwrap_or_default(),
-            rename: self.rename.as_ref().map(|v| v.resolve()).unwrap_or_default(),
+                .map_or_default(CodeActionClientCapabilities::resolve),
+            code_lens: self.code_lens.as_ref().map_or_default(CodeLensClientCapabilities::resolve),
+            document_link: self.document_link.as_ref().map_or_default(|v| v.resolve()),
+            color_provider: self.color_provider.as_ref().map_or_default(|v| v.resolve()),
+            formatting: self.formatting.as_ref().map_or_default(|v| v.resolve()),
+            range_formatting: self.range_formatting.as_ref().map_or_default(|v| v.resolve()),
+            on_type_formatting: self.on_type_formatting.as_ref().map_or_default(|v| v.resolve()),
+            rename: self.rename.as_ref().map_or_default(|v| v.resolve()),
             folding_range: self
                 .folding_range
                 .as_ref()
-                .map(FoldingRangeClientCapabilities::resolve)
-                .unwrap_or_default(),
-            selection_range: self.selection_range.as_ref().map(|v| v.resolve()).unwrap_or_default(),
+                .map_or_default(FoldingRangeClientCapabilities::resolve),
+            selection_range: self.selection_range.as_ref().map_or_default(|v| v.resolve()),
             publish_diagnostics: self
                 .publish_diagnostics
                 .as_ref()
-                .map(PublishDiagnosticsClientCapabilities::resolve)
-                .unwrap_or_default(),
-            call_hierarchy: self.call_hierarchy.as_ref().map(|v| v.resolve()).unwrap_or_default(),
+                .map_or_default(PublishDiagnosticsClientCapabilities::resolve),
+            call_hierarchy: self.call_hierarchy.as_ref().map_or_default(|v| v.resolve()),
             semantic_tokens: self
                 .semantic_tokens
                 .as_ref()
-                .map(SemanticTokensClientCapabilities::resolve)
-                .unwrap_or_default(),
+                .map_or_default(SemanticTokensClientCapabilities::resolve),
             linked_editing_range: self
                 .linked_editing_range
                 .as_ref()
-                .map(|v| v.resolve())
-                .unwrap_or_default(),
-            moniker: self.moniker.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            type_hierarchy: self.type_hierarchy.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            inline_value: self.inline_value.as_ref().map(|v| v.resolve()).unwrap_or_default(),
+                .map_or_default(|v| v.resolve()),
+            moniker: self.moniker.as_ref().map_or_default(|v| v.resolve()),
+            type_hierarchy: self.type_hierarchy.as_ref().map_or_default(|v| v.resolve()),
+            inline_value: self.inline_value.as_ref().map_or_default(|v| v.resolve()),
             inlay_hint: self
                 .inlay_hint
                 .as_ref()
-                .map(InlayHintClientCapabilities::resolve)
-                .unwrap_or_default(),
+                .map_or_default(InlayHintClientCapabilities::resolve),
             diagnostic: self
                 .diagnostic
                 .as_ref()
-                .map(DiagnosticClientCapabilities::resolve)
-                .unwrap_or_default(),
-            inline_completion: self
-                .inline_completion
-                .as_ref()
-                .map(|v| v.resolve())
-                .unwrap_or_default(),
+                .map_or_default(DiagnosticClientCapabilities::resolve),
+            inline_completion: self.inline_completion.as_ref().map_or_default(|v| v.resolve()),
         }
     }
 }
@@ -32562,11 +32526,7 @@ pub struct ResolvedShowMessageRequestClientCapabilities {
 impl ShowMessageRequestClientCapabilities {
     fn resolve(self) -> ResolvedShowMessageRequestClientCapabilities {
         ResolvedShowMessageRequestClientCapabilities {
-            message_action_item: self
-                .message_action_item
-                .as_ref()
-                .map(|v| v.resolve())
-                .unwrap_or_default(),
+            message_action_item: self.message_action_item.as_ref().map_or_default(|v| v.resolve()),
         }
     }
 }
@@ -32618,8 +32578,8 @@ impl WindowClientCapabilities {
     fn resolve(self) -> ResolvedWindowClientCapabilities {
         ResolvedWindowClientCapabilities {
             work_done_progress: self.work_done_progress.unwrap_or_default(),
-            show_message: self.show_message.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            show_document: self.show_document.as_ref().map(|v| v.resolve()).unwrap_or_default(),
+            show_message: self.show_message.as_ref().map_or_default(|v| v.resolve()),
+            show_document: self.show_document.as_ref().map_or_default(|v| v.resolve()),
         }
     }
 }
@@ -32749,18 +32709,12 @@ impl GeneralClientCapabilities {
             stale_request_support: self
                 .stale_request_support
                 .as_ref()
-                .map(StaleRequestSupportOptions::resolve)
-                .unwrap_or_default(),
+                .map_or_default(StaleRequestSupportOptions::resolve),
             regular_expressions: self
                 .regular_expressions
                 .as_ref()
-                .map(RegularExpressionsClientCapabilities::resolve)
-                .unwrap_or_default(),
-            markdown: self
-                .markdown
-                .as_ref()
-                .map(MarkdownClientCapabilities::resolve)
-                .unwrap_or_default(),
+                .map_or_default(RegularExpressionsClientCapabilities::resolve),
+            markdown: self.markdown.as_ref().map_or_default(MarkdownClientCapabilities::resolve),
             position_encodings: self.position_encodings.clone().unwrap_or_default(),
         }
     }
@@ -32818,23 +32772,14 @@ pub struct ResolvedClientCapabilities {
 impl ClientCapabilities {
     pub fn resolve(&self) -> ResolvedClientCapabilities {
         ResolvedClientCapabilities {
-            workspace: self
-                .workspace
-                .as_ref()
-                .map(WorkspaceClientCapabilities::resolve)
-                .unwrap_or_default(),
+            workspace: self.workspace.as_ref().map_or_default(WorkspaceClientCapabilities::resolve),
             text_document: self
                 .text_document
                 .as_ref()
-                .map(TextDocumentClientCapabilities::resolve)
-                .unwrap_or_default(),
-            window: self.window.as_ref().map(|v| v.resolve()).unwrap_or_default(),
-            general: self
-                .general
-                .as_ref()
-                .map(GeneralClientCapabilities::resolve)
-                .unwrap_or_default(),
-            experimental: self.experimental.as_ref().map(|v| v.resolve()).unwrap_or_default(),
+                .map_or_default(TextDocumentClientCapabilities::resolve),
+            window: self.window.as_ref().map_or_default(|v| v.resolve()),
+            general: self.general.as_ref().map_or_default(GeneralClientCapabilities::resolve),
+            experimental: self.experimental.as_ref().map_or_default(|v| v.resolve()),
             vs_supports_visual_studio_extensions: self
                 .vs_supports_visual_studio_extensions
                 .unwrap_or_default(),

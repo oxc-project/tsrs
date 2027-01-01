@@ -117,14 +117,14 @@ jobs:
         if: ${{ !inputs.rerun_run_id }}
         with:
           save-cache: ${{ github.ref_name == 'main' }}
-          cache-key: warm-repo-conformance
+          cache-key: warm-repo-conformance-ci
 
       - name: Build the two compilers
         if: ${{ !inputs.rerun_run_id }}
         run: |
-          cargo build --profile dev --locked -p tsrs_cli
+          cargo build --profile ci --locked -p tsrs_cli
           mkdir -p repo-conformance/bin
-          cp target/debug/tsrs repo-conformance/bin/tsrs
+          cp target/ci/tsrs repo-conformance/bin/tsrs
           cd ts-ref/tsc
           go build -o "$GITHUB_WORKSPACE/repo-conformance/bin/tsgo" ./cmd/tsc
 

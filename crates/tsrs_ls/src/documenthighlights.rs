@@ -8,7 +8,7 @@ use tsrs_lsproto as lsproto;
 use tsrs_scanner as scanner;
 
 use crate::astnav;
-use crate::findallreferences::{EntryKind, RefOptions, ReferenceEntry, ReferenceUse};
+use crate::findallreferences::{EntryKind, RefOptions, ReferenceEntry, ReferenceUse, SearchCache};
 use crate::languageservice::LanguageService;
 use crate::lsconv;
 use crate::lsutil;
@@ -28,14 +28,18 @@ impl LanguageService {
         // Extract highlights for the current file only.
         let mut document_highlights: Vec<lsproto::DocumentHighlight> = Vec::new();
         if let Some(multi_document_highlights) = result.multi_document_highlights {
+            let use_case_sensitive_file_names = self.use_case_sensitive_file_names();
+            let document_path = document_uri.path(use_case_sensitive_file_names);
             document_highlights.extend(
                 multi_document_highlights
                     .into_iter()
-                    .filter_map(
-                        |mh| {
-                            if mh.uri == *document_uri { Some(mh.highlights) } else { None }
-                        },
-                    )
+                    .filter_map(|mh| {
+                        if mh.uri.path(use_case_sensitive_file_names) == document_path {
+                            Some(mh.highlights)
+                        } else {
+                            None
+                        }
+                    })
                     .flatten(),
             );
         }
@@ -234,6 +238,7 @@ impl LanguageService {
             program,
             source_files,
             options,
+            &SearchCache::default(),
         );
         if reference_entries.is_empty() {
             return Vec::new();

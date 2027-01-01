@@ -1,6 +1,4 @@
 use crate::*;
-use printer::EmitFlags;
-use tsrs_core::TextRange;
 use tsrs_core::collections::OrderedMap;
 use tsrs_core::stringutil;
 use tsrs_core::{JsxEmit, LanguageVariant};
@@ -721,15 +719,12 @@ impl JSXTransformer {
 
 // jsx.go:481
 fn has_proto(obj: P<Node>) -> bool {
-    if obj.properties().iter().any(|p| {
+    obj.properties().iter().any(|p| {
         let p = *p;
         ast::is_property_assignment(p)
             && (ast::is_string_literal(p.name().unwrap()) || ast::is_identifier(p.name().unwrap()))
             && p.name().unwrap().text() == "__proto__"
-    }) {
-        return true;
-    }
-    false
+    })
 }
 
 impl JSXTransformer {
@@ -1122,7 +1117,7 @@ impl JSXTransformer {
 fn add_line_of_jsx_text(b: &mut String, trimmed_line: &str, is_initial: bool) {
     // We do not escape the string here as that is handled by the printer
     // when it emits the literal. We do, however, need to decode JSX entities.
-    let decoded = decode_entities(trimmed_line);
+    let decoded = decode_entities(&stringutil::encode_js_string(trimmed_line));
     if !is_initial {
         b.push(' ');
     }
@@ -1288,7 +1283,8 @@ fn decode_entity(entity: &str) -> Option<stringutil::Rune> {
             return result;
         }
 
-        return u32::from_str_radix(entity, base).ok();
+        // Go: `strconv.ParseInt(entity, base, 32)`, so a value above `i32::MAX` stays text.
+        return i32::from_str_radix(entity, base).ok().map(i32::cast_unsigned);
     }
 
     entities(entity)

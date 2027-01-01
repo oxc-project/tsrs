@@ -34,6 +34,29 @@ when checker count or file order changes. This sensitivity is inherited from Typ
 [differences from pinned TypeScript](https://github.com/oxc-project/tsrs/blob/main/docs/DEFAULTS.md) for the remaining
 runtime differences and unsupported features.
 
+## Versioning
+
+tsrs takes its major and minor version from the TypeScript release it ports and keeps the patch number for itself.
+On a TypeScript beta or RC, a release adds a tsrs counter: `7.1.0-rc.1`, then `7.1.0-rc.2`. Once that TypeScript
+minor is stable, the first release is `7.1.0`, and each later one bumps the patch, whether it fixes tsrs or picks up a
+TypeScript patch. TypeScript numbers its RC `X.Y.1-rc` and its first stable `X.Y.2`, so the patch numbers differ:
+
+| Event | TypeScript pin | tsrs release |
+| --- | --- | --- |
+| Last release in the earlier format | `7.1.0-beta` | `7.1.0-beta.tsrs9` |
+| TypeScript 7.1 RC | `7.1.1-rc` | `7.1.0-rc.1` |
+| tsrs fix | `7.1.1-rc` | `7.1.0-rc.2` |
+| TypeScript 7.1 ships | `7.1.2` | `7.1.0` |
+| tsrs fix | `7.1.2` | `7.1.1` |
+| TypeScript patch | `7.1.3` | `7.1.2` |
+| TypeScript 7.2 beta | `7.2.0-beta` | `7.2.0-beta.1` |
+| TypeScript 7.2 RC | `7.2.1-rc` | `7.2.0-rc.1` |
+| TypeScript 7.2 ships | `7.2.2` | `7.2.0` |
+
+Releases publish to npm's `latest` tag, and `tsrs --version` and npm metadata name the exact TypeScript version and
+commit. [Versioning and releases](https://github.com/oxc-project/tsrs/blob/main/docs/RELEASING_CRATES.md#versioning)
+has the release rules and the parts of the scheme that aren't built yet.
+
 ## Fast mode
 
 The following defaults and opt-in preset are available in **0.20.0** and later.
@@ -53,6 +76,25 @@ caches and memory optimizations. It keeps `strict`, `skipLibCheck`, `noCheck` an
 
 See [performance options](https://github.com/oxc-project/tsrs/blob/main/docs/USAGE.md#performance-options)
 for configuration, behavior and incremental-cache details.
+
+## Type-aware lint
+
+`tsrs-lint` can replace tsgolint as the backend for [Oxlint](https://oxc.rs)'s type-aware rules. With `--type-check`,
+the same run also reports the type errors of the files Oxlint lints, as tsgolint does. Available in tsrs **0.23.0** and
+later. Oxlint **1.92.0** and later finds `tsrs-lint` when `tsrs` is installed and uses it in place of oxlint-tsgolint:
+
+```sh
+pnpm add -D oxlint tsrs
+TSRS_FAST=1 pnpm exec oxlint --type-aware --type-check
+```
+
+Files Oxlint does not lint are not type-checked, so keep a separate `tsrs --noEmit` run to check whole tsconfig
+programs. See [type checking in the lint run](https://github.com/oxc-project/tsrs/blob/main/tools/tsgolint/README.md#type-checking-in-the-lint-run).
+The chart below was measured with tsrs 0.24.0, when `--type-check` checked whole tsconfig programs.
+
+<a href="https://github.com/oxc-project/tsrs/blob/main/bench/lint-typecheck/RESULTS.md">
+  <img alt="Type-aware lint plus type check on 8 cores: wall time, CPU time and peak memory of one Oxlint run with tsrs, Oxlint with tsrs plus a separate tsrs check, Oxlint with tsgolint plus tsgo, and ESLint with typescript-eslint plus tsc" src="https://raw.githubusercontent.com/oxc-project/tsrs/main/bench/lint-typecheck/chart.svg">
+</a>
 
 ## Extra features
 

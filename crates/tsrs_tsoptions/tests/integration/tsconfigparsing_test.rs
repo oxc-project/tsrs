@@ -47,7 +47,7 @@ struct ParseJsonConfigTestCase {
 const PARSE_CONFIG_FILE_TEXT_TO_JSON_TESTS: &[(&str, &[&str])] = &[
     ("returns empty config for file with only whitespaces", &["", " "]),
     ("returns empty config for file with comments only", &["// Comment", "/* Comment*/"]),
-    ("returns empty config when config is empty object", &[r"{}"]),
+    ("returns empty config when config is empty object", &["{}"]),
     (
         "returns config object without comments",
         &[
@@ -194,7 +194,7 @@ fn parse_json_config_file_tests() -> Vec<ParseJsonConfigTestCase> {
         ParseJsonConfigTestCase {
             title: "ignore dotted files and folders",
             input: vec![TestConfig {
-                json_text: r"{}",
+                json_text: "{}",
                 config_file_name: "tsconfig.json",
                 base_path: "/apath",
                 all_file_list: &[
@@ -228,7 +228,7 @@ fn parse_json_config_file_tests() -> Vec<ParseJsonConfigTestCase> {
         ParseJsonConfigTestCase {
             title: "implicitly exclude common package folders",
             input: vec![TestConfig {
-                json_text: r"{}",
+                json_text: "{}",
                 config_file_name: "tsconfig.json",
                 base_path: "/",
                 all_file_list: &[
@@ -285,7 +285,7 @@ fn parse_json_config_file_tests() -> Vec<ParseJsonConfigTestCase> {
         ParseJsonConfigTestCase {
             title: "generates errors for directory with no .ts files",
             input: vec![TestConfig {
-                json_text: r"{
+                json_text: "{
             }",
                 config_file_name: "/apath/tsconfig.json",
                 base_path: "/apath",
@@ -799,7 +799,7 @@ fn parse_json_config_file_tests() -> Vec<ParseJsonConfigTestCase> {
                     ("/tsconfig-base/types/nestjs-modules.d.ts", "export {}"),
                     (
                         "/tsconfig-base/types/luxon.d.ts",
-                        r"declare module 'luxon' {
+                        "declare module 'luxon' {
   interface TSSettings {
     throwOnInvalid: true
   }
@@ -1123,7 +1123,7 @@ fn baseline_parse_config_with(
             &parsed_config_file_content.errors,
             "\r\n",
             &ComparePathsOptions {
-                current_directory: base_path.clone(),
+                current_directory: base_path,
                 use_case_sensitive_file_names: true,
             },
         ));
@@ -1254,7 +1254,7 @@ fn test_parse_json_config_file_content_handles_null_array_elements() {
         "/project",
         true, /*useCaseSensitiveFileNames*/
     );
-    for property in ["files", "include", "exclude"] {
+    for property in ["files", "include", "exclude", "extends"] {
         let parsed = parse_json_config_file_content(
             object(vec![(property, CompilerOptionsValue::Array(vec![CompilerOptionsValue::Null]))]),
             host,
@@ -1292,6 +1292,46 @@ fn test_parse_json_config_file_content_defaults_compile_on_save_to_false() {
         None,
     );
     assert_eq!(parsed.compile_on_save, Some(false));
+}
+
+#[test]
+fn test_parse_config_extends_invalid_array_elements() {
+    const TEXT: &str =
+        r#"{"extends":["./base.json",42,false,{},["./base.json"]],"files":["index.ts"]}"#;
+    let host = new_vfs_parse_config_host(
+        &[
+            ("/project/base.json", r#"{"compilerOptions":{"strict":true}}"#),
+            ("/project/index.ts", "export {};"),
+        ],
+        "/project",
+        true, /*useCaseSensitiveFileNames*/
+    );
+    for from_source in [false, true] {
+        let config = TestConfig {
+            json_text: TEXT,
+            config_file_name: "/project/tsconfig.json",
+            ..Default::default()
+        };
+        let parsed = if from_source {
+            get_parsed_with_json_source_file_api(&config, host, "/project")
+        } else {
+            get_parsed_with_json_api(&config, host, "/project")
+        };
+        assert_eq!(parsed.errors.len(), 4, "{from_source}");
+        for (i, diagnostic) in parsed.errors.iter().enumerate() {
+            assert_eq!(
+                diagnostic.code(),
+                diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1.code()
+            );
+            assert_eq!(diagnostic.message_args(), ["extends", "string"]);
+            if from_source {
+                let element = ["42", "false", "{}", r#"["./base.json"]"#][i];
+                assert_eq!(diagnostic.pos(), TEXT.find(element).map(|pos| pos as u32));
+                assert_eq!(diagnostic.len(), Some(element.len() as u32));
+            }
+        }
+        assert!(parsed.compiler_options().unwrap().strict.is_true(), "{from_source}");
+    }
 }
 
 #[test]
@@ -1353,6 +1393,53 @@ fn test_parse_json_source_file_config_file_content_reports_invalid_extended_conf
     }
 }
 
+#[test]
+fn test_parse_json_source_file_config_file_content_reports_circular_extends_chain() {
+    let files: &[(&str, &str)] = &[
+        ("/project/tsconfig.json", r#"{ "extends": "./a.json" }"#),
+        ("/project/a.json", r#"{ "extends": "./b.json" }"#),
+        ("/project/b.json", r#"{ "extends": "./a.json" }"#),
+        ("/project/main.ts", "export const x = 1;"),
+    ];
+    let host =
+        new_vfs_parse_config_host(files, "/project", true /*useCaseSensitiveFileNames*/);
+    let config_file_name = "/project/tsconfig.json";
+    let config_file = new_tsconfig_source_file_from_file_path(
+        config_file_name,
+        tspath::to_path(
+            config_file_name,
+            host.get_current_directory(),
+            host.fs().use_case_sensitive_file_names(),
+        ),
+        files[0].1,
+    );
+
+    let parsed = parse_json_source_file_config_file_content(
+        config_file,
+        host,
+        "/project",
+        None,
+        None,
+        config_file_name,
+        &[],
+        None,
+    );
+
+    let circularity: Vec<Vec<String>> = parsed
+        .errors
+        .iter()
+        .filter(|diagnostic| {
+            diagnostic.code()
+                == diagnostics::CIRCULARITY_DETECTED_WHILE_RESOLVING_CONFIGURATION_COLON_0.code()
+        })
+        .map(|diagnostic| diagnostic.message_args().to_vec())
+        .collect();
+    assert_eq!(
+        circularity,
+        vec![vec!["/project/a.json -> /project/b.json -> /project/a.json".to_string()]]
+    );
+}
+
 // Extending an empty config file used to panic on nil Statements (#4265).
 #[test]
 fn test_parse_json_source_file_config_file_content_with_empty_extended_config() {
@@ -1401,9 +1488,27 @@ fn line_and_character(diagnostic: P<Diagnostic>) -> (usize, usize) {
 }
 
 #[test]
+fn test_empty_files_list_diagnostic_location() {
+    for (config, location) in [
+        (r#"{"files":[]}"#, Some((0, 9))),
+        (r#"[{"files":[]}]"#, None),
+        (r#"{"files":[]},"#, None),
+        (r#"{"files":[]}}"#, None),
+    ] {
+        let parsed = get_parsed_command_line(config, &[("/a.ts", "export {};")], "/", true);
+        let diagnostic = parsed
+            .get_config_file_parsing_diagnostics()
+            .into_iter()
+            .find(|d| d.code() == diagnostics::THE_FILES_LIST_IN_CONFIG_FILE_0_IS_EMPTY.code())
+            .expect("expected TS18002");
+        assert_eq!(diagnostic.file().map(|_| line_and_character(diagnostic)), location, "{config}");
+    }
+}
+
+#[test]
 fn test_parse_json_source_file_config_file_content_does_not_duplicate_unquoted_key_diagnostics() {
     let parsed = get_parsed_command_line(
-        r"{
+        "{
   compilerOptions: {
     strict: true
   }
@@ -1428,7 +1533,7 @@ fn test_parse_json_source_file_config_file_content_does_not_duplicate_unquoted_k
 #[test]
 fn test_parse_json_source_file_config_file_content_reports_question_token_diagnostics() {
     let parsed = get_parsed_command_line(
-        r"{
+        "{
   compilerOptions?: {
     strict?: true
   }
@@ -1654,6 +1759,49 @@ fn test_content_mapper_option_diagnostic_location() {
     );
 }
 
+#[test]
+fn test_content_mapper_option_diagnostic_location_inherited_from_extended_config() {
+    let config = TestConfig {
+        json_text: r#"{ "extends": "../base/tsconfig.base.json" }"#,
+        config_file_name: "tsconfig.json",
+        base_path: "/project",
+        all_file_list: &[
+            (
+                "/base/tsconfig.base.json",
+                r#"{ "contentMappers": [{ "package": "mapper", "extensions": [".vue"], "options": { "plugins": [{ "name": 1 }] } }] }"#,
+            ),
+            ("/project/index.ts", "export {};"),
+            (
+                "/node_modules/mapper/package.json",
+                r#"{ "name": "mapper", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["mapper"] } } }"#,
+            ),
+        ],
+        existing_options: Some(CompilerOptions {
+            run_external_code: Tristate::True,
+            ..Default::default()
+        }),
+    };
+    let host = new_vfs_parse_config_host(config.all_file_list, config.base_path, true);
+    let parsed = get_parsed_with_json_source_file_api(&config, host, config.base_path);
+    assert_eq!(parsed.errors.len(), 0, "{:?}", parsed.errors);
+    assert_eq!(parsed.content_mappers().len(), 1);
+    let mapper = &parsed.content_mappers()[0];
+    let path = [
+        OptionPathSegment { property: "plugins".to_string(), ..Default::default() },
+        OptionPathSegment { index: 0, is_index: true, ..Default::default() },
+        OptionPathSegment { property: "name".to_string(), ..Default::default() },
+    ];
+    let unknown = tsrs_tsoptions::Mapper::default();
+    for (mapper, segments) in
+        [(mapper, &path[..]), (mapper, &path[..2]), (mapper, &path[..0]), (&unknown, &path[..1])]
+    {
+        let (file, location) =
+            get_content_mapper_option_diagnostic_location(Some(&parsed), mapper, segments);
+        assert!(file.is_none());
+        assert_eq!(location, tsrs_core::undefined_text_range());
+    }
+}
+
 // tsconfigparsing_test.go:1219
 #[test]
 fn test_content_mappers_are_inherited_from_extended_config() {
@@ -1696,20 +1844,99 @@ fn test_content_mappers_are_inherited_from_extended_config() {
     }
 }
 
+// tsconfigparsing_test.go:1393
+#[test]
+fn test_inherited_content_mapper_package_path_is_resolved_from_declaring_config() {
+    let config = TestConfig {
+        json_text: r#"{ "extends": "../config/middle.json" }"#,
+        config_file_name: "tsconfig.json",
+        base_path: "/repo/app",
+        all_file_list: &[
+            ("/repo/config/middle.json", r#"{ "extends": "./base.json" }"#),
+            (
+                "/repo/config/base.json",
+                r#"{ "contentMappers": [
+				{ "package": "./mapper", "extensions": [".vue"] },
+				{ "package": "named-mapper", "extensions": [".view"] }
+			] }"#,
+            ),
+            (
+                "/repo/config/mapper/package.json",
+                r#"{
+				"name": "config-mapper",
+				"typescript": { "contentMapper": { "exec": ["run"] } }
+			}"#,
+            ),
+            (
+                "/repo/config/node_modules/named-mapper/package.json",
+                r#"{
+				"name": "config-named-mapper",
+				"typescript": { "contentMapper": { "exec": ["run"] } }
+			}"#,
+            ),
+            (
+                "/repo/app/mapper/package.json",
+                r#"{
+				"name": "app-mapper",
+				"typescript": { "contentMapper": { "exec": ["run"] } }
+			}"#,
+            ),
+            (
+                "/repo/app/node_modules/named-mapper/package.json",
+                r#"{
+				"name": "app-named-mapper",
+				"typescript": { "contentMapper": { "exec": ["run"] } }
+			}"#,
+            ),
+            ("/repo/app/index.ts", ""),
+        ],
+        existing_options: Some(CompilerOptions {
+            run_external_code: Tristate::True,
+            ..Default::default()
+        }),
+    };
+    for (name, get_parsed) in [
+        ("json api", get_parsed_with_json_api as GetParsed),
+        ("jsonSourceFile api", get_parsed_with_json_source_file_api),
+    ] {
+        let host = new_vfs_parse_config_host(
+            config.all_file_list,
+            config.base_path,
+            true, /*useCaseSensitiveFileNames*/
+        );
+        let parsed = get_parsed(&config, host, config.base_path);
+        assert_eq!(parsed.errors.len(), 0, "{name}: {:?}", parsed.errors);
+        let mappers = parsed.content_mappers();
+        assert_eq!(mappers.len(), 2, "{name}");
+        assert_eq!(mappers[0].package_directory, "/repo/config/mapper", "{name}");
+        assert_eq!(mappers[0].manifest.name, "config-mapper", "{name}");
+        assert_eq!(mappers[1].definition.package, "named-mapper", "{name}");
+        assert_eq!(
+            mappers[1].package_directory, "/repo/config/node_modules/named-mapper",
+            "{name}"
+        );
+        assert_eq!(mappers[1].manifest.name, "config-named-mapper", "{name}");
+    }
+}
+
 // tsconfigparsing_test.go:1250
 #[test]
-fn test_content_mappers_require_flag() {
+fn test_content_mappers_register_without_run_external_code() {
     let config = TestConfig {
         json_text: r#"{ "contentMappers": [{ "package": "vue-mapper", "extensions": [".vue"] }] }"#,
         config_file_name: "tsconfig.json",
         base_path: "/",
-        all_file_list: &[("/app.ts", "export {}")],
+        all_file_list: &[
+            ("/app.ts", "export {}"),
+            ("/App.vue", "<template />"),
+            (
+                "/node_modules/vue-mapper/package.json",
+                r#"{"name":"vue-mapper","typescript":{"contentMapper":{"exec":["run"]}}}"#,
+            ),
+        ],
         // existingOptions omitted: --runExternalCode is not set.
         ..Default::default()
     };
-    let expected_code =
-        diagnostics::CONTENT_MAPPERS_REQUIRE_THE_RUN_EXTERNAL_CODE_COMMAND_LINE_FLAG_TO_BE_ENABLED
-            .code();
     for (name, get_parsed) in [
         ("json api", get_parsed_with_json_api as GetParsed),
         ("jsonSourceFile api", get_parsed_with_json_source_file_api),
@@ -1722,12 +1949,10 @@ fn test_content_mappers_require_flag() {
             true, /*useCaseSensitiveFileNames*/
         );
         let parsed = get_parsed(&config, host, config.base_path);
-        let found = parsed.errors.iter().any(|d| d.code() == expected_code);
-        assert!(
-            found,
-            "{name}: expected diagnostic {expected_code}, got errors: {:?}",
-            parsed.errors
-        );
+        assert!(parsed.errors.is_empty(), "{name}: {:?}", parsed.errors);
+        assert_eq!(parsed.content_mappers().len(), 1);
+        assert_eq!(parsed.content_mapper_extensions(), [".vue"]);
+        assert!(parsed.file_names().iter().any(|file| file == "/App.vue"));
     }
 }
 
@@ -1934,11 +2159,45 @@ fn test_content_mappers_validation() {
             diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_MUST_BEGIN_WITH_A.code(),
         ),
         (
+            "source extension contains slash",
+            r#"[{ "package": "x", "extensions": [".vue/foo"] }]"#,
+            diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS.code(),
+        ),
+        (
+            "source extension contains backslash",
+            r#"[{ "package": "x", "extensions": [".vue\\foo"] }]"#,
+            diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS.code(),
+        ),
+        (
+            "output extension key contains slash",
+            r#"[{ "package": "x", "extensions": [".vue"], "outputExtensions": {".vue/foo": ".js"} }]"#,
+            diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS.code(),
+        ),
+        (
+            "output extension key contains backslash",
+            r#"[{ "package": "x", "extensions": [".vue"], "outputExtensions": {".vue\\foo": ".js"} }]"#,
+            diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS.code(),
+        ),
+        (
+            "output extension value contains slash",
+            r#"[{ "package": "x", "extensions": [".vue"], "outputExtensions": {".vue": ".js/foo"} }]"#,
+            diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS.code(),
+        ),
+        (
+            "output extension value contains backslash",
+            r#"[{ "package": "x", "extensions": [".vue"], "outputExtensions": {".vue": ".js\\foo"} }]"#,
+            diagnostics::CONTENT_MAPPER_EXTENSION_0_MUST_NOT_CONTAIN_PATH_SEPARATORS.code(),
+        ),
+        (
             "built-in extension",
             r#"[{ "package": "x", "extensions": [".ts"] }]"#,
-            diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_IS_A_BUILT_IN_EXTENSION_AND_CANNOT_BE_REGISTERED_BY_A_CONTENT_MAPPER.code(),
+            diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION.code(),
         ),
-        ("missing extensions", r#"[{ "package": "x" }]"#, diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1.code()),
+        (
+            "missing extensions",
+            r#"[{ "package": "x" }]"#,
+            diagnostics::CONTENT_MAPPER_0_MUST_SPECIFY_EXTENSIONS_IN_TSCONFIG_OR_ITS_PACKAGE_MANIFEST.code(),
+        ),
         (
             "duplicate extension across mappers",
             r#"[{ "package": "a", "extensions": [".vue"] }, { "package": "b", "extensions": [".vue"] }]"#,
@@ -1965,13 +2224,44 @@ fn test_content_mappers_validation() {
             r#"[{ "package": "x", "extensions": [".vue"], "options": ["strict"] }]"#,
             diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1.code(),
         ),
+        (
+            "include is not an array",
+            r#"[{ "package": "x", "extensions": [".vue"], "include": "src" }]"#,
+            diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1.code(),
+        ),
+        (
+            "include contains a non-string",
+            r#"[{ "package": "x", "extensions": [".vue"], "include": [1] }]"#,
+            diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1.code(),
+        ),
+        (
+            "include ends in recursion",
+            r#"[{ "package": "x", "extensions": [".vue"], "include": ["src/**"] }]"#,
+            diagnostics::FILE_SPECIFICATION_CANNOT_END_IN_A_RECURSIVE_DIRECTORY_WILDCARD_ASTERISK_ASTERISK_COLON_0.code(),
+        ),
+        (
+            "incompatible output extensions",
+            r#"[
+				{ "package": "a", "extensions": [".vue"], "outputExtensions": {".vue": ".js"}, "include": ["src"] },
+				{ "package": "b", "extensions": [".vue"] }
+			]"#,
+            diagnostics::CONTENT_MAPPER_0_IS_ALSO_REGISTERED_FOR_THE_EXTENSION_1_BUT_HAS_A_CONFLICTING_OUTPUT_EXTENSIONS_MAPPING_EACH_REGISTRATION_FOR_THIS_EXTENSION_MUST_PRODUCE_THE_SAME_OUTPUT_FILE_NAME.code(),
+        ),
     ];
 
     for &(test_name, content_mappers, expected_code) in tests {
         let mut all_file_list = vec![("/app.ts", "export {}")];
-        if test_name == "duplicate extension across mappers" {
+        if test_name == "duplicate extension across mappers"
+            || test_name == "incompatible output extensions"
+        {
             all_file_list.push(("/node_modules/a/package.json", r#"{ "name": "a", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["a"] } } }"#));
             all_file_list.push(("/node_modules/b/package.json", r#"{ "name": "b", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["b"] } } }"#));
+        }
+        if test_name == "missing extensions" {
+            all_file_list.push((
+                "/node_modules/x/package.json",
+                r#"{ "name": "x", "typescript": { "contentMapper": { "exec": ["x"] } } }"#,
+            ));
         }
         let config = TestConfig {
             json_text: format!(r#"{{ "contentMappers": {content_mappers} }}"#).leak(),
@@ -2063,7 +2353,7 @@ fn test_content_mapper_extension_validation_uses_host_case_sensitivity() {
             "built-in extension on case-insensitive host",
             false,
             r#"[{ "package": "mapper", "extensions": [".TS"] }]"#,
-            diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_IS_A_BUILT_IN_EXTENSION_AND_CANNOT_BE_REGISTERED_BY_A_CONTENT_MAPPER.code(),
+            diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION.code(),
         ),
         (
             "duplicate extension on case-insensitive host",
@@ -2075,7 +2365,7 @@ fn test_content_mapper_extension_validation_uses_host_case_sensitivity() {
             "built-in extension on case-sensitive host",
             true,
             r#"[{ "package": "mapper", "extensions": [".TS"] }]"#,
-            diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_IS_A_BUILT_IN_EXTENSION_AND_CANNOT_BE_REGISTERED_BY_A_CONTENT_MAPPER.code(),
+            diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION.code(),
         ),
         (
             "mapper extension casing is distinct on case-sensitive host",
@@ -2125,6 +2415,61 @@ fn test_content_mapper_extension_validation_uses_host_case_sensitivity() {
     }
 }
 
+// tsconfigparsing_test.go: TestContentMapperCompoundExtensionValidation
+#[test]
+fn test_content_mapper_compound_extension_validation() {
+    for use_case_sensitive_file_names in [false, true] {
+        let mut extensions = vec![".y.z".to_string(), ".component.tsx.vue".to_string()];
+        for extension in tspath::ALL_SUPPORTED_EXTENSIONS_WITH_JSON.iter().copied().flatten() {
+            extensions.push(format!(".component{extension}"));
+            extensions.push(format!(".component{}", extension.to_uppercase()));
+        }
+        for extension in extensions {
+            let name = format!("{extension}/caseSensitive={use_case_sensitive_file_names}");
+            let tsconfig: &'static str = format!(
+                r#"{{ "contentMappers": [{{ "package": "mapper", "extensions": [{extension:?}] }}] }}"#
+            )
+            .leak();
+            let files: &'static [(&'static str, &'static str)] = vec![
+                ("/tsconfig.json", tsconfig),
+                ("/app.ts", "export {};"),
+                (
+                    "/node_modules/mapper/package.json",
+                    r#"{
+						"name": "mapper",
+						"typescript": { "contentMapper": { "exec": ["mapper"] } }
+					}"#,
+                ),
+            ]
+            .leak();
+            let host = new_vfs_parse_config_host(files, "/", use_case_sensitive_file_names);
+            let config = TestConfig {
+                json_text: tsconfig,
+                config_file_name: "tsconfig.json",
+                base_path: "/",
+                all_file_list: files,
+                existing_options: Some(CompilerOptions {
+                    run_external_code: Tristate::True,
+                    ..Default::default()
+                }),
+            };
+            let parsed = get_parsed_with_json_source_file_api(&config, host, config.base_path);
+            if extension == ".y.z" || extension == ".component.tsx.vue" {
+                assert_eq!(parsed.errors.len(), 0, "{name}: {:?}", parsed.errors);
+                assert_eq!(parsed.content_mapper_extensions(), [extension.as_str()], "{name}");
+            } else {
+                assert_eq!(parsed.errors.len(), 1, "{name}: {:?}", parsed.errors);
+                assert_eq!(
+                    parsed.errors[0].code(),
+                    diagnostics::CONTENT_MAPPER_FILE_EXTENSION_0_CANNOT_BE_REGISTERED_BECAUSE_IT_ENDS_IN_A_BUILT_IN_EXTENSION.code(),
+                    "{name}"
+                );
+                assert_eq!(parsed.content_mapper_extensions().len(), 0, "{name}");
+            }
+        }
+    }
+}
+
 #[test]
 fn test_parse_type_acquisition() {
     let cases: &[(&str, &str, &str)] = &[
@@ -2148,7 +2493,7 @@ fn test_parse_type_acquisition() {
 }"#,
             "tsconfig.json",
         ),
-        ("Convert default tsconfig.json to typeAcquisition ", r"{}", "tsconfig.json"),
+        ("Convert default tsconfig.json to typeAcquisition ", "{}", "tsconfig.json"),
         (
             "Convert tsconfig.json with only enable property to typeAcquisition ",
             r#"{
@@ -2170,7 +2515,7 @@ fn test_parse_type_acquisition() {
 }"#,
             "jsconfig.json",
         ),
-        ("Convert default jsconfig.json to typeAcquisition ", r"{}", "jsconfig.json"),
+        ("Convert default jsconfig.json to typeAcquisition ", "{}", "jsconfig.json"),
         (
             "Convert incorrect format jsconfig.json to typeAcquisition ",
             r#"{
@@ -2452,6 +2797,57 @@ fn test_extended_config_config_dir_paths_are_not_cached() {
         paths.get("@pkg/*").cloned().flatten().unwrap_or_default(),
         vec!["/packages/b/src/*".to_string()]
     );
+}
+
+// tsconfigparsing_test.go:2146 TestParseJsonConfigFileContentSingleThreadedReadsDirectoriesSerially. Go uses 16
+// directories; tsrs reads the first 64 listings of a glob on the calling thread anyway (vfsmatch.rs
+// `INLINE_PREFETCH_LISTINGS`), so this uses 80 to reach the part that would otherwise run on the thread pool.
+#[test]
+fn test_parse_json_config_file_content_single_threaded_reads_directories_serially() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    const DIRECTORIES: usize = 80;
+    let files: Vec<(String, String)> =
+        (0..DIRECTORIES).map(|i| (format!("/project/dir{i}/index.ts"), String::new())).collect();
+    let base: &'static dyn FS =
+        P::new(tsrs_vfs::vfstest::from_map(files, true /*useCaseSensitiveFileNames*/)).get();
+    let in_flight = Arc::new(AtomicI32::new(0));
+    let max_in_flight = Arc::new(AtomicI32::new(0));
+    let fs = {
+        let in_flight = Arc::clone(&in_flight);
+        let max_in_flight = Arc::clone(&max_in_flight);
+        tsrs_vfs::wrapvfs::wrap(
+            base,
+            tsrs_vfs::wrapvfs::Replacements {
+                get_accessible_entries: Some(Box::new(move |path: &str| {
+                    let n = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_in_flight.fetch_max(n, Ordering::SeqCst);
+                    // Give concurrent readers time to overlap.
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                    let entries = base.get_accessible_entries(path);
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+                    entries
+                })),
+                ..Default::default()
+            },
+        )
+    };
+    let host =
+        VfsParseConfigHost { vfs: P::new(fs).get(), current_directory: "/project".to_string() };
+
+    let parsed = parse_json_config_file_content(
+        CompilerOptionsValue::Object(OrderedMap::default()),
+        &host,
+        "/project",
+        Some(&CompilerOptions { single_threaded: Tristate::True, ..Default::default() }),
+        "/project/tsconfig.json",
+        /*resolutionStack*/ &[],
+        /*extendedConfigCache*/ None,
+    );
+
+    assert_eq!(parsed.file_names().len(), DIRECTORIES);
+    assert_eq!(max_in_flight.load(Ordering::SeqCst), 1);
 }
 
 #[test]

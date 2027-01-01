@@ -27,6 +27,7 @@ pub fn snapshot_to_build_info(
         content_mapper_identities(program.content_mapper_project().as_deref())?;
     let mut build_info = BuildInfo {
         version: tsrs_core::version().to_string(),
+        tsrs_version: crate::buildinfo::TSRS_VERSION.to_string(),
         content_mapper_identities,
         tsrs_performance: BuildInfo::performance_mode(program.uses_canonical_diagnostics())
             .to_string(),
@@ -262,7 +263,7 @@ impl ToBuildInfo<'_> {
                     source: d.source().to_string(),
                     message_text: d.message_text().to_string(),
                     message_key: d.message_key().0.to_string(),
-                    message_args: d.message_args().to_vec(),
+                    message_args: d.serialized_message_args(),
                     message_chain: self
                         .to_build_info_diagnostics_from_diagnostics(file_path, d.message_chain()),
                     related_information: self.to_build_info_diagnostics_from_diagnostics(
@@ -335,6 +336,7 @@ impl ToBuildInfo<'_> {
         let program = self.program;
         let snapshot = self.snapshot;
         let mut file_infos = Vec::with_capacity(program.get_source_files().len());
+        let mut interface_files = program.uses_canonical_diagnostics().then(Vec::new);
         // The names relative to the tsbuildinfo of the files that are not default lib files, computed up front on the
         // worker pool (a pure function of the path); to_file_id would compute the same name when it gives the file
         // its id below.
@@ -422,9 +424,19 @@ impl ToBuildInfo<'_> {
                     Some(_) => {}
                 }
             }
+            match info.declares_interface {
+                Some(true) => {
+                    if let Some(ids) = &mut interface_files {
+                        ids.push(file_id);
+                    }
+                }
+                Some(false) => {}
+                None => interface_files = None,
+            }
             file_infos.push(new_build_info_file_info(&info));
         }
         self.build_info.file_infos = file_infos;
+        self.build_info.tsrs_interface_files = interface_files;
         self.build_info.file_infos_non_nil = true;
     }
 
@@ -487,6 +499,15 @@ impl ToBuildInfo<'_> {
                 .options
                 .get_or_insert_with(JsonMap::new)
                 .insert(name.to_string(), option_value_to_json(&value));
+        }
+        // The inherited paths base is derived, not a declared compiler option.
+        let paths_base_path = options.get_paths_base_path("");
+        if !paths_base_path.is_empty() {
+            let value = Value::String(self.relative_to_build_info(&paths_base_path));
+            self.build_info
+                .options
+                .get_or_insert_with(JsonMap::new)
+                .insert("pathsBasePath".to_string(), value);
         }
     }
 
@@ -622,6 +643,8 @@ impl ToBuildInfo<'_> {
                 ..Default::default()
             })
             .collect();
+        // Go `core.Map` keeps a non-nil empty list non-nil, so a program without root files writes `"root":[]`.
+        self.build_info.root_non_nil = true;
     }
 
     // snapshottobuildinfo.go:379

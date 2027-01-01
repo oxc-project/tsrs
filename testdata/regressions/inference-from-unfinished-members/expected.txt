@@ -1,0 +1,1 @@
+a.ts(13,7): error TS2322: Type 'S' is not assignable to type 'never'.

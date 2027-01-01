@@ -36,6 +36,7 @@ fn schedules_full_selected_and_references_only_graphs_by_dependency_depth() {
         UpstreamTask { task: tasks["Independent"], ref_index: 1 },
     ]);
 
+    let ctx = tsrs_compiler::Context::default();
     let full = orchestrator.order();
     let selected = full[..4].to_vec();
     let references = full[..3].to_vec();
@@ -43,14 +44,14 @@ fn schedules_full_selected_and_references_only_graphs_by_dependency_depth() {
         order.iter().map(|config| config.split('/').nth(2).unwrap().to_string()).collect()
     };
     assert_eq!(
-        project_names(orchestrator.compute_schedule_order(&full)),
+        project_names(orchestrator.compute_schedule_order(&ctx, &full)),
         ["Leaf", "Independent", "Other", "Middle", "Root"]
     );
     assert_eq!(
-        project_names(orchestrator.compute_schedule_order(&selected)),
+        project_names(orchestrator.compute_schedule_order(&ctx, &selected)),
         ["Leaf", "Independent", "Middle", "Root"]
     );
-    let schedule = orchestrator.compute_schedule_order(&references);
+    let schedule = orchestrator.compute_schedule_order(&ctx, &references);
     assert_eq!(project_names(schedule.clone()), ["Leaf", "Independent", "Middle"]);
 
     // A single builder takes exactly the selected projects in their computed order.

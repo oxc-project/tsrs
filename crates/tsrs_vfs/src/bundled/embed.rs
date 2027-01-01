@@ -5,6 +5,7 @@ use rustc_hash::FxHashMap;
 
 use super::embed_generated::EMBEDDED_CONTENTS;
 use super::libs_generated::LIB_NAMES;
+use crate::listingvfs::DirectoryListing;
 use crate::{Entries, FS, FileInfo, FileMode};
 
 const SCHEME: &str = "bundled:///";
@@ -93,6 +94,13 @@ impl<T: FS> FS for WrappedFS<T> {
         self.fs.get_accessible_entries(path)
     }
 
+    fn list_directory(&self, path: &str, limit: usize) -> DirectoryListing {
+        if split_path(path).is_some() {
+            return DirectoryListing::Unknown;
+        }
+        self.fs.list_directory(path, limit)
+    }
+
     fn stat(&self, path: &str) -> Option<FileInfo> {
         if let Some(rest) = split_path(path) {
             if rest.is_empty() || rest == "libs" {
@@ -122,6 +130,11 @@ impl<T: FS> FS for WrappedFS<T> {
             return path.to_string();
         }
         self.fs.realpath(path)
+    }
+
+    // cachedvfs asks only about paths that are not bundled (they do not start with a slash).
+    fn realpath_in(&self, real_directory: &dyn Fn() -> String, name: &str) -> Option<String> {
+        self.fs.realpath_in(real_directory, name)
     }
 
     fn write_file(&self, path: &str, data: &str) -> Result<(), String> {

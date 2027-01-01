@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 use std::time::{Duration, SystemTime};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{SourceFile, SourceFileParseOptions};
 use tsrs_compiler::CompilerHost;
 use tsrs_core::P;
@@ -36,14 +36,21 @@ pub struct HostImpl {
     // Read by every builder for every input and output; written only when a build or watch cycle starts over.
     pub(crate) m_times: RwLock<MTimeCache>,
 
-    // tsrs-only, watch mode: every parsed file and the modification time it was read at, kept across build cycles
+    // tsrs-only, watch mode: every parsed file, the modification time it was read at (none once an event named the
+    // file, `reread_watch_source_files`) and the file's count in `watch_writes` then, kept across build cycles
     // (`get_watch_source_file`).
     pub(crate) watch_source_files: Option<
-        Mutex<FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>)>>,
+        Mutex<
+            FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>, u64)>,
+        >,
     >,
-    // tsrs-only, watch mode: the regions of those files (watchmem.rs; `Orchestrator::free_unreachable_watch_files`).
+    // tsrs-only, watch mode: how many times the builds wrote each file (`note_watch_write`).
+    pub(crate) watch_writes: Mutex<FxHashMap<Path, u64>>,
+    // tsrs-only, watch mode: the regions of those files (watchmem.rs; `Orchestrator::free_unreachable_watch_data`).
     // A build that frees its programs (`Orchestrator::frees_built_programs`): the regions of the cached `source_files`.
     pub(crate) watch_file_regions: crate::watchmem::FileRegions,
+    // tsrs-only, watch mode: the regions of the configs (`Orchestrator::free_unreachable_watch_data`).
+    pub(crate) watch_config_regions: crate::watchmem::ConfigRegions,
 }
 
 impl HostImpl {
@@ -52,33 +59,37 @@ impl HostImpl {
     // file's text is unchanged, as the non-build watcher does (watcher.rs `watchCompilerHost`): the same text and
     // parse options give the same tree, and binding does not depend on the program.
     //
-    // A file whose modification time is the one it was read at is reused without reading it again (as the non-build
-    // watcher does); reading and comparing every file's text took about 100 ms of a vscode cycle. A file whose time
-    // changed is compared by text.
+    // A file whose modification time is the one it was read at, and that no event has named since, is reused without
+    // reading it again (as the non-build watcher does); reading and comparing every file's text took about 100 ms of a
+    // vscode cycle. Any other file is compared by text, and so is one a build wrote since it was read (a project's
+    // declaration outputs, which its downstream projects read): a write in the same tick of a file system that stores
+    // whole seconds keeps the time.
     fn get_watch_source_file(
         &self,
         cache: &Mutex<
-            FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>)>,
+            FxHashMap<SourceFileParseOptions, (P<SourceFile>, Option<std::time::SystemTime>, u64)>,
         >,
         opts: SourceFileParseOptions,
     ) -> Option<P<SourceFile>> {
         let cached = cache.lock().unwrap().get(&opts).copied();
         // A bundled lib is text in the binary.
-        if let Some((file, _)) = cached
+        if let Some((file, _, _)) = cached
             && tsrs_vfs::bundled::embedded_file(&opts.file_name).is_some()
         {
             return Some(file);
         }
-        // Before reading: a write after this stat changes the time again, and the next cycle reads the file.
+        // Before reading: a write after this stat changes the time or the count again, and the next read compares the
+        // file.
+        let writes = self.watch_writes.lock().unwrap().get(&opts.path).copied().unwrap_or(0);
         let info = self.host.fs().stat(&opts.file_name);
         let mod_time = info.as_ref().and_then(tsrs_vfs::FileInfo::mod_time);
-        if let Some((file, cached_time)) = cached {
-            if mod_time.is_some() && mod_time == cached_time {
+        if let Some((file, cached_time, cached_writes)) = cached {
+            if mod_time.is_some() && mod_time == cached_time && writes == cached_writes {
                 return Some(file);
             }
             match self.host.fs().read_file(&opts.file_name) {
                 Some(text) if text == file.text() => {
-                    cache.lock().unwrap().insert(opts, (file, mod_time));
+                    cache.lock().unwrap().insert(opts, (file, mod_time, writes));
                     return Some(file);
                 }
                 Some(_) => {}
@@ -91,8 +102,30 @@ impl HostImpl {
         let size = info.as_ref().map_or(0, |info| usize::try_from(info.size()).unwrap_or(0));
         let file =
             self.watch_file_regions.parse(size, || self.host.get_source_file(opts.clone()))?;
-        cache.lock().unwrap().insert(opts, (file, mod_time));
+        cache.lock().unwrap().insert(opts, (file, mod_time, writes));
         Some(file)
+    }
+
+    // tsrs-only, watch mode: a build wrote `file_name` (`get_watch_source_file`).
+    pub(crate) fn note_watch_write(&self, file_name: &str) {
+        if self.watch_source_files.is_some() {
+            *self.watch_writes.lock().unwrap().entry(self.o().to_path(file_name)).or_default() += 1;
+        }
+    }
+
+    // tsrs-only, watch mode: the next read of a file named by this cycle's events (of every file after an overflow,
+    // which lost events) compares its text, as an edit can keep the modification time (a tool that preserves
+    // timestamps, a file system that rounds them). Go reads every file again each cycle.
+    pub(crate) fn reread_watch_source_files(&self, changed: &FxHashSet<Path>, all: bool) {
+        let Some(cache) = &self.watch_source_files else {
+            return;
+        };
+        #[expect(clippy::iter_over_hash_type, reason = "marks entries; the order does not matter")]
+        for (opts, (_, read_time, _)) in cache.lock().unwrap().iter_mut() {
+            if all || changed.contains(&opts.path) {
+                *read_time = None;
+            }
+        }
     }
 
     fn o(&self) -> &'static Orchestrator {
@@ -258,7 +291,18 @@ impl CompilerHost for HostImpl {
                 );
                 let config_time = config_start.elapsed();
                 self.config_times.lock().unwrap().insert(path.clone(), config_time);
-                command_line.map(P::new)
+                if self.watch_source_files.is_none() {
+                    return command_line.map(P::new);
+                }
+                // tsrs-only (Go's GC): freed once an edit of the config replaced it
+                // (`Orchestrator::free_unreachable_watch_data`).
+                command_line.map(|config| {
+                    let (config, region) = crate::watchmem::parsed_config_in_region(config);
+                    if let Some(region) = region {
+                        self.watch_config_regions.insert(path.clone(), config, region);
+                    }
+                    config
+                })
             },
             true, /* allowZero */
         )

@@ -1,0 +1,25 @@
+{
+  "format_version": 1,
+  "typescript_commit": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7",
+  "reference": {
+    "package": "typescript",
+    "version": "7.1.2",
+    "native_package": "@typescript/typescript-linux-x64",
+    "native_version": "7.1.2",
+    "binary_sha256": "f76823e3c40a8aa7536129bb806afdc6d5c4ecde6d59cf5f275940ad5bc9176f"
+  },
+  "input": {
+    "overlay": "c8d13e1a7cbf2ff5",
+    "project": {
+      "commit": "d1d46b906865e626e0371c26d9d9d0917a65c847",
+      "install": "pnpm --pm-on-fail=ignore dlx bun@1.4.4 install --frozen-lockfile --ignore-scripts",
+      "name": "opencode-core",
+      "overlay": "bench/overlays/opencode-core",
+      "project": "packages/core",
+      "repo": "https://github.com/anomalyco/opencode.git"
+    },
+    "suite": null
+  },
+  "exit_code": 0,
+  "diagnostics": []
+}

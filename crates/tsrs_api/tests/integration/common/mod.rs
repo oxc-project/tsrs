@@ -63,6 +63,7 @@ pub fn session(cwd: &str, binary: bool) -> Arc<Session> {
         fs,
         binary_responses: binary,
         run_external_code: false,
+        content_mapper_spawner: None,
     })
 }
 
@@ -111,4 +112,35 @@ pub fn str_of(v: &Value) -> &str {
 
 pub fn quote(s: &str) -> String {
     json::marshal_string(s)
+}
+
+pub fn num_of(v: &Value) -> u64 {
+    match v {
+        Value::Number(n) => *n as u64,
+        _ => panic!("not a number: {v:?}"),
+    }
+}
+
+/// The lifetime handle of the project with logical ID `id` in a snapshot (Go tests:
+/// `ProjectCollection.GetProject(id).Handle()`).
+pub fn project_handle(s: &Session, snapshot: u64, id: &str) -> u64 {
+    s.snapshot_data(snapshot)
+        .unwrap()
+        .snapshot
+        .project_collection
+        .get_project(&tsrs_project::ID(id.to_string()))
+        .unwrap_or_else(|| panic!("project {id} not in snapshot {snapshot}"))
+        .handle()
+        .0
+}
+
+/// The request form (`"index.#sourceFileID"`) of a response node handle (`"index.kind.#sourceFileID.path"`), as
+/// the client builds it.
+pub fn request_handle(response_handle: &str) -> String {
+    let mut parts = response_handle.splitn(4, '.');
+    let (Some(index), Some(_kind), Some(file_key)) = (parts.next(), parts.next(), parts.next())
+    else {
+        panic!("not a response node handle: {response_handle}");
+    };
+    format!("{index}.{file_key}")
 }

@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const api = `${process.env.TS_REF}/packages/typescript/src/api`;
-const { Client } = await import(`${api}/async/client.ts`);
+const { createClient } = await import(`${api}/async/client.ts`);
 const exe = process.argv[2];
 const rounds = Number(process.argv[3] ?? 5);
 
@@ -36,7 +36,7 @@ const fs = {
     readFile: p => p, fileExists: serverFS.useOS, directoryExists: serverFS.useOS, getAccessibleEntries: serverFS.useOS,
     realpath: serverFS.useOS, stat: serverFS.useOS, writeFile: serverFS.useOS, removeFile: serverFS.useOS,
 };
-const client = new Client({ tsserverPath: exe, cwd: root, fs });
+const client = createClient({ tsserverPath: exe, cwd: root, fs });
 await client.connect();
 client.registerCallback("readFile", async p => {
     if (gate && p.startsWith(slow)) {

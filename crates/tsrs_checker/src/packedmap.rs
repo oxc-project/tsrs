@@ -93,16 +93,8 @@ impl<K: PackedKey, V: Copy> PackedMap<K, V> {
         }
     }
 
-    pub(crate) fn len(&self) -> usize {
-        self.table.len()
-    }
-
     pub(crate) fn is_empty(&self) -> bool {
         self.table.is_empty()
-    }
-
-    pub(crate) fn capacity(&self) -> usize {
-        self.table.capacity()
     }
 
     pub(crate) fn clear(&mut self) {

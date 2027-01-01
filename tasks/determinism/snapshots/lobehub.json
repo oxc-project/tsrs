@@ -1,0 +1,25 @@
+{
+  "format_version": 1,
+  "typescript_commit": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7",
+  "reference": {
+    "package": "typescript",
+    "version": "7.1.2",
+    "native_package": "@typescript/typescript-linux-x64",
+    "native_version": "7.1.2",
+    "binary_sha256": "f76823e3c40a8aa7536129bb806afdc6d5c4ecde6d59cf5f275940ad5bc9176f"
+  },
+  "input": {
+    "overlay": "8c1840ef192fa43d",
+    "project": {
+      "commit": "06fb3c2fe68f912f3c32f3d9a6d69b7d16cb0ea2",
+      "install": "pnpm --pm-on-fail=ignore dlx pnpm@12.4.1 install --frozen-lockfile --ignore-scripts --config.lockfile=true",
+      "name": "lobehub",
+      "overlay": "bench/overlays/lobehub",
+      "project": "tsconfig.type-check.json",
+      "repo": "https://github.com/lobehub/lobehub.git"
+    },
+    "suite": null
+  },
+  "exit_code": 0,
+  "diagnostics": []
+}

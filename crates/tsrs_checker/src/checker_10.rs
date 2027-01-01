@@ -1,11 +1,9 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // checker.go:19608
 pub(crate) fn get_base_type_node_of_class(t: P<Type>) -> Option<P<Node>> {
@@ -188,25 +186,21 @@ impl Checker {
         kind: SignatureKind,
         allow_members: bool,
     ) -> Option<P<Signature>> {
-        if t.flags().intersects(TypeFlags::Object)
-            && (allow_members
-                || !self.has_properties_of_structured_type(t)
-                    && self.index_infos_of_structured_type(t).is_empty())
-        {
-            let call_signatures = self.signatures_of_structured_type(t, SignatureKind::Call);
-            let construct_signatures =
-                self.signatures_of_structured_type(t, SignatureKind::Construct);
-            if kind == SignatureKind::Call
-                && call_signatures.len() == 1
-                && construct_signatures.is_empty()
-            {
-                return Some(call_signatures[0]);
-            }
-            if kind == SignatureKind::Construct
-                && construct_signatures.len() == 1
-                && call_signatures.is_empty()
-            {
-                return Some(construct_signatures[0]);
+        if t.flags().intersects(TypeFlags::Object) {
+            let resolved = self.resolve_structured_type_members(t);
+            if allow_members || !has_properties(t) && resolved.index_infos().is_empty() {
+                if kind == SignatureKind::Call
+                    && resolved.call_signatures().len() == 1
+                    && resolved.construct_signatures().is_empty()
+                {
+                    return Some(resolved.call_signatures()[0]);
+                }
+                if kind == SignatureKind::Construct
+                    && resolved.construct_signatures().len() == 1
+                    && resolved.call_signatures().is_empty()
+                {
+                    return Some(resolved.construct_signatures()[0]);
+                }
             }
         }
         None
@@ -473,21 +467,33 @@ impl Checker {
     // TODO: GH#18217 If `checkBase` is undefined, we should not call this because this will always return false.
     // checker.go:19892
     pub(crate) fn has_base_type(&mut self, t: P<Type>, check_base: Option<P<Type>>) -> bool {
-        has_base_type_check(self, t, check_base)
+        // Paths through base types only branch at types with several base types and at
+        // intersections. Searching each of those once keeps shared base types from making
+        // the search exponential, and single inheritance allocates nothing.
+        let mut visited = collections::Set::<P<Type>>::new();
+        has_base_type_check(self, t, check_base, &mut visited)
     }
 }
 
-fn has_base_type_check(c: &mut Checker, t: P<Type>, check_base: Option<P<Type>>) -> bool {
+fn has_base_type_check(
+    c: &mut Checker,
+    t: P<Type>,
+    check_base: Option<P<Type>>,
+    visited: &mut collections::Set<P<Type>>,
+) -> bool {
     if t.object_flags().intersects(ObjectFlags::ClassOrInterface | ObjectFlags::Reference) {
         let target = get_target_type(t);
         if target == check_base {
             return true;
         }
-        let base_types = c.get_base_types(target.unwrap());
-        return base_types.iter().any(|b| has_base_type_check(c, *b, check_base));
+        let target = target.unwrap();
+        let base_types = c.get_base_types(target);
+        return (base_types.len() < 2 || visited.add_if_absent(target))
+            && base_types.iter().any(|b| has_base_type_check(c, *b, check_base, visited));
     }
     if t.flags().intersects(TypeFlags::Intersection) {
-        return t.types().iter().any(|t| has_base_type_check(c, *t, check_base));
+        return visited.add_if_absent(t)
+            && t.types().iter().any(|t| has_base_type_check(c, *t, check_base, visited));
     }
     false
 }
@@ -543,6 +549,9 @@ impl Checker {
         symbols: Option<P<SymbolTable>>,
         base_symbols: &[P<Symbol>],
     ) -> Option<P<SymbolTable>> {
+        // Go now calls isInheritedMember here; tsrs keeps the test inline because the call cost 0.08% more
+        // instructions across the benchmark catalog (this loop runs for every class and interface with base types),
+        // even with #[inline].
         let mut symbols = symbols;
         for &base in base_symbols {
             if !is_static_private_identifier_property(base) {
@@ -557,11 +566,24 @@ impl Checker {
         }
         symbols
     }
+}
 
+// Reports whether addInheritedMembers would add the base symbol to the given symbols.
+pub(crate) fn is_inherited_member(symbols: Option<P<SymbolTable>>, base: P<Symbol>) -> bool {
+    if is_static_private_identifier_property(base) {
+        return false;
+    }
+    symbols
+        .and_then(|table| table.lookup(base.name()))
+        .is_none_or(|s| !s.flags().intersects(SymbolFlags::Value))
+}
+
+impl Checker {
     // checker.go:19953
     pub(crate) fn resolve_declared_members(&mut self, t: P<Type>) -> &'static InterfaceType {
         let d = t.as_interface_type();
         if !d.declared_members_resolved.get() {
+            self.member_tables_resolving += 1;
             let members = self.get_members_of_symbol(t.symbol().unwrap());
             d.declared_members_resolved.set(true);
             d.declared_members.set(members);
@@ -575,6 +597,7 @@ impl Checker {
             d.declared_construct_signatures.set(alloc_vec(construct_signatures));
             let index_infos = self.get_index_infos_of_symbol(t.symbol().unwrap());
             d.declared_index_infos.set(alloc_vec(index_infos));
+            self.member_tables_resolving -= 1;
         }
         d
     }
@@ -584,7 +607,7 @@ impl Checker {
         let index_symbol = self.get_index_symbol(symbol);
         if let Some(index_symbol) = index_symbol {
             let members = self.get_members_of_symbol(symbol);
-            let sibling_symbols = members.map(|m| m.values()).unwrap_or_default();
+            let sibling_symbols = members.map_or_default(|m| m.values());
             return self.get_index_infos_of_index_symbol(index_symbol, &sibling_symbols);
         }
         Vec::new()
@@ -771,7 +794,7 @@ impl Checker {
 
     // checker.go:20093
     fn is_symbol_with_numeric_name(&mut self, symbol: P<Symbol>) -> bool {
-        if is_numeric_literal_name(symbol.name()) {
+        if jsnum::is_numeric_literal_name(symbol.name()) {
             return true;
         }
         let first = symbol.declarations().first().copied();
@@ -797,7 +820,7 @@ impl Checker {
         match name.kind() {
             Kind::ComputedPropertyName => return self.is_numeric_computed_name(name),
             Kind::Identifier | Kind::NumericLiteral | Kind::StringLiteral => {
-                return is_numeric_literal_name(name.text());
+                return jsnum::is_numeric_literal_name(name.text());
             }
             _ => {}
         }
@@ -1129,8 +1152,10 @@ impl Checker {
                 None => {
                     if ast::node_is_missing(declaration.body()) {
                         self.any_type
-                    } else {
+                    } else if sig.mapper.get().is_some() {
                         self.get_return_type_from_body(declaration, CheckMode::Normal)
+                    } else {
+                        self.return_type_from_body_shared(declaration)
                     }
                 }
             };
@@ -1579,16 +1604,14 @@ impl Checker {
             {
                 yield_expr_type = self.get_regular_type_of_literal_type(yield_expr_type);
             }
-            // Go appends a possibly-nil result here; a nil constituent would crash the union below.
-            let yielded = self
-                .get_yielded_type_of_yield_expression(
-                    yield_expr,
-                    yield_expr_type,
-                    self.any_type,
-                    is_async,
-                )
-                .unwrap();
-            append_if_unique(&mut yield_types, yielded);
+            if let Some(yielded) = self.get_yielded_type_of_yield_expression(
+                yield_expr,
+                yield_expr_type,
+                self.any_type,
+                is_async,
+            ) {
+                append_if_unique(&mut yield_types, yielded);
+            }
 
             let next_type = if yield_expr.as_yield_expression().asterisk_token.is_some() {
                 let use_ =
@@ -2173,7 +2196,6 @@ impl Checker {
         }
         // Combinations of function, class, enum and module
         let mut members = self.get_exports_of_symbol(symbol);
-        let mut index_infos: Vec<P<IndexInfo>> = Vec::new();
         if symbol == self.global_this_symbol {
             let vars_only = SymbolTable::new();
             if let Some(members) = members {
@@ -2190,7 +2212,6 @@ impl Checker {
             members = Some(vars_only);
         }
         let mut base_constructor_index_info = None;
-        self.set_structured_type_members(t, members, &[], &[], &[]);
         if symbol.flags().intersects(SymbolFlags::Class) {
             let class_type = self.get_declared_type_of_class_or_interface(symbol);
             let base_constructor_type = self.get_base_constructor_type_of_class(class_type);
@@ -2198,17 +2219,23 @@ impl Checker {
                 .flags()
                 .intersects(TypeFlags::Object | TypeFlags::Intersection | TypeFlags::TypeVariable)
             {
-                members = members.map(|m| m.clone_table());
+                // Base static members are usually all shadowed (e.g. 'prototype'), in which case
+                // the exports table can be used as is.
                 let base_properties = self.get_properties_of_type(base_constructor_type);
-                Self::add_inherited_members(members, base_properties);
-                self.set_structured_type_members(t, members, &[], &[], &[]);
+                if let Some(i) =
+                    base_properties.iter().position(|&base| is_inherited_member(members, base))
+                {
+                    members = members.map(|m| m.clone_table());
+                    Self::add_inherited_members(members, &base_properties[i..]);
+                }
             } else if base_constructor_type == self.any_type {
                 base_constructor_index_info = Some(self.any_base_type_index_info);
             }
         }
-        let index_symbol = members.and_then(|m| m.lookup(INTERNAL_SYMBOL_NAME_INDEX));
-        if let Some(index_symbol) = index_symbol {
-            let values = members.map(|m| m.values()).unwrap_or_default();
+        self.set_structured_type_members(t, members, &[], &[], &[]);
+        let mut index_infos: Vec<P<IndexInfo>> = Vec::new();
+        if let Some(index_symbol) = members.and_then(|m| m.lookup(INTERNAL_SYMBOL_NAME_INDEX)) {
+            let values = members.map_or_default(|m| m.values());
             index_infos = self.get_index_infos_of_index_symbol(index_symbol, &values);
         } else {
             if let Some(info) = base_constructor_index_info {
@@ -2216,22 +2243,26 @@ impl Checker {
             }
             if symbol.flags().intersects(SymbolFlags::Enum)
                 && (self.get_declared_type_of_symbol(symbol).flags().intersects(TypeFlags::Enum)
-                    || d.properties().iter().any(|prop| {
+                    || self.get_properties(t).iter().any(|prop| {
                         self.get_type_of_symbol(*prop).flags().intersects(TypeFlags::NumberLike)
                     }))
             {
                 index_infos.push(self.enum_number_index_info);
             }
         }
-        d.set_index_infos(alloc_vec(index_infos));
+        if !index_infos.is_empty() {
+            d.set_index_infos(alloc_vec(index_infos));
+        }
         // We resolve the members before computing the signatures because a signature may use
         // typeof with a qualified name expression that circularly references the type we are
         // in the process of resolving (see issue #6072). The temporarily empty signature list
         // will never be observed because a qualified name can't reference signatures.
         if symbol.flags().intersects(SymbolFlags::Function | SymbolFlags::Method) {
             let signatures = self.get_signatures_of_symbol(Some(symbol));
-            d.set_signatures(alloc_vec(signatures));
-            d.set_call_signature_count(d.signatures().len());
+            if !signatures.is_empty() {
+                d.set_signatures(alloc_vec(signatures));
+                d.set_call_signature_count(d.signatures().len());
+            }
         }
         // And likewise for construct signatures for classes
         if symbol.flags().intersects(SymbolFlags::Class) {
@@ -2267,23 +2298,6 @@ impl Checker {
         Some(result)
     }
 
-    // checker.go:21081
-    pub(crate) fn instantiate_symbol_table(
-        &mut self,
-        symbols: Option<P<SymbolTable>>,
-        m: P<TypeMapper>,
-    ) -> Option<P<SymbolTable>> {
-        let symbols = symbols.filter(|s| !s.is_empty())?;
-        let result = SymbolTable::with_capacity(symbols.len());
-        for (id, symbol) in symbols.entries() {
-            if self.is_named_member(symbol, id) {
-                let instantiated = self.instantiate_symbol(symbol, Some(m));
-                result.set(id, instantiated);
-            }
-        }
-        Some(result)
-    }
-
     // checker.go:21094
     #[cfg_attr(feature = "site-counts", track_caller)]
     pub(crate) fn instantiate_symbol(
@@ -2291,21 +2305,14 @@ impl Checker {
         symbol: P<Symbol>,
         m: Option<P<TypeMapper>>,
     ) -> P<Symbol> {
-        if self.is_symbol_unaffected_by_instantiation(symbol, m) {
+        let Some(m) = m else {
             return symbol;
-        }
-        self.new_instantiated_symbol(symbol, m)
-    }
-
-    // Can change from false to true once the type of the symbol is resolved.
-    pub(crate) fn is_symbol_unaffected_by_instantiation(
-        &mut self,
-        symbol: P<Symbol>,
-        m: Option<P<TypeMapper>>,
-    ) -> bool {
+        };
+        let mut symbol = symbol;
+        let mut m = m;
         let links = self.value_symbol_links.get(symbol);
-        if m.is_some_and(|m| m.maps_this_only()) && is_thisless(symbol) {
-            return true;
+        if m.maps_this_only() && is_thisless(symbol) {
+            return symbol;
         }
         // If the type of the symbol is already resolved, and if that type could not possibly
         // be affected by instantiation, simply return the symbol itself.
@@ -2313,35 +2320,23 @@ impl Checker {
             && !self.could_contain_type_variables(resolved_type)
         {
             if !symbol.flags().intersects(SymbolFlags::SetAccessor) {
-                return true;
+                return symbol;
             }
             // If we're a setter, check writeType.
             if let Some(write_type) = links.write_type()
                 && !self.could_contain_type_variables(write_type)
             {
-                return true;
+                return symbol;
             }
         }
-        false
-    }
-
-    #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_instantiated_symbol(
-        &mut self,
-        symbol: P<Symbol>,
-        m: Option<P<TypeMapper>>,
-    ) -> P<Symbol> {
-        let mut symbol = symbol;
-        let mut m = m;
-        let links = self.value_symbol_links.get(symbol);
         if symbol.check_flags().intersects(CheckFlags::Instantiated) {
             // If symbol being instantiated is itself a instantiation, fetch the original target and combine the
             // type mappers. This ensures that original type identities are properly preserved and that aliases
             // always reference a non-aliases.
             symbol = links.target().unwrap();
-            m = Some(Self::combine_type_mappers(links.mapper(), m.unwrap()));
+            m = Self::combine_type_mappers(links.mapper(), m);
         }
-        // Create a transient symbol with its own flags and links, sharing the source's data.
+        // Create a new transient symbol that shares the underlying data with the original symbol.
         let result = self.new_shared_data_symbol(symbol);
         result.set_check_flags(
             CheckFlags::Instantiated
@@ -2358,7 +2353,7 @@ impl Checker {
         }
         let result_links = self.value_symbol_links.get(result);
         result_links.set_target(Some(symbol));
-        result_links.set_mapper(m);
+        result_links.set_mapper(Some(m));
         result_links.set_name_type(links.name_type());
         result
     }
@@ -2523,9 +2518,6 @@ impl Checker {
         let members = SymbolTable::new();
         // Resolve upfront such that recursive references see an empty object type.
         self.set_structured_type_members(t, None, &[], &[], &[]);
-        // While the empty-members guard is in place, avoid lazy shortcuts that would resolve
-        // mapped types after it has been filled (issue #649).
-        self.mapped_types_resolving += 1;
         // In { [P in K]: T }, we refer to P as the type parameter type, K as the constraint type,
         // and T as the template type.
         let type_parameter = self.get_type_parameter_from_mapped_type(t);
@@ -2578,7 +2570,6 @@ impl Checker {
         if let Some(lazy) = state.lazy.as_ref().filter(|lazy| lazy.index_infos_ready.get()) {
             index_infos = lazy.index_infos.get().to_vec();
         }
-        self.mapped_types_resolving -= 1;
         self.set_structured_type_members(t, Some(members), &[], &[], &index_infos);
         if let Some(timing) = self.census_end(census_span) {
             let n = members.len();
@@ -2672,7 +2663,7 @@ impl Checker {
         if let Some(modifiers_prop) = modifiers_prop {
             late_flag = modifiers_prop.check_flags() & CheckFlags::Late;
         }
-        let prop = self.new_symbol(
+        let prop = self.new_mapped_symbol(
             SymbolFlags::Property
                 | if is_optional { SymbolFlags::Optional } else { SymbolFlags::None },
             if prop_name_type.flags().intersects(TypeFlags::StringLiteral)
@@ -2693,7 +2684,7 @@ impl Checker {
         let value_links = self.value_symbol_links.get(prop);
         value_links.set_containing_type(Some(t));
         value_links.set_name_type(Some(prop_name_type));
-        let mapped_links = self.mapped_symbol_links.get(prop);
+        let mapped_links = self.value_symbol_links.mapped(prop);
         mapped_links.key_type.set(Some(key_type));
         if let Some(modifiers_prop) = modifiers_prop {
             mapped_links.synthetic_origin.set(Some(modifiers_prop));
@@ -2764,6 +2755,7 @@ impl Checker {
         if !Self::is_mapped_type_with_keyof_constraint_declaration(t) {
             return None;
         }
+        self.note_layout_part_resolution(t);
         // The same steps as resolveMappedTypeMembers before it creates members.
         let type_parameter = self.get_type_parameter_from_mapped_type(t);
         self.get_constraint_type_from_mapped_type(t);
@@ -2821,11 +2813,29 @@ impl Checker {
             self.lazy_member_stats.mapped_member_lookups += 1;
             return Some(existing);
         }
-        // Recursive lookups see no member, as they would while resolveMappedTypeMembers runs.
+        // Recursive lookups see no member, as they would while resolveMappedTypeMembers runs, which counts as a member
+        // resolution here too.
         lazy.members.borrow_mut().insert(name.to_string(), None);
+        self.note_layout_part_resolution(t);
+        self.members_resolving += 1;
+        let member = self.create_lazy_mapped_type_member(t, lazy, name);
+        self.end_members_resolving();
+        member
+    }
+
+    #[expect(
+        clippy::option_option,
+        reason = "The outer option records whether a result is available; the inner option records an absent value."
+    )]
+    fn create_lazy_mapped_type_member(
+        &mut self,
+        t: P<Type>,
+        lazy: &std::rc::Rc<LazyMappedTable>,
+        name: &str,
+    ) -> Option<Option<P<Symbol>>> {
         let modifiers_prop = self.get_member_of_structured_type(lazy.modifiers_type, name);
         if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
-            return Some(t.as_structured_type().members().and_then(|m| m.lookup(name)));
+            return Some(self.get_member(t, name));
         }
         let mut member = None;
         if let Some(modifiers_prop) = modifiers_prop
@@ -2869,6 +2879,8 @@ impl Checker {
                 return &[];
             }
             lazy.resolving.set(true);
+            self.note_layout_part_resolution(t);
+            self.members_resolving += 1;
             // Resolving the template can reach this type again (through an alias that refers back to it).
             // resolveMappedTypeMembers does it after setting empty members, so it is done here under the guard,
             // not when the table is created, where each recursive lookup would start over.
@@ -2893,6 +2905,7 @@ impl Checker {
                 },
             );
             lazy.resolving.set(false);
+            self.end_members_resolving();
             if t.object_flags_lazy().intersects(ObjectFlags::MembersResolved) {
                 return t.as_structured_type().index_infos();
             }
@@ -2936,7 +2949,7 @@ fn mapped_type_add_member_for_key_type_worker(
             let value_links = c.value_symbol_links.get(existing_prop);
             let name_type = c.get_union_type(&[value_links.name_type().unwrap(), prop_name_type]);
             value_links.set_name_type(Some(name_type));
-            let mapped_links = c.mapped_symbol_links.get(existing_prop);
+            let mapped_links = c.value_symbol_links.mapped(existing_prop);
             let key_type_union =
                 c.get_union_type(&[mapped_links.key_type.get().unwrap(), key_type]);
             mapped_links.key_type.set(Some(key_type_union));
@@ -3045,7 +3058,7 @@ impl Checker {
                 mapped_type.as_mapped_type().target.get().unwrap_or(mapped_type),
             );
             let type_parameter = self.get_type_parameter_from_mapped_type(mapped_type);
-            let key_type = self.mapped_symbol_links.get(symbol).key_type.get().unwrap();
+            let key_type = self.value_symbol_links.mapped(symbol).key_type.get().unwrap();
             let mapper = append_type_mapping(
                 mapped_type.as_mapped_type().mapper.get(),
                 type_parameter,
@@ -3727,8 +3740,8 @@ impl Checker {
         key: HashedName<'_>,
     ) -> Option<P<Symbol>> {
         if t.flags().intersects(TypeFlags::Object) {
-            let resolved = self.resolve_structured_type_members(t);
-            let symbol = resolved.members().and_then(|m| m.lookup_hashed(key));
+            self.resolve_structured_type_members(t);
+            let symbol = self.get_member_hashed_inlined(t, key);
             if let Some(symbol) = symbol
                 && self.symbol_is_value(symbol)
             {
@@ -3739,7 +3752,7 @@ impl Checker {
     }
 
     // checker.go:21755
-    pub(crate) fn get_property_of_union_or_intersection_type(
+    pub fn get_property_of_union_or_intersection_type(
         &mut self,
         t: P<Type>,
         name: &str,

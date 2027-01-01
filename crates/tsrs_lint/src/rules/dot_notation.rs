@@ -362,7 +362,7 @@ impl DotNotation {
 
     fn report_computed_property(&self, node: P<Node>, context: &mut RuleContext<'_>) {
         let element = node.as_element_access_expression();
-        let property = element.argument_expression;
+        let property = ast::skip_parentheses(element.argument_expression);
         let Some((value, formatted)) = get_computed_property_value(property) else {
             return;
         };
@@ -374,9 +374,9 @@ impl DotNotation {
         }
         let fixes = if context.options.fix {
             let object_range = trim_node_range(context.source_file, element.expression);
-            let property_range = trim_node_range(context.source_file, property);
+            let argument_range = trim_node_range(context.source_file, element.argument_expression);
             let left_bracket = token_range(context, object_range.end);
-            let right_bracket = token_range(context, property_range.end);
+            let right_bracket = token_range(context, argument_range.end);
             let mut start = left_bracket.pos;
             let mut fixes = Vec::with_capacity(3);
             if let Some(question_dot) = element.question_dot_token() {
@@ -454,7 +454,7 @@ impl DotNotation {
             return false;
         }
         let access = node.as_element_access_expression();
-        let property = access.argument_expression;
+        let property = ast::skip_parentheses(access.argument_expression);
         let mut symbol = context.checker.get_symbol_at_location_exported(property);
         if symbol.is_none()
             && let Some(name) = get_static_property_name(property)
@@ -501,18 +501,15 @@ impl DotNotation {
                 return true;
             }
         }
-        if symbol.is_none_or(|symbol| symbol.declarations().is_empty()) && index_access {
-            if context.program.options().no_property_access_from_index_signature.is_true() {
-                return true;
-            }
+        // `x.name` is TS4111 exactly when an index signature applies to `name`;
+        // a key-type flag check misses keys such as `string & {}`.
+        if symbol.is_none()
+            && index_access
+            && let Some((name, _)) = get_computed_property_value(property)
+        {
             let t = context.checker.get_type_at_location(access.expression);
             let object = context.checker.get_non_nullable_type(t);
-            let object = context.checker.get_apparent_type(object);
-            let key = context.checker.get_type_at_location(property);
-            let base_key = context.checker.get_base_type_of_literal_type(key);
-            if context.checker.get_index_type_of_type(object, key).is_some()
-                || context.checker.get_index_type_of_type(object, base_key).is_some()
-            {
+            if context.checker.get_applicable_index_info_for_name(object, name).is_some() {
                 return true;
             }
         }

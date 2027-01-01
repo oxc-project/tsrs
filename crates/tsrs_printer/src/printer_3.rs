@@ -339,7 +339,9 @@ impl Printer {
         // NOTE: Go calls shouldEmitTrailingComments(nil) for an empty list, which reads the emit flags of nil (none).
         let skip_trailing_comments = self.comments_disabled
             || previous_sibling.is_some_and(|p| !self.should_emit_trailing_comments(p));
-        let emit_trailing_comma = has_trailing_comma
+        // A trailing hole is only an element if it is followed by a comma.
+        let emit_trailing_comma = (has_trailing_comma
+            || previous_sibling.is_some_and(is_array_hole))
             && format.intersects(ListFormat::AllowTrailingComma)
             && format.intersects(ListFormat::CommaDelimited);
         if emit_trailing_comma {
@@ -393,6 +395,11 @@ impl Printer {
             self.write_space();
         }
     }
+}
+
+fn is_array_hole(node: P<Node>) -> bool {
+    is_omitted_expression(node)
+        || is_binding_element(node) && node.as_binding_element().name().is_none()
 }
 
 //
@@ -574,7 +581,9 @@ impl Printer {
         }
         self.writer = Some(writer);
         self.writer().clear();
-        if let Some(source_file) = source_file {
+        if let Some(source_file) = source_file
+            && node == source_file.as_node()
+        {
             self.writer().grow(source_file.text().len());
         }
 
@@ -982,10 +991,7 @@ impl Printer {
         }
     }
 
-    fn emit_leading_synthetic_comments_of_node(&mut self, node: P<Node>, emit_flags: EmitFlags) {
-        if emit_flags.intersects(EmitFlags::NoLeadingComments) {
-            return;
-        }
+    fn emit_leading_synthetic_comments_of_node(&mut self, node: P<Node>, _emit_flags: EmitFlags) {
         let synth = self.emit_context.get_synthetic_leading_comments(node);
         for c in &synth {
             self.emit_leading_synthesized_comment(c);
@@ -1004,10 +1010,7 @@ impl Printer {
         }
     }
 
-    fn emit_trailing_synthetic_comments_of_node(&mut self, node: P<Node>, emit_flags: EmitFlags) {
-        if emit_flags.intersects(EmitFlags::NoTrailingComments) {
-            return;
-        }
+    fn emit_trailing_synthetic_comments_of_node(&mut self, node: P<Node>, _emit_flags: EmitFlags) {
         let synth = self.emit_context.get_synthetic_trailing_comments(node);
         for c in &synth {
             self.emit_trailing_synthesized_comment(c);
@@ -1015,11 +1018,14 @@ impl Printer {
     }
 
     fn emit_trailing_synthesized_comment(&mut self, comment: &SynthesizedComment) {
-        if !self.writer().is_at_start_of_line() {
+        if comment.has_leading_new_line {
+            self.writer().write_line();
+        } else if !self.writer().is_at_start_of_line() {
             self.writer().write_space(" ");
         }
         self.write_synthesized_comment(comment);
-        if comment.has_trailing_new_line {
+        // A single-line comment must end the line, or it would comment out the code that follows it.
+        if comment.has_trailing_new_line || comment.kind == Kind::SingleLineCommentTrivia {
             self.writer().write_line();
         }
     }

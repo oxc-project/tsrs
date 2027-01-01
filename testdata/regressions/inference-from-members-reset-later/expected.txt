@@ -1,0 +1,3 @@
+a.ts(23,11): error TS2310: Type 'Sub' recursively references itself as a base type.
+a.ts(41,7): error TS7022: 'x1' implicitly has type 'any' because it does not have a type annotation and is referenced directly or indirectly in its own initializer.
+a.ts(45,7): error TS2322: Type 'string' is not assignable to type 'number'.

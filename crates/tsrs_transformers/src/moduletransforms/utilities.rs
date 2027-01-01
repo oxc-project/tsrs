@@ -21,13 +21,22 @@ pub fn rewrite_module_specifier(
     compiler_options: &CompilerOptions,
     rewrites: &[tspath::ExtensionRewrite],
     use_case_sensitive_file_names: bool,
+    source_file: Option<P<SourceFile>>,
+    get_mapper_extension: Option<&dyn Fn(&str) -> String>,
 ) -> Option<P<Node>> {
     let node = node?;
-    if !ast::is_string_literal(node)
+    if !ast::is_string_literal_like(node)
         || !compiler_options.rewrite_relative_import_extensions.is_true()
     {
         return Some(node);
     }
+    let rewrites = tsrs_tsoptions::filematcher::rewrites_for_import(
+        rewrites,
+        source_file.map_or("", |source_file| source_file.get().file_name()),
+        node.text(),
+        get_mapper_extension,
+        use_case_sensitive_file_names,
+    );
     if !tspath::should_rewrite_extension(node.text(), rewrites, use_case_sensitive_file_names) {
         return Some(node);
     }
@@ -42,9 +51,17 @@ pub fn rewrite_module_specifier(
         )
     };
     if updated_text != node.text() {
-        let updated = emit_context
-            .factory
-            .new_string_literal(alloc_str(&updated_text), node.as_string_literal().token_flags());
+        let updated = if ast::is_string_literal(node) {
+            emit_context.factory.new_string_literal(
+                alloc_str(&updated_text),
+                node.as_string_literal().token_flags(),
+            )
+        } else {
+            emit_context.factory.new_no_substitution_template_literal(
+                alloc_str(&updated_text),
+                node.as_no_substitution_template_literal().template_flags(),
+            )
+        };
         emit_context.set_original(updated, node);
         emit_context.assign_comment_and_source_map_ranges(updated, node);
         return Some(updated);

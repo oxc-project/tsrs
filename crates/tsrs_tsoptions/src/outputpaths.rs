@@ -118,7 +118,7 @@ pub fn get_common_source_directory(
 
 pub trait OutputPathsHost {
     fn common_source_directory(&self) -> String;
-    fn content_mapper_extensions(&self) -> Vec<String>;
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String;
     fn content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite> {
         Vec::new()
     }
@@ -255,10 +255,6 @@ pub fn for_each_emitted_file(
     false
 }
 
-fn extension_refs(extensions: &[String]) -> Vec<&str> {
-    extensions.iter().map(std::string::String::as_str).collect()
-}
-
 pub(crate) fn get_output_js_file_name(
     input_file_name: &str,
     options: &CompilerOptions,
@@ -286,13 +282,7 @@ pub(crate) fn get_output_js_file_name(
 }
 
 fn is_content_mapped_file_name(file_name: &str, host: &dyn OutputPathsHost) -> bool {
-    let extensions = host.content_mapper_extensions();
-    !tspath::get_longest_extension_from_path(
-        file_name,
-        &extension_refs(&extensions),
-        !host.use_case_sensitive_file_names(),
-    )
-    .is_empty()
+    !host.content_mapper_extension_for_file_name(file_name).is_empty()
 }
 
 pub fn get_output_js_file_name_worker(
@@ -315,10 +305,8 @@ pub fn get_output_declaration_file_name_worker(
     if dir.is_empty() {
         dir = &options.out_dir;
     }
-    change_to_declaration_extension(
-        &get_output_path_without_changing_extension(input_file_name, dir, host),
-        host,
-    )
+    let path = get_output_path_without_changing_extension(input_file_name, dir, host);
+    change_to_declaration_extension_for_source(&path, input_file_name, host)
 }
 
 pub fn get_external_output_file_name(
@@ -326,13 +314,13 @@ pub fn get_external_output_file_name(
     options: &CompilerOptions,
     host: &dyn OutputPathsHost,
 ) -> String {
+    let extension = host.content_mapper_extension_for_file_name(input_file_name);
+    if extension.is_empty() {
+        return String::new();
+    }
     let output_path =
         get_output_path_without_changing_extension(input_file_name, &options.out_dir, host);
-    let (rewritten, did_rewrite) = tspath::rewrite_extension(
-        &output_path,
-        &host.content_mapper_extension_rewrites(),
-        host.use_case_sensitive_file_names(),
-    );
+    let (rewritten, did_rewrite) = rewrite_content_mapper_extension(&output_path, &extension, host);
     if did_rewrite { rewritten } else { String::new() }
 }
 
@@ -374,35 +362,56 @@ fn get_declaration_emit_output_file_path(
         None
     };
 
-    let path = match output_dir {
-        Some(output_dir) => get_source_file_path_in_new_dir_worker(
+    if let Some(output_dir) = output_dir {
+        return change_to_declaration_extension_for_source(
+            &get_source_file_path_in_new_dir_worker(
+                file,
+                output_dir,
+                host.get_current_directory(),
+                &host.common_source_directory(),
+                host.use_case_sensitive_file_names(),
+            ),
             file,
-            output_dir,
-            host.get_current_directory(),
-            &host.common_source_directory(),
-            host.use_case_sensitive_file_names(),
-        ),
-        None => file.to_string(),
-    };
-    change_to_declaration_extension(&path, host)
+            host,
+        );
+    }
+    change_to_declaration_extension(file, host)
 }
 
 pub fn change_to_declaration_extension(path: &str, host: &dyn OutputPathsHost) -> String {
-    let (rewritten, did_rewrite) = tspath::rewrite_extension(
-        path,
-        &host.content_mapper_extension_rewrites(),
+    change_to_declaration_extension_for_source(path, path, host)
+}
+
+// outputpaths.go:196
+fn rewrite_content_mapper_extension(
+    path: &str,
+    extension: &str,
+    host: &dyn OutputPathsHost,
+) -> (String, bool) {
+    let all_rewrites = host.content_mapper_extension_rewrites();
+    let rewrites = crate::filematcher::filter_extension_rewrites(
+        &all_rewrites,
+        extension,
         host.use_case_sensitive_file_names(),
     );
+    tspath::rewrite_extension(path, rewrites, host.use_case_sensitive_file_names())
+}
+
+// outputpaths.go:201
+fn change_to_declaration_extension_for_source(
+    path: &str,
+    source: &str,
+    host: &dyn OutputPathsHost,
+) -> String {
+    let extension = host.content_mapper_extension_for_file_name(source);
+    if extension.is_empty() {
+        return change_to_declaration_extension_worker(path);
+    }
+    let (rewritten, did_rewrite) = rewrite_content_mapper_extension(path, &extension, host);
     if did_rewrite {
         return change_to_declaration_extension_worker(&rewritten);
     }
-    let extensions = host.content_mapper_extensions();
-    let extension =
-        tspath::get_longest_extension_from_path(path, &extension_refs(&extensions), false);
-    if !extension.is_empty() {
-        return format!("{}.d{}.ts", tspath::remove_extension(path, &extension), extension);
-    }
-    change_to_declaration_extension_worker(path)
+    format!("{}.d{}.ts", tspath::remove_extension(path, &extension), extension)
 }
 
 fn change_to_declaration_extension_worker(path: &str) -> String {
@@ -438,17 +447,16 @@ fn get_output_path_without_changing_extension(
     host: &dyn OutputPathsHost,
 ) -> String {
     if !output_directory.is_empty() {
-        return tspath::resolve_path(
-            output_directory,
-            &[&tspath::get_relative_path_from_directory(
-                &host.common_source_directory(),
-                input_file_name,
-                &ComparePathsOptions {
-                    use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
-                    current_directory: host.get_current_directory().to_string(),
-                },
-            )],
-        );
+        // outputpaths.go:208: the input file name when the relative path would start with a root (a first segment such
+        // as `^` or `c:`).
+        let Some(relative_path) = tspath::relative_path_from_path(
+            &host.common_source_directory(),
+            input_file_name,
+            host.use_case_sensitive_file_names(),
+        ) else {
+            return input_file_name.to_string();
+        };
+        return tspath::resolve_relative_file(output_directory, &relative_path);
     }
     input_file_name.to_string()
 }
@@ -460,15 +468,20 @@ pub fn get_source_file_path_in_new_dir_worker(
     common_source_directory: &str,
     use_case_sensitive_file_names: bool,
 ) -> String {
-    let mut source_file_path = tspath::get_normalized_absolute_path(file_name, current_directory);
-    if let Some(trimmed) = tspath::trim_file_path_prefix(
-        &source_file_path,
+    // outputpaths.go:221 `GetSourceFileNameInNewDir`. The part below the common source directory is appended to the
+    // new directory as text, so a first segment such as `c:` or `^` stays below the new directory.
+    let source_file_path = tspath::get_normalized_absolute_path(file_name, current_directory);
+    if source_file_path == common_source_directory {
+        return source_file_path;
+    }
+    match tspath::relative_file_path_from_directory(
         common_source_directory,
+        &source_file_path,
         use_case_sensitive_file_names,
     ) {
-        source_file_path = trimmed.to_string();
+        Some(relative_path) => tspath::resolve_relative_file(new_dir_path, relative_path),
+        None => source_file_path,
     }
-    tspath::combine_paths(new_dir_path, &[&source_file_path])
 }
 
 fn get_own_emit_output_file_path(
@@ -510,23 +523,24 @@ pub fn get_build_info_file_name(options: &CompilerOptions, opts: &ComparePathsOp
     if options.config_file_path.is_empty() {
         return String::new();
     }
-    let config_file_extension_less = tspath::remove_file_extension(&options.config_file_path);
-    let build_info_extension_less = if options.out_dir.is_empty() {
-        config_file_extension_less.to_string()
+    // outputpaths.go:253: join the config file name with its extension, then remove the extension. A name such as
+    // `c:.json` is relative, but its stem `c:` is a drive root that would replace `outDir`.
+    let config_file_name = &options.config_file_path;
+    let build_info_file_name = if options.out_dir.is_empty() {
+        config_file_name.clone()
     } else if options.root_dir.is_empty() {
-        tspath::combine_paths(
-            &options.out_dir,
-            &[&tspath::get_base_file_name(config_file_extension_less)],
-        )
+        tspath::combine_paths(&options.out_dir, &[&tspath::get_base_file_name(config_file_name)])
     } else {
-        tspath::resolve_path(
-            &options.out_dir,
-            &[&tspath::get_relative_path_from_directory(
-                &options.root_dir,
-                config_file_extension_less,
-                opts,
-            )],
-        )
+        // outputpaths.go:267: the config file name when the relative path would start with a root.
+        match tspath::relative_path_from_path(
+            &options.root_dir,
+            config_file_name,
+            opts.use_case_sensitive_file_names,
+        ) {
+            Some(relative_path) => tspath::resolve_relative_file(&options.out_dir, &relative_path),
+            None => config_file_name.clone(),
+        }
     };
-    build_info_extension_less + tspath::EXTENSION_TS_BUILD_INFO
+    tspath::remove_file_extension(&build_info_file_name).to_string()
+        + tspath::EXTENSION_TS_BUILD_INFO
 }

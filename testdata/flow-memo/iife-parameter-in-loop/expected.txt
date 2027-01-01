@@ -1,0 +1,2 @@
+a.ts(7,13): error TS2871: This expression is always nullish.
+a.ts(9,15): error TS2322: Type '{}' is not assignable to type 'never'.

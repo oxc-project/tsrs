@@ -309,6 +309,23 @@ Within the call only the heritage clauses' types are resolved; a clause that rea
 seen; drizzle's cycle and the regression case extend plain interfaces. Each cycle member reports TS2310 at all its
 declarations whichever member is entered, so the TS2310 lines do not change either.
 
+That shape turned up later (`interface C extends B, ForceEval<B, "a" | "b">`, testdata/regressions/
+base-type-cycle-reset-indexed-access), and a tsrs-only cache carried the first pass's answer out of the clause. The
+indexed-access memo (`TSRS_IA_MEMO`, on under `--fast`) stored `B["a" | "b"]` as read before the reset and answered a
+later `B["a" | "b"]` in another file with it. One checker printed TS2322 (from `B` without `A`'s `a`) next to TS2339
+(from `A` without `B`'s `b`), which no entry point gives, while 2 to 8 checkers printed only the TS2339.
+`TSRS_IA_MEMO=shadow` panicked. Both member resets (this one and `get_base_types`'s own) now empty that memo, and
+a call that spans one is not stored. The clause's own result (`C`'s second base) still keeps the first pass's answer,
+as described above. Go prints the TS2322 when it enters at `B` (single-threaded and at 1, 2, 3 and 5 checkers; the
+fixture's expected.txt) and the TS2339 when it enters at `A` (4 and 8; expected.fast.txt, what `--fast` prints).
+
+Go's per-type constraint caches carried the first pass's answer out the same way. A clause `Box<Dict[B[K]]>` asks
+whether the generic `B[K]` is a string, which caches `B[K]`'s constraint (entry 218 of
+notes/typescript-7.1-nightly-ports.md) and base constraint as read without `A`'s members, and a later
+`RequireString<B[K]>` or `x.length` on a `B[K]` reused them (testdata/regressions/base-type-cycle-reset-constraints;
+checked the other way round, base-type-cycle-reset-constraints-cycle-first prints nothing). The reset now also clears
+the constraints cached during the call (`base_types_constraint_log`).
+
 ### Results
 
 - drizzle-orm, the fixed binary: `--singleThreaded`, `--checkers` 1, 4, 8 and 16, 20 runs at 32, and

@@ -273,14 +273,11 @@ fn push_fake_scope(
 }
 
 // Go's `bindPatternWorker` closure in enterNewScope.
-// Go's bindPatternWorker returns after the first element too
 fn bind_pattern(b: &NodeBuilderImpl, c: &mut Checker, p: P<Node>, add: AddSymbol) {
-    if let Some(&e) = p.elements().first() {
+    for &e in p.elements() {
         match e.kind() {
-            Kind::OmittedExpression => (),
-            Kind::BindingElement => {
-                bind_element(b, c, e, add);
-            }
+            Kind::OmittedExpression => {}
+            Kind::BindingElement => bind_element(b, c, e, add),
             _ => panic!("Unhandled binding element kind"),
         }
     }

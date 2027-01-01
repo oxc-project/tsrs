@@ -26,23 +26,39 @@ struct PositionMapEntry {
     delta: u32,    // cumulative (utf8 - utf16) offset difference after this character
 }
 
-// Rust strings are always valid UTF-8, so the lone-surrogate sentinel that Go's
-// stringutil.DecodeJSStringRune special-cases cannot occur here; decoding by `char` is equivalent.
+/// Source text is raw UTF-8, even if it contains characters used in cooked JS escapes.
 pub fn compute_position_map(text: &str) -> PositionMap {
+    position_map(text, false)
+}
+
+/// API source text with lone UTF-16 surrogates is stored as a cooked JS string.
+pub fn compute_js_string_position_map(text: &str) -> PositionMap {
+    position_map(text, true)
+}
+
+fn position_map(text: &str, cooked: bool) -> PositionMap {
+    let text = text.as_bytes();
     let mut pm = PositionMap::default();
     let mut delta = 0u32;
-    pm.entries.extend(text.char_indices().filter_map(|(i, r)| {
-        if r.is_ascii() {
-            return None;
+    let mut i = 0;
+    while i < text.len() {
+        if text[i] < 0x80 {
+            i += 1;
+            continue;
         }
-        let size = r.len_utf8();
-        let utf16_size = if r as u32 >= 0x10000 { 2 } else { 1 };
+        let (r, size) = if cooked {
+            tsrs_core::stringutil::decode_js_string_rune_bytes(&text[i..])
+        } else {
+            tsrs_core::stringutil::decode_rune(&text[i..])
+        };
+        let utf16_size = if r >= 0x10000 { 2 } else { 1 };
         delta += u32::try_from(size).expect("UTF-8 character length exceeds u32") - utf16_size;
-        Some(PositionMapEntry {
+        pm.entries.push(PositionMapEntry {
             utf8_pos: u32::try_from(i + size).expect("source position exceeds u32"),
             delta,
-        })
-    }));
+        });
+        i += size;
+    }
     pm.ascii_only = pm.entries.is_empty();
     pm
 }

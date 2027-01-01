@@ -1,10 +1,16 @@
 [package]
 name = "tsrs_api"
-version.workspace = true
+version = "7.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = true
+categories.workspace = true
+keywords.workspace = true
+repository.workspace = true
+readme.workspace = true
+include = ["/src", "/build.rs", "/LICENSE", "/NOTICE"]
+description = "Programmatic API for the tsrs TypeScript compiler"
 
 [lints]
 workspace = true
@@ -24,6 +30,7 @@ tsrs_astnav.workspace = true
 tsrs_ls.workspace = true
 tsrs_lsproto.workspace = true
 tsrs_project.workspace = true
+tsrs_contentmapper.workspace = true
 rustc-hash.workspace = true
 tsrs_scanner.workspace = true
 tsrs_printer.workspace = true
@@ -33,6 +40,8 @@ tsrs_api_transport.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+tsrs_contentmappertest.workspace = true
+tsrs_parser.workspace = true
 
 [lib]
 test = false

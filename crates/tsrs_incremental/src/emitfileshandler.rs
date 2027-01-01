@@ -255,8 +255,9 @@ impl<'a> EmitFilesHandler<'a> {
 
     // Go emits each affected file as its own work group task. tsrs emits the files that share an `emit_only` with one
     // `emit_each_file`, which runs them on their checkers' threads; a call per file would run them one at a time.
-    // With noEmit or noEmitOnError the per-file emit decides per file whether to emit (`handle_no_emit_options`), so
-    // those keep a call per file.
+    // With noEmit or noEmitOnError the per-file emit decides per file whether to emit (`handle_no_emit_options`). Under
+    // noEmitOnError one pass first finds out whether every file may be emitted, which is the usual case here (the
+    // incremental program emits nothing while it has errors); only if not is there a call per file.
     fn emit_pending_files(
         &self,
         to_emit: &[(Path, FileEmitKind, FileEmitKind, P<SourceFile>, EmitOnly)],
@@ -265,6 +266,21 @@ impl<'a> EmitFilesHandler<'a> {
         let program = self.program.p();
         let mut results = FxHashMap::default();
         if self.is_for_dts_errors {
+            if to_emit.len() > 1 && !program.single_threaded() {
+                let files: Vec<_> = to_emit.iter().map(|entry| entry.3).collect();
+                let diagnostics = Mutex::new(FxHashMap::default());
+                if program.for_each_checker_group(self.ctx, &files, |checker, index, file| {
+                    let result = EmitResult {
+                        emit_skipped: true,
+                        diagnostics: program
+                            .get_declaration_diagnostics_with_checker(self.ctx, checker, file),
+                        ..Default::default()
+                    };
+                    diagnostics.lock().unwrap().insert(to_emit[index].0.clone(), result);
+                }) {
+                    return diagnostics.into_inner().unwrap();
+                }
+            }
             for (path, _, _, file, _) in to_emit {
                 let result = EmitResult {
                     emit_skipped: true,
@@ -276,7 +292,12 @@ impl<'a> EmitFilesHandler<'a> {
             return results;
         }
         let compiler_options = program.options();
-        if compiler_options.no_emit.is_true() || compiler_options.no_emit_on_error.is_true() {
+        let ask_each_file = compiler_options.no_emit.is_true()
+            || compiler_options.no_emit_on_error.is_true() && {
+                let files: Vec<_> = to_emit.iter().map(|entry| entry.3).collect();
+                files.len() < 2 || !program.no_emit_on_error_allows_all(self.ctx, &files)
+            };
+        if ask_each_file {
             for (path, _, _, file, emit_only) in to_emit {
                 let file_options = EmitOptions {
                     target_source_files: Some(vec![*file]),
@@ -308,10 +329,14 @@ impl<'a> EmitFilesHandler<'a> {
                 ..Default::default()
             };
             let write_file = self.get_emit_write_file(&file_options);
-            for (file, result) in program.emit_each_file(
-                self.ctx,
-                &self.get_emit_options(&file_options, write_file.as_deref()),
-            ) {
+            for (file, result) in program
+                .emit_each_file(
+                    self.ctx,
+                    &self.get_emit_options(&file_options, write_file.as_deref()),
+                )
+                .into_iter()
+                .flatten()
+            {
                 results.insert(file.path().clone(), result);
             }
         }
@@ -341,23 +366,20 @@ impl<'a> EmitFilesHandler<'a> {
                     let source_file = data.source_file.unwrap();
                     let mut emit_signature = String::new();
                     let info = self.program.snapshot.file_infos.load(source_file.path()).unwrap();
-                    if info.signature == info.version {
-                        let signature = self.program.snapshot.compute_signature_with_diagnostics(
-                            source_file,
-                            text,
-                            data,
-                        );
-                        // With d.ts diagnostics they are also part of the signature so emitSignature will be different from it since its just hash of d.ts
-                        if data.diagnostics.is_empty() {
-                            emit_signature.clone_from(&signature);
-                        }
-                        if signature != info.version {
-                            // Update it
-                            self.signatures
-                                .lock()
-                                .unwrap()
-                                .insert(source_file.path().clone(), signature);
-                        }
+                    let signature = self.program.snapshot.compute_signature_with_diagnostics(
+                        source_file,
+                        text,
+                        data,
+                    );
+                    // With d.ts diagnostics they are also part of the signature so emitSignature will be different from it since its just hash of d.ts
+                    if data.diagnostics.is_empty() {
+                        emit_signature.clone_from(&signature);
+                    }
+                    if signature != info.signature {
+                        self.signatures
+                            .lock()
+                            .unwrap()
+                            .insert(source_file.path().clone(), signature);
                     }
 
                     // Store d.ts emit hash so later can be compared to check if d.ts has changed.
@@ -403,6 +425,7 @@ impl<'a> EmitFilesHandler<'a> {
                 target_source_files: options.target_source_files.clone(),
                 emit_only: options.emit_only,
                 force_emit: options.force_emit,
+                shape_text: options.shape_text,
                 write_file: options.write_file,
             };
         }
@@ -410,6 +433,7 @@ impl<'a> EmitFilesHandler<'a> {
             target_source_files: options.target_source_files.clone(),
             emit_only: options.emit_only,
             force_emit: options.force_emit,
+            shape_text: options.shape_text,
             write_file,
         }
     }

@@ -1,0 +1,1 @@
+{"compilerOptions":{"strict":true,"noEmit":true,"module":"esnext","moduleResolution":"bundler","types":[]},"files":["leaf.ts","barrel.ts","outer.ts","aug.ts","consumer.ts"]}

@@ -14,6 +14,7 @@ use rustc_hash::FxHashMap;
 use tsrs_ast::*;
 use tsrs_core::goslices::sort_func;
 use tsrs_core::{P, TextPos, binary_search_unique_func};
+use tsrs_spanmap::{Feature, SpanMap};
 
 use crate::format::*;
 use crate::generated::{
@@ -197,14 +198,32 @@ pub fn encode_node(
     encode_tree(node, source_file)
 }
 
-/// Walks `root` in exactly the order of the pinned encoder: Go `NodeVisitor.VisitEachChild` with the
-/// `VisitNodes` and `VisitModifiers` hooks overridden, then the node's `JSDoc`. `enter_node` gets each node,
-/// `enter_list` each `NodeList` (modifier lists only when non-empty); each returns the state that `leave`
-/// restores after the children.
+/// Walks `root` in exactly the order of the pinned encoder: Go `visitChildrenInEncodingOrder` (`VisitEachChild`
+/// except for `JSDocParameterTag` and `JSDocPropertyTag`) with the `VisitNodes` and `VisitModifiers` hooks
+/// overridden, then the node's `JSDoc`. `enter_node` gets each node, `enter_list` each `NodeList` (modifier lists
+/// only when non-empty); each returns the state that `leave` restores after the children.
 trait Walker {
     fn enter_node(&mut self, node: P<Node>) -> (u32, u32);
     fn enter_list(&mut self, list: &NodeList) -> (u32, u32);
     fn leave(&mut self, saved: (u32, u32));
+}
+
+/// Go `visitChildrenInEncodingOrder`: visits the children of node in the order of its child property mask bits,
+/// which is not always the order `VisitEachChild` uses.
+fn visit_children_in_encoding_order(v: &mut NodeVisitor, node: P<Node>) {
+    match node.kind() {
+        Kind::JSDocParameterTag | Kind::JSDocPropertyTag => {
+            let tag = node.as_jsdoc_parameter_or_property_tag();
+            v.visit_node(Some(tag.tag_name()));
+            v.visit_node(Some(tag.name()));
+            v.visit_node(tag.type_expression);
+            let visit_nodes = v.hooks.visit_nodes.clone().unwrap();
+            visit_nodes(tag.comment(), v);
+        }
+        _ => {
+            v.visit_each_child(Some(node));
+        }
+    }
 }
 
 fn walk_children<W: Walker + 'static>(
@@ -216,7 +235,7 @@ fn walk_children<W: Walker + 'static>(
         let state = Rc::clone(&state);
         Rc::new(move |v: &mut NodeVisitor, node: P<Node>| -> Option<P<Node>> {
             let saved = state.borrow_mut().enter_node(node);
-            v.visit_each_child(Some(node));
+            visit_children_in_encoding_order(v, node);
             if let Some(file) = file {
                 let visit = v.visit.clone().unwrap();
                 for &jsdoc in node.jsdoc(Some(file)) {
@@ -259,7 +278,7 @@ fn walk_children<W: Walker + 'static>(
         ..Default::default()
     };
     let mut visitor = new_node_visitor(Some(visit), None, hooks);
-    visitor.visit_each_child(Some(root));
+    visit_children_in_encoding_order(&mut visitor, root);
     if let Some(file) = file {
         let visit = visitor.visit.clone().unwrap();
         for &jsdoc in root.jsdoc(Some(file)) {
@@ -383,14 +402,27 @@ fn encode_tree(
     source_file: Option<&'static SourceFile>,
 ) -> Result<(Vec<u8>, NodeIndexTable), EncodeError> {
     let is_source_file = root.kind() == Kind::SourceFile;
-    let file_text: &'static str = if is_source_file { root.as_source_file().text() } else { "" };
-    let position_map = PositionMap::compute(source_file.map_or("", |f| f.text()));
+    let file_text = if is_source_file && root.as_source_file().text_has_lone_surrogates.get() {
+        tsrs_core::stringutil::js_string_as_wtf8(root.as_source_file().text())
+    } else {
+        std::borrow::Cow::Borrowed(if is_source_file {
+            root.as_source_file().text().as_bytes()
+        } else {
+            &[]
+        })
+    };
+    let position_map = PositionMap::for_source(
+        source_file.map_or("", |f| f.text()),
+        source_file.is_some_and(|f| f.text_has_lone_surrogates.get()),
+    );
     let initial = source_file.map_or(0, |f| f.node_count.get());
     let mut node_index_map = None;
     if is_source_file {
         let sf = root.as_source_file();
         let emi = sf.external_module_indicator.get();
+        let common_js = sf.common_js_module_indicator();
         let mut total = sf.imports.get().len() + sf.module_augmentations.get().len();
+        total += usize::from(common_js.is_some());
         if emi.is_some_and(|e| e != root) {
             total += 1;
         }
@@ -401,6 +433,9 @@ fn encode_tree(
             );
             if let Some(e) = emi.filter(|&e| e != root) {
                 map.insert(e, 0);
+            }
+            if let Some(indicator) = common_js {
+                map.insert(indicator, 0);
             }
             node_index_map = Some(map);
         }
@@ -479,6 +514,10 @@ fn encode_tree(
         };
         ext[sf_extended_data_offset + 44..sf_extended_data_offset + 48]
             .copy_from_slice(&emi_index.to_le_bytes());
+        let common_js_index =
+            sf.common_js_module_indicator().and_then(|node| map.get(&node)).copied().unwrap_or(0);
+        ext[sf_extended_data_offset + 48..sf_extended_data_offset + 52]
+            .copy_from_slice(&common_js_index.to_le_bytes());
     }
 
     let metadata = (PROTOCOL_VERSION as u32) << 24;
@@ -558,11 +597,10 @@ pub(crate) fn record_extended_data_source_file(
 ) -> Result<(), EncodeError> {
     let sf = node.as_source_file();
     let text_index = cx.strs.add(sf.text(), Kind::SourceFile, node.pos(), node.end());
-    // The API's project system does not content-map files yet (tsrs_project compilerhost.rs), so every file encoded
-    // here has OriginalText() == Text(), no span map, no supplemental/canonical files, no content mapper / virtual
-    // file name and no diagnostic directives. These are exactly the values the pinned encoder writes for a file
-    // without content-mapper info; encoding content-mapper info is not implemented.
-    let original_text_index = text_index;
+    let mut original_text_index = text_index;
+    if sf.original_text() != sf.text() {
+        original_text_index = cx.strs.add(sf.original_text(), Kind::Unknown, 0u32, 0u32);
+    }
     let file_name_index = cx.strs.add(sf.file_name(), Kind::Unknown, 0u32, 0u32);
     let path_index = cx.strs.add(&sf.path().0, Kind::Unknown, 0u32, 0u32);
     let pm = &cx.position_map;
@@ -571,12 +609,37 @@ pub(crate) fn record_extended_data_source_file(
         encode_file_references(sf.type_reference_directives.get(), pm, &mut cx.structured_data);
     let lib_refs =
         encode_file_references(sf.lib_reference_directives.get(), pm, &mut cx.structured_data);
-    let span_map_offset = NO_STRUCTURED_DATA;
-    let supplemental_offset = NO_STRUCTURED_DATA; // encodeStringArray(empty)
-    let canonical_index = NO_STRUCTURED_DATA;
-    let content_mapper_index = NO_STRUCTURED_DATA;
-    let virtual_file_name_index = NO_STRUCTURED_DATA;
-    let diagnostic_directives_offset = NO_STRUCTURED_DATA; // encodeDiagnosticDirectives(empty)
+    let mut span_map_offset = NO_STRUCTURED_DATA;
+    if let Some(span_map) = sf.span_map() {
+        span_map_offset = encode_span_map(
+            &span_map,
+            pm,
+            &PositionMap::compute(sf.original_text()),
+            &mut cx.structured_data,
+        );
+    }
+    let supplemental_file_names: Vec<&str> =
+        sf.supplemental_source_files().iter().map(|file| file.get().file_name()).collect();
+    let supplemental_offset =
+        encode_string_array(&supplemental_file_names, &mut cx.structured_data);
+    let mut canonical_index = NO_STRUCTURED_DATA;
+    if let Some(canonical) = sf.canonical_source_file() {
+        canonical_index = cx.strs.add(canonical.get().file_name(), Kind::Unknown, 0u32, 0u32);
+    }
+    let mut content_mapper_index = NO_STRUCTURED_DATA;
+    if !sf.content_mapper().is_empty() {
+        content_mapper_index = cx.strs.add(sf.content_mapper(), Kind::Unknown, 0u32, 0u32);
+    }
+    let mut virtual_file_name_index = NO_STRUCTURED_DATA;
+    if !sf.virtual_file_name().is_empty() {
+        virtual_file_name_index = cx.strs.add(sf.virtual_file_name(), Kind::Unknown, 0u32, 0u32);
+    }
+    let diagnostic_directives_offset = encode_diagnostic_directives(
+        sf.diagnostic_directives(),
+        pm,
+        &PositionMap::compute(sf.original_text()),
+        &mut cx.structured_data,
+    );
     append_u32s(
         &mut cx.extended_data,
         &[
@@ -592,6 +655,7 @@ pub(crate) fn record_extended_data_source_file(
             NO_STRUCTURED_DATA, // moduleAugmentations (patched)
             NO_STRUCTURED_DATA, // ambientModuleNames (patched)
             0,                  // externalModuleIndicator (patched)
+            0,
             original_text_index,
             span_map_offset,
             supplemental_offset,
@@ -611,7 +675,7 @@ fn record_template_like(
     flags: TokenFlags,
     cx: &mut EncodeContext,
 ) {
-    let text_index = cx.strs.add(text, node.kind(), node.pos(), node.end());
+    let text_index = cx.strs.add_js_string(text, node.kind(), node.pos(), node.end());
     let raw_index = cx.strs.add(raw_text, node.kind(), node.pos(), node.end());
     append_u32s(&mut cx.extended_data, &[text_index, raw_index, flags.bits()]);
 }
@@ -656,7 +720,12 @@ pub(crate) fn record_extended_data_template_tail(
 }
 
 fn record_literal(node: P<Node>, text: &str, flags: TokenFlags, cx: &mut EncodeContext) {
-    let text_index = cx.strs.add(text, node.kind(), node.pos(), node.end());
+    let text_index =
+        if matches!(node.kind(), Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral) {
+            cx.strs.add_js_string(text, node.kind(), node.pos(), node.end())
+        } else {
+            cx.strs.add(text, node.kind(), node.pos(), node.end())
+        };
     append_u32s(&mut cx.extended_data, &[text_index, flags.bits()]);
 }
 
@@ -783,6 +852,70 @@ fn encode_string_array(strs: &[&str], buf: &mut Vec<u8>) -> u32 {
     msgpack::write_array_header(buf, strs.len());
     for s in strs {
         msgpack::write_string(buf, s);
+    }
+    offset
+}
+
+// encoder.go:817
+fn encode_span_map(
+    m: &SpanMap,
+    virtual_positions: &PositionMap,
+    original_positions: &PositionMap,
+    buf: &mut Vec<u8>,
+) -> u32 {
+    let segments = m.segments();
+    let offset = buf.len() as u32;
+    msgpack::write_array_header(buf, segments.len());
+    for segment in segments {
+        let mut tuple_length = 5;
+        if segment.features != Feature::All {
+            tuple_length = 6;
+        }
+        msgpack::write_array_header(buf, tuple_length);
+        let virtual_start = virtual_positions.utf8_to_utf16(i64::from(segment.virtual_start));
+        let virtual_end = virtual_positions.utf8_to_utf16(i64::from(segment.virtual_end));
+        let original_start = original_positions.utf8_to_utf16(i64::from(segment.original_start));
+        let original_end = original_positions.utf8_to_utf16(i64::from(segment.original_end));
+        msgpack::write_uint(buf, virtual_start as u32);
+        msgpack::write_uint(buf, (virtual_end - virtual_start) as u32);
+        msgpack::write_uint(buf, original_start as u32);
+        msgpack::write_uint(buf, (original_end - original_start) as u32);
+        msgpack::write_uint(buf, segment.kind.0 as u32);
+        if tuple_length == 6 {
+            msgpack::write_uint(buf, segment.features.bits());
+        }
+    }
+    offset
+}
+
+// encoder.go:846
+fn encode_diagnostic_directives(
+    directives: &[MappedDiagnosticDirective],
+    virtual_positions: &PositionMap,
+    original_positions: &PositionMap,
+    buf: &mut Vec<u8>,
+) -> u32 {
+    if directives.is_empty() {
+        return NO_STRUCTURED_DATA;
+    }
+    let offset = buf.len() as u32;
+    msgpack::write_array_header(buf, directives.len());
+    for directive in directives {
+        msgpack::write_array_header(buf, 6);
+        let source = |pos: TextPos| {
+            i64::from(pos.expect_source("diagnostic directives have source positions"))
+        };
+        let original_start =
+            original_positions.utf8_to_utf16(source(directive.original_range.pos()));
+        let original_end = original_positions.utf8_to_utf16(source(directive.original_range.end()));
+        let virtual_start = virtual_positions.utf8_to_utf16(source(directive.virtual_range.pos()));
+        let virtual_end = virtual_positions.utf8_to_utf16(source(directive.virtual_range.end()));
+        msgpack::write_uint(buf, original_start as u32);
+        msgpack::write_uint(buf, (original_end - original_start) as u32);
+        msgpack::write_uint(buf, virtual_start as u32);
+        msgpack::write_uint(buf, (virtual_end - virtual_start) as u32);
+        msgpack::write_uint(buf, directive.policy as u32);
+        msgpack::write_uint(buf, directive.unused_code as u32);
     }
     offset
 }

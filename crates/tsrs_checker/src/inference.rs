@@ -24,7 +24,9 @@ impl Checker {
         {
             let mut visited = n.visited.borrow_mut();
             let len = visited.len();
-            // Keep the pooled scratch-map policy: avoid clearing a formerly large table on every use.
+            // Go's `visited` is a `clearableMap`, which clears in constant time by starting a new generation. This
+            // map clears an empty table in constant time and otherwise rewrites a control byte per bucket, so a table
+            // one deep inference grew is reallocated at its last use's size instead of cleared (notes/cpu-checker.md).
             if visited.capacity() > 64 && visited.capacity() > 4 * len {
                 *visited = FxHashMap::with_capacity_and_hasher(len, rustc_hash::FxBuildHasher);
             } else {
@@ -42,6 +44,8 @@ impl Checker {
         n.propagation_type.set(None);
         n.source_stack.borrow_mut().clear();
         n.target_stack.borrow_mut().clear();
+        n.step_budget.set(0);
+        n.out_of_steps.set(false);
         n.next.set(self.freeinference_state);
         self.freeinference_state = Some(n);
     }
@@ -66,6 +70,50 @@ impl Checker {
         self.put_inference_state(n);
     }
 
+    /// Covariant `infer_types` that stops after `budget` `inferFromTypes` steps, or never when `budget` is 0
+    /// (deadreturn.rs); true if it ran out.
+    pub(crate) fn infer_types_with_budget(
+        &mut self,
+        inferences: &[P<InferenceInfo>],
+        source: P<Type>,
+        target: P<Type>,
+        priority: InferencePriority,
+        budget: u32,
+    ) -> bool {
+        let n = self.get_inference_state();
+        n.inferences.borrow_mut().extend_from_slice(inferences);
+        n.original_source.set(Some(source));
+        n.original_target.set(Some(target));
+        n.priority.set(priority);
+        n.inference_priority.set(InferencePriority::MAX_VALUE);
+        n.contravariant.set(false);
+        n.step_budget.set(budget);
+        n.steps.set(0);
+        if budget == 0 {
+            self.infer_from_types_memo(n, source, target);
+        } else {
+            // The memo could answer a walk that would run out with a finished walk's outcome, skipping its steps, so
+            // whether the budget runs out would depend on what the memo holds, which varies with check order.
+            self.infer_from_types(n, source, target);
+        }
+        let out_of_steps = n.out_of_steps.get();
+        self.put_inference_state(n);
+        out_of_steps
+    }
+
+    /// Counts a step of a walk with a step budget; true once the walk has used the budget up, after which every step
+    /// returns at once.
+    fn out_of_steps(n: P<InferenceState>) -> bool {
+        if !n.out_of_steps.get() {
+            let steps = n.steps.get().saturating_add(1);
+            n.steps.set(steps);
+            if steps > n.step_budget.get() {
+                n.out_of_steps.set(true);
+            }
+        }
+        n.out_of_steps.get()
+    }
+
     // inference.go:65
     pub(crate) fn infer_from_types(
         &mut self,
@@ -74,6 +122,9 @@ impl Checker {
         target: P<Type>,
     ) {
         self.infer_memo.steps = self.infer_memo.steps.wrapping_add(1);
+        if n.step_budget.get() != 0 && Self::out_of_steps(n) {
+            return;
+        }
         let mut source = source;
         let mut target = target;
         if !self.could_contain_type_variables(target) || Self::is_no_infer_type(target) {
@@ -301,8 +352,8 @@ impl Checker {
                 source.as_index_type().target().unwrap(),
                 target.as_index_type().target().unwrap(),
             );
-        } else if (is_literal_type(source) || source.flags().intersects(TypeFlags::String))
-            && target.flags().intersects(TypeFlags::Index)
+        } else if target.flags().intersects(TypeFlags::Index)
+            && (is_literal_type(source) || source.flags().intersects(TypeFlags::String))
         {
             let empty = self.create_empty_object_type_from_string_literal(source);
             self.infer_from_contravariant_types_with_priority(
@@ -347,10 +398,15 @@ impl Checker {
         } else if target.flags().intersects(TypeFlags::Conditional) {
             self.invoke_once(n, source, target, super::checker::Checker::infer_to_conditional_type);
         } else if target.flags().intersects(TypeFlags::UnionOrIntersection) {
-            self.infer_to_multiple_types(n, source, target.types(), target.flags());
+            self.infer_to_multiple_types(
+                n,
+                source,
+                target.as_union_or_intersection_type().types(),
+                target.flags(),
+            );
         } else if source.flags().intersects(TypeFlags::Union) {
             // Source is a union or intersection type, infer from each constituent type
-            for &source_type in source.types() {
+            for &source_type in source.as_union_or_intersection_type().types() {
                 self.infer_from_types(n, source_type, target);
             }
         } else if target.flags().intersects(TypeFlags::TemplateLiteral) {
@@ -561,18 +617,18 @@ impl Checker {
         // We stop inferring and report a circularity if we encounter duplicate recursion identities on both
         // the source side and the target side.
         let save_expanding_flags = n.expanding_flags.get();
-        n.source_stack.borrow_mut().push(source);
-        n.target_stack.borrow_mut().push(target);
+        n.source_stack.borrow_mut().push(RelaterStackEntry::new(source));
+        n.target_stack.borrow_mut().push(RelaterStackEntry::new(target));
         // Shared stack borrows: the nesting walk never re-enters inference on this state.
         {
             let source_stack = n.source_stack.borrow();
-            if source_stack.len() >= 2 && self.is_deeply_nested_type(source, &source_stack, 2) {
+            if self.is_deeply_nested_on_stack(source, &source_stack, 2) {
                 n.expanding_flags.set(n.expanding_flags.get() | ExpandingFlags::Source);
             }
         }
         {
             let target_stack = n.target_stack.borrow();
-            if target_stack.len() >= 2 && self.is_deeply_nested_type(target, &target_stack, 2) {
+            if self.is_deeply_nested_on_stack(target, &target_stack, 2) {
                 n.expanding_flags.set(n.expanding_flags.get() | ExpandingFlags::Target);
             }
         }
@@ -845,30 +901,21 @@ impl Checker {
         target: P<Type>,
     ) {
         if source.flags().intersects(TypeFlags::Conditional) {
-            let source_check_type = get_non_distributed_type_parameter(
-                source.as_conditional_type().check_type().unwrap(),
-            )
-            .unwrap();
+            let source = self.get_non_distributed_conditional_type(source);
             self.infer_from_types(
                 n,
-                source_check_type,
+                source.as_conditional_type().check_type().unwrap(),
                 target.as_conditional_type().check_type().unwrap(),
             );
-            let source_extends_type = get_non_distributed_type_parameter(
-                source.as_conditional_type().extends_type().unwrap(),
-            )
-            .unwrap();
             self.infer_from_types(
                 n,
-                source_extends_type,
+                source.as_conditional_type().extends_type().unwrap(),
                 target.as_conditional_type().extends_type().unwrap(),
             );
             let source_true_type = self.get_true_type_from_conditional_type(source);
-            let source_true_type = get_non_distributed_type_parameter(source_true_type).unwrap();
             let target_true_type = self.get_true_type_from_conditional_type(target);
             self.infer_from_types(n, source_true_type, target_true_type);
             let source_false_type = self.get_false_type_from_conditional_type(source);
-            let source_false_type = get_non_distributed_type_parameter(source_false_type).unwrap();
             let target_false_type = self.get_false_type_from_conditional_type(target);
             self.infer_from_types(n, source_false_type, target_false_type);
         } else {
@@ -1353,23 +1400,67 @@ impl Checker {
     // inference.go:828
     fn infer_from_properties(&mut self, n: P<InferenceState>, source: P<Type>, target: P<Type>) {
         let properties = self.get_properties_of_object_type(target);
+        if properties.len() >= MANY_PROPERTIES
+            && self.infer_from_picked_properties(n, source, target, properties)
+        {
+            return;
+        }
         for &target_prop in properties {
-            let source_prop = self.get_property_of_type(source, target_prop.name());
-            if let Some(source_prop) = source_prop {
-                let declarations = source_prop.declarations();
-                if !declarations.iter().any(|&d| self.is_skip_direct_inference_node(d)) {
-                    let source_prop_type = self.get_type_of_symbol(source_prop);
-                    let s = self.remove_missing_type(
-                        source_prop_type,
-                        source_prop.flags.get().intersects(SymbolFlags::Optional),
-                    );
-                    let target_prop_type = self.get_type_of_symbol(target_prop);
-                    let t = self.remove_missing_type(
-                        target_prop_type,
-                        target_prop.flags.get().intersects(SymbolFlags::Optional),
-                    );
-                    self.infer_from_types(n, s, t);
-                }
+            if n.out_of_steps.get() {
+                return;
+            }
+            self.infer_from_property(n, source, target_prop);
+        }
+    }
+
+    /// tsrs-only: `infer_from_properties` for a long list and a source with few members (`pick_properties`), else false.
+    #[cold]
+    #[inline(never)]
+    fn infer_from_picked_properties(
+        &mut self,
+        n: P<InferenceState>,
+        source: P<Type>,
+        target: P<Type>,
+        properties: &'static [P<Symbol>],
+    ) -> bool {
+        let Some(resolved_source) = self.resolved_property_source(source) else { return false };
+        let Some(mut walk) = self.pick_properties(&resolved_source, target, properties) else {
+            return false;
+        };
+        while !n.out_of_steps.get()
+            && let Some(i) = walk.next_place(self, properties.len())
+        {
+            self.infer_from_property(n, source, properties[i]);
+        }
+        true
+    }
+
+    #[expect(
+        clippy::inline_always,
+        reason = "the body of a loop over properties, most of which are few"
+    )]
+    #[inline(always)]
+    fn infer_from_property(
+        &mut self,
+        n: P<InferenceState>,
+        source: P<Type>,
+        target_prop: P<Symbol>,
+    ) {
+        let source_prop = self.get_property_of_type(source, target_prop.name());
+        if let Some(source_prop) = source_prop {
+            let declarations = source_prop.declarations();
+            if !declarations.iter().any(|&d| self.is_skip_direct_inference_node(d)) {
+                let source_prop_type = self.get_type_of_symbol(source_prop);
+                let s = self.remove_missing_type(
+                    source_prop_type,
+                    source_prop.flags.get().intersects(SymbolFlags::Optional),
+                );
+                let target_prop_type = self.get_type_of_symbol(target_prop);
+                let t = self.remove_missing_type(
+                    target_prop_type,
+                    target_prop.flags.get().intersects(SymbolFlags::Optional),
+                );
+                self.infer_from_types(n, s, t);
             }
         }
     }
@@ -1390,6 +1481,9 @@ impl Checker {
             let target_signatures = self.get_signatures_of_type(target, kind);
             let target_len = target_signatures.len();
             for (i, &target_signature) in target_signatures.iter().enumerate() {
+                if n.out_of_steps.get() {
+                    return;
+                }
                 let source_index = (source_len + i).saturating_sub(target_len);
                 let base_signature = self.get_base_signature(source_signatures[source_index]);
                 let erased_signature = self.get_erased_signature(target_signature);
@@ -1862,6 +1956,13 @@ impl Checker {
         let members = SymbolTable::new();
         let limited_constraint = self.get_limited_constraint(t);
         for prop in self.get_properties_of_type(r_source).iter().copied() {
+            // Private and protected properties are never produced by keyof, so they have no counterpart in a
+            // reverse mapped type. Copying them would surface them as public properties of the inferred type.
+            if get_declaration_modifier_flags_from_symbol(prop)
+                .intersects(ModifierFlags::NonPublicAccessibilityModifier)
+            {
+                continue;
+            }
             // In case of a reverse mapped type with an intersection constraint, if we were able to
             // extract the filtering type literals we skip those properties that are not assignable to them,
             // because the extra properties wouldn't get through the application of the mapped type anyway
@@ -1937,7 +2038,7 @@ impl Checker {
                     reverse_links.constraint_type.get().unwrap(),
                 )
                 .unwrap_or(self.unknown_type);
-            links.resolved_type.set(Some(t));
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }

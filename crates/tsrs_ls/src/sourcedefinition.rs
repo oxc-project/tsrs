@@ -277,8 +277,13 @@ impl LanguageService {
                 compiler_options: P::new(no_dts_options),
                 typings_location: program.get_global_typings_cache_location().to_string(),
                 project_name: String::new(),
+                mapped_project_sources: None,
                 extra_extensions: program.command_line().content_mapper_extensions(),
+                content_mapper_file_matcher: Some(
+                    program.command_line().get().content_mapper_file_matcher(),
+                ),
                 package_json_cache: None,
+                shared_module_resolution_cache: None,
             }),
             parsed_files: RefCell::new(FxHashMap::default()),
         }

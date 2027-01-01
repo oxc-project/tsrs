@@ -1,16 +1,29 @@
+use std::borrow::Cow;
+
 use tsrs_ast::{self as ast, Kind, Node, Symbol};
 use tsrs_checker::Checker;
 use tsrs_core::P;
 
-use crate::protocol::{Fix, Range, RuleMessage};
+use crate::protocol::{Fix, Range, RuleMessage, Suggestion};
 use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
-use crate::utils::get_constrained_type_at_location;
+use crate::utils::{
+    get_constant_variable_initializer, get_constrained_type_at_location, get_type_name,
+    quote_single_string_literal,
+};
 
 pub struct PreferIncludes;
 
 fn build_prefer_includes_message() -> RuleMessage {
     RuleMessage {
         id: "preferIncludes".into(),
+        description: "Use 'includes()' method instead.".into(),
+        ..Default::default()
+    }
+}
+
+fn build_prefer_includes_suggestion_message() -> RuleMessage {
+    RuleMessage {
+        id: "preferIncludesSuggestion".into(),
         description: "Use 'includes()' method instead.".into(),
         ..Default::default()
     }
@@ -24,157 +37,87 @@ fn build_prefer_string_includes_message() -> RuleMessage {
     }
 }
 
+fn pattern_string_literal(pattern: &str) -> String {
+    let mut decoded = String::with_capacity(pattern.len());
+    let mut chars = pattern.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            decoded.push(ch);
+            continue;
+        }
+        let ch = chars.next().expect("simple pattern has no trailing backslash");
+        match ch {
+            'n' => decoded.push('\n'),
+            'r' => decoded.push('\r'),
+            't' => decoded.push('\t'),
+            'v' => decoded.push('\u{b}'),
+            'f' => decoded.push('\u{c}'),
+            '0'..='7' => {
+                let mut value = u32::from(ch) - u32::from('0');
+                let max_digits = if ch <= '3' { 3 } else { 2 };
+                for _ in 1..max_digits {
+                    let Some(&next @ '0'..='7') = chars.peek() else {
+                        break;
+                    };
+                    chars.next();
+                    value = value * 8 + u32::from(next) - u32::from('0');
+                }
+                decoded.push(char::from_u32(value).unwrap());
+            }
+            _ => decoded.push(ch),
+        }
+    }
+    quote_single_string_literal(&decoded)
+}
+
 fn is_simple_literal_pattern(pattern: &str) -> bool {
-    let mut prev_rune = '\0';
+    let mut escaped = false;
     for ch in pattern.chars() {
-        if prev_rune != '\\' {
-            if matches!(
-                ch,
-                '.' | '*' | '+' | '?' | '|' | '^' | '$' | '[' | ']' | '(' | ')' | '{' | '}'
-            ) {
+        if escaped {
+            escaped = false;
+            if matches!(ch, 'd' | 'D' | 'w' | 'W' | 's' | 'S' | 'b' | 'B' | 'c' | 'x' | 'u') {
                 return false;
             }
-        } else if matches!(ch, 'd' | 'D' | 'w' | 'W' | 's' | 'S' | 'b' | 'B' | 'c' | 'x' | 'u') {
-            return false;
-        }
-        prev_rune = ch;
-    }
-    true
-}
-
-fn scan_char_escape(ch: char, chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> char {
-    match ch {
-        '0'..='7' => {
-            let mut value = ch as u32 - '0' as u32;
-            for _ in 0..2 {
-                if value >= 0x20 {
-                    break;
-                }
-                let Some(&digit @ '0'..='7') = chars.peek() else {
-                    break;
-                };
-                chars.next();
-                value = value * 8 + digit as u32 - '0' as u32;
-            }
-            char::from_u32(value).unwrap()
-        }
-        'a' => '\u{7}',
-        'e' => '\u{1b}',
-        'f' => '\u{c}',
-        'n' => '\n',
-        'r' => '\r',
-        't' => '\t',
-        'v' => '\u{b}',
-        other => other,
-    }
-}
-
-fn scan_char_set(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> bool {
-    let mut ch_prev = '\0';
-    let mut in_range = false;
-    while let Some(mut ch) = chars.next() {
-        if ch == ']' {
-            return true;
+            continue;
         }
         if ch == '\\' {
-            let Some(escaped) = chars.next() else {
-                return false;
-            };
-            match escaped {
-                'P' => {
-                    if in_range
-                        || !chars.next().is_some_and(|category| {
-                            matches!(category, 'C' | 'L' | 'M' | 'N' | 'P' | 'S' | 'Z')
-                        })
-                    {
-                        return false;
-                    }
-                    continue;
-                }
-                'p' => {
-                    if in_range {
-                        if ch_prev > 'p' {
-                            return false;
-                        }
-                        in_range = false;
-                    } else {
-                        let mut lookahead = chars.clone();
-                        if lookahead.next() == Some('-')
-                            && lookahead.peek().is_some_and(|&next| next != ']')
-                        {
-                            chars.next();
-                            if 'p' > chars.next().unwrap() {
-                                return false;
-                            }
-                        }
-                    }
-                    continue;
-                }
-                '-' => continue,
-                other => ch = scan_char_escape(other, chars),
-            }
+            escaped = true;
+            continue;
         }
-        if in_range {
-            in_range = false;
-            if ch_prev > ch {
-                return false;
-            }
-        } else {
-            let mut lookahead = chars.clone();
-            if lookahead.next() == Some('-') && lookahead.peek().is_some_and(|&next| next != ']') {
-                ch_prev = ch;
-                in_range = true;
-                chars.next();
-            }
+        if matches!(ch, '.' | '*' | '+' | '?' | '|' | '^' | '$' | '[' | ']' | '(' | ')' | '{' | '}')
+        {
+            return false;
         }
     }
-    false
+    !escaped
 }
 
 fn is_valid_simple_literal_pattern(pattern: &str) -> bool {
     if !is_simple_literal_pattern(pattern) {
         return false;
     }
-    // The pinned previous-rune filter excludes group prefixes and braced quantifiers.
-    // Character classes still need regexp2's range and escape validation.
-    let mut chars = pattern.chars().peekable();
-    let mut groups = 0usize;
+    let mut chars = pattern.chars();
     while let Some(ch) = chars.next() {
-        match ch {
-            '\\' => {
-                let Some(escaped) = chars.next() else {
-                    return false;
-                };
-                if matches!(escaped, '1'..='9') {
-                    let mut number = escaped as i32 - '0' as i32;
-                    for digit in chars.clone().take_while(char::is_ascii_digit) {
-                        let Some(next) = number
-                            .checked_mul(10)
-                            .and_then(|n| n.checked_add(digit as i32 - '0' as i32))
-                        else {
-                            return false;
-                        };
-                        number = next;
-                    }
-                }
-                scan_char_escape(escaped, &mut chars);
-            }
-            '[' => {
-                if !scan_char_set(&mut chars) {
-                    return false;
-                }
-            }
-            '(' => groups += 1,
-            ')' => {
-                let Some(remaining) = groups.checked_sub(1) else {
-                    return false;
-                };
-                groups = remaining;
-            }
-            _ => {}
+        if ch != '\\' {
+            continue;
+        }
+        let Some(escaped) = chars.next() else {
+            return false;
+        };
+        if !matches!(escaped, '1'..='9') {
+            continue;
+        }
+        let mut number = escaped as i32 - '0' as i32;
+        for digit in chars.clone().take_while(char::is_ascii_digit) {
+            let Some(next) =
+                number.checked_mul(10).and_then(|n| n.checked_add(digit as i32 - '0' as i32))
+            else {
+                return false;
+            };
+            number = next;
         }
     }
-    groups == 0
+    true
 }
 
 fn extract_regex_literal_pattern(node: P<Node>) -> &'static str {
@@ -209,6 +152,11 @@ fn extract_reg_exp_constructor_pattern(node: P<Node>) -> &'static str {
     if argument.kind() != Kind::StringLiteral {
         return "";
     }
+    if node.arguments().get(1).is_some_and(|&flags| {
+        flags.kind() != Kind::StringLiteral || !flags.as_string_literal().text().is_empty()
+    }) {
+        return "";
+    }
     let pattern = argument.as_string_literal().text();
     if !is_valid_simple_literal_pattern(pattern) {
         return "";
@@ -216,34 +164,20 @@ fn extract_reg_exp_constructor_pattern(node: P<Node>) -> &'static str {
     pattern
 }
 
-fn resolve_variable_pattern(checker: &mut Checker, node: P<Node>) -> &'static str {
-    if !ast::is_identifier(node) {
-        return "";
+fn resolve_regex_pattern(checker: &mut Checker, node: P<Node>) -> Cow<'static, [u8]> {
+    let pattern = extract_regex_literal_pattern(node);
+    if !pattern.is_empty() {
+        return Cow::Borrowed(pattern.as_bytes());
     }
-    let Some(declaration) =
-        checker.get_symbol_at_location_exported(node).and_then(|symbol| symbol.value_declaration())
-    else {
-        return "";
-    };
-    if declaration.kind() != Kind::VariableDeclaration {
-        return "";
-    }
-    let Some(initializer) = declaration.initializer() else {
-        return "";
+    let Some(initializer) = get_constant_variable_initializer(checker, node) else {
+        return Cow::Borrowed(&[]);
     };
     let pattern = extract_regex_literal_pattern(initializer);
     if !pattern.is_empty() {
-        return pattern;
+        return Cow::Borrowed(pattern.as_bytes());
     }
-    extract_reg_exp_constructor_pattern(initializer)
-}
-
-fn resolve_regex_pattern(checker: &mut Checker, node: P<Node>) -> &'static str {
-    let pattern = extract_regex_literal_pattern(node);
-    if !pattern.is_empty() {
-        return pattern;
-    }
-    resolve_variable_pattern(checker, node)
+    // A regex literal is raw source. Only the constructor takes a cooked string.
+    tsrs_core::stringutil::js_string_as_wtf8(extract_reg_exp_constructor_pattern(initializer))
 }
 
 fn has_same_parameters(decl_a: P<Node>, decl_b: P<Node>) -> bool {
@@ -356,6 +290,10 @@ impl PreferIncludes {
         {
             return;
         }
+        let Ok(pattern) = std::str::from_utf8(&pattern) else {
+            context.report_node(node, build_prefer_string_includes_message());
+            return;
+        };
         let file = context.source_file;
         context.report_node_with_fixes(node, build_prefer_string_includes_message(), || {
             let needs_parens = !matches!(
@@ -385,7 +323,7 @@ impl PreferIncludes {
             }
             fixes.push(Fix {
                 range: Range { pos: arg_end, end: arg_end },
-                text: format!(".includes('{}')", pattern.replace('\'', "\\'")),
+                text: format!(".includes({})", pattern_string_literal(pattern)),
             });
             fixes
         });
@@ -401,7 +339,8 @@ impl PreferIncludes {
         if expression.kind() != Kind::PropertyAccessExpression {
             return;
         }
-        let name = expression.as_property_access_expression().name();
+        let property = expression.as_property_access_expression();
+        let name = property.name();
         if !ast::is_identifier(name) || name.text() != "indexOf" {
             return;
         }
@@ -417,7 +356,7 @@ impl PreferIncludes {
             return;
         }
         let file = context.source_file;
-        context.report_node_with_fixes(node, build_prefer_includes_message(), || {
+        let build_fixes = || {
             let mut fixes = vec![
                 Fix { range: trim_node_range(file, name), text: "includes".into() },
                 Fix {
@@ -433,7 +372,19 @@ impl PreferIncludes {
                 fixes.push(Fix { range: Range { pos: start, end: start }, text: "!".into() });
             }
             fixes
-        });
+        };
+        let receiver_type = context.checker.get_type_at_location(property.expression);
+        let use_auto_fix = get_type_name(context.checker, receiver_type) == "string";
+        if use_auto_fix {
+            context.report_node_with_fixes(node, build_prefer_includes_message(), build_fixes);
+        } else {
+            context.report_node_with_suggestions(node, build_prefer_includes_message(), || {
+                vec![Suggestion {
+                    message: build_prefer_includes_suggestion_message(),
+                    fixes: build_fixes(),
+                }]
+            });
+        }
     }
 }
 

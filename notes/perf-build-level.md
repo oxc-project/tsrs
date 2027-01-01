@@ -113,7 +113,8 @@ the BOLT-optimized tsrs-test and tsrs-fourslash and the byte comparison of tsrs 
 binary is staged. aarch64 was not measured here (BOLT supports its instrumentation; the workflow's dry run is the
 check). Not changed: `.depot/workflows/bench.yml`, which builds the README benchmark's binary with the release
 commands, would need the same step to keep measuring what ships. (Status 2026-10-10: bench.yml now runs `bolt.sh`
-too; notes/perf-binary-layout.md.)
+too; notes/perf-binary-layout.md. Status 2026-11-28: on Graviton4, BOLT takes 1.7-4.5% off the PGO binary's wall
+time; notes/perf-arm64-pgo-bolt.md.)
 
 ## 2. Huge pages for the program text
 

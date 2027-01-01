@@ -70,3 +70,46 @@ fn chunks_are_committed_and_zeroed() {
         h.write(7);
     }
 }
+
+/// After `advise_huge_slabs` (lint runs), slab-sized chunks are advised for transparent huge pages like large
+/// thread-arena chunks: their mapping carries `hg` in /proc/self/smaps.
+#[test]
+#[cfg(target_os = "linux")]
+#[cfg_attr(
+    miri,
+    ignore = "re-runs itself in a child process and reads /proc, which Miri's isolation forbids"
+)]
+fn advised_slabs_get_huge_pages() {
+    // Kernels without transparent huge pages reject the advice.
+    if !std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists()
+        || !crate::isolated::in_child("reserve_test::advised_slabs_get_huge_pages")
+    {
+        return;
+    }
+    let before = alloc_chunk(GRANULE, false);
+    assert!(!advised_for_huge_pages(before), "slabs keep 4 KiB pages by default");
+    advise_huge_slabs();
+    let after = alloc_chunk(GRANULE, false);
+    assert!(
+        advised_for_huge_pages(after),
+        "slabs are advised for huge pages after advise_huge_slabs"
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn advised_for_huge_pages(p: *mut u8) -> bool {
+    let smaps = std::fs::read_to_string("/proc/self/smaps").unwrap();
+    let mut inside = false;
+    for line in smaps.lines() {
+        if let Some((start, end)) =
+            line.split_once(' ').and_then(|(range, _)| range.split_once('-'))
+            && let (Ok(start), Ok(end)) =
+                (usize::from_str_radix(start, 16), usize::from_str_radix(end, 16))
+        {
+            inside = (start..end).contains(&p.addr());
+        } else if inside && let Some(flags) = line.strip_prefix("VmFlags:") {
+            return flags.split_whitespace().any(|flag| flag == "hg");
+        }
+    }
+    panic!("no mapping holds {:#x}", p.addr());
+}

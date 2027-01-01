@@ -1162,84 +1162,10 @@
     "source": "export {}; class A { private a = 1; private b = 1; private c = 1; private d = 1; private e = 1; private f = 1; private g = 1; private static s = 1; m() { [this.a] = [2]; ({x: this.b} = {x: 2}); delete this.c; ++this.d; this.e += 1; this['f'] = 2; (this.g) = 2; A.s++; } }",
     "options": {},
     "expected": [
-      [
-        {
-          "kind": 0,
-          "range": {
-            "pos": 96,
-            "end": 105
-          },
-          "message": {
-            "id": "preferReadonly",
-            "description": "Member 'f' is never reassigned.",
-            "help": "Mark it as `readonly`."
-          },
-          "rule": "prefer-readonly"
-        }
-      ],
-      [
-        {
-          "kind": 0,
-          "range": {
-            "pos": 96,
-            "end": 105
-          },
-          "message": {
-            "id": "preferReadonly",
-            "description": "Member 'f' is never reassigned.",
-            "help": "Mark it as `readonly`."
-          },
-          "rule": "prefer-readonly",
-          "fixes": [
-            {
-              "text": "readonly ",
-              "range": {
-                "pos": 104,
-                "end": 104
-              }
-            }
-          ]
-        }
-      ],
-      [
-        {
-          "kind": 0,
-          "range": {
-            "pos": 96,
-            "end": 105
-          },
-          "message": {
-            "id": "preferReadonly",
-            "description": "Member 'f' is never reassigned.",
-            "help": "Mark it as `readonly`."
-          },
-          "rule": "prefer-readonly"
-        }
-      ],
-      [
-        {
-          "kind": 0,
-          "range": {
-            "pos": 96,
-            "end": 105
-          },
-          "message": {
-            "id": "preferReadonly",
-            "description": "Member 'f' is never reassigned.",
-            "help": "Mark it as `readonly`."
-          },
-          "rule": "prefer-readonly",
-          "fixes": [
-            {
-              "text": "readonly ",
-              "range": {
-                "pos": 104,
-                "end": 104
-              }
-            }
-          ]
-        }
-      ]
+      [],
+      [],
+      [],
+      []
     ]
   },
   {

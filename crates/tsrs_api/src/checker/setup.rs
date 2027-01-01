@@ -7,8 +7,9 @@ use tsrs_compiler::{CheckerHandle, Program};
 use tsrs_core::P;
 use tsrs_core::context::{CheckerLifetime, with_checker_lifetime};
 use tsrs_core::json::Value;
+use tsrs_core::stringutil::js_string_for_json;
 use tsrs_core::tspath::Path;
-use tsrs_project::ID;
+use tsrs_project::Handle;
 
 use super::host::{CheckerError, CheckerHost, CheckerResult, SnapshotScope};
 use super::json::Obj;
@@ -22,24 +23,24 @@ use super::symbol_index::source_file_symbol;
 pub(crate) struct SnapshotCtx<'h> {
     host: &'h dyn CheckerHost,
     pub(crate) scope: SnapshotScope,
-    pub(crate) project: String,
+    pub(crate) project: Handle,
 }
 
 impl<'h> SnapshotCtx<'h> {
     pub(crate) fn new(
         host: &'h dyn CheckerHost,
         snapshot: u64,
-        project: &str,
+        project: Handle,
     ) -> CheckerResult<SnapshotCtx<'h>> {
         let scope = host.snapshot(snapshot)?;
-        Ok(SnapshotCtx { host, scope, project: project.to_string() })
+        Ok(SnapshotCtx { host, scope, project })
     }
 
     /// Go `snapshotData.newSymbolResponse(symbol, canonicalProject)`.
     pub(crate) fn symbol_response(
         &self,
         symbol: P<Symbol>,
-        canonical_project: &str,
+        canonical_project: Handle,
     ) -> CheckerResult<Value> {
         if symbol_owner_file(symbol).is_some() {
             return file_symbol_response(self.host, symbol);
@@ -48,7 +49,7 @@ impl<'h> SnapshotCtx<'h> {
         let mut reference = Obj::new();
         reference.num("kind", SYMBOL_OWNER_KIND_SNAPSHOT as f64);
         reference.num("snapshot", self.scope.handle as f64);
-        reference.str_nonempty("project", &project);
+        reference.nonzero("project", project.0 as f64);
         reference.num("id", id as f64);
         build_symbol_response(self.host, symbol, reference.build())
     }
@@ -59,10 +60,10 @@ impl<'h> SnapshotCtx<'h> {
         checker_id: u32,
         sig: P<Signature>,
     ) -> CheckerResult<Value> {
-        let id = self.scope.registry.register_signature(&self.project, checker_id, sig)?;
+        let id = self.scope.registry.register_signature(self.project, checker_id, sig)?;
         let mut o = Obj::new();
         o.num("id", id as f64);
-        o.num("flags", sig.flags().bits() as f64);
+        o.nonzero("flags", sig.flags().bits() as f64);
         if let Some(decl) = sig.declaration() {
             o.str_nonempty("declaration", &self.host.node_handle(decl)?);
         }
@@ -88,7 +89,7 @@ impl<'h> SnapshotCtx<'h> {
     }
 
     pub(crate) fn resolve_type(&self, id: u32, checker_id: Option<u32>) -> CheckerResult<P<Type>> {
-        self.scope.registry.resolve_type(&self.project, id, checker_id)
+        self.scope.registry.resolve_type(self.project, id, checker_id)
     }
 
     pub(crate) fn resolve_signature(
@@ -96,21 +97,28 @@ impl<'h> SnapshotCtx<'h> {
         id: u64,
         checker_id: Option<u32>,
     ) -> CheckerResult<P<Signature>> {
-        self.scope.registry.resolve_signature(&self.project, id, checker_id)
+        self.scope.registry.resolve_signature(self.project, id, checker_id)
     }
 
     /// The API checker that produced the project's registered handles (for responses built without one).
     pub(crate) fn registered_checker_id(&self) -> u32 {
-        self.scope.registry.project_checker_id(&self.project)
+        self.scope.registry.project_checker_id(self.project)
     }
 
-    pub(crate) fn program(&self) -> CheckerResult<&'static Program> {
-        let project = self
-            .scope
+    /// Go `snapshotData.getProject`.
+    pub(crate) fn get_project(
+        &self,
+    ) -> CheckerResult<tsrs_project::dirty::Shared<tsrs_project::Project>> {
+        self.scope
             .snapshot
             .project_collection
-            .get_project(&ID(self.project.clone()))
-            .ok_or_else(|| CheckerError::client(format!("project {} not found", self.project)))?;
+            .get_project_by_handle(self.project)
+            .ok_or_else(|| CheckerError::client(format!("project {} not found", self.project.0)))
+    }
+
+    /// Go `snapshotData.getProgram`.
+    pub(crate) fn program(&self) -> CheckerResult<&'static Program> {
+        let project = self.get_project()?;
         project.get_program().ok_or_else(|| CheckerError::client("project has no program"))
     }
 }
@@ -132,7 +140,7 @@ impl<'h> Setup<'h> {
     pub(crate) fn new(
         host: &'h dyn CheckerHost,
         snapshot: u64,
-        project: &str,
+        project: Handle,
     ) -> CheckerResult<Setup<'h>> {
         let sd = SnapshotCtx::new(host, snapshot, project)?;
         let program = sd.program()?;
@@ -147,8 +155,12 @@ impl<'h> Setup<'h> {
         &mut self.checker
     }
 
+    pub(crate) fn program(&self) -> &'static Program {
+        self.program
+    }
+
     fn symbol_response(&self, symbol: P<Symbol>) -> CheckerResult<Value> {
-        self.sd.symbol_response(symbol, &self.sd.project)
+        self.sd.symbol_response(symbol, self.sd.project)
     }
 
     pub(crate) fn opt_symbol_response(&self, symbol: Option<P<Symbol>>) -> CheckerResult<Value> {
@@ -166,7 +178,7 @@ impl<'h> Setup<'h> {
     }
 
     fn register_type(&self, t: P<Type>) -> CheckerResult<u32> {
-        self.sd.scope.registry.register_type(&self.sd.project, self.checker_id, t)
+        self.sd.scope.registry.register_type(self.sd.project, self.checker_id, t)
     }
 
     fn register_opt_type(&self, t: Option<P<Type>>) -> CheckerResult<u32> {
@@ -177,15 +189,6 @@ impl<'h> Setup<'h> {
     pub(crate) fn type_response(&mut self, t: P<Type>) -> CheckerResult<Value> {
         let id = self.register_type(t)?;
         let mut o = type_response_base(t, id);
-        // The port answers member queries on instantiated references through lazy member tables without
-        // setting MembersResolved; report the flag where pinned Go's resolveStructuredTypeMembers would have
-        // set it (only when such a query actually happened, never for unresolved types).
-        if t.flags().intersects(TypeFlags::Object)
-            && !t.object_flags().intersects(ObjectFlags::MembersResolved)
-            && self.checker.members_resolved_like_go(t)
-        {
-            o.num("objectFlags", (go_object_flags(t) | ObjectFlags::MembersResolved).bits() as f64);
-        }
         if let Some(symbol) = t.symbol() {
             o.set("symbol", compact_symbol_reference(self.sd.host, symbol)?);
         }
@@ -203,6 +206,11 @@ impl<'h> Setup<'h> {
             o.nonzero("constraintType", ct as f64);
             o.nonzero("nameType", nt as f64);
             o.nonzero("templateType", tt as f64);
+        }
+        if t.flags().intersects(TypeFlags::Conditional)
+            && let Some(node) = t.as_conditional_type().root().and_then(|root| root.node())
+        {
+            o.set("conditionalRootNode", Value::String(self.sd.host.node_handle(node)?));
         }
         if tsrs_checker::is_tuple_type_target(t) {
             let infos = t.as_tuple_type().element_infos();
@@ -261,9 +269,11 @@ impl<'h> Setup<'h> {
     }
 
     pub(crate) fn source_file(&self, file: &DocumentIdentifier) -> CheckerResult<P<SourceFile>> {
-        self.program.get_source_file(&file.to_file_name()).ok_or_else(|| {
-            CheckerError::client(format!("source file not found: {}", file.display()))
-        })
+        self.program
+            .get_source_file(&file.to_file_name(self.program.get_current_directory()))
+            .ok_or_else(|| {
+                CheckerError::client(format!("source file not found: {}", file.display()))
+            })
     }
 
     pub(crate) fn resolve_node(&self, handle: &str) -> CheckerResult<P<Node>> {
@@ -327,9 +337,9 @@ fn build_symbol_response(
 ) -> CheckerResult<Value> {
     let mut o = Obj::new();
     o.set("reference", reference);
-    o.set("name", Value::String(tsrs_ast::escape_symbol_name(symbol.name())));
+    o.set("name", Value::String(tsrs_ast::escape_symbol_name(&js_string_for_json(symbol.name()))));
     o.num("flags", symbol.flags().bits() as f64);
-    o.num("checkFlags", symbol.check_flags().bits() as f64);
+    o.nonzero("checkFlags", symbol.check_flags().bits() as f64);
     let decls = symbol.declarations();
     if !decls.is_empty() {
         o.set(
@@ -373,6 +383,8 @@ fn type_response_base(t: P<Type>, id: u32) -> Obj {
     let mut value = Value::Null;
     let mut object_flags = 0u32;
     let mut is_tuple = false;
+    let mut escaped_name = String::new();
+    let mut origin = 0u32;
     let mut target = 0u32;
     let mut late = Obj::new();
     if flags.intersects(TypeFlags::Freshable) {
@@ -417,7 +429,13 @@ fn type_response_base(t: P<Type>, id: u32) -> Obj {
             );
             late.nonzero("thisType", iface.this_type().map_or(0.0, |x| x.id().0 as f64));
         }
+    } else if flags.intersects(TypeFlags::UniqueESSymbol) {
+        escaped_name =
+            tsrs_ast::escape_all_internal_symbol_names(t.as_unique_es_symbol_type().name());
     } else if flags.intersects(TypeFlags::UnionOrIntersection) {
+        if flags.intersects(TypeFlags::Union) {
+            origin = t.as_union_type().origin().map_or(0, |x| x.id().0);
+        }
         // types omitted; fetched via separate request
     } else if flags.intersects(TypeFlags::Index) {
         target = t.as_index_type().target().map_or(0, |x| x.id().0);
@@ -438,29 +456,40 @@ fn type_response_base(t: P<Type>, id: u32) -> Obj {
         if !texts.is_empty() {
             late.set(
                 "texts",
-                Value::Array(texts.iter().map(|s| Value::String(s.to_string())).collect()),
+                Value::Array(
+                    texts
+                        .iter()
+                        .map(|s| Value::String(js_string_for_json(s).into_owned()))
+                        .collect(),
+                ),
             );
         }
     } else if flags.intersects(TypeFlags::StringMapping) {
         target = t.as_string_mapping_type().target().map_or(0, |x| x.id().0);
     } else if flags.intersects(TypeFlags::TypeParameter) {
-        late.set("isThisType", Value::Bool(t.as_type_parameter().is_this_type()));
+        if t.as_type_parameter().is_this_type() {
+            late.set("isThisType", Value::Bool(true));
+        }
     } else if flags.intersects(TypeFlags::Intrinsic) {
         late.str_nonempty("intrinsicName", t.as_intrinsic_type().intrinsic_name());
     }
-    // encoding/json v2 `omitempty` only drops empty JSON values (null, "", [], {}): uint32 0 and false
-    // are emitted (pinned Go always sends objectFlags, isTupleType and isThisType).
-    o.num("objectFlags", object_flags as f64);
-    o.set("isTupleType", Value::Bool(is_tuple));
-    o.set("value", value);
+    // `omitzero`: 0, false and a nil `any` are omitted.
+    o.nonzero("objectFlags", object_flags as f64);
+    if is_tuple {
+        o.set("isTupleType", Value::Bool(true));
+    }
+    if !matches!(value, Value::Null) {
+        o.set("value", value);
+    }
+    if !escaped_name.is_empty() {
+        o.set("escapedName", Value::String(js_string_for_json(&escaped_name).into_owned()));
+    }
+    o.nonzero("origin", origin as f64);
     o.nonzero("target", target as f64);
     if let Some(alias) = t.alias() {
         late.ids("aliasTypeArguments", alias.type_arguments().iter().map(|x| x.id().0 as f64));
     }
     o.extend(late);
-    if !flags.intersects(TypeFlags::TypeParameter) {
-        o.set("isThisType", Value::Bool(false));
-    }
     o
 }
 
@@ -471,6 +500,8 @@ const TYPE_RESPONSE_FIELD_ORDER: &[&str] = &[
     "objectFlags",
     "isTupleType",
     "value",
+    "escapedName",
+    "origin",
     "target",
     "typeParameters",
     "outerTypeParameters",
@@ -483,6 +514,7 @@ const TYPE_RESPONSE_FIELD_ORDER: &[&str] = &[
     "indexType",
     "checkType",
     "extendsType",
+    "conditionalRootNode",
     "baseType",
     "substConstraint",
     "typeParameter",
@@ -517,7 +549,7 @@ pub(crate) fn resolve_symbol_for_program(
             sd.scope.registry.resolve_symbol(r.id)
         }
         SYMBOL_OWNER_KIND_FILE => {
-            if r.file.is_none() || r.snapshot != 0 || !r.project.is_empty() {
+            if r.file.is_none() || r.snapshot != 0 || r.project.0 != 0 {
                 return Err(CheckerError::client("invalid file symbol reference"));
             }
             let path = r.file_path().unwrap_or_default();

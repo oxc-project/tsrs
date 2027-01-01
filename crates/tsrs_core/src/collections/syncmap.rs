@@ -135,6 +135,15 @@ impl<K: Hash + Eq + Clone, V: Clone> SyncMap<K, V> {
         }
     }
 
+    /// `clear` for a map that will not be refilled: also frees the shards' tables, which `clear` keeps.
+    pub fn clear_and_shrink(&self) {
+        for shard in self.initialized_shards() {
+            // Taken out first, so the entries drop after the shard is unlocked.
+            let table = std::mem::take(&mut *shard.write().unwrap());
+            drop(table);
+        }
+    }
+
     pub fn range(&self, mut f: impl FnMut(&K, &V) -> bool) {
         // Copy shards in index order before invoking callbacks, so callbacks may reenter or mutate the map.
         let entries: Vec<(K, V)> = self
@@ -142,6 +151,14 @@ impl<K: Hash + Eq + Clone, V: Clone> SyncMap<K, V> {
             .flat_map(|s| s.read().unwrap().iter().cloned().collect::<Vec<_>>())
             .collect();
         entries.iter().all(|(k, v)| f(k, v));
+    }
+
+    /// Keeps the entries for which `f` returns true (Go's `Range` that deletes the visited key), without copying the
+    /// map. Each shard stays write-locked while `f` runs on its entries, so `f` must not use the map.
+    pub fn retain(&self, mut f: impl FnMut(&K, &V) -> bool) {
+        for shard in self.initialized_shards() {
+            shard.write().unwrap().retain(|(k, v)| f(k, v));
+        }
     }
 
     // Size returns the approximate number of items in the map.
@@ -176,5 +193,24 @@ impl<K: Hash + Eq + Clone, V: Clone> SyncMap<K, V> {
             }
         }
         clone
+    }
+}
+
+impl SyncMap<&'static str, ()> {
+    pub(super) fn intern(&self, text: &str) -> &'static str {
+        let hash = hash_of(text);
+        let shard = self.shard_or_init(hash);
+        if let Some(&(found, ())) = read(shard).find(hash, |&(key, ())| key == text) {
+            return found;
+        }
+        let mut table = write(shard);
+        match table.entry(hash, |&(key, ())| key == text, |&(key, ())| hash_of(key)) {
+            Entry::Occupied(entry) => entry.get().0,
+            Entry::Vacant(entry) => {
+                let key = crate::alloc_str(text);
+                entry.insert((key, ()));
+                key
+            }
+        }
     }
 }

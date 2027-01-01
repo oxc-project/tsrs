@@ -18,12 +18,16 @@ use crate::gojson;
 use crate::tsconfigparsing::{ParseConfigHost, ResolverHost};
 
 // Definition is a content mapper as declared in a tsconfig's "contentMappers": the npm package that
-// implements the mapper and the otherwise unsupported file extensions it registers.
+// implements the mapper, its effective file extensions, and an optional project-relative include filter.
 // contentmapper.go:30
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Definition {
     pub package: String,
     pub extensions: Vec<String>,
+    // Go distinguishes a nil include (no filter) from an empty one (matches nothing).
+    pub include: Option<Vec<String>>,
+    // OutputExtensions contains the resolved mapping after applying manifest defaults and project overrides.
+    // It determines declaration filenames and their module format; canonical virtual outputs must agree.
     pub output_extensions: FxHashMap<String, String>,
     // Go distinguishes a nil map from an explicitly empty map in Mapper.Equals.
     pub output_extensions_present: bool,
@@ -44,6 +48,7 @@ pub struct Manifest {
     pub dynamic_config: bool,
     pub default_output_extensions: FxHashMap<String, String>,
     pub default_output_extensions_present: bool,
+    pub default_extensions: Option<Vec<String>>,
 }
 
 // Mapper is a resolved content mapper: its tsconfig Definition combined with the Manifest resolved from
@@ -59,13 +64,12 @@ pub struct Mapper {
     pub contribution_id: String,
 }
 
-// contentmapper.go:58
-const SUPPORTED_VIRTUAL_EXTENSIONS: [&str; 9] =
-    [".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".json"];
-
-// contentmapper.go:62
+// contentmapper.go:64
 pub fn is_supported_virtual_extension(extension: &str) -> bool {
-    SUPPORTED_VIRTUAL_EXTENSIONS.contains(&extension)
+    matches!(
+        extension,
+        ".js" | ".jsx" | ".mjs" | ".cjs" | ".ts" | ".tsx" | ".mts" | ".cts" | ".json"
+    )
 }
 
 pub fn is_valid_extension(extension: &str) -> bool {
@@ -120,8 +124,8 @@ impl Mapper {
         format!("{}@{}", self.manifest.name, self.manifest.version)
     }
 
-    // TransformIdentity fingerprints the mapper's identity, declared compiler options, and runtime output
-    // contract so both transformed-file caches and incremental emit are invalidated when these change.
+    // TransformIdentity fingerprints the mapper's identity, declared compiler options, include filter, and
+    // runtime output contract so both transformed-file caches and incremental emit are invalidated when these change.
     // contentmapper.go:104 (Go `xxh3.Uint128`: `Hi` is the high 64 bits, so `Bytes()` is `to_be_bytes()`.)
     pub fn transform_identity(&self, options: Option<&CompilerOptions>) -> u128 {
         // Go discards the error, which marshaling these option types never returns.
@@ -152,13 +156,25 @@ impl Mapper {
             }
             output_extensions_json.push('}');
         }
+        let mut include_json = String::new();
+        if let Some(include) = &self.definition.include {
+            include_json.push('[');
+            for (i, spec) in include.iter().enumerate() {
+                if i > 0 {
+                    include_json.push(',');
+                }
+                json::write_compact_string(&mut include_json, spec);
+            }
+            include_json.push(']');
+        }
         let identity = self.identity();
         let mut buf = Vec::with_capacity(
             identity.len()
-                + 3
+                + 4
                 + self.definition.options.len()
                 + options_json.len()
-                + output_extensions_json.len(),
+                + output_extensions_json.len()
+                + include_json.len(),
         );
         buf.extend_from_slice(identity.as_bytes());
         buf.push(0);
@@ -168,6 +184,10 @@ impl Mapper {
         if !output_extensions_json.is_empty() {
             buf.push(0);
             buf.extend_from_slice(output_extensions_json.as_bytes());
+        }
+        if !include_json.is_empty() {
+            buf.push(0);
+            buf.extend_from_slice(include_json.as_bytes());
         }
         xxhash_rust::xxh3::xxh3_128(&buf)
     }
@@ -211,8 +231,8 @@ pub struct OptionPathSegment {
     pub is_index: bool,
 }
 
-// resolveContentMapperManifest locates packageName in node_modules (walking up from the directory of
-// containingFile via node module resolution) and reads its package.json to produce the mapper's manifest
+// resolveContentMapperManifest locates packageName as a directory path relative to containingFile or in
+// node_modules (walking up via node module resolution) and reads its package.json to produce the mapper's manifest
 // and package directory. It never executes the package. On failure it returns a diagnostic describing why
 // the mapper could not be resolved; on success the diagnostic is nil.
 // contentmappers.go:17
@@ -245,6 +265,21 @@ pub fn resolve_content_mapper_manifest(
             )),
         );
     };
+    let logical_package_directory = if resolved.original_path.is_empty() {
+        resolved.resolved_file_name
+    } else {
+        resolved.original_path
+    };
+    if !host.is_content_mapper_package_allowed(logical_package_directory) {
+        return (
+            Manifest::default(),
+            String::new(),
+            Some(new_compiler_diagnostic(
+                &diagnostics::THE_CONTENT_MAPPER_PACKAGE_0_IS_OUTSIDE_THE_OPEN_WORKSPACE_AND_WILL_NOT_BE_LOADED,
+                &[&package_name],
+            )),
+        );
+    }
     let package_directory = resolved.resolved_file_name.to_string();
 
     let package_json_path = tspath::combine_paths(&package_directory, &["package.json"]);
@@ -308,6 +343,17 @@ pub fn resolve_content_mapper_manifest(
         }
     };
     let compiler_options = cm.compiler_options.value.clone();
+    let extensions = cm.extensions.get_value().cloned();
+    if cm.extensions.is_present() && !cm.extensions.is_valid() {
+        return (
+            Manifest::default(),
+            package_directory,
+            Some(new_compiler_diagnostic(
+                &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
+                &[&"typescript.contentMapper.extensions", &"string[]"],
+            )),
+        );
+    }
     let dynamic_config = cm.dynamic_config.value;
     if cm.output_extensions.is_present() && !cm.output_extensions.is_valid() {
         return (
@@ -354,6 +400,7 @@ pub fn resolve_content_mapper_manifest(
             dynamic_config,
             default_output_extensions: output_extensions,
             default_output_extensions_present,
+            default_extensions: extensions,
         },
         package_directory,
         None,

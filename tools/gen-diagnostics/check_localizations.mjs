@@ -46,7 +46,7 @@ if (isMain(import.meta.url))
             assert(messages && !Array.isArray(messages) && Object.values(messages).every((v) => typeof v === "string"));
             assert.equal(
                 handback,
-                JSON.stringify(sorted(messages), null, 2).replaceAll("\n", "\r\n"),
+                JSON.stringify(sorted(messages), null, 2) + "\n",
                 `${name}: noncanonical handback`,
             );
             const placeholders = (text) => [...new Set(text.match(/\{\d+\}/g) ?? [])].sort();

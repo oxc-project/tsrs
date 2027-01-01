@@ -215,20 +215,18 @@ impl ProjectReferenceDtsFakingVfs {
             return true;
         }
 
-        // If it contains node_modules check if its one of the symlinked path we know of
-        let mut exists = false;
-        known_directory_links.range(|directory_path, known_directory_link| {
-            if !file_or_directory_path.as_str().starts_with(directory_path.as_str()) {
-                return true;
-            }
-            let Some(known_directory_link) = known_directory_link else {
-                return true;
+        // If it contains node_modules check if its one of the symlinked path we know of.
+        // tsrs-only: the links are keyed with a trailing separator, so only the path's ancestors can match; Go ranges
+        // the whole map.
+        let path = file_or_directory_path.as_str();
+        for (i, _) in path.match_indices('/') {
+            let Some(Some(known_directory_link)) = known_directory_links.load(&path[..=i]) else {
+                continue;
             };
             let real_file_or_directory = known_directory_link
                 .resolve_file_name(file_or_directory, self.use_case_sensitive_file_names())
                 .expect("canonical symlink path did not match its presentation path");
-            exists = self.exists_using_source(&real_file_or_directory, is_file).is_true();
-            if exists {
+            if self.exists_using_source(&real_file_or_directory, is_file).is_true() {
                 if is_file {
                     // Store the real path for the file
                     let absolute_path = tspath::get_normalized_absolute_path(
@@ -246,11 +244,10 @@ impl ProjectReferenceDtsFakingVfs {
                         &real_file_or_directory,
                     );
                 }
-                return false;
+                return true;
             }
-            true
-        });
-        exists
+        }
+        false
     }
 
     // projectreferencedtsfakinghost.go:209

@@ -1,4 +1,4 @@
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::Diagnostic;
@@ -13,6 +13,7 @@ use tsrs_vfs::vfsmatch;
 
 use crate::commandlineoption::CompilerOptionsValue;
 use crate::contentmappers::Mapper;
+use crate::filematcher::{FileMatcher, new_file_matcher};
 use crate::outputpaths::{self, OutputPathsHost};
 use crate::parsedoptions::ParsedOptions;
 use crate::tsconfigparsing::{TsConfigSourceFile, get_file_names_from_config_specs};
@@ -58,15 +59,17 @@ pub struct ParsedCommandLine {
     pub source_and_output_maps: OnceLock<SourceAndOutputMaps>,
 
     pub common_source_directory: OnceLock<String>,
-    // Go appends checkSourceFilesBelongToPath diagnostics to Errors from inside CommonSourceDirectory's
-    // sync.Once; they are kept here and reported after Errors by GetConfigFileParsingDiagnostics.
-    pub common_source_directory_errors: Mutex<Vec<P<Diagnostic>>>,
 
     pub resolved_project_reference_paths: OnceLock<Vec<String>>,
 
     pub literal_file_names_len: usize,
+    pub root_file_names_for_diagnostics: Vec<String>, // the command line file names as typed
     pub file_names_by_path: OnceLock<FxHashMap<Path, String>>, // maps file names to their paths, used for quick lookups
+    /// Wildcard-matched files skipped only because a same-stem file with a higher-priority extension was included.
+    pub extension_shadowed_file_names: Vec<String>,
+    pub extension_shadowed_file_names_by_path: OnceLock<FxHashMap<Path, String>>,
     pub content_mapper_extension_rewrites: OnceLock<Vec<ExtensionRewrite>>,
+    pub content_mapper_file_matcher: OnceLock<FileMatcher>,
 }
 
 impl ParsedCommandLine {
@@ -82,11 +85,14 @@ impl ParsedCommandLine {
             include_globs: OnceLock::new(),
             source_and_output_maps: OnceLock::new(),
             common_source_directory: OnceLock::new(),
-            common_source_directory_errors: Mutex::new(Vec::new()),
             resolved_project_reference_paths: OnceLock::new(),
             literal_file_names_len: 0,
+            root_file_names_for_diagnostics: Vec::new(),
             file_names_by_path: OnceLock::new(),
+            extension_shadowed_file_names: Vec::new(),
+            extension_shadowed_file_names_by_path: OnceLock::new(),
             content_mapper_extension_rewrites: OnceLock::new(),
+            content_mapper_file_matcher: OnceLock::new(),
         }
     }
 }
@@ -133,6 +139,8 @@ impl ParsedCommandLine {
             wildcard_directories: clone_once_lock(&self.wildcard_directories),
             include_globs: clone_once_lock(&self.include_globs),
             literal_file_names_len: self.literal_file_names_len,
+            root_file_names_for_diagnostics: self.root_file_names_for_diagnostics.clone(),
+            extension_shadowed_file_names: self.extension_shadowed_file_names.clone(),
             ..ParsedCommandLine::empty()
         }
     }
@@ -221,44 +229,15 @@ impl ParsedCommandLine {
                         .collect()
                 };
 
-                let mut check = |source_files: &[String], root_directory: &str| {
-                    self.check_source_files_belong_to_path(source_files, root_directory)
-                };
                 outputpaths::get_common_source_directory(
                     &self.compiler_options().unwrap(),
                     files,
                     self.get_current_directory(),
                     self.use_case_sensitive_file_names(),
-                    Some(&mut check),
+                    None,
                 )
             })
             .clone()
-    }
-
-    fn check_source_files_belong_to_path(
-        &self,
-        source_files: &[String],
-        root_directory: &str,
-    ) -> bool {
-        let mut all_files_belong_to_path = true;
-        for file in source_files {
-            let absolute_source_file_path = tspath::get_canonical_file_name(
-                &tspath::get_normalized_absolute_path(file, self.get_current_directory()),
-                self.use_case_sensitive_file_names(),
-            );
-            if !tspath::contains_path(root_directory, file, &self.compare_paths_options) {
-                // Kept with the command line, not in the region of whoever asks first (a checker resolving a
-                // `rewriteRelativeImportExtensions` import into a referenced project; docs/LSP.md "Memory management").
-                let _region = tsrs_core::arena::enter_owner(std::ptr::from_ref(self) as usize);
-                self.common_source_directory_errors.lock().unwrap().push(tsrs_ast::new_compiler_diagnostic(
-                    &tsrs_diagnostics::FILE_0_IS_NOT_UNDER_ROOT_DIR_1_ROOT_DIR_IS_EXPECTED_TO_CONTAIN_ALL_SOURCE_FILES,
-                    &[&absolute_source_file_path, &root_directory],
-                ));
-                all_files_belong_to_path = false;
-            }
-        }
-
-        all_files_belong_to_path
     }
 
     pub fn get_current_directory(&self) -> &str {
@@ -359,10 +338,9 @@ impl ParsedCommandLine {
             let (file_glob, recursive_file_glob) = self.file_glob_patterns();
             let mut globs: Vec<Glob> = Vec::with_capacity(wildcard_directories.len());
             globs.extend(wildcard_directories.iter().filter_map(|(dir, recursive)| {
-                let pattern = format!(
-                    "{}/{}",
-                    tspath::normalize_path(dir),
-                    if *recursive { &recursive_file_glob } else { &file_glob }
+                let pattern = tspath::combine_paths(
+                    dir,
+                    &[if *recursive { recursive_file_glob.as_str() } else { file_glob.as_str() }],
                 );
                 glob::parse(&pattern).ok()
             }));
@@ -391,6 +369,14 @@ impl ParsedCommandLine {
         &self.parsed_config.file_names
     }
 
+    // parsedcommandline.go:365
+    pub fn root_file_name_for_diagnostic(&self, index: usize) -> &str {
+        match self.root_file_names_for_diagnostics.get(index) {
+            Some(file_name) => file_name,
+            None => &self.file_names()[index],
+        }
+    }
+
     pub fn file_names_by_path(&self) -> &FxHashMap<Path, String> {
         self.file_names_by_path.get_or_init(|| {
             let mut file_names_by_path = FxHashMap::with_capacity_and_hasher(
@@ -406,6 +392,24 @@ impl ParsedCommandLine {
                 (path, file_name.clone())
             }));
             file_names_by_path
+        })
+    }
+
+    pub fn extension_shadowed_file_names_by_path(&self) -> &FxHashMap<Path, String> {
+        self.extension_shadowed_file_names_by_path.get_or_init(|| {
+            let mut map = FxHashMap::with_capacity_and_hasher(
+                self.extension_shadowed_file_names.len(),
+                rustc_hash::FxBuildHasher,
+            );
+            map.extend(self.extension_shadowed_file_names.iter().map(|file_name| {
+                let path = tspath::to_path(
+                    file_name,
+                    self.get_current_directory(),
+                    self.use_case_sensitive_file_names(),
+                );
+                (path, file_name.clone())
+            }));
+            map
         })
     }
 
@@ -425,10 +429,12 @@ impl ParsedCommandLine {
     // ContentMapperExtensions returns the flattened list of file extensions registered by the
     // config's content mappers.
     pub fn content_mapper_extensions(&self) -> Vec<String> {
-        self.content_mappers()
+        let extensions: Vec<String> = self
+            .content_mappers()
             .iter()
             .flat_map(|m| m.definition.extensions.iter().cloned())
-            .collect()
+            .collect();
+        tsrs_core::deduplicate(&extensions).into_owned()
     }
 
     pub fn content_mapper_extension_rewrites(&self) -> &[ExtensionRewrite] {
@@ -458,7 +464,11 @@ impl ParsedCommandLine {
                     }
                     _ => source.clone(),
                 };
-                result.push(ExtensionRewrite { source: source.clone(), target });
+                result.push(ExtensionRewrite {
+                    source: source.clone(),
+                    target,
+                    runtime: mapper.definition.include.is_none(),
+                });
             }
         }
         if !has_non_identity_mapping {
@@ -468,22 +478,27 @@ impl ParsedCommandLine {
         result
     }
 
-    // GetContentMapperForFileName returns the configured content mapper whose extensions include fileName,
-    // or nil if no content mapper is registered for the file's extension.
+    // GetContentMapperForFileName selects a mapper without executing it. Explicit include filters take
+    // precedence over extension-only registrations; otherwise preserve longest-extension matching.
+    // parsedcommandline.go:442
     pub fn get_content_mapper_for_file_name(&self, file_name: &str) -> Option<&Mapper> {
-        let ignore_case = !self.use_case_sensitive_file_names();
-        let extensions = self.content_mapper_extensions();
-        let extension_refs: Vec<&str> =
-            extensions.iter().map(std::string::String::as_str).collect();
-        let extension =
-            tspath::get_longest_extension_from_path(file_name, &extension_refs, ignore_case);
-        self.content_mappers().iter().find(|mapper| {
-            mapper.definition.extensions.iter().any(|mapper_extension| {
-                extension == *mapper_extension
-                    || ignore_case
-                        && tsrs_core::stringutil::equal_fold(&extension, mapper_extension)
-            })
+        self.content_mapper_file_matcher().get_mapper_for_file_name(file_name)
+    }
+
+    // parsedcommandline.go:446
+    pub fn content_mapper_file_matcher(&self) -> &FileMatcher {
+        self.content_mapper_file_matcher.get_or_init(|| {
+            new_file_matcher(
+                std::sync::Arc::clone(&self.parsed_config.content_mappers),
+                self.get_current_directory(),
+                self.use_case_sensitive_file_names(),
+            )
         })
+    }
+
+    // parsedcommandline.go:453
+    pub fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        self.content_mapper_file_matcher().extension_for_file_name(file_name)
     }
 
     pub fn resolved_project_reference_paths(&self) -> &[String] {
@@ -508,12 +523,9 @@ impl ParsedCommandLine {
             // todo: !!! should be ConfigFile.ParseDiagnostics, check if they are the same
             let mut result: Vec<P<Diagnostic>> = config_file.source_file.diagnostics().to_vec();
             result.extend(self.errors.iter().copied());
-            result.extend(self.common_source_directory_errors.lock().unwrap().iter().copied());
             return result;
         }
-        let mut result = self.errors.clone();
-        result.extend(self.common_source_directory_errors.lock().unwrap().iter().copied());
-        result
+        self.errors.clone()
     }
 
     // PossiblyMatchesFileName is a fast check to see if a file is currently included by a config
@@ -555,19 +567,15 @@ impl ParsedCommandLine {
             }
         }
         let wildcard_directory_globs = self.wildcard_directory_globs();
-        if !wildcard_directory_globs.is_empty()
+        !wildcard_directory_globs.is_empty()
             && wildcard_directory_globs.iter().any(|glob| glob.match_(file_name))
-        {
-            return true;
-        }
-        false
     }
 
     pub fn possibly_matches_directory_name(&self, directory_path: &Path) -> bool {
         let Some(wildcard_directories) = self.wildcard_directories() else {
             return false;
         };
-        if wildcard_directories.iter().any(|(wildcard_dir, recursive)| {
+        wildcard_directories.iter().any(|(wildcard_dir, recursive)| {
             let wildcard_dir_path = tspath::to_path(
                 wildcard_dir,
                 self.get_current_directory(),
@@ -582,10 +590,38 @@ impl ParsedCommandLine {
             }
 
             false
-        }) {
-            return true;
-        }
-        false
+        })
+    }
+
+    pub fn is_excluded_directory(&self, directory_path: &str) -> bool {
+        let Some(config_file) = self.config_file else {
+            return false;
+        };
+        let specs = config_file.config_file_specs.lock().unwrap();
+        let Some(specs) = specs.as_ref() else {
+            return false;
+        };
+        // Match excluded directories themselves, not just the files beneath them.
+        let directory_specs: Vec<String> = specs
+            .validated_exclude_specs
+            .iter()
+            .map(|spec| {
+                if let Some(before) = spec.strip_suffix("/*") {
+                    format!("{before}/**")
+                } else if vfsmatch::is_implicit_glob(&tspath::get_base_file_name(spec)) {
+                    tspath::combine_paths(spec, &["**"])
+                } else {
+                    spec.clone()
+                }
+            })
+            .collect();
+        vfsmatch::new_spec_matcher(
+            &directory_specs,
+            self.get_current_directory(),
+            vfsmatch::Usage::Exclude,
+            self.use_case_sensitive_file_names(),
+        )
+        .is_some_and(|matcher| matcher.match_string(directory_path))
     }
 
     pub fn get_matched_file_spec(&self, file_name: &str) -> String {
@@ -613,7 +649,7 @@ impl ParsedCommandLine {
     pub fn reload_file_names_of_parsed_command_line(&self, fs: &dyn FS) -> ParsedCommandLine {
         let mut parsed_config = self.parsed_config.clone();
         let config_file = self.config_file.unwrap();
-        let (file_names, literal_file_names_len) = {
+        let (file_names, literal_file_names_len, extension_shadowed_file_names) = {
             let specs = config_file.config_file_specs.lock().unwrap();
             get_file_names_from_config_specs(
                 specs.as_ref().unwrap(),
@@ -621,6 +657,8 @@ impl ParsedCommandLine {
                 self.compiler_options().as_deref(),
                 fs,
                 &self.content_mapper_extensions(),
+                Some(self.content_mapper_file_matcher()),
+                true,
             )
         };
         parsed_config.file_names = file_names;
@@ -634,6 +672,8 @@ impl ParsedCommandLine {
             wildcard_directories: clone_once_lock(&self.wildcard_directories),
             include_globs: clone_once_lock(&self.include_globs),
             literal_file_names_len,
+            root_file_names_for_diagnostics: self.root_file_names_for_diagnostics.clone(),
+            extension_shadowed_file_names,
             ..ParsedCommandLine::empty()
         }
     }
@@ -668,6 +708,13 @@ pub struct SourceAndOutputMaps {
 
 // Go passes `*ParsedCommandLine` where module resolution takes a `module.ResolvedProjectReference`.
 impl tsrs_module::ResolvedProjectReference for ParsedCommandLine {
+    fn mapper_extensions(&self) -> Vec<String> {
+        self.content_mapper_extensions()
+    }
+    fn mapper_matcher(&self) -> Option<&dyn tsrs_module::ContentMapperFileMatcher> {
+        Some(self.content_mapper_file_matcher())
+    }
+
     fn config_name(&self) -> &str {
         ParsedCommandLine::config_name(self)
     }
@@ -682,8 +729,8 @@ impl OutputPathsHost for ParsedCommandLine {
         ParsedCommandLine::common_source_directory(self)
     }
 
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        ParsedCommandLine::content_mapper_extensions(self)
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        ParsedCommandLine::content_mapper_extension_for_file_name(self, file_name)
     }
 
     fn content_mapper_extension_rewrites(&self) -> Vec<ExtensionRewrite> {

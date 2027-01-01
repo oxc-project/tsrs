@@ -16,7 +16,7 @@ use crate::emit::{
 };
 use crate::emitfileshandler::emit_files;
 use crate::host::Host;
-use crate::programtosnapshot::program_to_snapshot;
+use crate::programtosnapshot::{program_to_snapshot, program_to_snapshot_with_options};
 use crate::snapshot::{DiagnosticsOrBuildInfoDiagnosticsWithFileName, Snapshot};
 use crate::snapshottobuildinfo::snapshot_to_build_info;
 
@@ -71,6 +71,25 @@ pub fn new_program(
         host: Some(host),
         testing_data,
         nested_emit_now: nested_emit_now.filter(|_| program.options().diagnostics_enabled()),
+        nested_emit: Mutex::new(NestedEmitState::default()),
+    })
+}
+
+/// Like [`new_program`], without adding every ambient-module declaring file to every file's `referenced_map`.
+///
+/// For callers (`tsrs_lint`) that track ambient-module files separately and invalidate the program when one changes.
+pub fn new_program_without_ambient_references(
+    program: &'static CompilerProgram,
+    old_program: Option<P<Program>>,
+    host: Box<dyn Host + Send + Sync>,
+) -> P<Program> {
+    let snapshot = program_to_snapshot_with_options(program, old_program, false, false);
+    P::new_recycled(Program {
+        snapshot,
+        program: Some(program),
+        host: Some(host),
+        testing_data: None,
+        nested_emit_now: None,
         nested_emit: Mutex::new(NestedEmitState::default()),
     })
 }
@@ -338,7 +357,33 @@ impl Program {
         self.program.unwrap()
     }
 
-    // program.go:124
+    // program.go:120
+    pub fn for_each_emitted_declaration_file(&self, action: &mut dyn FnMut(&str, P<SourceFile>)) {
+        self.panic_if_no_program("ForEachEmittedDeclarationFile");
+        let options = self.snapshot.options();
+        if options.no_emit.is_true() {
+            return;
+        }
+        let program = self.p();
+        self.snapshot.emit_signatures.range(|path, _| {
+            if let Some(source_file) = program.get_source_file_by_path(path)
+                && program.source_file_may_be_emitted(source_file, false)
+            {
+                let output = tsrs_tsoptions::outputpaths::get_output_paths_for(
+                    source_file,
+                    &options,
+                    program,
+                    tsrs_tsoptions::outputpaths::ForceEmitPaths::default(),
+                );
+                if !output.declaration_file_path().is_empty() {
+                    action(output.declaration_file_path(), source_file);
+                }
+            }
+            true
+        });
+    }
+
+    // program.go:141
     pub fn has_changed_dts_file(&self) -> bool {
         self.snapshot.has_changed_dts_file.get()
     }

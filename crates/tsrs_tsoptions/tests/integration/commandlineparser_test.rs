@@ -349,6 +349,15 @@ fn test_response_file_does_not_panic() {
 
 #[test]
 fn test_response_file_parsing() {
+    for value in ["", "true", "false", "null"] {
+        let text = format!("--runExternalCode {value} --strict");
+        let host = new_vfs_parse_config_host(&[("/project/args.txt", &text)], "/project", true);
+        let parsed = parse_command_line(&args(&["@args.txt"]), host);
+        assert_eq!(parsed.errors.len(), 1);
+        assert_eq!(parsed.errors[0].code(), 6266);
+        assert!(parsed.compiler_options().unwrap().strict.is_true());
+        assert!(!parsed.compiler_options().unwrap().run_external_code.is_true());
+    }
     // final token without trailing whitespace
     let host = new_vfs_parse_config_host(
         &[("/project/args.txt", "--strict --outDir dist")],
@@ -359,6 +368,13 @@ fn test_response_file_parsing() {
     assert_eq!(parsed.errors.len(), 0);
     assert!(parsed.compiler_options().unwrap().strict.is_true());
     assert_eq!(parsed.compiler_options().unwrap().out_dir, "/project/dist");
+
+    // The message has the argument as typed.
+    let host = new_vfs_parse_config_host(&[("/project/args.txt", "\"abc")], "/project", true);
+    let parsed = parse_command_line(&args(&["@args.txt"]), host);
+    assert_eq!(parsed.errors.len(), 1);
+    assert_eq!(parsed.errors[0].code(), 6045);
+    assert_eq!(parsed.errors[0].message_args(), ["args.txt"]);
 
     // Rooted path options in response files must not retain network paths.
     let host = new_vfs_parse_config_host(
@@ -571,6 +587,10 @@ fn test_affects_build_info() {
         if option.affects_semantic_diagnostics {
             // semantic diagnostics affect the build info, so ensure they're included
             assert!(option.affects_build_info);
+        }
+        // Emit options must affect build info (generate-options.ts validateOptions)
+        if option.affects_emit || option.affects_declaration_path {
+            assert!(option.affects_build_info, "{}", option.name);
         }
     }
 }

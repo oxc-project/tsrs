@@ -45,7 +45,7 @@ pub fn get_indentation(
 
     // no indentation when the indent style is set to none,
     // so we can return fast
-    if options.indent_style == IndentStyle::NONE {
+    if options.indent_style == IndentStyle::None {
         return 0;
     }
 
@@ -106,7 +106,7 @@ pub fn get_indentation(
     // ```
     let is_object_literal = current_token.kind() == Kind::OpenBraceToken
         && current_token.parent().is_some_and(|p| p.kind() == Kind::ObjectLiteralExpression);
-    if options.indent_style == IndentStyle::BLOCK || is_object_literal {
+    if options.indent_style == IndentStyle::Block || is_object_literal {
         return get_block_indent(source_file, position, options);
     }
 
@@ -157,13 +157,12 @@ fn get_comment_indent(
     options: &FormatCodeSettings,
     enclosing_comment_range: &CommentRange,
 ) -> i32 {
-    let previous_line = scanner::get_ecma_line_of_position(source_file.get(), position)
-        .checked_sub(1)
-        .expect("an enclosing comment has a preceding line");
+    let line = scanner::get_ecma_line_of_position(source_file.get(), position);
     let comment_start_line =
         scanner::get_ecma_line_of_position(source_file.get(), enclosing_comment_range.pos());
 
-    if previous_line <= comment_start_line {
+    // Go: `previousLine <= commentStartLine` with `previousLine = line - 1`, which is -1 on the first line.
+    if line <= comment_start_line + 1 {
         let line_starts = scanner::get_ecma_line_starts(source_file.get());
         return find_first_non_whitespace_column(
             line_starts[comment_start_line],
@@ -174,7 +173,7 @@ fn get_comment_indent(
     }
 
     let line_starts = scanner::get_ecma_line_starts(source_file.get());
-    let start_position_of_line = line_starts[previous_line];
+    let start_position_of_line = line_starts[line - 1];
     let (character, column) = find_first_non_whitespace_character_and_column(
         start_position_of_line,
         position,
@@ -697,11 +696,11 @@ pub(crate) fn find_first_non_whitespace_column(
 
 // indent.go:477
 /*
-* Character is the actual index of the character since the beginning of the line.
-* Column - position of the character after expanding tabs to spaces.
-* "0\t2$"
-* value of 'character' for '$' is 3
-* value of 'column' for '$' is 6 (assuming that tab size is 4)
+ * Character is the actual index of the character since the beginning of the line.
+ * Column - position of the character after expanding tabs to spaces.
+ * "0\t2$"
+ * value of 'character' for '$' is 3
+ * value of 'column' for '$' is 6 (assuming that tab size is 4)
  */
 pub(crate) fn find_first_non_whitespace_character_and_column(
     start_pos: u32,
@@ -720,7 +719,7 @@ pub(crate) fn find_first_non_whitespace_character_and_column(
 
         if ch == '\t' as u32 {
             if options.tab_size > 0 {
-                column += options.tab_size + (column % options.tab_size);
+                column += options.tab_size - (column % options.tab_size);
             }
         } else {
             column += 1;
@@ -740,9 +739,11 @@ pub(crate) fn child_starts_on_the_same_line_with_else_in_if_statement(
 ) -> bool {
     if parent.kind() == Kind::IfStatement && parent.as_if_statement().else_statement == Some(child)
     {
-        let else_keyword = astnav::find_preceding_token(
+        let else_keyword = astnav::find_preceding_token_ex(
             source_file,
             child.pos().expect_source("parsed nodes have source positions"),
+            Some(parent),
+            false, /*excludeJSDoc*/
         );
         assert!(else_keyword.is_some());
         let else_keyword_start_line = get_start_line_for_node(else_keyword.unwrap(), source_file);
@@ -903,8 +904,8 @@ fn is_control_flow_ending_statement(kind: Kind, parent_kind: Kind) -> bool {
 
 // indent.go:637
 /*
-* True when the parent node should indent the given child by an explicit rule.
-* @param isNextChild If true, we are judging indent of a hypothetical child *after* this one, not the current child.
+ * True when the parent node should indent the given child by an explicit rule.
+ * @param isNextChild If true, we are judging indent of a hypothetical child *after* this one, not the current child.
  */
 pub fn should_indent_child_node(
     settings: &FormatCodeSettings,

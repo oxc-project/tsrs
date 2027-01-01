@@ -1,11 +1,16 @@
 [package]
 name = "tsrs_api_codec"
 description = "Binary AST codec of the TypeScript native API (port of the pinned tsc/internal/api/encoder)"
-version.workspace = true
+version = "7.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = true
+categories.workspace = true
+keywords.workspace = true
+repository.workspace = true
+readme.workspace = true
+include = ["/src", "/build.rs", "/LICENSE", "/NOTICE"]
 
 [lints]
 workspace = true
@@ -13,6 +18,7 @@ workspace = true
 [dependencies]
 tsrs_core.workspace = true
 tsrs_ast.workspace = true
+tsrs_spanmap.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]

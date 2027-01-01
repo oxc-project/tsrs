@@ -3,7 +3,6 @@ use std::fmt::Display;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in relater.go:2580-end (not generated; port by hand in this file):
 //   type Relater (relater.go:2580) -- in relater_types.rs
@@ -172,6 +171,27 @@ impl Relater {
                     original_source,
                     original_target,
                     original_source,
+                    original_target,
+                    head_message,
+                );
+            }
+            return Ternary::FALSE;
+        }
+        if original_target.flags().intersects(TypeFlags::TemplateLiteral)
+            && self.rel() != c.identity_relation
+            && c.is_definitely_not_related_to_template_literal(
+                original_source,
+                original_target.as_template_literal_type(),
+                self.rel(),
+            )
+        {
+            if report_errors {
+                let source = c.get_normalized_type(original_source, false /*writing*/);
+                self.report_error_results(
+                    c,
+                    original_source,
+                    original_target,
+                    source,
                     original_target,
                     head_message,
                 );
@@ -580,7 +600,14 @@ impl Checker {
             if source_types.len() * target_types.len().bit_width() as usize * 8
                 >= target_types.len()
             {
-                return crate::checker_13::is_sorted_subset(source_types, target_types);
+                for &t in source_types {
+                    let Some(i) = target_types.iter().position(|&u| u == t) else {
+                        return false;
+                    };
+                    // Union types are sorted by CompareTypes, so the next source type can only appear after this one.
+                    target_types = &target_types[i + 1..];
+                }
+                return true;
             }
             for &t in source_types {
                 let (i, found) =
@@ -590,7 +617,6 @@ impl Checker {
                 if !found {
                     return false;
                 }
-                // Union types are sorted by CompareTypes, so the next source type can only appear after this one.
                 target_types = &target_types[i + 1..];
             }
             return true;
@@ -796,6 +822,22 @@ impl Relater {
         if stripped_target.flags().intersects(TypeFlags::Union) {
             stripped_types = stripped_target.types();
         }
+        // tsrs-only: a conditional can fail before we expand a recursive indexed access.
+        // Keep Go's order for its TS2589 budget, diagnostics and positional union matching.
+        let reversed;
+        let source_types = match source_types {
+            [indexed, conditional]
+                if !report_errors
+                    && stripped_types.is_empty()
+                    && indexed.flags().intersects(TypeFlags::IndexedAccess)
+                    && conditional.flags().intersects(TypeFlags::Conditional)
+                    && tsrs_core::compat::fast_union_traversal() =>
+            {
+                reversed = [*conditional, *indexed];
+                &reversed[..]
+            }
+            _ => source_types,
+        };
         result = match source_types.iter().enumerate().try_fold(
             result,
             |mut result, (i, &source_type)| {
@@ -1360,8 +1402,8 @@ impl Relater {
             // A false result goes straight into global cache (when something is false under
             // assumptions it will also be false without assumptions)
             if record {
-                Relation::set(
-                    &self.rel(),
+                c.remember_relation(
+                    self.rel(),
                     id,
                     RelationComparisonResult::Failed | propagating_variance_flags,
                 );
@@ -1385,7 +1427,7 @@ impl Relater {
     // relater.go:3201
     fn reset_maybe_stack(
         &self,
-        _c: &mut Checker,
+        c: &mut Checker,
         maybe_start: usize,
         propagating_variance_flags: RelationComparisonResult,
         mark_all_as_succeeded: bool,
@@ -1394,8 +1436,8 @@ impl Relater {
         if mark_all_as_succeeded {
             for i in maybe_start..len {
                 let key = self.maybe_keys.borrow()[i];
-                Relation::set(
-                    &self.rel(),
+                c.remember_relation(
+                    self.rel(),
                     key,
                     RelationComparisonResult::Succeeded | propagating_variance_flags,
                 );
@@ -1644,22 +1686,22 @@ impl Relater {
             })
     }
 
-    // The `relateVariances` closure of structuredTypeRelatedToWorker; the variables it captures by reference are passed
-    // as `&mut` parameters.
+    // relater.go:3321
+    // relateVariances relates type arguments according to the given variances. The boolean result
+    // reports whether the returned Ternary is final; otherwise a structural comparison should follow.
     fn relate_variances(
         &self,
         c: &mut Checker,
         source_type_arguments: &[P<Type>],
         target_type_arguments: &[P<Type>],
         variances: &[VarianceFlags],
-        intersection_state: IntersectionState,
         report_errors: bool,
+        intersection_state: IntersectionState,
         save_error_state: &ErrorState,
-        result: &mut Ternary,
         variance_check_failed: &mut bool,
         original_error_chain: &mut Option<P<ErrorChain>>,
     ) -> (Ternary, bool) {
-        *result = self.type_arguments_related_to(
+        let result = self.type_arguments_related_to(
             c,
             source_type_arguments,
             target_type_arguments,
@@ -1667,8 +1709,8 @@ impl Relater {
             report_errors,
             intersection_state,
         );
-        if *result != Ternary::FALSE {
-            return (*result, true);
+        if result != Ternary::FALSE {
+            return (result, true);
         }
         if variances.iter().any(|v| v.intersects(VarianceFlags::AllowsStructuralFallback)) {
             // If some type parameter was `Unmeasurable` or `Unreliable`, and we couldn't pass by assuming it was identical, then we
@@ -1725,7 +1767,7 @@ impl Relater {
         intersection_state: IntersectionState,
     ) -> Ternary {
         let mut source = source;
-        let mut result: Ternary = Ternary::FALSE;
+        let mut result: Ternary;
         let mut variance_check_failed = false;
         let mut original_error_chain: Option<P<ErrorChain>> = None;
         let save_error_state = self.get_error_state(c);
@@ -1766,29 +1808,29 @@ impl Relater {
                     }
                 }
             } else if source.flags().intersects(TypeFlags::Conditional) {
-                let source_conditional = source.as_conditional_type();
-                let target_conditional = target.as_conditional_type();
-                if source_conditional.root.get().unwrap().is_distributive.get()
-                    == target_conditional.root.get().unwrap().is_distributive.get()
+                if source.as_conditional_type().root.get().unwrap().is_distributive.get()
+                    == target.as_conditional_type().root.get().unwrap().is_distributive.get()
                 {
+                    let s = c.get_non_distributed_conditional_type(source);
+                    let t = c.get_non_distributed_conditional_type(target);
                     result = self.is_related_to(
                         c,
-                        source_conditional.check_type.get().unwrap(),
-                        target_conditional.check_type.get().unwrap(),
+                        s.as_conditional_type().check_type.get().unwrap(),
+                        t.as_conditional_type().check_type.get().unwrap(),
                         RecursionFlags::Both,
                         false, /*reportErrors*/
                     );
                     if result != Ternary::FALSE {
                         result &= self.is_related_to(
                             c,
-                            source_conditional.extends_type.get().unwrap(),
-                            target_conditional.extends_type.get().unwrap(),
+                            s.as_conditional_type().extends_type.get().unwrap(),
+                            t.as_conditional_type().extends_type.get().unwrap(),
                             RecursionFlags::Both,
                             false, /*reportErrors*/
                         );
                         if result != Ternary::FALSE {
-                            let source_true = c.get_true_type_from_conditional_type(source);
-                            let target_true = c.get_true_type_from_conditional_type(target);
+                            let source_true = c.get_true_type_from_conditional_type(s);
+                            let target_true = c.get_true_type_from_conditional_type(t);
                             result &= self.is_related_to(
                                 c,
                                 source_true,
@@ -1797,8 +1839,8 @@ impl Relater {
                                 false, /*reportErrors*/
                             );
                             if result != Ternary::FALSE {
-                                let source_false = c.get_false_type_from_conditional_type(source);
-                                let target_false = c.get_false_type_from_conditional_type(target);
+                                let source_false = c.get_false_type_from_conditional_type(s);
+                                let target_false = c.get_false_type_from_conditional_type(t);
                                 result &= self.is_related_to(
                                     c,
                                     source_false,
@@ -1935,10 +1977,9 @@ impl Relater {
                 &source_types,
                 &target_types,
                 variances,
-                intersection_state,
                 report_errors,
+                intersection_state,
                 &save_error_state,
-                &mut result,
                 &mut variance_check_failed,
                 &mut original_error_chain,
             );
@@ -2540,11 +2581,16 @@ impl Relater {
                 return Ternary::MAYBE;
             }
             if target.flags().intersects(TypeFlags::Conditional) {
+                // The constituent types of an uninstantiated distributive conditional type reference the distributed
+                // form of the check type parameter. Normalize both sides to their non-distributed form such that the
+                // comparison doesn't depend on whether either side has been instantiated.
+                let s = c.get_non_distributed_conditional_type(source);
+                let t = c.get_non_distributed_conditional_type(target);
                 // Two conditional types 'T1 extends U1 ? X1 : Y1' and 'T2 extends U2 ? X2 : Y2' are related if
                 // one of T1 and T2 is related to the other, U1 and U2 are identical types, X1 is related to X2,
                 // and Y1 is related to Y2.
-                let source_conditional = source.as_conditional_type();
-                let target_conditional = target.as_conditional_type();
+                let source_conditional = s.as_conditional_type();
+                let target_conditional = t.as_conditional_type();
                 let source_params =
                     source_conditional.root.get().unwrap().infer_type_parameters.get();
                 let mut source_extends = source_conditional.extends_type.get().unwrap();
@@ -2586,9 +2632,9 @@ impl Relater {
                         false,
                     ) != Ternary::FALSE)
                 {
-                    let source_true = c.get_true_type_from_conditional_type(source);
+                    let source_true = c.get_true_type_from_conditional_type(s);
                     let source_true = c.instantiate_type(source_true, mapper);
-                    let target_true = c.get_true_type_from_conditional_type(target);
+                    let target_true = c.get_true_type_from_conditional_type(t);
                     result = self.is_related_to(
                         c,
                         source_true,
@@ -2597,8 +2643,8 @@ impl Relater {
                         report_errors,
                     );
                     if result != Ternary::FALSE {
-                        let source_false = c.get_false_type_from_conditional_type(source);
-                        let target_false = c.get_false_type_from_conditional_type(target);
+                        let source_false = c.get_false_type_from_conditional_type(s);
+                        let target_false = c.get_false_type_from_conditional_type(t);
                         result &= self.is_related_to(
                             c,
                             source_false,
@@ -2749,10 +2795,9 @@ impl Relater {
                     source_type_arguments,
                     target_type_arguments,
                     variances,
-                    intersection_state,
                     report_errors,
+                    intersection_state,
                     &save_error_state,
-                    &mut result,
                     &mut variance_check_failed,
                     &mut original_error_chain,
                 );
@@ -3525,44 +3570,143 @@ impl Relater {
             &[]
         };
         let resolved_source = c.resolved_property_source(source);
+        if properties.len() >= MANY_PROPERTIES
+            && excluded_properties.is_empty()
+            && let Some(resolved_source) = &resolved_source
+            && let Some(result) = self.picked_properties_related(
+                c,
+                resolved_source,
+                target,
+                properties,
+                numeric_names_only,
+                optionals_only,
+                report_errors,
+                intersection_state,
+                found,
+            )
+        {
+            return result;
+        }
         for (i, target_prop) in
             exclude_properties(properties, excluded_properties).iter().copied().enumerate()
         {
-            let name = target_prop.name();
-            if !target_prop.flags().intersects(SymbolFlags::Prototype)
-                && (!numeric_names_only || is_numeric_literal_name(name) || name == "length")
-                && (!optionals_only || target_prop.flags().intersects(SymbolFlags::Optional))
-            {
-                let source_prop = match found.get(i) {
-                    Some(&Some(source_prop)) => source_prop,
-                    _ => match &resolved_source {
-                        Some(resolved_source) => c.get_resolved_property(resolved_source, name),
-                        None => c.get_property_of_type(source, name),
-                    },
-                };
-                if let Some(source_prop) = source_prop
-                    && source_prop != target_prop
-                {
-                    let skip_optional = self.rel() == c.comparable_relation;
-                    let related = self.property_related_to(
-                        c,
-                        source,
-                        target,
-                        source_prop,
-                        target_prop,
-                        super::checker::Checker::get_non_missing_type_of_symbol,
-                        report_errors,
-                        intersection_state,
-                        skip_optional,
-                    );
-                    if related == Ternary::FALSE {
-                        return Ternary::FALSE;
-                    }
-                    result &= related;
-                }
+            let related = self.target_property_related(
+                c,
+                source,
+                resolved_source.as_ref(),
+                target,
+                target_prop,
+                numeric_names_only,
+                optionals_only,
+                report_errors,
+                intersection_state,
+                found.get(i),
+            );
+            if related == Ternary::FALSE {
+                return Ternary::FALSE;
             }
+            result &= related;
         }
         result
+    }
+
+    /// tsrs-only: the loop of `properties_related_to_rest` for a long list and a source with few members
+    /// (`Checker::pick_properties`).
+    #[cold]
+    #[inline(never)]
+    #[expect(
+        clippy::option_option,
+        reason = "The outer option records whether a result is available; the inner option records an absent value."
+    )]
+    fn picked_properties_related(
+        &self,
+        c: &mut Checker,
+        source: &ResolvedPropertySource,
+        target: P<Type>,
+        properties: &'static [P<Symbol>],
+        numeric_names_only: bool,
+        optionals_only: bool,
+        report_errors: bool,
+        intersection_state: IntersectionState,
+        found: &[Option<Option<P<Symbol>>>],
+    ) -> Option<Ternary> {
+        let mut walk = c.pick_properties(source, target, properties)?;
+        let mut result = Ternary::TRUE;
+        while let Some(i) = walk.next_place(c, properties.len()) {
+            let related = self.target_property_related(
+                c,
+                source.t,
+                Some(source),
+                target,
+                properties[i],
+                numeric_names_only,
+                optionals_only,
+                report_errors,
+                intersection_state,
+                found.get(i),
+            );
+            if related == Ternary::FALSE {
+                return Some(Ternary::FALSE);
+            }
+            result &= related;
+        }
+        Some(result)
+    }
+
+    /// Whether the source's property relates to `target_prop`, if it has one. `found` is the source's property if the
+    /// search for unmatched properties looked for it.
+    #[expect(
+        clippy::inline_always,
+        reason = "the body of a loop over properties, most of which are few"
+    )]
+    #[inline(always)]
+    #[expect(
+        clippy::option_option,
+        reason = "The outer option records whether a result is available; the inner option records an absent value."
+    )]
+    fn target_property_related(
+        &self,
+        c: &mut Checker,
+        source: P<Type>,
+        resolved_source: Option<&ResolvedPropertySource>,
+        target: P<Type>,
+        target_prop: P<Symbol>,
+        numeric_names_only: bool,
+        optionals_only: bool,
+        report_errors: bool,
+        intersection_state: IntersectionState,
+        found: Option<&Option<Option<P<Symbol>>>>,
+    ) -> Ternary {
+        let name = target_prop.name();
+        if !target_prop.flags().intersects(SymbolFlags::Prototype)
+            && (!numeric_names_only || jsnum::is_numeric_literal_name(name) || name == "length")
+            && (!optionals_only || target_prop.flags().intersects(SymbolFlags::Optional))
+        {
+            let source_prop = match found {
+                Some(&Some(source_prop)) => source_prop,
+                _ => match resolved_source {
+                    Some(resolved_source) => c.get_resolved_property(resolved_source, name),
+                    None => c.get_property_of_type(source, name),
+                },
+            };
+            if let Some(source_prop) = source_prop
+                && source_prop != target_prop
+            {
+                let skip_optional = self.rel() == c.comparable_relation;
+                return self.property_related_to(
+                    c,
+                    source,
+                    target,
+                    source_prop,
+                    target_prop,
+                    super::checker::Checker::get_non_missing_type_of_symbol,
+                    report_errors,
+                    intersection_state,
+                    skip_optional,
+                );
+            }
+        }
+        Ternary::TRUE
     }
 
     // relater.go:4302
@@ -4804,7 +4948,7 @@ impl Relater {
     // args: &[&dyn Display] -> &[Option<&str>] (Go passes nil as a wildcard; stored chain args are strings).
     fn chain_args_match(&self, _c: &mut Checker, args: &[Option<&str>]) -> bool {
         let chain = self.error_chain.get().unwrap();
-        if args.iter().enumerate().any(|(i, a)| {
+        !args.iter().enumerate().any(|(i, a)| {
             if let Some(a) = a
                 && *a != chain.args[i]
             {
@@ -4812,10 +4956,7 @@ impl Relater {
             }
 
             false
-        }) {
-            return false;
-        }
-        true
+        })
     }
 }
 

@@ -51,7 +51,10 @@ pub fn source_file_may_be_emitted(
 
     // Check other conditions for file emit
     // Source files from referenced projects are not emitted
-    if host.get_project_reference_from_source(source_file.path()).is_some() {
+    let source_path = source_file
+        .canonical_source_file()
+        .map_or_else(|| source_file.path().clone(), |canonical| canonical.path().clone());
+    if host.get_project_reference_from_source(&source_path).is_some() {
         return false;
     }
 
@@ -172,6 +175,7 @@ mod emit {
     };
     use tsrs_tsoptions::outputpaths::{self, OutputPaths};
 
+    use crate::checkerpool::Context;
     use crate::emithost::EmitHost;
     use crate::program_emit::{
         EmitPhase, EmitResult, EmitTimes, SourceMapEmitResult, WriteFile, WriteFileData,
@@ -199,11 +203,15 @@ mod emit {
         pub(crate) paths: OutputPaths,
         pub(crate) source_file: P<SourceFile>,
         pub(crate) emit_result: EmitResult,
+        pub(crate) collect_map_data: bool,
         pub(crate) force_emit: bool,
+        // Go's Emit wraps WriteFile to fail once ctx is cancelled (program.go:2097).
+        pub(crate) ctx: &'a Context,
         pub(crate) write_file: Option<WriteFile<'a>>,
+        // `EmitOptions::shape_text`.
+        pub(crate) shape_text: bool,
         pub(crate) times: &'a EmitTimes,
         pub(crate) pending_js: Option<PendingPrint>,
-        pub(crate) declaration_diagnostics: Vec<P<Diagnostic>>,
         pub(crate) pending_declaration: Option<PendingPrint>,
         pub(crate) emit_context: P<EmitContext>,
     }
@@ -214,9 +222,8 @@ mod emit {
         *ON.get_or_init(|| std::env::var_os("TSRS_EMIT_MEM").is_some_and(|v| v == "1"))
     }
 
-    // tsrs-only: what printing a transformed file needs. Go prints and writes each file while it still holds the
-    // file's checker; tsrs splits `emit` into `transform` (needs the checker) and `print` (does not), so that
-    // `Program::emit` can print and write on another thread while the checker transforms the next file.
+    // What printing a transformed file needs: Go's `prints` closures (emitter.go:44), which `emitJSFile` and
+    // `emitDeclarationFile` queue for `print`.
     pub struct PendingPrint {
         source_file: P<SourceFile>,
         emit_context: P<EmitContext>,
@@ -236,8 +243,9 @@ mod emit {
     >;
 
     impl Emitter<'_> {
-        // emitter.go:46 `emit` is `transform` followed by `print`. This part runs the transformers (and so needs the
-        // file's checker).
+        // emitter.go:49
+        // transform runs the JS and declaration transformers for the file, the part of emit that uses the checker.
+        // print prints and writes what transform produced.
         pub(crate) fn transform(&mut self) {
             tsrs_ast::with_subtree_facts_cache(|| self.transform_worker());
         }
@@ -255,15 +263,12 @@ mod emit {
             );
         }
 
-        // The rest of `emit`, in Go's order: print and write the JS file, add the declaration transform's
-        // diagnostics, print and write the declaration file.
+        // emitter.go:61
+        // print prints and writes the outputs transformed by transform. It must not use the checker, which may be in
+        // use by another file by then.
         pub(crate) fn print(&mut self, writer: &mut (dyn EmitTextWriter + 'static)) {
             if let Some(pending) = self.pending_js.take() {
                 self.print_pending(pending, writer);
-            }
-            for elem in std::mem::take(&mut self.declaration_diagnostics) {
-                // Add declaration transform diagnostics to emit diagnostics
-                self.emitter_diagnostics.add(elem);
             }
             if let Some(pending) = self.pending_declaration.take() {
                 self.print_pending(pending, writer);
@@ -315,13 +320,23 @@ mod emit {
             let force_dts_emit = self.emit_only == EmitOnly::EmitOnlyBuilderSignature
                 || self.force_emit && self.emit_only == EmitOnly::EmitOnlyDts;
             let mut diags = Vec::new();
+            let mut options = self.host.options();
+            if self.shape_text && options.strip_internal.is_true() {
+                options = P::new(CompilerOptions {
+                    strip_internal: Tristate::False,
+                    ..(*options).clone()
+                });
+            }
             // getDeclarationTransformers (emitter.go:62)
             let declaration = tsrs_declarations::new_declaration_transformer(
                 self.host,
                 self.host.get_emit_resolver(),
-                self.host.options(),
+                options,
                 declaration_file_path,
             );
+            if self.shape_text {
+                declaration.emit_shape_text();
+            }
             let supplemental = tsrs_declarations::new_supplemental_references_transformer(
                 self.host,
                 source_file,
@@ -435,11 +450,10 @@ mod emit {
             let (source_file, diags) =
                 self.run_declaration_transformers(source_file, declaration_file_path);
 
-            // added to the emit diagnostics in `print`, after the JS file is written
-            let decl_blocked = !diags.is_empty()
-                && !self.force_emit
-                && self.emit_only != EmitOnly::EmitOnlyBuilderSignature;
-            self.declaration_diagnostics = diags;
+            for &elem in &diags {
+                // Add declaration transform diagnostics to emit diagnostics
+                self.emitter_diagnostics.add(elem);
+            }
 
             if !self.force_emit
                 && self.emit_only != EmitOnly::EmitOnlyBuilderSignature
@@ -450,13 +464,16 @@ mod emit {
                 return;
             }
 
+            let decl_blocked = !diags.is_empty()
+                && !self.force_emit
+                && self.emit_only != EmitOnly::EmitOnlyBuilderSignature;
             if decl_blocked {
                 self.emit_result.emit_skipped = true;
                 return;
             }
 
             let printer_options = PrinterOptions {
-                remove_comments: options.remove_comments.is_true(),
+                remove_comments: options.remove_comments.is_true() && !self.shape_text,
                 new_line: options.new_line,
                 no_emit_helpers: true,
                 // Module: 			   options.Module, // NYI
@@ -550,7 +567,9 @@ mod emit {
             let mut source_map_url_pos = None;
             if let Some(source_map_generator) = &mut source_map_generator {
                 let source_map_start = self.times.start();
-                if map_options.source_map.is_true() || map_options.inline_source_map.is_true() {
+                if self.collect_map_data
+                    && (map_options.source_map.is_true() || map_options.inline_source_map.is_true())
+                {
                     self.emit_result.source_maps.push(SourceMapEmitResult {
                         input_source_file_names: source_map_generator.sources().to_vec(),
                         source_map: source_map_generator.raw_source_map(),
@@ -643,6 +662,9 @@ mod emit {
             text: &str,
             data: &mut WriteFileData,
         ) -> Result<(), String> {
+            if let Some(err) = self.ctx.err() {
+                return Err(err.to_string());
+            }
             let _permit = self.times.write_permit();
             self.times.time(EmitPhase::Write, || {
                 if let Some(write_file) = self.write_file {
@@ -652,7 +674,37 @@ mod emit {
             })
         }
 
-        // emitter.go:460
+        // emitter.go:418
+        fn get_map_root_directory(
+            &self,
+            map_root: &str,
+            source_file: Option<P<SourceFile>>,
+        ) -> String {
+            // tspath.SourceMapLocation.ResolveDirectory
+            let map_root = tspath::normalize_slashes(map_root);
+            let mut source_map_dir = if tspath::get_root_length(&map_root) == 0 {
+                // Go: relativeBase.ResolveDirectory(mapRoot)
+                tspath::resolve_file(&self.host.common_source_directory(), &map_root)
+            } else {
+                // Go: ToRootedDirectoryPath(mapRoot, currentDirectory)
+                tspath::to_rooted_path(&map_root, self.host.get_current_directory())
+            };
+            if let Some(source_file) = source_file {
+                // For modules or multiple emit files the mapRoot will have directory structure like the sources
+                // So if src\a.ts and src\lib\b.ts are compiled together user would be moving the maps into mapRoot\a.js.map and mapRoot\lib\b.js.map
+                source_map_dir =
+                    tspath::get_directory_path(&outputpaths::get_source_file_path_in_new_dir(
+                        source_file.file_name(),
+                        &source_map_dir,
+                        self.host.get_current_directory(),
+                        &self.host.common_source_directory(),
+                        self.host.use_case_sensitive_file_names(),
+                    ));
+            }
+            source_map_dir
+        }
+
+        // emitter.go:434
         fn get_source_map_directory(
             &self,
             map_options: &CompilerOptions,
@@ -663,32 +715,12 @@ mod emit {
                 return self.host.common_source_directory();
             }
             if !map_options.map_root.is_empty() {
-                let mut source_map_dir = tspath::normalize_slashes(&map_options.map_root);
-                if let Some(source_file) = source_file {
-                    // For modules or multiple emit files the mapRoot will have directory structure like the sources
-                    // So if src\a.ts and src\lib\b.ts are compiled together user would be moving the maps into mapRoot\a.js.map and mapRoot\lib\b.js.map
-                    source_map_dir =
-                        tspath::get_directory_path(&outputpaths::get_source_file_path_in_new_dir(
-                            source_file.file_name(),
-                            &source_map_dir,
-                            self.host.get_current_directory(),
-                            &self.host.common_source_directory(),
-                            self.host.use_case_sensitive_file_names(),
-                        ));
-                }
-                if tspath::get_root_length(&source_map_dir) == 0 {
-                    // The relative paths are relative to the common directory
-                    source_map_dir = tspath::combine_paths(
-                        &self.host.common_source_directory(),
-                        &[&source_map_dir],
-                    );
-                }
-                return source_map_dir;
+                return self.get_map_root_directory(&map_options.map_root, source_file);
             }
             tspath::get_directory_path(&tspath::normalize_path(file_path))
         }
 
-        // emitter.go:443
+        // emitter.go:444
         fn get_source_mapping_url(
             &self,
             map_options: &CompilerOptions,
@@ -705,28 +737,14 @@ mod emit {
             let source_map_file =
                 tspath::get_base_file_name(&tspath::normalize_slashes(source_map_file_path));
             if !map_options.map_root.is_empty() {
-                let mut source_map_dir = tspath::normalize_slashes(&map_options.map_root);
-                if let Some(source_file) = source_file {
-                    // For modules or multiple emit files the mapRoot will have directory structure like the sources
-                    // So if src\a.ts and src\lib\b.ts are compiled together user would be moving the maps into mapRoot\a.js.map and mapRoot\lib\b.js.map
-                    source_map_dir =
-                        tspath::get_directory_path(&outputpaths::get_source_file_path_in_new_dir(
-                            source_file.file_name(),
-                            &source_map_dir,
-                            self.host.get_current_directory(),
-                            &self.host.common_source_directory(),
-                            self.host.use_case_sensitive_file_names(),
-                        ));
-                }
-                if tspath::get_root_length(&source_map_dir) == 0 {
-                    // The relative paths are relative to the common directory
-                    source_map_dir = tspath::combine_paths(
-                        &self.host.common_source_directory(),
-                        &[&source_map_dir],
-                    );
+                let source_map_dir =
+                    self.get_map_root_directory(&map_options.map_root, source_file);
+                let source_map_file_path = tspath::resolve_file(&source_map_dir, &source_map_file);
+                // Go: mapOptions.MapRoot.IsRelative()
+                if tspath::get_root_length(&tspath::normalize_slashes(&map_options.map_root)) == 0 {
                     return stringutil::encode_uri(&tspath::get_relative_path_to_directory_or_url(
                         &tspath::get_directory_path(&tspath::normalize_path(file_path)), // get the relative sourceMapDir path based on jsFilePath
-                        &tspath::combine_paths(&source_map_dir, &[&source_map_file]), // this is where user expects to see sourceMap
+                        &source_map_file_path, // this is where user expects to see sourceMap
                         /*isAbsolutePathAnUrl*/ true,
                         &ComparePathsOptions {
                             use_case_sensitive_file_names: self
@@ -736,10 +754,7 @@ mod emit {
                         },
                     ));
                 }
-                return stringutil::encode_uri(&tspath::combine_paths(
-                    &source_map_dir,
-                    &[&source_map_file],
-                ));
+                return stringutil::encode_uri(&source_map_file_path);
             }
             stringutil::encode_uri(&source_map_file)
         }
@@ -838,6 +853,9 @@ mod emit {
                 host.get_emit_module_format_of_file(file)
             }),
             content_mapper_extension_rewrites: host.content_mapper_extension_rewrites(),
+            content_mapper_extension_for_file_name: Some(std::rc::Rc::new(
+                move |file_name: &str| host.content_mapper_extension_for_file_name(file_name),
+            )),
             use_case_sensitive_file_names: host.use_case_sensitive_file_names(),
         };
 

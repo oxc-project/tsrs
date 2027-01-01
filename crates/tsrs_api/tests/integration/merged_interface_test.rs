@@ -44,7 +44,7 @@ fn merged_interface_diagnostics_finish_and_report_on_first_declaration() {
             };
             let sp = format!(
                 "\"snapshot\":{snapshot},\"project\":{}",
-                quote(str_of(get(&r, "operation.createdPrograms.0")))
+                project_handle(&s, snapshot, str_of(get(&r, "operation.createdPrograms.0")))
             );
             if round % 3 == 0 {
                 assert_eq!(

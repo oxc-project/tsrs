@@ -7,6 +7,7 @@ import (
 
 	"github.com/microsoft/TypeScript/tsc/internal/json"
 	"github.com/microsoft/TypeScript/tsc/internal/project"
+	"github.com/microsoft/TypeScript/tsc/internal/tspath"
 	"github.com/microsoft/TypeScript/tsc/internal/vfs"
 	"github.com/microsoft/TypeScript/tsc/internal/vfs/vfstest"
 )
@@ -74,11 +75,15 @@ func TestZZDump(t *testing.T) {
 		for k, v := range sc.Host.Symlinks {
 			files[k] = vfstest.Symlink(v)
 		}
-		var fs vfs.FS = vfstest.FromMap(files, sc.CaseSensitive)
+		caseSensitivity := tspath.CaseInsensitive
+		if sc.CaseSensitive {
+			caseSensitivity = tspath.CaseSensitive
+		}
+		var fs vfs.FS = vfstest.FromMap(files, caseSensitivity)
 		var steps []stepOut
 		for i := range sc.Steps {
 			var changes project.FileChangeSummary
-			next, err := NewForUpdate(&sc.Steps[i], fs, sc.Cwd, &changes)
+			next, err := NewForUpdate(&sc.Steps[i], fs, tspath.RootedDirectoryPath(sc.Cwd), &changes)
 			step := stepOut{}
 			if err != nil {
 				step.Error = err.Error()
@@ -99,17 +104,22 @@ func TestZZDump(t *testing.T) {
 				step.Outside = changes.IncludesWatchChangeOutsideNodeModules
 			}
 			for _, q := range sc.Queries {
-				r := queryOut{Path: q, FileExists: fs.FileExists(q), DirectoryExists: fs.DirectoryExists(q), Realpath: fs.Realpath(q)}
-				if c, ok := fs.ReadFile(q); ok {
+				r := queryOut{
+					Path:            q,
+					FileExists:      fs.FileExists(tspath.RootedFilePath(q)),
+					DirectoryExists: fs.DirectoryExists(tspath.RootedDirectoryPath(q)),
+					Realpath:        string(fs.Realpath(tspath.RootedPath(q))),
+				}
+				if c, ok := fs.ReadFile(tspath.RootedFilePath(q)); ok {
 					r.ReadFile = &c
 				}
-				e := fs.GetAccessibleEntries(q)
+				e := fs.GetAccessibleEntries(tspath.RootedDirectoryPath(q))
 				r.Entries = entriesOut{Files: e.Files, Directories: e.Directories}
 				for s := range e.Symlinks {
 					r.Entries.Symlinks = append(r.Entries.Symlinks, s)
 				}
 				slices.Sort(r.Entries.Symlinks)
-				if info := fs.Stat(q); info != nil {
+				if info := fs.Stat(tspath.RootedPath(q)); info != nil {
 					r.Stat = &statOut{Name: info.Name(), Size: info.Size(), IsDir: info.IsDir(), Mode: uint32(info.Mode())}
 				}
 				step.Queries = append(step.Queries, r)

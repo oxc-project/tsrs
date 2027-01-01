@@ -4,7 +4,6 @@ use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Go closure state of getInstantiationExpressionType.
 struct InstantiationExpressionState {
@@ -91,9 +90,10 @@ fn get_instantiated_type_part(
                 ObjectFlags::Anonymous | ObjectFlags::InstantiationExpressionType,
                 Some(symbol),
             );
+            let members = c.get_members(t);
             c.set_structured_type_members(
                 result,
-                resolved.members(),
+                members,
                 &call_signatures,
                 &construct_signatures,
                 resolved.index_infos(),
@@ -330,7 +330,8 @@ impl Checker {
         self.check_grammar_await_or_await_using(node);
         let operand_type = self.check_expression(node.expression().unwrap());
         let awaited_type = self.check_awaited_type(operand_type, true /*withAlias*/, node, &diagnostics::TYPE_OF_AWAIT_OPERAND_MUST_EITHER_BE_A_VALID_PROMISE_OR_MUST_NOT_CONTAIN_A_CALLABLE_THEN_MEMBER);
-        if awaited_type == operand_type
+        if self.wants_suggestions
+            && awaited_type == operand_type
             && !self.is_error_type(awaited_type)
             && !operand_type.flags().intersects(TypeFlags::AnyOrUnknown)
         {
@@ -661,6 +662,31 @@ impl Checker {
         t
     }
 
+    #[inline(never)]
+    fn check_deprecated_identifier(&mut self, node: P<Node>, symbol: P<Symbol>) {
+        let target_symbol = self.resolve_alias_with_deprecation_check(symbol, node);
+        let has_declarations = !target_symbol.declarations().is_empty();
+        if has_declarations
+            && self.is_deprecated_symbol(target_symbol)
+            && self.is_uncalled_function_reference(node, target_symbol)
+        {
+            let declarations = target_symbol.declarations();
+            self.add_deprecated_suggestion(node, declarations, node.text());
+        }
+    }
+
+    #[inline(never)]
+    fn check_deprecated_property_access(&mut self, node: P<Node>, right: P<Node>, prop: P<Symbol>) {
+        let target_prop_symbol = self.resolve_alias_with_deprecation_check(prop, right);
+        if self.is_deprecated_symbol(target_prop_symbol)
+            && self.is_uncalled_function_reference(node, target_prop_symbol)
+            && !target_prop_symbol.declarations().is_empty()
+        {
+            let declarations = target_prop_symbol.declarations();
+            self.add_deprecated_suggestion(right, declarations, right.text());
+        }
+    }
+
     // checker.go:11242
     pub(crate) fn check_identifier(&mut self, node: P<Node>, check_mode: CheckMode) -> P<Type> {
         if ast::is_this_in_type_query(node) {
@@ -689,14 +715,20 @@ impl Checker {
         }
         let local_or_export_symbol =
             self.get_export_symbol_of_value_symbol_if_exported(Some(symbol)).unwrap();
-        let target_symbol = self.resolve_alias_with_deprecation_check(local_or_export_symbol, node);
-        let has_declarations = !target_symbol.declarations().is_empty();
-        if has_declarations
-            && self.is_deprecated_symbol(target_symbol)
-            && self.is_uncalled_function_reference(node, target_symbol)
-        {
-            let declarations = target_symbol.declarations();
-            self.add_deprecated_suggestion(node, declarations, node.text());
+        if self.wants_suggestions {
+            self.check_deprecated_identifier(node, local_or_export_symbol);
+        } else {
+            let target_symbol = if local_or_export_symbol.flags().intersects(SymbolFlags::Alias)
+                && Self::get_declaration_of_alias_symbol(local_or_export_symbol).is_some()
+            {
+                self.resolve_alias(local_or_export_symbol)
+            } else {
+                local_or_export_symbol
+            };
+            if tsrs_core::compat::go_compatible_history() && target_symbol.declarations().len() > 1
+            {
+                self.get_parent_of_symbol(target_symbol);
+            }
         }
         let mut declaration = local_or_export_symbol.value_declaration();
         let immediate_declaration = declaration;
@@ -776,8 +808,9 @@ impl Checker {
         // or parameter. The flow container is the innermost function starting with which we analyze the control
         // flow graph to determine the control flow based type.
         let is_parameter = ast::get_root_declaration(declaration).kind() == Kind::Parameter;
-        let declaration_container = Self::get_control_flow_container(declaration);
         let mut flow_container = Self::get_control_flow_container(node);
+        let declaration_container =
+            Self::get_control_flow_container_with_hint(declaration, flow_container);
         let is_outer_variable = flow_container != declaration_container;
         let is_spread_destructuring_assignment_target = node.parent().is_some()
             && node.parent().unwrap().parent().is_some()
@@ -854,9 +887,15 @@ impl Checker {
         // A variable is considered uninitialized when it is possible to analyze the entire control flow graph
         // from declaration to use, and when the variable's declared type doesn't include undefined but the
         // control flow based type does include undefined.
-        if !self.is_evolving_array_operation_target(node)
-            && (t == self.auto_type || t == self.auto_array_type)
-        {
+        // tsrs: Go evaluates `isEvolvingArrayOperationTarget` first, though only an automatic type needs its answer.
+        // For an element assignment it types the index and relates it to number: that counts instantiations and can
+        // be where a circular constraint is found (TS2313's related location), so every mode asks then. Otherwise it
+        // only reads the tree, which `--fast` skips.
+        let is_evolving_array_target = (type_is_automatic
+            || tsrs_core::compat::go_compatible_history()
+            || Self::is_element_assignment_target(node))
+            && self.is_evolving_array_operation_target(node);
+        if type_is_automatic && !is_evolving_array_target {
             if flow_type == self.auto_type || flow_type == self.auto_array_type {
                 if self.no_implicit_any {
                     let symbol_string = self.symbol_to_string(symbol);
@@ -1211,7 +1250,8 @@ impl Checker {
                 {
                     self.error(Some(right), &diagnostics::PROPERTY_0_COMES_FROM_AN_INDEX_SIGNATURE_SO_IT_MUST_BE_ACCESSED_WITH_0, &[&right.text()]);
                 }
-                if let Some(declaration) = index_info.declaration.get()
+                if self.wants_suggestions
+                    && let Some(declaration) = index_info.declaration.get()
                     && self.is_deprecated_declaration(declaration)
                 {
                     self.add_deprecated_suggestion(right, &[declaration], right.text());
@@ -1219,13 +1259,21 @@ impl Checker {
                 pt
             }
             Some(prop) => {
-                let target_prop_symbol = self.resolve_alias_with_deprecation_check(prop, right);
-                if self.is_deprecated_symbol(target_prop_symbol)
-                    && self.is_uncalled_function_reference(node, target_prop_symbol)
-                    && !target_prop_symbol.declarations().is_empty()
-                {
-                    let declarations = target_prop_symbol.declarations();
-                    self.add_deprecated_suggestion(right, declarations, right.text());
+                if self.wants_suggestions {
+                    self.check_deprecated_property_access(node, right, prop);
+                } else {
+                    let target_prop = if prop.flags().intersects(SymbolFlags::Alias)
+                        && Self::get_declaration_of_alias_symbol(prop).is_some()
+                    {
+                        self.resolve_alias(prop)
+                    } else {
+                        prop
+                    };
+                    if tsrs_core::compat::go_compatible_history()
+                        && target_prop.declarations().len() > 1
+                    {
+                        self.get_parent_of_symbol(target_prop);
+                    }
                 }
                 self.check_property_not_used_before_declaration(prop, node, right);
                 let is_self_type_access = self.is_self_type_access(left, parent_symbol);
@@ -1347,13 +1395,37 @@ impl Checker {
 
     // checker.go:11639
     pub(crate) fn get_control_flow_container(node: P<Node>) -> Option<P<Node>> {
-        ast::find_ancestor(node.parent(), |node| {
-            ast::is_function_like(node)
-                && ast::get_immediately_invoked_function_expression(node).is_none()
-                || ast::is_module_block(node)
-                || ast::is_source_file(node)
-                || ast::is_property_declaration(node)
+        ast::find_ancestor(node.parent(), |node| match node.kind() {
+            Kind::ModuleBlock | Kind::SourceFile | Kind::PropertyDeclaration => true,
+            kind => {
+                ast::is_function_like_kind(kind)
+                    && ast::get_immediately_invoked_function_expression(node).is_none()
+            }
         })
+    }
+
+    fn get_control_flow_container_with_hint(
+        node: P<Node>,
+        hint: Option<P<Node>>,
+    ) -> Option<P<Node>> {
+        let mut cur = node.parent();
+        while let Some(current) = cur {
+            if Some(current) == hint {
+                return hint;
+            }
+            match current.kind() {
+                Kind::ModuleBlock | Kind::SourceFile | Kind::PropertyDeclaration => {
+                    return Some(current);
+                }
+                kind if ast::is_function_like_kind(kind)
+                    && ast::get_immediately_invoked_function_expression(current).is_none() =>
+                {
+                    return Some(current);
+                }
+                _ => cur = current.parent(),
+            }
+        }
+        None
     }
 
     // checker.go:11645
@@ -1852,17 +1924,24 @@ impl Checker {
         let Some(value_declaration) = value_declaration else {
             return;
         };
-        if ast::get_source_file_of_node(node).unwrap().is_declaration_file() {
+        // tsrs: the flag test first. A declaration file is parsed in an ambient context, so each of its nodes is
+        // ambient, and the walk up to the source file (about 0.5% of a check, run on every property access) is only
+        // needed for an ambient node.
+        if node.flags().intersects(NodeFlags::Ambient)
+            && ast::get_source_file_of_node(node).unwrap().is_declaration_file()
+        {
             return;
         }
         let mut diagnostic: Option<P<Diagnostic>> = None;
         let declaration_name = right.text();
+        // Test for a nested access before `is_block_scoped_name_declared_before_use`, as Go does: from a static
+        // initializer, that call resolves the property's type and can report a false circularity.
         if !(!Self::is_in_property_initializer_or_class_static_block(
             node, false, /*ignoreArrowFunctions*/
         ) || Self::is_optional_property_declaration(value_declaration)
-            || self.is_block_scoped_name_declared_before_use(value_declaration, right)
             || ast::is_access_expression(node)
-                && ast::is_access_expression(node.expression().unwrap()))
+                && ast::is_access_expression(node.expression().unwrap())
+            || self.is_block_scoped_name_declared_before_use(value_declaration, right))
             && !(ast::is_method_declaration(value_declaration)
                 && self
                     .get_combined_modifier_flags_cached(value_declaration)
@@ -2160,7 +2239,7 @@ impl Checker {
             return callback(self, prop);
         }
         let types = self.value_symbol_links.get(prop).containing_type().unwrap().types();
-        if types.iter().any(|&t| {
+        types.iter().any(|&t| {
             let p = self.get_property_of_type(t, prop.name());
             if let Some(p) = p
                 && self.for_each_property_worker(p, callback)
@@ -2169,10 +2248,7 @@ impl Checker {
             }
 
             false
-        }) {
-            return true;
-        }
-        false
+        })
     }
 
     // Return the declaring class type of a property or undefined if property not declared in class
@@ -2771,6 +2847,8 @@ impl Checker {
         }
         let links = self.assertion_links.get(node);
         links.expr_type.set(Some(expr_type));
+        // Deferred checking reads `expr_type` from the last evaluation, so the flow memo must not skip it.
+        self.flow_memo.taint(0);
         self.check_node_deferred(node);
         self.get_type_from_type_node(type_node)
     }
@@ -3663,7 +3741,10 @@ impl Checker {
             if ast::is_declaration_node(left_parent)
                 && ast::get_assignment_declaration_kind(left_parent)
                     == JSDeclarationKind::ExportsProperty
-                && let Some(symbol) = self.symbol_node_links.get(left).resolved_symbol.get()
+                && let Some(symbol) = self
+                    .symbol_node_links
+                    .try_get_if_id_assigned(left)
+                    .and_then(|links| links.resolved_symbol.get())
                 && symbol.declarations().len() > 1
                 && right_type.flags().intersects(TypeFlags::Undefined)
             {

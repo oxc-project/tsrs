@@ -3,7 +3,6 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::*;
-use tsrs_core::stringutil;
 use tsrs_core::*;
 use tsrs_scanner as scanner;
 
@@ -200,10 +199,9 @@ fn assign_positions_to_node_worker(
     if visited == node {
         new_node = visited.clone_node(&v.factory);
     }
-    // Go's callback returns true, which stops ForEachChild after the first child.
     new_node.for_each_child(&mut |child| {
         child.set_parent(Some(new_node));
-        true
+        false
     });
     new_node.set_loc(TextRange::new(
         get_pos(positions, TriviaPositionKey::Node(node)),

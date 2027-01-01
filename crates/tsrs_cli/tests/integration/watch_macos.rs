@@ -332,9 +332,10 @@ fn an_edit_during_the_first_build_is_seen_by_build_watch() {
 }
 
 #[test]
-fn a_metadata_change_starts_no_cycle() {
+fn a_metadata_change_reports_what_a_fresh_build_does() {
     let _shared = shared();
-    // chmod changes no content and no modification time; FSEvents still reports the file.
+    // chmod changes no content and no modification time; FSEvents still reports the file, and the watch reads it
+    // again in a cycle of its own, as Go's does.
     let dir =
         project("chmod", &[("tsconfig.json", TSCONFIG), ("src/a.ts", "export const a = 1;\n")]);
     let mut watch = Watch::start(&dir);
@@ -344,7 +345,7 @@ fn a_metadata_change_starts_no_cycle() {
         std::os::unix::fs::PermissionsExt::from_mode(0o600),
     )
     .unwrap();
-    watch.assert_idle(Duration::from_secs(1));
+    assert_eq!(watch.next_cycle(), fresh(&dir));
     // An edit after it is still seen.
     std::fs::write(dir.join("src/a.ts"), format!("export const a = 1;{ERR}")).unwrap();
     assert_eq!(watch.next_cycle().len(), 1);
@@ -371,7 +372,8 @@ fn an_idle_watch_does_not_wake_up() {
     let dir =
         project("idle", &[("tsconfig.json", TSCONFIG), ("src/a.ts", "export const a = 1;\n")]);
     let mut watch = Watch::start(&dir);
-    watch.assert_idle(Duration::from_millis(500));
+    // Each idle checker thread wakes once, to exit, a second after the build.
+    watch.assert_idle(Duration::from_secs(2));
     let before = wakeups(watch.child.id());
     watch.assert_idle(Duration::from_secs(3));
     let woke = wakeups(watch.child.id()) - before;
@@ -381,20 +383,21 @@ fn an_idle_watch_does_not_wake_up() {
 }
 
 #[test]
-fn a_new_directory_beside_the_project_starts_no_cycle_in_watch() {
+fn a_new_directory_beside_the_project_starts_a_cycle_in_watch() {
     let _shared = shared();
-    a_new_directory_beside_the_project_starts_no_cycle(&["--watch", "-p", "."]);
+    a_new_directory_beside_the_project(&["--watch", "-p", "."]);
 }
 
 #[test]
 fn a_new_directory_beside_the_project_starts_no_cycle_in_build_watch() {
     let _shared = shared();
-    a_new_directory_beside_the_project_starts_no_cycle(&["-b", ".", "--watch"]);
+    a_new_directory_beside_the_project(&["-b", ".", "--watch"]);
 }
 
-fn a_new_directory_beside_the_project_starts_no_cycle(args: &[&str]) {
-    // The project's parent is watched for node_modules lookups; a directory made there that no lookup goes through
-    // changes nothing.
+fn a_new_directory_beside_the_project(args: &[&str]) {
+    // `--watch` watches the project's parent for node_modules lookups. A directory made there is under that watch and
+    // the config does not exclude it, so `--watch` runs a cycle for it, as Go's does, and the cycle reports what a
+    // fresh build does. `-b --watch` starts none.
     let dir = project(
         &format!("beside-{}", args[0].trim_start_matches('-')),
         &[("tsconfig.json", TSCONFIG), ("src/a.ts", "export const a = 1;\n")],
@@ -405,6 +408,9 @@ fn a_new_directory_beside_the_project_starts_no_cycle(args: &[&str]) {
         dir.with_file_name(format!("{}-sibling", dir.file_name().unwrap().to_str().unwrap()));
     std::fs::create_dir(&beside).unwrap();
     std::fs::write(beside.join("x.txt"), "x").unwrap();
+    if args[0] == "--watch" {
+        assert_eq!(watch.next_cycle(), fresh(&dir));
+    }
     watch.assert_idle(Duration::from_secs(1));
     // A directory the project's wildcards cover still counts.
     std::fs::create_dir(dir.join("src/sub")).unwrap();
@@ -506,9 +512,13 @@ fn installing_a_package_resolves_its_import_in_build_watch() {
 }
 
 fn edits_after_the_first_build_are_seen(args: &[&str]) {
-    // Incremental, with outputs (the build info is read and written), and each edit made as soon as the previous cycle
-    // reported. (-b --watch once reused a file parsed before an edit: a stat from between cycles was still cached.)
-    // The outputs go outside the watched tree (as vscode's ../out), so that no cycle for them runs between the edits.
+    // Incremental, with outputs (the build info is read and written). (-b --watch once reused a file parsed before an
+    // edit: a stat from between cycles was still cached.) The outputs go outside the project (as vscode's ../out).
+    // The first edit is made as soon as the first build reported, and must not also be taken by the rescan of files
+    // changed during that build (-b --watch once printed "Watching for file changes." before it, so one save ran two
+    // cycles). FSEvents can report one write twice, which runs a second cycle as in tsgo: an edit's cycle may follow
+    // one that repeats the previous result. Each later edit waits until such a cycle has started, past the debounce's
+    // 50 ms, so that it cannot read the next edit.
     let name = format!("edits-{}", args[0].trim_start_matches('-'));
     let out =
         std::env::temp_dir().join(format!("tsrs-watch-{}-{name}", std::process::id())).join("out");
@@ -524,17 +534,33 @@ fn edits_after_the_first_build_are_seen(args: &[&str]) {
             ("src/b.ts", "export const b = 1;\n"),
         ],
     );
-    let mut watch = Watch::start_with(&dir, args);
-    for (file, content, count) in [
+    let mut watch = Watch::spawn(&dir, args);
+    let mut previous = watch.next_cycle();
+    for (i, (file, content, count)) in [
         ("src/a.ts", format!("export const a = 1;{ERR}"), 1),
         ("src/b.ts", format!("export const b = 1;{ERR}"), 2),
         ("src/a.ts", "export const a = 1;\n".to_string(), 1),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if i > 0 {
+            std::thread::sleep(Duration::from_millis(150));
+        }
         std::fs::write(dir.join(file), content).unwrap();
-        let errors = watch.next_cycle();
+        let mut errors = watch.next_cycle();
+        if errors == previous {
+            errors = watch.next_cycle();
+        }
         assert_eq!(errors.len(), count, "{errors:?}; watch log:\n{}", watch.log.join("\n"));
         assert_eq!(errors, fresh(&dir));
+        previous = errors;
     }
+    assert!(
+        !watch.log.iter().any(|line| line.contains("changed during the build")),
+        "an edit made after the first build was taken as one made during it; watch log:\n{}",
+        watch.log.join("\n")
+    );
     drop(watch);
     remove_project(&dir);
 }

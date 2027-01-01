@@ -12,12 +12,22 @@ use std::hash::Hash;
 pub fn filter<T: Clone>(slice: &[T], mut f: impl FnMut(&T) -> bool) -> Cow<'_, [T]> {
     for (i, value) in slice.iter().enumerate() {
         if !f(value) {
-            let mut result = slice[..i].to_vec();
-            result.extend(
-                slice[i + 1..]
-                    .iter()
-                    .filter_map(|value| if f(value) { Some(value.clone()) } else { None }),
-            );
+            // Find the next kept element so the result can be sized to an upper bound
+            // up front, and nothing is allocated if no elements are kept.
+            let mut j = i + 1;
+            while j < slice.len() && !f(&slice[j]) {
+                j += 1;
+            }
+            let mut result = Vec::with_capacity(i + slice.len() - j);
+            result.extend_from_slice(&slice[..i]);
+            if j < slice.len() {
+                result.push(slice[j].clone());
+                result.extend(
+                    slice[j + 1..]
+                        .iter()
+                        .filter_map(|value| if f(value) { Some(value.clone()) } else { None }),
+                );
+            }
             return Cow::Owned(result);
         }
     }
@@ -217,35 +227,22 @@ pub fn compute_ecma_line_starts(text: &str) -> ECMALineStarts {
 /// Go returns an `iter.Seq`; here the positions are pushed to `yield_` until it returns false.
 pub fn compute_ecma_line_starts_seq(text: &str, mut yield_: impl FnMut(u32) -> bool) {
     let bytes = text.as_bytes();
-    let text_len = bytes.len();
-    let mut pos = 0usize;
-    let mut line_start = 0usize;
-    while pos < text_len {
-        let b = bytes[pos];
-        if b < 0x80 {
-            pos += 1;
-            match b {
-                b'\r' | b'\n' => {
-                    if b == b'\r' && pos < text_len && bytes[pos] == b'\n' {
-                        pos += 1;
-                    }
-                    if !yield_(line_start as u32) {
-                        return;
-                    }
-                    line_start = pos;
-                }
-                _ => {}
+    let mut line_start = 0;
+    for pos in memchr::memchr3_iter(b'\n', b'\r', 0xe2, bytes) {
+        let next = match bytes[pos] {
+            b'\n' => pos + 1,
+            b'\r' if bytes.get(pos + 1) != Some(&b'\n') => pos + 1,
+            0xe2 if bytes.get(pos + 1) == Some(&0x80)
+                && matches!(bytes.get(pos + 2), Some(0xa8 | 0xa9)) =>
+            {
+                pos + 3
             }
-        } else {
-            let (ch, size) = stringutil::decode_rune(&bytes[pos..]);
-            pos += size;
-            if stringutil::is_line_break(ch) {
-                if !yield_(line_start as u32) {
-                    return;
-                }
-                line_start = pos;
-            }
+            _ => continue,
+        };
+        if !yield_(line_start as u32) {
+            return;
         }
+        line_start = next;
     }
     yield_(line_start as u32);
 }
@@ -284,10 +281,15 @@ pub type UTF16Offset = u32;
 // UTF16Len returns the number of UTF-16 code units needed to
 // represent the given UTF-8 encoded string.
 pub fn utf16_len(s: &str) -> UTF16Offset {
-    if s.is_ascii() {
-        return s.len() as UTF16Offset;
+    utf16_len_bytes(s.as_bytes())
+}
+
+// UTF16Len over bytes, which a Go string can hold: bytes that are not valid UTF-8 count one unit each (U+FFFD),
+// as Go's range over a string does.
+pub fn utf16_len_bytes(bytes: &[u8]) -> UTF16Offset {
+    if bytes.is_ascii() {
+        return bytes.len() as UTF16Offset;
     }
-    let bytes = s.as_bytes();
     for (i, &byte) in bytes.iter().enumerate() {
         if byte >= 0x80 {
             // Found non-ASCII; count the ASCII prefix, then decode the rest.
@@ -351,7 +353,10 @@ pub fn get_spelling_suggestion<T, S: AsRef<str>>(
     get_name: impl FnMut(&T) -> S,
     compare: impl FnMut(&T, &T) -> Ordering,
 ) -> Option<T> {
-    get_spelling_suggestion_worker(name, candidates, get_name, compare, 0 /*maxCandidates*/)
+    get_spelling_suggestion_worker(
+        name, candidates, get_name, compare, 0, /*maxCandidates*/
+        false,
+    )
 }
 
 pub fn get_spelling_suggestion_with_max_candidate_count<T, S: AsRef<str>>(
@@ -361,11 +366,26 @@ pub fn get_spelling_suggestion_with_max_candidate_count<T, S: AsRef<str>>(
     compare: impl FnMut(&T, &T) -> Ordering,
     max_candidates: usize,
 ) -> Option<T> {
-    get_spelling_suggestion_worker(name, candidates, get_name, compare, max_candidates)
+    get_spelling_suggestion_worker(name, candidates, get_name, compare, max_candidates, false)
 }
 
-fn to_runes(s: &str) -> Vec<stringutil::Rune> {
-    let b = s.as_bytes();
+/// Compare cooked JS symbol and literal names using Go byte lengths and rune iteration.
+/// Paths and compiler options use the raw spelling helpers instead.
+pub fn get_js_spelling_suggestion<T, S: AsRef<str>>(
+    name: &str,
+    candidates: impl IntoIterator<Item = T>,
+    get_name: impl FnMut(&T) -> S,
+    compare: impl FnMut(&T, &T) -> Ordering,
+    max_candidates: usize,
+) -> Option<T> {
+    get_spelling_suggestion_worker(name, candidates, get_name, compare, max_candidates, true)
+}
+
+fn spelling_bytes(s: &str, cooked: bool) -> Cow<'_, [u8]> {
+    if cooked { stringutil::js_string_as_wtf8(s) } else { Cow::Borrowed(s.as_bytes()) }
+}
+
+fn to_runes(b: &[u8]) -> Vec<stringutil::Rune> {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
@@ -383,9 +403,10 @@ fn get_spelling_suggestion_worker<T, S: AsRef<str>>(
     mut get_name: impl FnMut(&T) -> S,
     mut compare: impl FnMut(&T, &T) -> Ordering,
     max_candidates: usize,
+    cooked: bool,
 ) -> Option<T> {
     let target_is_ascii = name.is_ascii();
-    let mut target_runes = (!target_is_ascii).then(|| to_runes(name));
+    let mut target_runes = (!target_is_ascii).then(|| to_runes(&spelling_bytes(name, cooked)));
     let target_rune_len = target_runes.as_ref().map_or(name.len(), Vec::len);
     let maximum_length_difference = 2usize.max((target_rune_len as f64 * 0.34) as usize);
     let mut best_distance = (target_rune_len as f64 * 0.4).floor() + 0.9; // If the best result is worse than this, don't bother.
@@ -400,15 +421,16 @@ fn get_spelling_suggestion_worker<T, S: AsRef<str>>(
         let candidate_name_s = get_name(&candidate);
         let candidate_name = candidate_name_s.as_ref();
         // Go compares the candidate's byte length with the name's rune count here.
-        let max_len = candidate_name.len().max(target_rune_len);
-        let min_len = candidate_name.len().min(target_rune_len);
+        let candidate_bytes = spelling_bytes(candidate_name, cooked);
+        let max_len = candidate_bytes.len().max(target_rune_len);
+        let min_len = candidate_bytes.len().min(target_rune_len);
         if !candidate_name.is_empty() && max_len - min_len <= maximum_length_difference {
             if candidate_name == name {
                 continue;
             }
             // Only consider candidates less than 3 characters long when they differ by case.
             // Otherwise, don't bother, since a user would usually notice differences of a 2-character name.
-            if candidate_name.len() < 3 && !stringutil::equal_fold(candidate_name, name) {
+            if candidate_bytes.len() < 3 && !stringutil::equal_fold(candidate_name, name) {
                 continue;
             }
             let distance = if target_is_ascii && candidate_name.is_ascii() {
@@ -420,11 +442,11 @@ fn get_spelling_suggestion_worker<T, S: AsRef<str>>(
                     |c| c.to_ascii_lowercase(),
                 )
             } else {
-                let target_runes = target_runes.get_or_insert_with(|| to_runes(name));
+                let target_runes = target_runes.get_or_insert_with(|| to_runes(name.as_bytes()));
                 levenshtein_with_max(
                     &mut buffers,
                     target_runes,
-                    &to_runes(candidate_name),
+                    &to_runes(&candidate_bytes),
                     best_distance,
                     stringutil::unicode_to_lower,
                 )
@@ -630,7 +652,8 @@ pub fn deduplicate<T: Clone + PartialEq>(slice: &[T]) -> Cow<'_, [T]> {
     if slice.len() > 1 {
         for (i, value) in slice.iter().enumerate() {
             if slice[..i].contains(value) {
-                let mut result = slice[..i].to_vec();
+                let mut result = Vec::with_capacity(slice.len() - 1);
+                result.extend_from_slice(&slice[..i]);
                 for value in &slice[i + 1..] {
                     if !result.contains(value) {
                         result.push(value.clone());

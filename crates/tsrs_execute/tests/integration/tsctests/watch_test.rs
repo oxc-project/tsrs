@@ -6,12 +6,20 @@
 // later cycles. `--watch` ignores the events of its own outputs. The signature job, which the harness otherwise skips,
 // spares the first edit of a file the recheck of its importers in both modes.
 
-use rustc_hash::FxHashMap;
+use std::sync::atomic::Ordering;
 
-use super::{LATE_EVENT_WRITE, Scenario, ScenarioEdit, ScenarioFile, ScenarioOp, run_scenario};
+use rustc_hash::FxHashMap;
+use tsrs_contentmappertest::{VERBATIM_MAPPER, package_json};
+use tsrs_fswatch::{Event, EventKind};
+
+use super::mockwatch::FileChange;
+use super::{
+    LATE_EVENT_WRITE, Scenario, ScenarioEdit, ScenarioFile, ScenarioOp, apply_ops, execute_command,
+    execute_command_with_context, new_test_sys, run_scenario,
+};
 
 const LIB_FILE: &str = "/home/src/tslibs/TS/Lib/lib.esnext.full.d.ts";
-const LIB: &str = "/// <reference no-default-lib=\"true\"/>\ninterface Boolean {}\ninterface Function {}\ninterface CallableFunction {}\ninterface NewableFunction {}\ninterface IArguments {}\ninterface Number {}\ninterface Object {}\ninterface RegExp {}\ninterface String {}\ninterface Array<T> { length: number; [n: number]: T; }\ninterface ReadonlyArray<T> {}\n";
+pub(super) const LIB: &str = "/// <reference no-default-lib=\"true\"/>\ninterface Boolean {}\ninterface Function {}\ninterface CallableFunction {}\ninterface NewableFunction {}\ninterface IArguments {}\ninterface Number {}\ninterface Object {}\ninterface RegExp {}\ninterface String {}\ninterface Array<T> { length: number; [n: number]: T; }\ninterface ReadonlyArray<T> {}\n";
 const ROOT: &str = "/home/src/workspaces/solution";
 // --runExternalCode runs the content mappers (the in-process test mappers, under test).
 const BUILD_APP: &[&str] = &["--b", "app", "-w", "--runExternalCode"];
@@ -29,9 +37,9 @@ fn content_mapper_output_extension_edit_reemits_imports() {
         )
     };
     let config = |override_extension: Option<&str>| {
-        let override_field = override_extension
-            .map(|extension| format!(r#", "outputExtensions": {{ ".vue": "{extension}" }}"#))
-            .unwrap_or_default();
+        let override_field = override_extension.map_or_default(|extension| {
+            format!(r#", "outputExtensions": {{ ".vue": "{extension}" }}"#)
+        });
         format!(
             r#"{{
                 "compilerOptions": {{ "composite": true, "module": "preserve", "rewriteRelativeImportExtensions": true, "outDir": "dist" }},
@@ -70,6 +78,263 @@ fn content_mapper_output_extension_edit_reemits_imports() {
                 "{mode}/{override_extension}: edited output extension is used\n{baseline}"
             );
         }
+    }
+}
+
+// contentmapper_watch_test.go:151. Adding an `include` filter to a mapper with an output extension mapping makes the
+// non-literal import an error and drops the runtime mapping from the rewrite helper; removing it restores both. The
+// harness has only the esnext lib, hence the target.
+#[test]
+fn content_mapper_include_incremental_emit() {
+    const CONFIG: &str = r#"{
+					"compilerOptions": {
+						"composite": true, "module": "preserve", "target": "esnext",
+						"rewriteRelativeImportExtensions": true, "outDir": "dist"
+					},
+					"files": ["main.ts", "globals.d.ts"],
+					"contentMappers": [{
+						"package": "mapper", "extensions": [".vue"],
+						"outputExtensions": {".vue": ".js"}
+					}]
+				}"#;
+    for (mode, args) in [
+        ("incremental", &["-p", "app", "--pretty", "false", "--runExternalCode"][..]),
+        ("build", &["--build", "app", "--pretty", "false", "--runExternalCode"][..]),
+    ] {
+        for include in [r#"["**/*.vue"]"#, "[]"] {
+            let name = format!("{mode}/{include}");
+            let filtered = CONFIG.replacen(
+                r#""extensions":"#,
+                &format!(r#""include": {include}, "extensions":"#),
+                1,
+            );
+            let baseline = run(
+                &format!("content-mapper-include-incremental-emit-{mode}-{}", include.len()),
+                args,
+                &[
+                    ("app/tsconfig.json", CONFIG),
+                    (
+                        "app/main.ts",
+                        "export function dynamic(path: string) { return import(path); }",
+                    ),
+                    ("app/globals.d.ts", "interface Promise<T> {} declare const Promise: any;"),
+                    (
+                        "app/node_modules/mapper/package.json",
+                        r#"{ "name": "mapper", "version": "1.0.0", "typescript": { "contentMapper": { "exec": ["verbatim-mapper"] } } }"#,
+                    ),
+                ],
+                vec![
+                    ("mapper include added", vec![write("app/tsconfig.json", &filtered)]),
+                    ("mapper include removed", vec![write("app/tsconfig.json", CONFIG)]),
+                ],
+            );
+            let runs: Vec<&str> = baseline
+                .split(
+                    "
+Edit [",
+                )
+                .collect();
+            assert_eq!(
+                runs.len(),
+                3,
+                "{name}
+{baseline}"
+            );
+            for (index, run, runtime_mapping) in
+                [(0, runs[0], true), (1, runs[1], false), (2, runs[2], true)]
+            {
+                let main_js = format!("//// [{ROOT}/app/dist/main.js]");
+                let text = run.split(&main_js).nth(1).map_or("", |rest| {
+                    rest.split(
+                        "
+//// [",
+                    )
+                    .next()
+                    .unwrap_or_default()
+                });
+                assert_eq!(
+                    text.contains(r#"".vue": ".js""#),
+                    runtime_mapping,
+                    "{name} run {index}
+{run}"
+                );
+                if runtime_mapping {
+                    assert!(
+                        run.contains("ExitStatus:: Success"),
+                        "{name} run {index}
+{run}"
+                    );
+                } else {
+                    assert!(
+                        run.contains("TS18133"),
+                        "{name} run {index}
+{run}"
+                    );
+                    assert!(
+                        run.contains("ExitStatus:: DiagnosticsPresent_OutputsGenerated"),
+                        "{name} run {index}
+{run}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+// contentmapper_watch_test.go:295. Replacing the mapper package in the configuration closes its process and spawns the
+// new one; removing the mapper closes that one; adding it back spawns another; cancelling the command closes the last.
+#[test]
+fn content_mapper_watch_lifecycle() {
+    const PROJECT: &str = "/home/src/workspaces/project";
+    let config_file_name = format!("{PROJECT}/tsconfig.json");
+    let config = |mapper: Option<&str>| match mapper {
+        Some(mapper) => format!(
+            r#"{{
+                "compilerOptions": {{ "composite": true }},
+                "contentMappers": [{{ "package": "{mapper}", "extensions": [".vue"] }}]
+            }}"#
+        ),
+        None => r#"{ "compilerOptions": { "composite": true } }"#.to_string(),
+    };
+    for args in
+        [&["--watch", "--runExternalCode"][..], &["--build", "--watch", "--runExternalCode"][..]]
+    {
+        let test = Scenario {
+            baseline: String::new(),
+            args: args.iter().map(std::string::ToString::to_string).collect(),
+            cwd: PROJECT.to_string(),
+            env: FxHashMap::default(),
+            output_is_tty: None,
+            ignore_case: false,
+            windows_style_root: String::new(),
+            files: vec![
+                file(&config_file_name, &config(Some("mapper-a"))),
+                file(&format!("{PROJECT}/app.vue"), "export const app = 1;"),
+                file(
+                    &format!("{PROJECT}/node_modules/mapper-a/package.json"),
+                    &package_json(VERBATIM_MAPPER),
+                ),
+                file(
+                    &format!("{PROJECT}/node_modules/mapper-b/package.json"),
+                    &package_json(VERBATIM_MAPPER).replacen(
+                        r#""version": "1.0.0""#,
+                        r#""version": "2.0.0""#,
+                        1,
+                    ),
+                ),
+                file(LIB_FILE, LIB),
+            ],
+            default_libs: vec![LIB_FILE.to_string()],
+            edits: Vec::new(),
+            signature_job: false,
+        };
+        let sys = new_test_sys(&test);
+        let mut baseline = String::new();
+        let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
+        let mut watcher =
+            execute_command_with_context(&ctx, sys, &mut baseline, &test.args).expect("a watcher");
+        let counts = || {
+            (
+                sys.content_mapper_spawns.load(Ordering::SeqCst),
+                sys.content_mapper_closes.load(Ordering::SeqCst),
+            )
+        };
+        assert_eq!(counts(), (1, 0), "{args:?}\n{baseline}");
+        let mut edit_config = |content: &str| {
+            let op = ScenarioOp {
+                op: "write".to_string(),
+                path: config_file_name.clone(),
+                content: content.to_string(),
+                target: String::new(),
+            };
+            apply_ops(sys, &[op]);
+            sys.mock_watch_backend.get().unwrap().send_changed_paths(&[FileChange {
+                path: config_file_name.clone(),
+                deleted: false,
+            }]);
+            watcher.do_cycle(&ctx);
+        };
+
+        edit_config(&config(Some("mapper-b")));
+        assert_eq!(counts(), (2, 1), "{args:?}: mapper-b replaces mapper-a");
+
+        edit_config(&config(None));
+        assert_eq!(counts(), (2, 2), "{args:?}: the mapper is removed");
+
+        edit_config(&config(Some("mapper-a")));
+        assert_eq!(counts(), (3, 2), "{args:?}: mapper-a is added back");
+
+        // The host closes itself with the command's context, on another thread; Go waits for that close.
+        cancel.call();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while counts().1 < 3 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(counts(), (3, 3), "{args:?}: cancelling the command closes the last mapper");
+    }
+}
+
+// contentmapper_watch_test.go:570. A new file with a mapper's extension spelled in capitals rebuilds the program, on
+// both a case-sensitive and a case-insensitive file system.
+#[test]
+fn content_mapper_watch_new_uppercase_extension() {
+    const ROOT: &str = "/home/src/workspaces/project/";
+    for ignore_case in [false, true] {
+        let args: Vec<String> =
+            ["--watch", "--runExternalCode"].iter().map(std::string::ToString::to_string).collect();
+        let test = Scenario {
+            baseline: String::new(),
+            args: args.clone(),
+            cwd: ROOT.trim_end_matches('/').to_string(),
+            env: FxHashMap::default(),
+            output_is_tty: None,
+            ignore_case,
+            windows_style_root: String::new(),
+            files: vec![
+                file(
+                    &format!("{ROOT}tsconfig.json"),
+                    r#"{
+                        "compilerOptions":{"listFiles":true},
+                        "contentMappers":[{"package":"mapper","extensions":[".BOX"]}]
+                    }"#,
+                ),
+                file(&format!("{ROOT}first.ts"), "export const first = 1;"),
+                file(
+                    &format!("{ROOT}node_modules/mapper/package.json"),
+                    &package_json(VERBATIM_MAPPER),
+                ),
+                file(LIB_FILE, LIB),
+            ],
+            default_libs: vec![LIB_FILE.to_string()],
+            edits: Vec::new(),
+            signature_job: false,
+        };
+        let sys = new_test_sys(&test);
+        let mut baseline = String::new();
+        let mut watcher = execute_command(sys, &mut baseline, &args).expect("a watcher");
+        assert!(!sys.get_output(false).contains("error TS"), "{}", sys.get_output(false));
+
+        let path = format!("{ROOT}new.BOX");
+        apply_ops(
+            sys,
+            &[ScenarioOp {
+                op: "write".to_string(),
+                path: path.clone(),
+                content: "export const added = 2;".to_string(),
+                target: String::new(),
+            }],
+        );
+        sys.clear_output();
+        let full_builds = |watcher: &dyn tsrs_execute::tsc::Watcher| {
+            let watcher: &dyn std::any::Any = watcher;
+            watcher.downcast_ref::<tsrs_execute::watcher::Watcher>().unwrap().full_builds()
+        };
+        let builds = full_builds(&*watcher);
+        sys.mock_watch_backend.get().unwrap().send_events(&[Event::new(EventKind::UPDATE, &path)]);
+        watcher.do_cycle(&tsrs_compiler::Context::default());
+        assert_eq!(full_builds(&*watcher), builds + 1, "ignoreCase={ignore_case}");
+        // The root-file set must refresh even if compiling the newly discovered file reports an error.
+        assert!(sys.get_output(false).contains(&path), "{}", sys.get_output(false));
     }
 }
 
@@ -289,42 +554,59 @@ fn kept_diagnostics_of_a_content_mapped_file_outlive_a_full_build() {
 }
 
 // The events of the files a build wrote (outputs next to their sources, the build info) come after its report; they
-// start no cycle, and the next edit is built as usual.
+// start no cycle, and the next edit is built as usual. Go drops them as files the build emitted
+// (watcher.go `filterRelevantChanges`). An event of a directory the build saw starts a cycle (Go's too), and the
+// scenario runner sends one for each parent of a changed file, so this test sends the events itself.
 #[test]
 fn the_watch_ignores_its_own_outputs() {
     let config = r#"{ "compilerOptions": { "composite": true, "target": "esnext" } }"#;
     let main = |rest: &str| format!("import {{ v }} from \"./v\";\n{rest}");
-    let baseline = run(
-        "own-outputs",
-        &["-w", "-p", "app"],
-        &[
-            ("app/tsconfig.json", config),
-            ("app/v.ts", "export const v = 1;\n"),
-            ("app/main.ts", &main("export const x: number = v;\n")),
+    let args: Vec<String> =
+        ["-w", "-p", "app"].iter().map(std::string::ToString::to_string).collect();
+    let test = Scenario {
+        baseline: String::new(),
+        args: args.clone(),
+        cwd: ROOT.to_string(),
+        env: FxHashMap::default(),
+        output_is_tty: None,
+        ignore_case: false,
+        windows_style_root: String::new(),
+        files: vec![
+            file(&format!("{ROOT}/app/tsconfig.json"), config),
+            file(&format!("{ROOT}/app/v.ts"), "export const v = 1;\n"),
+            file(&format!("{ROOT}/app/main.ts"), &main("export const x: number = v;\n")),
+            file(LIB_FILE, LIB),
         ],
-        vec![
-            ("edit", vec![write("app/v.ts", "export const v = 's';\n")]),
-            (
-                "the edit's outputs",
-                vec![
-                    touch("app/v.js"),
-                    touch("app/v.d.ts"),
-                    touch("app/main.js"),
-                    touch("app/tsconfig.tsbuildinfo"),
-                ],
-            ),
-            ("fix", vec![write("app/v.ts", "export const v = 2;\n")]),
-        ],
-    );
-    let cycles: Vec<&str> = baseline.split("\nEdit [").skip(1).collect();
+        default_libs: vec![LIB_FILE.to_string()],
+        edits: Vec::new(),
+        signature_job: false,
+    };
+    let sys = new_test_sys(&test);
+    let mut baseline = String::new();
+    let mut watcher = execute_command(sys, &mut baseline, &args).expect("a watcher");
+    let mut cycle = |ops: &[ScenarioOp]| {
+        apply_ops(sys, ops);
+        sys.clear_output();
+        let events: Vec<Event> =
+            ops.iter().map(|op| Event::new(EventKind::UPDATE, op.path.as_str())).collect();
+        sys.mock_watch_backend.get().unwrap().send_events(&events);
+        watcher.do_cycle(&tsrs_compiler::Context::default());
+        sys.get_output(false)
+    };
+
+    let output = cycle(&[write("app/v.ts", "export const v = 's';\n")]);
+    assert!(output.contains("File change detected") && output.contains("TS2322"), "{output}");
+    let output = cycle(&[
+        touch("app/v.js"),
+        touch("app/v.d.ts"),
+        touch("app/main.js"),
+        touch("app/tsconfig.tsbuildinfo"),
+    ]);
+    assert!(!output.contains("File change detected"), "the outputs start no cycle\n{output}");
+    let output = cycle(&[write("app/v.ts", "export const v = 2;\n")]);
     assert!(
-        cycles[0].contains("File change detected") && cycles[0].contains("TS2322"),
-        "{baseline}"
-    );
-    assert!(!cycles[1].contains("File change detected"), "the outputs start no cycle\n{baseline}");
-    assert!(
-        cycles[2].contains("File change detected") && cycles[2].contains("Found 0 errors"),
-        "{baseline}"
+        output.contains("File change detected") && output.contains("Found 0 errors"),
+        "{output}"
     );
 }
 
@@ -455,7 +737,7 @@ fn a_first_edit_after_the_signature_job_rechecks_only_the_edited_file() {
     }
 }
 
-// Runs `tsgo <args>` on `files` (paths under ROOT), asserts that no edit differs from a fresh build, and returns the
+// Runs `tsc <args>` on `files` (paths under ROOT), asserts that no edit differs from a fresh build, and returns the
 // baseline. An edit that only touches files starts no cycle: its output is empty, unlike a fresh build's.
 fn run(
     name: &str,
@@ -570,4 +852,127 @@ fn clone_op(op: &ScenarioOp) -> ScenarioOp {
         content: op.content.clone(),
         target: op.target.clone(),
     }
+}
+
+// watcher_race_test.go TestWatchCycleStopsWithCancelledContext: a cycle with a cancelled context builds nothing and
+// writes nothing, and the next cycle builds the change.
+#[test]
+fn watch_cycle_stops_with_cancelled_context() {
+    const PROJECT: &str = "/home/src/workspaces/project";
+    for build in [false, true] {
+        let args: Vec<String> = if build { &["--build", "--watch"][..] } else { &["--watch"][..] }
+            .iter()
+            .map(std::string::ToString::to_string)
+            .collect();
+        let test = Scenario {
+            baseline: String::new(),
+            args: args.clone(),
+            cwd: PROJECT.to_string(),
+            env: FxHashMap::default(),
+            output_is_tty: None,
+            ignore_case: false,
+            windows_style_root: String::new(),
+            files: vec![
+                file(
+                    &format!("{PROJECT}/tsconfig.json"),
+                    r#"{"compilerOptions":{"composite":true,"outDir":"out"}}"#,
+                ),
+                file(&format!("{PROJECT}/a.ts"), "export const a = 1;"),
+                file(LIB_FILE, LIB),
+            ],
+            default_libs: vec![LIB_FILE.to_string()],
+            edits: Vec::new(),
+            signature_job: false,
+        };
+        let sys = new_test_sys(&test);
+        let mut baseline = String::new();
+        let mut watcher = execute_command(sys, &mut baseline, &args).expect("a watcher");
+        let out = format!("{PROJECT}/out/a.js");
+        let output = tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys), &out)
+            .expect("the first build emits");
+        apply_ops(
+            sys,
+            &[ScenarioOp {
+                op: "write".to_string(),
+                path: format!("{PROJECT}/a.ts"),
+                content: "export const a = 2;".to_string(),
+                target: String::new(),
+            }],
+        );
+        sys.mock_watch_backend
+            .get()
+            .unwrap()
+            .send_changed_paths(&[FileChange { path: format!("{PROJECT}/a.ts"), deleted: false }]);
+        sys.clear_output();
+        let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
+        cancel.call();
+        watcher.do_cycle(&ctx);
+        let after = tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys), &out).unwrap();
+        assert_eq!(after, output, "build={build}");
+        assert_eq!(sys.get_output(false), "", "build={build}");
+
+        watcher.do_cycle(&tsrs_compiler::Context::default());
+        let after = tsrs_vfs::FS::read_file(&*tsrs_execute::tsc::System::fs(sys), &out).unwrap();
+        assert!(after.contains("a = 2"), "build={build}: {after}");
+    }
+}
+
+// A build writes a declaration output again in the same tick as the last write of it (the clock stands still, as on a
+// file system that stores whole seconds), so the file keeps its modification time. The downstream project reads the
+// new declarations, as Go, which parses every file again each cycle, does. `core` reports an error, so it builds
+// whatever the file times.
+#[test]
+fn a_declaration_output_rewritten_at_the_same_time_is_read_again() {
+    let core = |x: &str| format!("export const x: {x};\nmissing;\n");
+    let test = Scenario {
+        baseline: String::new(),
+        args: Vec::new(),
+        cwd: ROOT.to_string(),
+        env: FxHashMap::default(),
+        output_is_tty: None,
+        ignore_case: false,
+        windows_style_root: String::new(),
+        files: vec![
+            file(&format!("{ROOT}/core/tsconfig.json"), CORE_CONFIG),
+            file(&format!("{ROOT}/core/a.ts"), &core("number = 1")),
+            file(&format!("{ROOT}/app/tsconfig.json"), APP_CONFIG),
+            file(
+                &format!("{ROOT}/app/main.ts"),
+                "import { x } from \"../core/a\";\nexport const y: string = x;\n",
+            ),
+            file(LIB_FILE, LIB),
+        ],
+        default_libs: vec![LIB_FILE.to_string()],
+        edits: Vec::new(),
+        signature_job: false,
+    };
+    let sys = new_test_sys(&test);
+    sys.clock.freeze();
+    let args: Vec<String> = ["--b", "app", "-w"].iter().map(ToString::to_string).collect();
+    let mut baseline = String::new();
+    let mut watcher = execute_command(sys, &mut baseline, &args).expect("a watcher");
+    let output = sys.get_output(false);
+    assert!(output.contains("TS2304") && output.contains("TS2322"), "{output}");
+    let dts = format!("{ROOT}/core/a.d.ts");
+    let fs = tsrs_execute::tsc::System::fs(sys);
+    let written = fs.stat(&dts).and_then(|info| info.mod_time()).expect("core emits");
+
+    let path = format!("{ROOT}/core/a.ts");
+    apply_ops(
+        sys,
+        &[ScenarioOp {
+            op: "write".to_string(),
+            path: path.clone(),
+            content: core("string = \"1\""),
+            target: String::new(),
+        }],
+    );
+    sys.clear_output();
+    sys.mock_watch_backend.get().unwrap().send_events(&[Event::new(EventKind::UPDATE, &path)]);
+    watcher.do_cycle(&tsrs_compiler::Context::default());
+    assert!(fs.read_file(&dts).unwrap().contains("x: string"), "{}", sys.get_output(false));
+    assert_eq!(fs.stat(&dts).and_then(|info| info.mod_time()), Some(written));
+    let output = sys.get_output(false);
+    assert!(output.contains("TS2304") && !output.contains("TS2322"), "{output}");
+    assert!(output.contains("Found 1 error. Watching for file changes."), "{output}");
 }

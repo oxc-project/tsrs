@@ -33,7 +33,10 @@ impl EmitResolver {
     }
 
     fn node_builder(&self, c: &Checker) -> P<NodeBuilder> {
-        *self.request_node_builder.get_or_init(|| new_node_builder(c, self.emit_context))
+        // Declaration transforms consume the printed nodes, with no reverse identifier lookup.
+        *self.request_node_builder.get_or_init(|| {
+            crate::nodebuilder::new_node_builder_with_symbol_map(c, self.emit_context, None)
+        })
     }
 
     // emitresolver.go:53
@@ -431,11 +434,7 @@ impl EmitResolver {
             let this_container =
                 checker::Checker::get_this_container(first_identifier, false, false).unwrap();
             let sym = c.get_symbol_of_declaration(this_container);
-            if self
-                .is_symbol_accessible(c, sym, enclosing_declaration, meaning, false)
-                .accessibility
-                == SymbolAccessibility::Accessible
-            {
+            if c.symbol_is_visible(sym, enclosing_declaration, meaning, true) {
                 return SymbolAccessibilityResult {
                     accessibility: SymbolAccessibility::Accessible,
                     ..Default::default()
@@ -609,44 +608,7 @@ impl EmitResolver {
         reason = "EmitResolver methods implement the instance resolver API used by declaration and JavaScript transforms."
     )]
     pub fn is_implementation_of_overload(&self, c: &mut Checker, node: P<Node>) -> bool {
-        // node = r.emitContext.ParseNode(node)
-        if !ast::is_parse_tree_node(node) {
-            return false;
-        }
-        if ast::node_is_present(node.body()) {
-            if ast::is_get_accessor_declaration(node) || ast::is_set_accessor_declaration(node) {
-                return false; // Get or set accessors can never be overload implementations, but can have up to 2 signatures
-            }
-            let symbol = c.get_symbol_of_declaration(node);
-            let signatures_of_symbol = c.get_signatures_of_symbol(symbol);
-            // If this function body corresponds to function with multiple signature, it is implementation of overload
-            // e.g.: function foo(a: string): string;
-            //       function foo(a: number): number;
-            //       function foo(a: any) { // This is implementation of the overloads
-            //           return a;
-            //       }
-            if signatures_of_symbol.len() > 1 {
-                return true;
-            }
-            // If there is single signature for the symbol, it is overload if that signature isn't coming from the node
-            // e.g.: function foo(a: string): string;
-            //       function foo(a: any) { // This is implementation of the overloads
-            //           return a;
-            //       }
-            if signatures_of_symbol.len() == 1 {
-                let signature = signatures_of_symbol[0];
-                if Some(signature) == c.get_signature_of_full_signature_type(node) {
-                    return false;
-                }
-                let declaration = signature.declaration();
-                if declaration != Some(node)
-                    && !declaration.unwrap().flags().intersects(NodeFlags::JSDoc)
-                {
-                    return true;
-                }
-            }
-        }
-        false
+        is_implementation_of_overload(c, node)
     }
 
     // emitresolver.go:508
@@ -772,7 +734,7 @@ impl EmitResolver {
                     None => c.get_symbol_of_declaration(declaration).unwrap(),
                 };
                 let t = c.get_type_of_symbol(symbol);
-                let _ = c.mapped_symbol_links.has(symbol);
+                let _ = c.value_symbol_links.try_mapped(symbol);
                 symbol.flags().intersects(SymbolFlags::Property)
                     && symbol.flags().intersects(SymbolFlags::Optional)
                     && is_optional_declaration(declaration)
@@ -1506,8 +1468,7 @@ impl EmitResolver {
         let instance_index_symbol = c.get_index_symbol(sym);
         let mut instance_infos: Vec<P<IndexInfo>> = Vec::new();
         if let Some(instance_index_symbol) = instance_index_symbol {
-            let sibling_symbols =
-                c.get_members_of_symbol(sym).map(|m| m.values()).unwrap_or_default();
+            let sibling_symbols = c.get_members_of_symbol(sym).map_or_default(|m| m.values());
             instance_infos =
                 c.get_index_infos_of_index_symbol(instance_index_symbol, &sibling_symbols);
         }
@@ -1867,7 +1828,7 @@ impl EmitResolver {
         };
         // Go also returns false when getDeclaredTypeOfSymbol is nil; the Rust function never returns nil.
         let parent_type = c.get_declared_type_of_symbol(s_parent);
-        if c.get_base_types(parent_type).iter().any(|&base| {
+        c.get_base_types(parent_type).iter().any(|&base| {
             let Some(base_prop) = c.get_property_of_type(base, s.name()) else {
                 return false;
             };
@@ -1890,9 +1851,51 @@ impl EmitResolver {
             }
 
             false
-        }) {
+        })
+    }
+}
+
+/// `EmitResolver::is_implementation_of_overload`, which reads only the checker.
+///
+/// The API's `isImplementationOfOverload` handler calls it directly: Go builds a new emit context and resolver per
+/// request and collects them afterwards, where the checker's arena would keep every request's.
+pub fn is_implementation_of_overload(c: &mut Checker, node: P<Node>) -> bool {
+    // node = r.emitContext.ParseNode(node)
+    if !ast::is_parse_tree_node(node) {
+        return false;
+    }
+    if ast::node_is_present(node.body()) {
+        if ast::is_get_accessor_declaration(node) || ast::is_set_accessor_declaration(node) {
+            return false; // Get or set accessors can never be overload implementations, but can have up to 2 signatures
+        }
+        let symbol = c.get_symbol_of_declaration(node);
+        let signatures_of_symbol = c.get_signatures_of_symbol(symbol);
+        // If this function body corresponds to function with multiple signature, it is implementation of overload
+        // e.g.: function foo(a: string): string;
+        //       function foo(a: number): number;
+        //       function foo(a: any) { // This is implementation of the overloads
+        //           return a;
+        //       }
+        if signatures_of_symbol.len() > 1 {
             return true;
         }
-        false
+        // If there is single signature for the symbol, it is overload if that signature isn't coming from the node
+        // e.g.: function foo(a: string): string;
+        //       function foo(a: any) { // This is implementation of the overloads
+        //           return a;
+        //       }
+        if signatures_of_symbol.len() == 1 {
+            let signature = signatures_of_symbol[0];
+            if Some(signature) == c.get_signature_of_full_signature_type(node) {
+                return false;
+            }
+            let declaration = signature.declaration();
+            if declaration != Some(node)
+                && !declaration.unwrap().flags().intersects(NodeFlags::JSDoc)
+            {
+                return true;
+            }
+        }
     }
+    false
 }

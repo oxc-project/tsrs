@@ -310,7 +310,8 @@ transformer structs to arena pointers and recording the host and resolver interf
 The port is complete, and the bootstrap generator and its advisory signature files have since been removed.
 The original configurations and instructions remain in Git history.
 
-Current signature indexes are generated from the Rust sources by `node tools/sigs-from-rust.mjs`.
+The signature indexes later generated from the Rust sources (`docs/sigs/*.txt`) have been removed too; the Rust
+sources are the reference.
 See [the porting guide](../PORTING.md) for type mappings and [the current emit guide](../EMIT.md) for implementation.
 
 ## 11. Coordination with the LSP port

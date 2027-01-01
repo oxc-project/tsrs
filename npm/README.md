@@ -14,12 +14,13 @@ tsrs ships on npm the way TypeScript 7 ships its native compiler (`typescript@7`
 
 | package | contents |
 | --- | --- |
-| `tsrs` | `bin/tsrs` (Node launcher), `lib/` (binary lookup, `version.cjs`), `dist/` + `vendor/` (the JavaScript API, see below), `optionalDependencies` on every platform package |
+| `tsrs` | `bin/tsrs` (Node launcher), `bin/tsrs-lint` (the same launcher with `--lint`), `lib/` (binary lookup, `version.cjs`), `dist/` + `vendor/` (the JavaScript API, see below), `optionalDependencies` on every platform package |
 | `@tsrs/<os>-<arch>[-<libc>]` | the `tsrs` binary and default TypeScript libraries for one platform, with `os`/`cpu` (and `libc: glibc` or `musl` on Linux) so package managers install only the matching one |
 | `@tsrs/wasm` | the WebAssembly module (`npm/tsrs-wasm`, notes/wasm-build.md): a `tsrs-wasm` command and a `tsc()` API for Node 22+ and browsers, single-threaded; no platform packages |
 
 Native platforms: `darwin-arm64`, `darwin-x64`, `linux-x64-gnu`, `linux-arm64-gnu`, `linux-x64-musl`,
-`linux-arm64-musl` and `win32-x64`. Intel macOS and Windows x64 joined the current platform set in 0.20.0.
+`linux-arm64-musl`, `win32-x64` and `win32-arm64`. Intel macOS and Windows x64 joined the current platform set in
+0.20.0, Windows ARM64 in 0.25.0.
 See the [compatibility table](../docs/COMPATIBILITY.md#what-it-does-and-doesnt-do) for platform limitations.
 
 The main package name is set in `npm/tsrs/package.json`; platform packages are `@tsrs/<os>-<cpu>` with `-gnu` or
@@ -44,8 +45,11 @@ in checker count or file order. This sensitivity is inherited from TypeScript it
 `bin/tsrs` -> `lib/tsrs.js` -> `lib/getExePath.js`:
 
 (`bin/tsrs` is a CommonJS stub, via `bin/package.json`, that imports the ESM launcher: Node 16 cannot run an
-extensionless ES module in a `"type": "module"` package. `npm/sdk/smoke-consumer.mjs --node <path>` checks the
-launcher and the JS API on each given Node; 16.20.0, 18, 20, 22 and 24 pass.)
+extensionless ES module in a `"type": "module"` package. The launcher needs Node 16.20.0 or later. The JS API's
+clients load Node's modules through `process.getBuiltinModule`, so starting or connecting to a server needs Node
+20.16 or later on 20.x, or 22.3 or later (22.0 to 22.2 lack it), as upstream's does; see
+[docs/NODE_API.md](../docs/NODE_API.md). `npm/sdk/smoke-consumer.mjs --node
+<path>` checks the launcher and the JS API on each given Node.)
 
 1. `TSRS_BINARY` set: run that file (for local builds: `TSRS_BINARY=$PWD/target/debug/tsrs pnpm exec tsrs ...`).
 2. Otherwise resolve `@tsrs/<process.platform>-<process.arch>[-<libc>]/package.json` from the launcher's own location (with
@@ -61,32 +65,28 @@ launcher and the JS API on each given Node; 16.20.0, 18, 20, 22 and 24 pass.)
 
 ## Versions
 
-The workspace `Cargo.toml` is the version source of truth. This checkout prepares 0.20.1:
+Cargo and all ten npm packages share one version. tsrs takes its major and minor from the pinned TypeScript release
+and keeps the patch number for itself: `7.1.0-rc.1` on TypeScript's RC `7.1.1-rc`, `7.1.0` on its first stable
+`7.1.2`, then `7.1.1` for the next tsrs fix or TypeScript patch. Releases publish under npm's `latest` tag.
 
-```toml
-[workspace.package]
-version = "0.20.1"
+`cargo-release-oxc` manages the explicit published crate versions and their workspace dependency versions in
+`Cargo.toml`, along with the private root `package.json`. `npm/build.mjs` copies the same version into the main,
+native platform and WebAssembly package manifests; their checked-in npm manifests hold placeholders.
+`[workspace.package] version` supplies the default for unpublished support crates.
 
-[workspace.metadata.typescript]
-version = "7.1.0-beta"                                 # the TypeScript version the port follows
-commit = "3e9236361fa97a9e6c685f4833ac457ae2d8c50a"    # and its commit (CI checks out its tsc/testdata)
-nightly = "7.1.0-beta"                                 # matching npm package used for the compiler's reported version
-```
-
-npm version: `<version>-ts<typescript version>` = `0.20.1-ts7.1.0-beta`, for every package including
-`@tsrs/wasm` (`npm/tsrs-wasm/package.json` holds a placeholder that `npm/build.mjs` replaces). `tsrs --version`
-and `tsrs-wasm --version` include the package version, embedded at build time by `crates/tsrs_execute/build.rs`.
-The example below shows the 0.20.1 release version; read `Cargo.toml` for the current source pin:
+The exact reference remains in `[workspace.metadata.typescript]`: `version` identifies the supported TypeScript
+release, `commit` pins its source and `nightly` identifies the matching npm compiler package. Generated npm
+manifests expose the version and commit as `tsrs.typescriptVersion` and `tsrs.typescriptCommit`.
+`tsrs --version` and `tsrs-wasm --version` report both the compiler compatibility version and the tsrs package version:
 
 ```
-Version 7.1.0-beta (tsrs 0.20.1-ts7.1.0-beta, microsoft/TypeScript@3e9236361fa9)
+Version 7.1.0-beta (tsrs 7.1.0-beta.tsrs9, microsoft/TypeScript@3e9236361fa9)
 ```
 
-To release a fix on the same TypeScript commit, bump `[workspace.package] version`; after porting a newer TypeScript
-commit, update `[workspace.metadata.typescript]`, including the matching npm package version in `nightly`.
+See [versioning and releases](../docs/RELEASING_CRATES.md#versioning) for the full rules and earlier formats.
 
-Source builds default to `7.1.0-beta` unless `TSRS_TS_VERSION` is set. Release builds stamp the matching npm package as the
-compiler version so `.tsbuildinfo` files and `typesVersions` agree with the reference compiler.
+Source builds default to `7.1.1-rc` unless `TSRS_TS_VERSION` is set. Release builds stamp the matching TypeScript
+npm package version so `.tsbuildinfo` files and `typesVersions` agree with the reference compiler.
 
 ## Building packages locally
 
@@ -120,9 +120,10 @@ pnpm re-resolve the whole lockfile.)
 `npm/tsrs/src`, `npm/tsrs/schemas`, `npm/tsrs/vendor` (vscode-jsonrpc, MIT, with its license) and `npm/tsrs/test` are TypeScript 7's JS API
 package (`packages/typescript` in microsoft/TypeScript) at the SDK commit, copied by `npm/sdk/sync-upstream.mjs`
 (byte for byte, except a few listed test edits; `npm/tsrs/UPSTREAM.json` holds the commit and sha256 of every file).
-The SDK and compiler both follow `3e9236361fa9` (TypeScript 7.1 beta). The completed
-[#623 source upgrade](../notes/typescript-623-ports.md) and
-[beta follow-up](../notes/typescript-7.1-beta-ports.md) record the migration.
+The SDK and compiler both follow `752806420946` (`typescript@7.1.1-rc`). The completed
+[#623 source upgrade](../notes/typescript-623-ports.md),
+[beta follow-up](../notes/typescript-7.1-beta-ports.md) and
+[nightly catch-up](../notes/typescript-7.1-nightly-ports.md) record the migration.
 
 The package exports `tsrs/sync`, `tsrs/async`, `tsrs/ast`, `tsrs/vscode` and related upstream beta subpaths,
 plus the `tsconfig` and `jsconfig` JSON schemas. Deprecated SDK aliases are removed; package builds strip
@@ -159,14 +160,13 @@ Deliberate patches (the only differences from the recorded SDK sources; each pat
   pending and later request rejects with an `Error` whose message starts with `API server connection lost: `.
   The patch preserves upstream's idempotent `close()` and timing-dump behavior; `close()` after a crash rejects
   promptly with that error if it had snapshots to release.
-- `npm/sdk/patches/vscode-jsonrpc-send-request-write-error.patch` (vendored vscode-jsonrpc 9.0.2): a request written
-  to a dead server also became an unhandled rejection that terminated Node; the request's own rejection is kept.
 - `npm/sdk/patches/vscode-jsonrpc-msgpack-version.patch`: keeps tsrs's existing vendored development dependency
   adjustment when the upstream SDK copy advances.
 
 The sync client is unpatched: after a server crash its next call throws at once with the raw pipe error.
 `npm/sdk/smoke/consumer.mjs` kills the real server with work in flight to cover all of this (the unpatched
-package hangs those requests and crashes on the unhandled rejection).
+package hangs those requests; the vendored vscode-jsonrpc 10.0.0 already keeps a request written to a dead
+server from becoming an unhandled rejection, which tsrs patched in 9.0.2).
 
 Wire contract the server has to speak (from the pinned `tsc/cmd/tsc/api.go`, `tsc/internal/ipc`, `src/api/options.ts`):
 
@@ -185,31 +185,36 @@ Wire contract the server has to speak (from the pinned `tsc/cmd/tsc/api.go`, `ts
 
 ## Releasing
 
-To prepare a release, bump `[workspace.package] version` in `Cargo.toml`, refresh `Cargo.lock`, set the root
-`package.json` version to the output of `node npm/build.mjs --print-version`, and add `docs/releases/<workspace version>.md`.
-`.github/workflows/release.yml` publishes when that root package version is bumped on `main`:
+Run [Prepare Release](../.github/workflows/prepare_release.yml) from `main` with the next version, such as
+`7.1.0-rc.1`. It uses `cargo release-oxc update` to bump Cargo and npm together, updates `Cargo.lock`,
+validates crate archives and opens a PR with release notes in `docs/releases/<version>.md`.
+Merging the coordinated version bump triggers crate and npm publishing. For local commands and publisher setup,
+see [the release guide](../docs/RELEASING_CRATES.md).
+
+The [npm release workflow](../.github/workflows/release.yml):
 
 1. checks the root package version against `Cargo.toml`, requires release notes, and runs `cargo check`;
 2. builds PGO release binaries (`release` profile, trained by `.github/scripts/pgo-train.sh`) for macOS arm64 (`macos-latest`),
    macOS x64 (`macos-26-intel`, with native PGO training and installed-package smoke tests), and Linux x64 and arm64 GNU
-   (`ubuntu-22.04`), and a Windows x64 PGO binary trained on the conformance suite and a CLI project;
+   (`ubuntu-22.04`), and Windows x64 (`windows-latest`) and ARM64 (`windows-11-arm`, linked with `rust-lld`) PGO
+   binaries trained on the conformance suite, a CLI project and the lint fixtures;
    on GNU, BOLT-optimizes them and runs the conformance and fourslash gates on the
    BOLT-optimized binaries (`.github/scripts/bolt.sh`); smoke-runs the native ones (`--version`, exit code 2 on a type
    error) and the installed package (`npm/sdk/smoke-consumer.mjs`);
-   musl x64/arm64 uses static release builds with Zig 0.13.0 and cargo-zigbuild 0.24.0;
+   musl x64/arm64 uses static builds linked with gcc, also PGO- and BOLT-optimized, but without those two gates;
 3. builds the WebAssembly module (`tools/wasm/build.sh`, binaryen 133), runs `pnpm test` in `npm/tsrs-wasm`, packs
    `@tsrs/wasm` with `npm/build.mjs --wasm`, installs that tarball and runs it (`--version` must name the
    release version, exit code 2 on a type error), and uploads it as the `npm-wasm` artifact;
 4. assembles and packs the native packages with `npm/build.mjs`, uploads the tarballs as the `npm-packages` artifact,
    and publishes the platform packages, then the main package, then `@tsrs/wasm`, with
-   `--access public --tag latest` using npm trusted publishing (skipping versions already published or staged, so a
+   `--access public --tag next` using npm trusted publishing (skipping versions already published or staged, so a
    failed run can be re-run). The publish job allows 90 minutes. Before publishing the main package, waits up to
    30 minutes for every optional dependency's exact version metadata and tarball to be available on npm, including
    platform packages skipped on a re-run.
    Dry runs skip this check. Releases publish directly, without a staged approval step.
-5. waits for all published packages to be available on npm, creates the GitHub release tagged `v<workspace version>`
-   with the version alone as its title and `docs/releases/<workspace version>.md` as its notes, marks it as the
-   latest GitHub release, then deploys the browser playground.
+5. waits for all published packages and their `next` tags to be available on npm, creates a GitHub prerelease
+   tagged `v<version>` with the version alone as its title and `docs/releases/<version>.md` as its notes,
+   then deploys the browser playground.
 
 The conformance and Go fourslash gates run on the GNU Linux release runners (`bolt.sh`), with Fourslash driving
 the BOLT-optimized `fourslash_server` task binary. Unix PGO training uses the same Go harness. The macOS binaries get only the
@@ -258,9 +263,10 @@ pnpm exec tsrs -p path/to/project --noEmit --extendedDiagnostics
 ```
 
 Without `--checkers`, tsrs 0.20.0 and later use four checkers, as tsgo does, capped by file count. With `--fast`
-or `TSRS_FAST=1`, the count adapts to the machine: every core up to 16, then the greater of 16 and half the cores,
-clamped to 4–32; a program with fewer than 32 type-checked files per checker gets fewer, down to 4, and never more
-checkers than files. `--build` uses 4 per project in both modes; `--singleThreaded` uses one.
+or `TSRS_FAST=1`, the count adapts to the machine: every core up to 16 (a container's CPU limit counts as cores,
+rounded up with Linux cgroup v2 and down with v1), then the greater of 16 and half the cores, capped at 32. Beyond 4
+checkers, a program with fewer than 32 type-checked files per checker gets fewer, down to 4, and never more checkers
+than files. `--build` uses 4 per project in both modes; `--singleThreaded` uses one.
 `GOMEMLIMIT` has no effect on tsrs.
 `--extendedDiagnostics` uses tsgo's counter labels; `Memory used` is the process RSS and `Memory allocs` is always 0.
 Compilation timings are collected only when `--diagnostics` or `--extendedDiagnostics` is enabled. Pass the flag on
@@ -273,5 +279,7 @@ the command line to include config-read timing.
 
 ## Type-aware linting
 
-The source-built `tsrs-lint` binary currently implements all 60 pinned tsgolint rules.
-It is not included in npm artifacts; see [progress](../testdata/lint/PROGRESS.md).
+`tsrs --lint` runs the type-aware linter that oxlint drives (tsgolint's headless protocol; all pinned tsgolint rules,
+see [progress](../crates/tsrs_lint/tests/baselines/PROGRESS.md)). The `tsrs-lint` command is the launcher with `--lint`
+added, so `OXLINT_TSGOLINT_PATH=node_modules/.bin/tsrs-lint oxlint --type-aware` uses it: oxlint runs `<path> headless ...`,
+which the bare `tsrs` would read as a root file.

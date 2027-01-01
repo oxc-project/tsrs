@@ -36,7 +36,7 @@ fn set(files: &mut Files, name: &str, content: &str) {
     files.push((name.to_string(), content.to_string()));
 }
 
-// projectcollectionbuilder_test.go:601
+// projectcollectionbuilder_test.go:859
 fn files_for_solution_config_file(
     solution_refs: &[&str],
     compiler_options: &str,
@@ -82,14 +82,14 @@ fn files_for_solution_config_file(
     ]
 }
 
-// projectcollectionbuilder_test.go:640
+// projectcollectionbuilder_test.go:895
 fn apply_indirect_project_files(files: &mut Files, project_index: usize, compiler_options: &str) {
     for (k, v) in files_for_indirect_project(project_index, compiler_options) {
         set(files, &k, &v);
     }
 }
 
-// projectcollectionbuilder_test.go:644
+// projectcollectionbuilder_test.go:899
 fn files_for_indirect_project(project_index: usize, compiler_options: &str) -> Files {
     vec![
         (
@@ -158,7 +158,385 @@ fn same(a: Option<&Shared<Project>>, b: Option<&Shared<Project>>) -> bool {
     }
 }
 
-// projectcollectionbuilder_test.go:26
+fn default_config_file_name(session: &Session, u: &str) -> String {
+    session
+        .snapshot()
+        .get_default_project(&uri(u))
+        .expect("file should have a default project")
+        .config_file_name()
+        .to_string()
+}
+
+// projectcollectionbuilder_test.go:28
+#[test]
+fn does_not_rebuild_later_references_after_loading_the_default_project() {
+    let files = [
+        (
+            "/project/tsconfig.json",
+            r#"{"files": [], "references": [{"path": "./tsconfig.app.json"}, {"path": "./tsconfig.node.json"}, {"path": "./tsconfig.tools.json"}]}"#,
+        ),
+        ("/project/tsconfig.app.json", r#"{"include": ["src"]}"#),
+        ("/project/tsconfig.node.json", r#"{"files": ["vite.config.ts"]}"#),
+        ("/project/vite.config.ts", "export default {};"),
+        ("/project/tsconfig.tools.json", r#"{"files": ["tools.ts"]}"#),
+        ("/project/tools.ts", "export {};"),
+        ("/project/src/a.ts", "export const a = 1;"),
+        ("/project/src/b.ts", "export const b = 2;"),
+        ("/project/src/c.ts", "export const c = 3;"),
+    ];
+    let (session, utils) = setup(&files);
+    for (i, name) in ["a", "b", "c"].into_iter().enumerate() {
+        session.wait_for_background_tasks();
+        let log_start = utils.logs().len();
+        let file_name = format!("/project/src/{name}.ts");
+        let file_uri = format!("file://{file_name}");
+        let content = files.iter().find(|(k, _)| *k == file_name).unwrap().1;
+        session.did_open_file(
+            &ctx(),
+            uri(&file_uri),
+            1,
+            content.to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        session.get_language_service(&ctx(), &uri(&file_uri)).unwrap();
+        assert_eq!(default_config_file_name(&session, &file_uri), "/project/tsconfig.app.json");
+        session.wait_for_background_tasks();
+        if i > 0 {
+            let logs = utils.logs();
+            let open_logs = &logs[log_start..];
+            assert_eq!(
+                open_logs
+                    .matches("Program update for /project/tsconfig.node.json completed")
+                    .count(),
+                0
+            );
+            assert_eq!(
+                open_logs
+                    .matches("Program update for /project/tsconfig.tools.json completed")
+                    .count(),
+                0
+            );
+        }
+        session.did_close_file(&ctx(), uri(&file_uri));
+    }
+}
+
+// projectcollectionbuilder_test.go:66
+#[test]
+fn preserves_reference_order_and_breadth_first_project_selection() {
+    for (name, first_config, want) in [
+        ("first direct match", r#"{"files": ["src/main.ts"]}"#, "/project/first.json"),
+        ("first match through import", r#"{"files": ["entry.ts"]}"#, "/project/first.json"),
+        (
+            "later direct match before deeper reference",
+            r#"{"files": [], "references": [{"path": "./deep.json"}]}"#,
+            "/project/second.json",
+        ),
+    ] {
+        let files = [
+            (
+                "/project/tsconfig.json",
+                r#"{"files": [], "references": [{"path": "./first.json"}, {"path": "./second.json"}]}"#,
+            ),
+            ("/project/first.json", first_config),
+            ("/project/second.json", r#"{"files": ["src/main.ts"]}"#),
+            ("/project/deep.json", r#"{"files": ["src/main.ts"]}"#),
+            ("/project/entry.ts", r#"import "./src/main";"#),
+            ("/project/src/main.ts", "export const value = 1;"),
+        ];
+        let (session, _) = setup(&files);
+        let main_uri = "file:///project/src/main.ts";
+        session.did_open_file(
+            &ctx(),
+            uri(main_uri),
+            1,
+            "export const value = 1;".to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        assert_eq!(default_config_file_name(&session, main_uri), want, "{name}");
+    }
+}
+
+// projectcollectionbuilder_test.go:98
+#[test]
+fn cached_matches_do_not_change_project_selection() {
+    struct Case {
+        name: &'static str,
+        first_config: &'static str,
+        warm_file: &'static str,
+        changed_file: &'static str,
+        new_content: &'static str,
+        want: &'static str,
+    }
+    for test in [
+        Case {
+            name: "earlier candidate wins over cached later match",
+            first_config: r#"{"files": ["main.ts"]}"#,
+            warm_file: "anchor.ts",
+            changed_file: "",
+            new_content: "",
+            want: "/project/first.json",
+        },
+        Case {
+            name: "config change invalidates cached match",
+            first_config: r#"{"files": ["entry.ts", "main.ts"]}"#,
+            warm_file: "entry.ts",
+            changed_file: "/project/first.json",
+            new_content: r#"{"files": ["other.ts"]}"#,
+            want: "/project/second.json",
+        },
+        Case {
+            name: "source change invalidates cached match",
+            first_config: r#"{"files": ["entry.ts"]}"#,
+            warm_file: "entry.ts",
+            changed_file: "/project/entry.ts",
+            new_content: "export {};",
+            want: "/project/second.json",
+        },
+    ] {
+        let files = [
+            (
+                "/project/tsconfig.json",
+                r#"{"files": [], "references": [{"path": "./first.json"}, {"path": "./second.json"}]}"#,
+            ),
+            ("/project/first.json", test.first_config),
+            ("/project/second.json", r#"{"files": ["main.ts", "anchor.ts"]}"#),
+            ("/project/main.ts", "export const value = 1;"),
+            ("/project/entry.ts", r#"import "./main";"#),
+            ("/project/anchor.ts", "export {};"),
+            ("/project/other.ts", "export {};"),
+        ];
+        let (session, utils) = setup(&files);
+        let warm_uri = format!("file:///project/{}", test.warm_file);
+        let warm_content =
+            files.iter().find(|(k, _)| *k == format!("/project/{}", test.warm_file)).unwrap().1;
+        session.did_open_file(
+            &ctx(),
+            uri(&warm_uri),
+            1,
+            warm_content.to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        session.did_close_file(&ctx(), uri(&warm_uri));
+        if !test.changed_file.is_empty() {
+            utils.fs().write_file(test.changed_file, test.new_content).unwrap();
+            session.did_change_watched_files(
+                &ctx(),
+                &[lsproto::FileEvent {
+                    uri: uri(&format!("file://{}", test.changed_file)),
+                    type_: lsproto::FileChangeType::CHANGED,
+                }],
+            );
+        }
+        let main_uri = "file:///project/main.ts";
+        session.did_open_file(
+            &ctx(),
+            uri(main_uri),
+            1,
+            "export const value = 1;".to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        assert_eq!(default_config_file_name(&session, main_uri), test.want, "{}", test.name);
+    }
+}
+
+// projectcollectionbuilder_test.go:162
+#[test]
+fn mixed_find_and_create_requests_preserve_project_selection() {
+    for (name, loaded, updated_b_config, want) in [
+        ("loaded project keeps its earlier find position", true, "", "/project/b.json"),
+        ("unloaded project can still be created", false, "", "/project/b.json"),
+        (
+            "dirty project keeps its earlier position after refresh",
+            true,
+            r#"{"files": ["b.ts", "main.ts", "a.ts"]}"#,
+            "/project/b.json",
+        ),
+        ("dirty project loses stale match", true, r#"{"files": ["b.ts"]}"#, "/project/c.json"),
+    ] {
+        let files = [
+            (
+                "/project/tsconfig.json",
+                r#"{"files": [], "references": [{"path": "./find.json"}, {"path": "./create.json"}]}"#,
+            ),
+            (
+                "/project/find.json",
+                r#"{"compilerOptions": {"disableReferencedProjectLoad": true}, "files": [], "references": [{"path": "./a.json"}, {"path": "./b.json"}]}"#,
+            ),
+            (
+                "/project/create.json",
+                r#"{"files": [], "references": [{"path": "./c.json"}, {"path": "./a.json"}, {"path": "./b.json"}]}"#,
+            ),
+            ("/project/a.json", r#"{"files": ["a.ts"]}"#),
+            ("/project/b.json", r#"{"files": ["main.ts", "b.ts"]}"#),
+            (
+                "/project/c.json",
+                if loaded { r#"{"files": ["main.ts", "c.ts"]}"# } else { r#"{"files": ["c.ts"]}"# },
+            ),
+            ("/project/a.ts", "export {};"),
+            ("/project/b.ts", "export {};"),
+            ("/project/c.ts", "export {};"),
+            ("/project/main.ts", "export {};"),
+        ];
+
+        let (session, utils) = setup(&files);
+        if loaded {
+            for file_name in ["/project/b.ts", "/project/c.ts"] {
+                session.did_open_file(
+                    &ctx(),
+                    uri(&format!("file://{file_name}")),
+                    1,
+                    "export {};".to_string(),
+                    lsproto::LanguageKind::TYPE_SCRIPT,
+                );
+            }
+            let snapshot = session.snapshot();
+            for config_path in ["/project/b.json", "/project/c.json"] {
+                let project = snapshot
+                    .project_collection
+                    .configured_project(&p(config_path))
+                    .unwrap_or_else(|| panic!("{name}: {config_path} should be loaded"));
+                assert!(!project.is_dirty(), "{name}");
+                assert!(project.has_file("/project/main.ts"), "{name}");
+            }
+        } else {
+            assert!(
+                session
+                    .snapshot()
+                    .project_collection
+                    .configured_project(&p("/project/b.json"))
+                    .is_none(),
+                "{name}"
+            );
+        }
+
+        if !updated_b_config.is_empty() {
+            utils.fs().write_file("/project/b.json", updated_b_config).unwrap();
+            session.did_change_watched_files(
+                &ctx(),
+                &[lsproto::FileEvent {
+                    uri: uri("file:///project/b.json"),
+                    type_: lsproto::FileChangeType::CHANGED,
+                }],
+            );
+        }
+        let main_uri = "file:///project/main.ts";
+        session.did_open_file(
+            &ctx(),
+            uri(main_uri),
+            1,
+            "export {};".to_string(),
+            lsproto::LanguageKind::TYPE_SCRIPT,
+        );
+        assert_eq!(default_config_file_name(&session, main_uri), want, "{name}");
+    }
+}
+
+// projectcollectionbuilder_test.go:226
+#[test]
+fn registered_but_unbuilt_project_waits_for_its_create_position() {
+    let files = [
+        (
+            "/project/tsconfig.json",
+            r#"{"files": [], "references": [{"path": "./find.json"}, {"path": "./create.json"}]}"#,
+        ),
+        (
+            "/project/find.json",
+            r#"{"compilerOptions": {"disableReferencedProjectLoad": true}, "files": [], "references": [{"path": "./b"}]}"#,
+        ),
+        (
+            "/project/create.json",
+            r#"{"files": [], "references": [{"path": "./c.json"}, {"path": "./b"}]}"#,
+        ),
+        ("/project/c.json", r#"{"files": ["main.ts"]}"#),
+        (
+            "/project/b/tsconfig.json",
+            r#"{"files": ["../main.ts"], "references": [{"path": "./child"}]}"#,
+        ),
+        (
+            "/project/b/child/tsconfig.json",
+            r#"{"compilerOptions": {"composite": true}, "files": ["child.ts"]}"#,
+        ),
+        ("/project/b/child/child.ts", "export {};"),
+        ("/project/main.ts", "export {};"),
+    ];
+    let (session, _) = setup(&files);
+    session.did_open_file(
+        &ctx(),
+        uri("file:///project/b/child/child.ts"),
+        1,
+        "export {};".to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    let registered_project = session
+        .snapshot()
+        .project_collection
+        .configured_project(&p("/project/b/tsconfig.json"))
+        .expect("the ancestor project should be registered");
+    assert!(registered_project.program.is_none());
+
+    let main_uri = "file:///project/main.ts";
+    session.did_open_file(
+        &ctx(),
+        uri(main_uri),
+        1,
+        "export {};".to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    assert_eq!(default_config_file_name(&session, main_uri), "/project/c.json");
+}
+
+// projectcollectionbuilder_test.go:253
+#[test]
+fn cached_source_redirect_does_not_prune_a_later_direct_match() {
+    let files = [
+        (
+            "/project/tsconfig.json",
+            r#"{"files": [], "references": [{"path": "./first.json"}, {"path": "./second.json"}]}"#,
+        ),
+        (
+            "/project/first.json",
+            r#"{"files": ["entry.ts"], "references": [{"path": "./redirect.json"}]}"#,
+        ),
+        ("/project/second.json", r#"{"files": ["main.ts"]}"#),
+        (
+            "/project/redirect.json",
+            r#"{"compilerOptions": {"composite": true}, "files": ["main.ts"]}"#,
+        ),
+        ("/project/entry.ts", r#"import "./main";"#),
+        ("/project/main.ts", "export const value = 1;"),
+    ];
+    let (session, _) = setup(&files);
+
+    let entry_uri = "file:///project/entry.ts";
+    session.did_open_file(
+        &ctx(),
+        uri(entry_uri),
+        1,
+        r#"import "./main";"#.to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    let first = session
+        .snapshot()
+        .get_default_project(&uri(entry_uri))
+        .expect("entry.ts should have a project");
+    assert_eq!(first.config_file_name(), "/project/first.json");
+    assert!(!first.is_dirty());
+    assert!(first.program.unwrap().get_source_file("/project/main.ts").is_some());
+    assert!(first.is_source_from_project_reference(&p("/project/main.ts")));
+
+    let main_uri = "file:///project/main.ts";
+    session.did_open_file(
+        &ctx(),
+        uri(main_uri),
+        1,
+        "export const value = 1;".to_string(),
+        lsproto::LanguageKind::TYPE_SCRIPT,
+    );
+    assert_eq!(default_config_file_name(&session, main_uri), "/project/second.json");
+}
+
+// projectcollectionbuilder_test.go:283
 #[test]
 fn when_project_found_is_solution_referencing_default_project_directly() {
     let files = files_for_solution_config_file(&["./tsconfig-src.json"], "", &[]);
@@ -197,7 +575,7 @@ fn when_project_found_is_solution_referencing_default_project_directly() {
     assert!(!has_config(&session, "/user/username/projects/myproject/tsconfig-src.json"));
 }
 
-// projectcollectionbuilder_test.go:62
+// projectcollectionbuilder_test.go:319
 #[test]
 fn when_project_found_is_solution_referencing_default_project_indirectly() {
     let mut files = files_for_solution_config_file(
@@ -248,7 +626,7 @@ fn when_project_found_is_solution_referencing_default_project_indirectly() {
     }
 }
 
-// projectcollectionbuilder_test.go:102
+// projectcollectionbuilder_test.go:359
 #[test]
 fn when_project_found_is_solution_with_disable_referenced_project_load_referencing_default_project_directly()
  {
@@ -291,7 +669,7 @@ fn when_project_found_is_solution_with_disable_referenced_project_load_referenci
     assert!(!has_config(&session, "/user/username/projects/myproject/tsconfig-src.json"));
 }
 
-// projectcollectionbuilder_test.go:137
+// projectcollectionbuilder_test.go:394
 #[test]
 fn when_project_found_is_solution_referencing_default_project_indirectly_through_disable_referenced_project_load()
  {
@@ -338,7 +716,7 @@ fn when_project_found_is_solution_referencing_default_project_indirectly_through
     }
 }
 
-// projectcollectionbuilder_test.go:175
+// projectcollectionbuilder_test.go:432
 #[test]
 fn when_project_found_is_solution_referencing_default_project_indirectly_through_disable_referenced_project_load_in_one_but_without_it_in_another()
  {
@@ -386,7 +764,7 @@ fn when_project_found_is_solution_referencing_default_project_indirectly_through
     }
 }
 
-// projectcollectionbuilder_test.go:216
+// projectcollectionbuilder_test.go:473
 #[test]
 fn when_project_found_is_project_with_own_files_referencing_the_file_from_referenced_project() {
     let mut files =
@@ -433,7 +811,7 @@ fn when_project_found_is_project_with_own_files_referencing_the_file_from_refere
     assert!(!has_config(&session, "/user/username/projects/myproject/tsconfig-src.json"));
 }
 
-// projectcollectionbuilder_test.go:258
+// projectcollectionbuilder_test.go:515
 #[test]
 fn when_file_is_not_part_of_first_config_tree_found_looks_into_ancestor_folder_and_its_references_to_find_default_project()
  {
@@ -538,7 +916,7 @@ fn when_file_is_not_part_of_first_config_tree_found_looks_into_ancestor_folder_a
     assert!(!has_config(&session, "/home/src/projects/project/tsconfig.json"));
 }
 
-// projectcollectionbuilder_test.go:338
+// projectcollectionbuilder_test.go:595
 #[test]
 fn when_dts_file_is_next_to_ts_file_and_included_as_root_in_referenced_project() {
     let files: Files = [
@@ -609,7 +987,7 @@ fn when_dts_file_is_next_to_ts_file_and_included_as_root_in_referenced_project()
     assert!(!has_config(&session, "/home/src/projects/project/tsconfig.node.json"));
 }
 
-// projectcollectionbuilder_test.go:396
+// projectcollectionbuilder_test.go:653
 #[test]
 fn issue_1630() {
     let files: &[(&str, &str)] = &[
@@ -664,7 +1042,7 @@ fn issue_1630() {
     );
 }
 
-// projectcollectionbuilder_test.go:428
+// projectcollectionbuilder_test.go:685
 #[test]
 fn inferred_project_root_files_are_in_stable_order() {
     let files: &[(&str, &str)] = &[
@@ -695,7 +1073,7 @@ fn inferred_project_root_files_are_in_stable_order() {
     );
 }
 
-// projectcollectionbuilder_test.go:457
+// projectcollectionbuilder_test.go:714
 #[test]
 fn project_lookup_terminates() {
     let files: &[(&str, &str)] = &[
@@ -754,7 +1132,7 @@ fn project_lookup_terminates() {
     // Test should terminate
 }
 
-// projectcollectionbuilder_test.go:500
+// projectcollectionbuilder_test.go:757
 #[test]
 fn file_moves_to_inferred_project_after_import_is_deleted() {
     let files: &[(&str, &str)] = &[
@@ -820,7 +1198,7 @@ fn file_moves_to_inferred_project_after_import_is_deleted() {
     );
 }
 
-// projectcollectionbuilder_test.go:544
+// projectcollectionbuilder_test.go:801
 #[test]
 fn should_update_project_on_package_json_change() {
     let files: &[(&str, &str)] = &[

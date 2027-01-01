@@ -1,5 +1,4 @@
 use tsrs_ast::*;
-use tsrs_core::stringutil;
 use tsrs_core::*;
 use tsrs_scanner as scanner;
 
@@ -97,10 +96,7 @@ fn escape_string_worker(
         if (0xD800..=0xDFFF).contains(&ch) {
             escape = true;
         } else if ch == 0xFFFD && size == 1 {
-            // A stray byte that is not valid UTF-8 (for example, a fragment of a
-            // surrogate sentinel left behind by code that sliced the string by
-            // byte). Escape it as the Unicode replacement character so the output
-            // is always well-formed rather than containing raw invalid bytes.
+            // Go escapes stray bytes, including the internal symbol prefix, as U+FFFD.
             escape = true;
         }
 
@@ -179,6 +175,10 @@ fn escape_string_worker(
             } else {
                 encode_utf16_escape_sequence(b, ch);
             }
+            pos = i + size;
+        } else if (0xFDD0..=0xFDEF).contains(&ch) {
+            b.push_str(&s[pos..i]);
+            stringutil::push_rune(b, ch);
             pos = i + size;
         }
 
@@ -794,10 +794,43 @@ pub(crate) fn is_new_expression_without_arguments(node: P<Node>) -> bool {
     node.kind() == Kind::NewExpression && node.argument_list().is_none()
 }
 
+/// Determines whether the expression of a `NewExpression` would be emitted with an unparenthesized `CallExpression` at
+/// the start of its member chain, such as `C()` in `C().D`. Such an expression must be parenthesized when used as the
+/// expression of a `NewExpression`, since `new C().D()` would be parsed as `(new C()).D()` rather than `new (C().D)()`.
+pub(crate) fn has_unparenthesized_call_at_start_of_member_chain(node: P<Node>) -> bool {
+    let mut node = node;
+    loop {
+        node = skip_partially_emitted_expressions(node);
+        if get_expression_precedence(node) < OperatorPrecedence::Member {
+            // Each expression in the member chain is emitted with member precedence, so this expression will already
+            // be parenthesized, which ends the member chain.
+            return false;
+        }
+        match node.kind() {
+            Kind::CallExpression => return true,
+            Kind::PropertyAccessExpression
+            | Kind::ElementAccessExpression
+            | Kind::ExpressionWithTypeArguments => {
+                node = node.expression().unwrap();
+            }
+            Kind::TaggedTemplateExpression => {
+                node = node.as_tagged_template_expression().tag();
+            }
+            _ => return false,
+        }
+    }
+}
+
 pub(crate) fn is_binary_operation(node: P<Node>, token: Kind) -> bool {
     let node = skip_partially_emitted_expressions(node);
     node.kind() == Kind::BinaryExpression
         && node.as_binary_expression().operator_token.kind() == token
+}
+
+/// Reports whether a node was not produced by the parser, either because it has no source position or because a
+/// factory marked it as synthesized.
+pub(crate) fn is_synthesized_for_emit(node: P<Node>) -> bool {
+    node_is_synthesized(node) || node.flags().intersects(NodeFlags::Synthesized)
 }
 
 pub(crate) fn mixing_binary_operators_requires_parentheses(a: Kind, b: Kind) -> bool {
@@ -1081,6 +1114,9 @@ pub struct LineCharacterCache {
     cached_line: usize,
     cached_pos: u32,
     cached_char: UTF16Offset,
+    // tsrs-only: whether cached_char equals the count from the line start. A forward step from inside a character
+    // counts the rest of its bytes one unit each, as Go does, so the two can differ.
+    cached_char_from_line_start: bool,
     has_cached: bool,
 }
 
@@ -1094,6 +1130,7 @@ pub(crate) fn new_line_character_cache(
         cached_line: 0,
         cached_pos: 0,
         cached_char: 0,
+        cached_char_from_line_start: false,
         has_cached: false,
     }
 }
@@ -1103,7 +1140,21 @@ impl LineCharacterCache {
     // getLineAndCharacter returns the 0-based line number and UTF-16 code unit
     // offset from the start of that line for the given byte position.
     pub(crate) fn get_line_and_character(&mut self, pos: u32) -> (u32, UTF16Offset) {
-        let line = scanner::compute_line_of_position(self.line_map, pos);
+        // A mapping usually stays on the previous line or moves to the next one.
+        let line = if pos >= self.line_map[self.cached_line] {
+            match self.line_map.get(self.cached_line + 1) {
+                Some(&next_start) if pos >= next_start => {
+                    if self.line_map.get(self.cached_line + 2).is_none_or(|&end| pos < end) {
+                        self.cached_line + 1
+                    } else {
+                        scanner::compute_line_of_position(self.line_map, pos)
+                    }
+                }
+                _ => self.cached_line,
+            }
+        } else {
+            scanner::compute_line_of_position(self.line_map, pos)
+        };
         let line_start = self.line_map[line];
         // When pos is beyond the source text (e.g., for error-recovery tokens like
         // missing closing braces), we can't slice past the text end. Compute the
@@ -1111,21 +1162,31 @@ impl LineCharacterCache {
         // matching TypeScript's computeLineAndCharacterOfPosition which uses
         // arithmetic (position - lineStarts[lineNumber]) and handles this implicitly.
         let end_pos = pos.min(self.text.len() as u32);
-        let mut character =
-            if self.has_cached && line == self.cached_line && end_pos >= self.cached_pos {
-                // Incremental: only count UTF-16 code units from the last cached position.
-                self.cached_char + utf16_len(&self.text[self.cached_pos as usize..end_pos as usize])
-            } else if self.has_cached
-                && line == self.cached_line
-                && end_pos - line_start > self.cached_pos - end_pos
-            {
-                // tsrs-only: a position before the cached one on the same line (the printer maps a node's start after its
-                // children's ends) is nearer to the cached position than to the line start; count back from there.
-                self.cached_char - utf16_len(&self.text[end_pos as usize..self.cached_pos as usize])
-            } else {
-                // Full computation from line start.
-                utf16_len(&self.text[line_start as usize..end_pos as usize])
-            };
+        // A position can fall inside a character, where slicing the str would panic; Go slices bytes.
+        let bytes = self.text.as_bytes();
+        let mut character = if self.has_cached
+            && line == self.cached_line
+            && end_pos >= self.cached_pos
+        {
+            // Incremental: only count UTF-16 code units from the last cached position.
+            self.cached_char_from_line_start &=
+                self.text.is_char_boundary(self.cached_pos as usize);
+            self.cached_char + utf16_len_bytes(&bytes[self.cached_pos as usize..end_pos as usize])
+        } else if self.has_cached
+            && line == self.cached_line
+            && self.cached_char_from_line_start
+            && self.text.is_char_boundary(end_pos as usize)
+            && end_pos - line_start > self.cached_pos - end_pos
+        {
+            // tsrs-only: a position before the cached one on the same line (the printer maps a node's start after its
+            // children's ends) is nearer to the cached position than to the line start; count back from there.
+            // Go counts from the line start, which counting back reproduces only when end_pos is a character boundary.
+            self.cached_char - utf16_len_bytes(&bytes[end_pos as usize..self.cached_pos as usize])
+        } else {
+            // Full computation from line start.
+            self.cached_char_from_line_start = true;
+            utf16_len_bytes(&bytes[line_start as usize..end_pos as usize])
+        };
         let cached_char = character;
         character += pos - end_pos;
         self.cached_line = line;

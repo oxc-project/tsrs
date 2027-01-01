@@ -42,7 +42,9 @@ main(async () => {
                 JSON.stringify(value)
                     .replaceAll(base, "file:///")
                     .replaceAll(root + "/", "/")
-                    .replaceAll(root.toLowerCase() + "/", "/"),
+                    .replaceAll(root.toLowerCase() + "/", "/")
+                    // A call hierarchy file item names the project directory itself as its container.
+                    .replaceAll(JSON.stringify(root), JSON.stringify("/")),
             );
         }
     } finally {

@@ -314,9 +314,7 @@ impl SymbolExtractor<'_> {
                 for (name, named_export) in parent_exports.entries() {
                     if name != ast::INTERNAL_SYMBOL_NAME_EXPORT_STAR {
                         let idx = all_exports.iter().position(|&s| s == named_export);
-                        if idx.is_some() || should_ignore_symbol(named_export) {
-                            // Go's `slices.Delete(allExports, -1, 0)` (an ignored symbol that is not in the list) panics.
-                            let idx = idx.expect("slices.Delete: index out of range");
+                        if let Some(idx) = idx {
                             all_exports.remove(idx);
                         }
                     }
@@ -662,10 +660,7 @@ impl SymbolExtractor<'_> {
 
 // extract.go:410
 fn should_ignore_symbol(symbol: P<Symbol>) -> bool {
-    if symbol.flags().intersects(SymbolFlags::Prototype) {
-        return true;
-    }
-    false
+    symbol.flags().intersects(SymbolFlags::Prototype)
 }
 
 // extract.go:417

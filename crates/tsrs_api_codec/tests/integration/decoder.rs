@@ -4,6 +4,7 @@
 use crate::common;
 
 use common::*;
+use tsrs_api_codec::format::*;
 use tsrs_api_codec::*;
 use tsrs_ast::*;
 
@@ -35,7 +36,9 @@ fn roundtrip(name: &str, bytes: &[u8], what: &str) -> Result<(), String> {
     assert_eq!(sf.text().as_bytes(), &original[..], "{name}: text");
     let expected_kind = tsrs_core::ensure_script_kind_from_file_name(name);
     assert_eq!(sf.script_kind(), expected_kind, "{name}: scriptKind");
-    let (re, _) = encode_node(root, None).map_err(|e| format!("{name}: re-encode failed: {e}"))?;
+    // Like gen/goprobe: the decoded file is its own source file, so re-encoding maps its (UTF-8) positions back to
+    // the wire's UTF-16 offsets.
+    let (re, _) = encode_source_file(sf).map_err(|e| format!("{name}: re-encode failed: {e}"))?;
     if let Some(d) = diff_lines(&structural(bytes, false), &structural(&re, false)) {
         return Err(format!("{name} ({what}): {d}"));
     }
@@ -83,11 +86,119 @@ fn decoded_tree_shape() {
     let import = stmts[0].as_import_declaration();
     assert_eq!(import.module_specifier.text(), "bar");
     assert_eq!(sf.end_of_file_token.kind(), Kind::EndOfFile);
-    // Positions are the wire (UTF-16) positions, as in Go's decoder.
+    // basic.ts is ASCII, so the decoded positions are the wire's.
     assert_eq!(
         (stmts[1].pos().source_offset(), stmts[1].end().source_offset()),
         (Some(26), Some(82))
     );
+}
+
+#[test]
+fn a_source_file_path_must_be_rooted_and_normalized() {
+    let (_region, file) = parse_like_server("path.ts", "let a;");
+    let (bytes, _) = encode_source_file(file.get()).unwrap();
+    // The file name and the path are the same text here; the path is stored last.
+    let path = file.path().0.to_string();
+    let at = bytes.windows(path.len()).rposition(|window| window == path.as_bytes()).unwrap();
+    for (first, expected) in [
+        (b'/', None),
+        (b'z', Some(format!("invalid source file path {:?}", format!("z{}", &path[1..])))),
+    ] {
+        let mut bytes = bytes.clone();
+        bytes[at] = first;
+        assert_eq!(decode_source_file(&bytes).err().map(|error| error.to_string()), expected);
+    }
+}
+
+/// Encoded positions are UTF-16 offsets into the root source file's text; Go's decoder maps them to UTF-8 byte
+/// offsets. A subtree encoding has no text to map through and keeps them.
+#[test]
+fn decode_maps_source_file_positions_to_utf8() {
+    let text = "const café = \"😀\";\nlet b = 1;\n";
+    let (_region, file) = parse_like_server("unicode.ts", text);
+    let parsed = file.statements.nodes()[1];
+    let (encoded, _) = encode_source_file(file.get()).unwrap();
+    let decoded = decode_source_file(&encoded).unwrap();
+    let statement = decoded.root().as_source_file().statements.nodes()[1];
+    assert_eq!(statement.loc(), parsed.loc());
+    assert_eq!(decoded.root().end(), file.as_node().end());
+
+    let (encoded, _) = encode_node(parsed, Some(file.get())).unwrap();
+    let decoded = decode_nodes(&encoded).unwrap();
+    let utf16 = |pos: tsrs_core::TextPos| {
+        text[..pos.source_offset().unwrap() as usize].encode_utf16().count() as u32
+    };
+    assert_eq!(
+        (decoded.root().pos().source_offset(), decoded.root().end().source_offset()),
+        (Some(utf16(parsed.pos())), Some(utf16(parsed.end())))
+    );
+}
+
+#[test]
+fn a_literal_escape_lookalike_and_an_unpaired_surrogate_round_trip_separately() {
+    let text = "\"\u{FDD0}\u{FDE0}\u{FDE0}\"; \"\\uD800\";";
+    let (_region, file) = parse_like_server("unicode.ts", text);
+    let (bytes, _) = encode_source_file(file.get()).unwrap();
+    let data = rd(&bytes, HEADER_OFFSET_STRING_DATA) as usize;
+    let nodes = rd(&bytes, HEADER_OFFSET_NODES) as usize;
+    assert_eq!(&bytes[data..data + text.len()], text.as_bytes());
+    assert_eq!(rd(&bytes, nodes + NODE_SIZE + NODE_OFFSET_END), text.encode_utf16().count() as u32);
+    let decoded = decode_source_file(&bytes).unwrap();
+    let source = decoded.root().as_source_file();
+    let statements = source.statements.nodes();
+    let first = statements[0].as_expression_statement().expression.text();
+    let second = statements[1].as_expression_statement().expression.text();
+    assert_ne!(first, second);
+    assert_eq!(
+        tsrs_core::stringutil::js_string_as_wtf8(first).as_ref(),
+        "\u{FDD0}\u{FDE0}\u{FDE0}".as_bytes()
+    );
+    assert_eq!(tsrs_core::stringutil::js_string_as_wtf8(second).as_ref(), &[0xED, 0xA0, 0x80]);
+    assert_eq!(statements[1].loc(), file.statements.nodes()[1].loc());
+}
+
+#[test]
+fn client_source_with_a_raw_wtf8_surrogate_preserves_the_wire_text_and_positions() {
+    let text = "\"�\"; b;";
+    let (_region, file) = parse_like_server("client.ts", text);
+    let (mut bytes, _) = encode_source_file(file.get()).unwrap();
+    let data = rd(&bytes, HEADER_OFFSET_STRING_DATA) as usize;
+    bytes[data + 1..data + 4].copy_from_slice(&[0xED, 0xA0, 0x80]);
+    let decoded = decode_source_file(&bytes).unwrap();
+    let source = decoded.root().as_source_file();
+    assert_eq!(source.get_position_map().utf8_to_utf16(source.text().len() as u32), 7);
+    let (encoded, _) = encode_source_file(source).unwrap();
+    let start = rd(&encoded, HEADER_OFFSET_STRING_DATA) as usize;
+    assert_eq!(&encoded[start..start + text.len()], &bytes[data..data + text.len()]);
+    let roundtrip = decode_source_file(&encoded).unwrap();
+    assert_eq!(
+        source.statements.nodes()[1].loc(),
+        roundtrip.root().as_source_file().statements.nodes()[1].loc()
+    );
+}
+
+/// Go `TestDecodeSourceFile_SynthesizedRanges`: positions with the sign bit set decode as synthesized ranges.
+#[test]
+fn decode_synthesized_ranges() {
+    let (_region, file) = parse_like_server("test.ts", "foo();");
+    let (mut buf, _) = encode_source_file(file.get()).unwrap();
+    let nodes_offset =
+        u32::from_le_bytes(buf[HEADER_OFFSET_NODES..HEADER_OFFSET_NODES + 4].try_into().unwrap())
+            as usize;
+    let mut offset = nodes_offset + NODE_SIZE;
+    while offset < buf.len() {
+        put_u32(&mut buf, offset + NODE_OFFSET_POS, u32::MAX);
+        put_u32(&mut buf, offset + NODE_OFFSET_END, u32::MAX);
+        offset += NODE_SIZE;
+    }
+    let decoded = decode_source_file(&buf).unwrap();
+    let sf = decoded.root().as_source_file();
+
+    let synthesized = tsrs_core::TextRange::synthetic();
+    assert_eq!(decoded.root().loc(), synthesized);
+    assert_eq!(sf.statements.loc(), synthesized);
+    assert_eq!(sf.statements.nodes()[0].loc(), synthesized);
+    assert_eq!(sf.end_of_file_token.loc(), synthesized);
 }
 
 #[test]
@@ -120,6 +231,92 @@ fn decode_non_source_file_node() {
     let (re, _) = encode_node(decoded.root(), None).unwrap();
     assert_eq!(structural(&bytes, true), structural(&re, true));
     assert!(decode_source_file(&bytes).is_err());
+}
+
+/// Go `TestDecodeNodes_JSDocParameterTag`: a `@param` tag with the type first and one with the name first encode
+/// their children in member order, so each decodes with its name and type expression in the right properties.
+#[test]
+fn decode_nodes_jsdoc_parameter_tag() {
+    let (_region, file) = parse_like_server(
+        "test.ts",
+        "/**\n * @param {string} a\n * @param b {number}\n */\nfunction f(a, b) {}",
+    );
+    let tags =
+        file.statements.nodes()[0].jsdoc(Some(file.get()))[0].as_jsdoc().tags.unwrap().nodes();
+    assert_eq!(tags.len(), 2);
+
+    for (i, &tag) in tags.iter().enumerate() {
+        let (bytes, _) = encode_node(tag, Some(file.get())).unwrap();
+        let decoded = decode_nodes(&bytes).unwrap();
+
+        let original = tag.as_jsdoc_parameter_or_property_tag();
+        let param = decoded.root().as_jsdoc_parameter_or_property_tag();
+        assert_eq!(param.is_name_first, i == 1);
+        assert_eq!(param.tag_name().text(), "param");
+        assert_eq!(param.name().text(), original.name().text());
+        let type_expression = param.type_expression.unwrap();
+        assert_eq!(type_expression.kind(), Kind::JSDocTypeExpression);
+        assert_eq!(
+            type_expression.type_node().unwrap().kind(),
+            original.type_expression.unwrap().type_node().unwrap().kind()
+        );
+    }
+}
+
+/// Go `TestDecodeNodes_RawNodeLists`: a `SyntaxList` or `JSDocTypeLiteral` with zero, one or two children decodes
+/// with every child in order and re-encodes to the same bytes.
+#[test]
+fn decode_nodes_raw_node_lists() {
+    const NAMES: [&str; 2] = ["a", "b"];
+    let region = tsrs_core::arena::Region::new(1 << 12);
+    let _scope = region.enter();
+    let f = NodeFactory::default();
+    for kind in [Kind::SyntaxList, Kind::JSDocTypeLiteral] {
+        for count in 0..=NAMES.len() {
+            let children: Vec<_> = NAMES[..count]
+                .iter()
+                .map(|&text| {
+                    let name = f.new_identifier(text);
+                    if kind == Kind::JSDocTypeLiteral {
+                        let tag_name = f.new_identifier("property");
+                        let kind = Kind::JSDocPropertyTag;
+                        f.new_jsdoc_parameter_or_property_tag(
+                            kind, tag_name, name, false, None, true, None,
+                        )
+                    } else {
+                        name
+                    }
+                })
+                .collect();
+            let children = tsrs_core::alloc_slice(&children);
+            let node = if kind == Kind::SyntaxList {
+                f.new_syntax_list(children)
+            } else {
+                f.new_jsdoc_type_literal(children, true)
+            };
+            let (buf, _) = encode_node(node, None).unwrap();
+            let decoded = decode_nodes(&buf).unwrap();
+            let root = decoded.root();
+            let decoded_children = if kind == Kind::SyntaxList {
+                root.as_syntax_list().children()
+            } else {
+                assert!(root.as_jsdoc_type_literal().is_array_type());
+                root.as_jsdoc_type_literal().jsdoc_property_tags()
+            };
+            let texts: Vec<&str> = decoded_children
+                .iter()
+                .map(|child| match kind {
+                    Kind::JSDocTypeLiteral => {
+                        child.as_jsdoc_parameter_or_property_tag().name().text()
+                    }
+                    _ => child.text(),
+                })
+                .collect();
+            assert_eq!(texts, NAMES[..count], "{kind:?} with {count} children");
+            let (reencoded, _) = encode_node(root, None).unwrap();
+            assert_eq!(reencoded, buf, "{kind:?} with {count} children");
+        }
+    }
 }
 
 #[test]
@@ -182,11 +379,80 @@ fn decode_rejects_malformed_input_without_panicking() {
     assert!(errors > cases / 10);
 }
 
+fn put_u32(b: &mut [u8], o: usize, v: u32) {
+    b[o..o + 4].copy_from_slice(&v.to_le_bytes());
+}
+
+/// Go `TestDecodeNodesRejectsInvalidStringOffsets`: an offset pair that is reversed or ends past the string data
+/// section (not just past the buffer) is rejected.
+#[test]
+fn decode_nodes_rejects_invalid_string_offsets() {
+    let region = tsrs_core::arena::Region::new(1 << 12);
+    let _scope = region.enter();
+    let factory = NodeFactory::default();
+    for (name, start, end) in [
+        ("reversed", 1, 0),
+        ("past string data", 0, 2),
+        ("past buffer", 0, u32::MAX),
+        ("start past buffer", u32::MAX, u32::MAX),
+    ] {
+        let (mut buf, _) = encode_node(factory.new_identifier("x"), None).unwrap();
+        let offset = rd(&buf, HEADER_OFFSET_STRING_OFFSETS) as usize;
+        put_u32(&mut buf, offset, start);
+        put_u32(&mut buf, offset + 4, end);
+
+        let err = decode_nodes(&buf).err().map_or_default(|e| e.to_string());
+        assert!(err.contains("invalid string offsets"), "{name}: {err:?}");
+    }
+}
+
+/// Go `TestDecodeNodesRejectsInvalidStringIndices`: every string a node reads (the node data's index, or each
+/// string field of its extended data) is checked against the string offsets section.
+#[test]
+fn decode_nodes_rejects_invalid_string_indices() {
+    let (_file_region, source_file) = parse_like_server("test.ts", "");
+    let source_file = source_file.get();
+    let region = tsrs_core::arena::Region::new(1 << 12);
+    let _scope = region.enter();
+    let f = NodeFactory::default();
+    let tests = [
+        ("identifier", f.new_identifier("x"), 1),
+        ("string literal", f.new_string_literal("x", TokenFlags::None), 1),
+        ("numeric literal", f.new_numeric_literal("1", TokenFlags::None), 1),
+        ("bigint literal", f.new_big_int_literal("1n", TokenFlags::None), 1),
+        ("regexp literal", f.new_regular_expression_literal("/x/", TokenFlags::None), 1),
+        ("template literal", f.new_no_substitution_template_literal("x", TokenFlags::None), 1),
+        ("template head", f.new_template_head("x", "x", TokenFlags::None), 2),
+        ("template middle", f.new_template_middle("x", "x", TokenFlags::None), 2),
+        ("template tail", f.new_template_tail("x", "x", TokenFlags::None), 2),
+        ("source file", source_file.as_node(), 3),
+    ];
+    for (name, node, strings) in tests {
+        for i in 0..strings {
+            let (mut buf, _) = encode_node(node, Some(source_file)).unwrap();
+            let nodes = rd(&buf, HEADER_OFFSET_NODES) as usize;
+            let data_offset = nodes + NODE_SIZE + NODE_OFFSET_DATA;
+            let data = rd(&buf, data_offset);
+            if data & NODE_DATA_TYPE_MASK == NODE_DATA_TYPE_STRING {
+                put_u32(&mut buf, data_offset, data | NODE_DATA_STRING_INDEX_MASK);
+            } else {
+                let ext_offset = (rd(&buf, HEADER_OFFSET_EXTENDED_DATA)
+                    + (data & NODE_DATA_STRING_INDEX_MASK))
+                    as usize;
+                put_u32(&mut buf, ext_offset + i * 4, u32::MAX);
+            }
+
+            let err = decode_nodes(&buf).err().map_or_default(|e| e.to_string());
+            assert!(err.contains("invalid string index"), "{name} string {i}: {err:?}");
+        }
+    }
+}
+
 /// Go `DecodeNodes` followed by `EncodeNode(node, nil)` (`EncodeSourceFile` for a `SourceFile` root), run by
 /// the pinned sources (gen/goprobe.sh, tests/golden/reencode), against the same in Rust, byte for byte.
 /// Covers the server's `SourceFile` encodings and every client-encoded print input, incl. synthesized trees
-/// whose wire positions are 0xFFFFFFFF (Go decodes them to int 4294967295, Rust to `TextPos::Synthetic`; both
-/// write 0xFFFFFFFF back).
+/// whose wire positions are 0xFFFFFFFF (Go decodes them to -1, Rust to `TextPos::Synthetic`; both write
+/// 0xFFFFFFFF back).
 #[test]
 fn decode_reencode_matches_pinned_go() {
     let dir = crate_dir().join("tests/golden/reencode");

@@ -94,9 +94,10 @@ impl Parser {
         //
         // Note: we call reScanGreaterToken so that we get an appropriately merged token
         // for cases like `> > =` becoming `>>=`
-        if ast::is_left_hand_side_expression(expr)
-            && ast::is_assignment_operator(self.re_scan_greater_than_token())
-        {
+        //
+        // tsrs-only: parseBinaryExpressionRest already rescanned the token it stopped at, so test the token first; few
+        // expressions are followed by an assignment operator.
+        if ast::is_assignment_operator(self.token) && ast::is_left_hand_side_expression(expr) {
             let operator_token = self.parse_token_node();
             let right = self
                 .parse_assignment_expression_or_higher_worker(allow_return_type_in_arrow_function);
@@ -161,6 +162,23 @@ impl Parser {
             || self.token == Kind::LessThanToken
             || self.token == Kind::AsyncKeyword
         {
+            // "() =>", "():" and "() {": an arrow function without parameters.
+            if self.token == Kind::OpenParenToken {
+                let rest = self.scanner.bytes_after_token();
+                if rest.starts_with(b") =>") || rest.starts_with(b"):") || rest.starts_with(b") {")
+                {
+                    return Tristate::True;
+                }
+            }
+            // "(" followed by a token that cannot start a parameter list: definitely not an arrow function.
+            if self.token == Kind::OpenParenToken
+                && matches!(
+                    self.scanner.byte_after_token(),
+                    Some(b'(' | b'!' | b'"' | b'\'' | b'`' | b'0'..=b'9')
+                )
+            {
+                return Tristate::False;
+            }
             let state = self.mark();
             let result = self.next_is_parenthesized_arrow_function_expression();
             self.rewind(state);
@@ -720,6 +738,12 @@ impl Parser {
             if !should_consume_binary_operator(operator, new_precedence, precedence) {
                 break;
             }
+            if self.has_preceding_line_break()
+                && (self.scanner.has_unicode_escape() || self.scanner.has_extended_unicode_escape())
+                && ast::node_is_present(left_operand)
+            {
+                break;
+            }
             if operator == Kind::InKeyword && self.in_disallow_in_context() {
                 break;
             }
@@ -737,10 +761,26 @@ impl Parser {
                 // are binary operators, we want to stop parsing when $$ would bind before ## after erasing the
                 // assertion. See https://github.com/microsoft/TypeScript/issues/63527.
                 let mut last_precedence = OperatorPrecedence::HIGHEST;
-                if ast::is_binary_expression(last_operand) {
-                    last_precedence = ast::get_binary_operator_precedence(
-                        last_operand.as_binary_expression().operator_token.kind(),
-                    );
+                let mut unary_operator = Kind::Unknown;
+                // Unary expressions cannot be exposed on the left of '**', but update expressions can.
+                match last_operand.kind() {
+                    Kind::BinaryExpression => {
+                        last_precedence = ast::get_binary_operator_precedence(
+                            last_operand.as_binary_expression().operator_token.kind(),
+                        );
+                    }
+                    Kind::PrefixUnaryExpression => {
+                        let op = last_operand.as_prefix_unary_expression().operator;
+                        if op != Kind::PlusPlusToken && op != Kind::MinusMinusToken {
+                            unary_operator = op;
+                        }
+                    }
+                    Kind::DeleteExpression => unary_operator = Kind::DeleteKeyword,
+                    Kind::TypeOfExpression => unary_operator = Kind::TypeOfKeyword,
+                    Kind::VoidExpression => unary_operator = Kind::VoidKeyword,
+                    Kind::AwaitExpression => unary_operator = Kind::AwaitKeyword,
+                    Kind::TypeAssertionExpression => unary_operator = Kind::LessThanToken,
+                    _ => {}
                 }
                 if operator == Kind::SatisfiesKeyword {
                     let type_node = self.parse_type();
@@ -752,6 +792,9 @@ impl Parser {
                 // Stop if the next operator would bind before the last operator when the assertion is erased.
                 let next_operator = self.re_scan_greater_than_token();
                 let next_precedence = ast::get_binary_operator_precedence(next_operator);
+                if next_operator == Kind::AsteriskAsteriskToken && unary_operator != Kind::Unknown {
+                    self.report_invalid_exponentiation_left_operand(last_operand, unary_operator);
+                }
                 if should_consume_binary_operator(next_operator, next_precedence, last_precedence) {
                     break;
                 }
@@ -796,7 +839,8 @@ impl Parser {
             operator_token,
             right,
         );
-        self.finish_node(node, pos)
+        let node = self.finish_node(node, pos);
+        self.check_common_js_module_indicator(node)
     }
 
     #[inline]
@@ -831,23 +875,26 @@ impl Parser {
         let unary_operator = self.token;
         let simple_unary_expression = self.parse_simple_unary_expression();
         if self.token == Kind::AsteriskAsteriskToken {
-            self.report_invalid_exponentiation_operand(simple_unary_expression, unary_operator);
+            self.report_invalid_exponentiation_left_operand(
+                simple_unary_expression,
+                unary_operator,
+            );
         }
         simple_unary_expression
     }
 
     #[cold]
-    fn report_invalid_exponentiation_operand(
+    fn report_invalid_exponentiation_left_operand(
         &mut self,
-        simple_unary_expression: P<Node>,
+        expression: P<Node>,
         unary_operator: Kind,
     ) {
         let pos = scanner::skip_trivia(
             self.source_text,
-            simple_unary_expression.pos().expect_source("parsed nodes have source positions"),
+            expression.pos().expect_source("parsed nodes have source positions"),
         );
-        let end = simple_unary_expression.end().expect_source("parsed nodes have source positions");
-        if simple_unary_expression.kind() == Kind::TypeAssertionExpression {
+        let end = expression.end().expect_source("parsed nodes have source positions");
+        if expression.kind() == Kind::TypeAssertionExpression {
             self.parse_error_at(pos, end, &diagnostics::A_TYPE_ASSERTION_EXPRESSION_IS_NOT_ALLOWED_IN_THE_LEFT_HAND_SIDE_OF_AN_EXPONENTIATION_EXPRESSION_CONSIDER_ENCLOSING_THE_EXPRESSION_IN_PARENTHESES, &[]);
         } else {
             assert!(is_keyword_or_punctuation(unary_operator));
@@ -1310,10 +1357,10 @@ impl Parser {
         let pos = self.node_pos();
         self.scan_jsx_identifier();
         let is_this = self.token == Kind::ThisKeyword;
-        let tag_name = self.parse_identifier_name_error_on_unicode_escape_sequence();
+        let tag_name = self.parse_jsx_identifier_name();
         if self.parse_optional(Kind::ColonToken) {
             self.scan_jsx_identifier();
-            let name = self.parse_identifier_name_error_on_unicode_escape_sequence();
+            let name = self.parse_jsx_identifier_name();
             let node = self.factory.new_jsx_namespaced_name(tag_name, name);
             return self.finish_node(node, pos);
         }
@@ -1322,6 +1369,17 @@ impl Parser {
             return self.finish_node(result, pos);
         }
         tag_name
+    }
+
+    fn parse_jsx_identifier_name(&mut self) -> P<Node> {
+        if self.token == Kind::PrivateIdentifier {
+            // '#' is not a valid JSX identifier character. Consume the private identifier and produce a missing
+            // identifier, as parseRightSideOfDot does for `<a.#b />`.
+            self.parse_error_at_current_token(&diagnostics::IDENTIFIER_EXPECTED, &[]);
+            self.next_token();
+            return self.create_missing_identifier();
+        }
+        self.parse_identifier_name_error_on_unicode_escape_sequence()
     }
 
     fn parse_jsx_attributes(&mut self) -> P<Node> {
@@ -1356,10 +1414,10 @@ impl Parser {
     fn parse_jsx_attribute_name(&mut self) -> P<Node> {
         let pos = self.node_pos();
         self.scan_jsx_identifier();
-        let attr_name = self.parse_identifier_name_error_on_unicode_escape_sequence();
+        let attr_name = self.parse_jsx_identifier_name();
         if self.parse_optional(Kind::ColonToken) {
             self.scan_jsx_identifier();
-            let name = self.parse_identifier_name_error_on_unicode_escape_sequence();
+            let name = self.parse_jsx_identifier_name();
             let node = self.factory.new_jsx_namespaced_name(attr_name, name);
             return self.finish_node(node, pos);
         }
@@ -1577,7 +1635,7 @@ impl Parser {
         expression
     }
 
-    fn next_token_is_dot(&mut self) -> bool {
+    pub(crate) fn next_token_is_dot(&mut self) -> bool {
         self.next_token() == Kind::DotToken
     }
 
@@ -1600,6 +1658,31 @@ impl Parser {
             let start_pos = self.node_pos();
             let type_arguments = self.try_parse_type_arguments_in_expression();
             if type_arguments.is_some() {
+                if self.is_template_start_of_tagged_template() {
+                    // A template following `super<...>` parses as a tagged template whose tag is a recovered
+                    // `super.` property access. End the property access at `super` with a missing identifier
+                    // at `startPos`, and place the type arguments on the tagged template so they stay inside
+                    // the AST with non-overlapping ranges. Only the missing member access is reported, as for
+                    // `super` followed by a template without type arguments.
+                    self.parse_error_at_current_token(
+                        &diagnostics::X_SUPER_MUST_BE_FOLLOWED_BY_AN_ARGUMENT_LIST_OR_MEMBER_ACCESS,
+                        &[],
+                    );
+                    let name = self.create_missing_identifier_at(start_pos);
+                    let node = self.factory.new_property_access_expression(
+                        expression,
+                        None, /*questionDotToken*/
+                        name,
+                        NodeFlags::None,
+                    );
+                    let access = self.finish_node_with_end(node, pos, start_pos);
+                    return self.parse_tagged_template_rest(
+                        pos,
+                        access,
+                        None, /*questionDotToken*/
+                        type_arguments,
+                    );
+                }
                 let end = self.node_pos();
                 self.parse_error_at(
                     start_pos,
@@ -1607,11 +1690,9 @@ impl Parser {
                     &diagnostics::X_SUPER_MAY_NOT_USE_TYPE_ARGUMENTS,
                     &[],
                 );
-                if !self.is_template_start_of_tagged_template() {
-                    let node =
-                        self.factory.new_expression_with_type_arguments(expression, type_arguments);
-                    expression = self.finish_node(node, pos);
-                }
+                let node =
+                    self.factory.new_expression_with_type_arguments(expression, type_arguments);
+                expression = self.finish_node(node, pos);
             }
         }
         if self.token == Kind::OpenParenToken
@@ -1868,8 +1949,13 @@ impl Parser {
 
     fn is_start_of_optional_property_or_element_access_chain(&mut self) -> bool {
         self.token == Kind::QuestionDotToken
-            && self
-                .look_ahead(Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template)
+            && (self
+                .scanner
+                .byte_after_token()
+                .is_some_and(|b| scanner::is_ascii_identifier_start(b) || b == b'[')
+                || self.look_ahead(
+                    Parser::next_token_is_identifier_or_keyword_or_open_bracket_or_template,
+                ))
     }
 
     fn next_token_is_identifier_or_keyword_or_open_bracket_or_template(&mut self) -> bool {
@@ -2034,7 +2120,8 @@ impl Parser {
                     if is_optional_chain { NodeFlags::OptionalChain } else { NodeFlags::None },
                 );
                 let node = self.finish_node(node, pos);
-                expression = self.check_js_syntax(node);
+                let node = self.check_js_syntax(node);
+                expression = self.check_common_js_module_indicator(node);
                 Self::unparse_expression_with_type_arguments(
                     Some(inner),
                     type_arguments,
@@ -2457,8 +2544,7 @@ impl Parser {
         }
         let node_pos = self.node_pos();
         self.parse_error_at(node_pos, node_pos, &diagnostics::EXPRESSION_EXPECTED, &[]);
-        let node = self.factory.new_missing_declaration(modifiers);
-        self.finish_node(node, pos)
+        self.create_missing_identifier()
     }
 
     fn unparse_expression_with_type_arguments(
@@ -2524,7 +2610,7 @@ impl Parser {
         let pos = self.node_pos();
         let result = self.factory.new_keyword_expression(self.token);
         self.next_token();
-        self.finish_node(result, pos)
+        self.finish_leaf_node(result, pos)
     }
 
     pub(crate) fn parse_literal_expression(&mut self) -> P<Node> {
@@ -2544,7 +2630,7 @@ impl Parser {
             _ => panic!("Unhandled case in parseLiteralExpression"),
         };
         self.next_token();
-        self.finish_node(result, pos)
+        self.finish_leaf_node(result, pos)
     }
 
     pub(crate) fn parse_identifier_name_error_on_unicode_escape_sequence(&mut self) -> P<Node> {
@@ -2628,7 +2714,7 @@ impl Parser {
             let end = self.scanner.token_end();
             self.next_token_without_check();
             let id = self.new_source_identifier(text, TextRange::new(pos, end));
-            return self.finish_node(id, pos);
+            return self.finish_leaf_node(id, pos);
         }
         self.create_missing_identifier_with_diagnostic(
             diagnostic_message,
@@ -2706,15 +2792,31 @@ impl Parser {
         self.finish_node_with_end(node, pos, end)
     }
 
+    /// `finish_node` for a node kind without children (names, tokens, literals): no parent pass.
+    pub(crate) fn finish_leaf_node(&mut self, node: P<Node>, pos: u32) -> P<Node> {
+        if cfg!(debug_assertions) {
+            let has_child = node.for_each_child_static(&mut |_: P<Node>| true);
+            assert!(!has_child, "finish_leaf_node: {:?} has children", node.kind());
+        }
+        let end = self.node_pos();
+        self.set_finished_node_data(node, pos, end);
+        node
+    }
+
     pub(crate) fn finish_node_with_end(&mut self, node: P<Node>, pos: u32, end: u32) -> P<Node> {
+        self.set_finished_node_data(node, pos, end);
+        self.override_parent_in_immediate_children(node);
+        node
+    }
+
+    #[inline]
+    fn set_finished_node_data(&mut self, node: P<Node>, pos: u32, end: u32) {
         node.set_loc(TextRange::new(pos, end));
         node.set_flags(node.flags() | self.context_flags);
         if self.has_parse_error {
             node.set_flags(node.flags() | NodeFlags::ThisNodeHasError);
             self.has_parse_error = false;
         }
-        self.override_parent_in_immediate_children(node);
-        node
     }
 
     pub(crate) fn override_parent_in_immediate_children(&mut self, node: P<Node>) {
@@ -2731,7 +2833,24 @@ impl Parser {
         self.next_token() == Kind::SlashToken
     }
 
-    pub(crate) fn scan_type_member_start(&mut self) -> bool {
+    /// Go `p.lookAhead((*Parser).scanTypeMemberStart)`. Decides without the lookahead when the current token, or a
+    /// property name and the byte after it, already gives the answer.
+    pub(crate) fn is_type_member_start(&mut self) -> bool {
+        match self.token {
+            Kind::OpenParenToken
+            | Kind::LessThanToken
+            | Kind::GetKeyword
+            | Kind::SetKeyword
+            | Kind::OpenBracketToken => true,
+            _ if !self.is_literal_property_name() => false,
+            _ => {
+                matches!(self.scanner.byte_after_token(), Some(b':' | b'(' | b',' | b';'))
+                    || self.look_ahead(Parser::scan_type_member_start)
+            }
+        }
+    }
+
+    fn scan_type_member_start(&mut self) -> bool {
         // Return true if we have the start of a signature member
         if self.token == Kind::OpenParenToken
             || self.token == Kind::LessThanToken
@@ -2768,7 +2887,27 @@ impl Parser {
         false
     }
 
-    pub(crate) fn scan_class_member_start(&mut self) -> bool {
+    /// Go `p.lookAhead((*Parser).scanClassMemberStart)`. Decides without the lookahead when the current token, or a
+    /// keyword and the byte after it, already gives the answer.
+    pub(crate) fn is_class_member_start(&mut self) -> bool {
+        match self.token {
+            Kind::AtToken
+            | Kind::AsteriskToken
+            | Kind::OpenBracketToken
+            | Kind::GetKeyword
+            | Kind::SetKeyword => true,
+            _ if !self.is_literal_property_name() => false,
+            // A name that is not a keyword is always the start of a member.
+            token => {
+                !ast::is_keyword(token)
+                    || ast::is_class_member_modifier(token)
+                    || matches!(self.scanner.byte_after_token(), Some(b'(' | b':'))
+                    || self.look_ahead(Parser::scan_class_member_start)
+            }
+        }
+    }
+
+    fn scan_class_member_start(&mut self) -> bool {
         let mut id_token = Kind::Unknown;
         if self.token == Kind::AtToken {
             return true;
@@ -2922,6 +3061,32 @@ impl Parser {
     }
 
     pub(crate) fn is_start_of_declaration(&mut self) -> bool {
+        // Skip the lookahead when the current token, or the byte that starts the next one, decides it.
+        match self.token {
+            Kind::VarKeyword
+            | Kind::LetKeyword
+            | Kind::ConstKeyword
+            | Kind::FunctionKeyword
+            | Kind::ClassKeyword
+            | Kind::EnumKeyword => return true,
+            // A string, `{`, or any identifier or keyword.
+            Kind::ImportKeyword
+                if self.scanner.byte_after_token_and_space().is_some_and(|b| {
+                    scanner::is_ascii_identifier_start(b) || matches!(b, b'"' | b'\'' | b'{')
+                }) =>
+            {
+                return true;
+            }
+            // An identifier on the same line; no keyword starts with these.
+            Kind::InterfaceKeyword | Kind::TypeKeyword
+                if self.scanner.byte_after_token_and_space().is_some_and(|b| {
+                    scanner::is_ascii_identifier_start(b) && !b.is_ascii_lowercase()
+                }) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
         self.look_ahead(Parser::scan_start_of_declaration)
     }
 
@@ -3303,6 +3468,14 @@ impl Parser {
     }
 
     pub(crate) fn is_await_using_declaration(&mut self) -> bool {
+        // Only a name that starts with "u" can be `using`.
+        if self
+            .scanner
+            .byte_after_token_and_space()
+            .is_some_and(|b| b != b'u' && scanner::is_ascii_identifier_start(b) || b == b'(')
+        {
+            return false;
+        }
         self.look_ahead(Parser::next_is_using_keyword_then_binding_identifier_or_start_of_object_destructuring_on_same_line)
     }
 
@@ -3897,7 +4070,7 @@ fn extract_pragmas(comment_range: ast::CommentRange, text: &str) -> Vec<ast::Pra
                             comment_range.pos() + pos as u32 + 1,
                             comment_range.pos() + pos as u32 + 1 + value.len() as u32,
                         ),
-                        name: arg_name.clone(),
+                        name: arg_name,
                         value: value.to_string(),
                     },
                 );
@@ -3937,7 +4110,7 @@ fn extract_pragmas(comment_range: ast::CommentRange, text: &str) -> Vec<ast::Pra
                 continue;
             }
             let line_end = line_end_pos(text, pos);
-            let pragma_name = text[name_pos..name_end].to_lowercase();
+            let pragma_name = tsrs_core::stringutil::go_strings_to_lower(&text[name_pos..name_end]);
             if pragma_name == "jsx"
                 || pragma_name == "jsxfrag"
                 || pragma_name == "jsximportsource"
@@ -3959,7 +4132,7 @@ fn extract_pragmas(comment_range: ast::CommentRange, text: &str) -> Vec<ast::Pra
                             value: text[start..arg_end].to_string(),
                         },
                     );
-                    pragmas.push(ast::Pragma { comment_range, name: pragma_name.clone(), args });
+                    pragmas.push(ast::Pragma { comment_range, name: pragma_name, args });
                 }
             }
             pos = line_end;

@@ -113,8 +113,9 @@ fn memory_used_bytes() -> u64 {
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_family = "wasm")))]
 fn memory_used_bytes() -> u64 {
     let pid = std::process::id().to_string();
-    std::process::Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid])
+    let mut ps = std::process::Command::new("ps");
+    tsrs_core::sigmask::restore_in_child(&mut ps);
+    ps.args(["-o", "rss=", "-p", &pid])
         .output()
         .ok()
         .and_then(|o| tsrs_core::utf8::into_string(o.stdout).ok())

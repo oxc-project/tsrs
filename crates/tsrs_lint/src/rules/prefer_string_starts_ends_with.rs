@@ -1,3 +1,4 @@
+use rustc_hash::FxHashSet;
 use tsrs_ast::{self as ast, Kind, Node, SourceFile};
 use tsrs_checker::Checker;
 use tsrs_core::{P, json::Value};
@@ -98,28 +99,30 @@ fn static_number(node: P<Node>) -> Option<f64> {
     None
 }
 
-fn variable_initializer(checker: &mut Checker, node: P<Node>) -> Option<P<Node>> {
-    let declaration = checker.get_symbol_at_location_exported(node)?.value_declaration()?;
-    if declaration.kind() != Kind::VariableDeclaration {
-        return None;
+fn resolve_constant(checker: &mut Checker, mut node: P<Node>) -> Option<P<Node>> {
+    let mut seen = FxHashSet::default();
+    loop {
+        node = ast::skip_parentheses(node);
+        let Some(initializer) = utils::get_constant_variable_initializer(checker, node) else {
+            return Some(node);
+        };
+        if !seen.insert(initializer) {
+            return None;
+        }
+        node = initializer;
     }
-    declaration.initializer()
 }
 
 fn static_string(checker: &mut Checker, node: P<Node>) -> Option<&'static str> {
-    let node = ast::skip_parentheses(node);
-    match node.kind() {
-        Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral => Some(node.text()),
-        Kind::Identifier => {
-            let initializer = variable_initializer(checker, node)?;
-            static_string(checker, initializer)
-        }
-        _ => None,
-    }
+    let node = resolve_constant(checker, node)?;
+    matches!(node.kind(), Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral)
+        .then(|| node.text())
 }
 
 fn get_nullish_kind(checker: &mut Checker, node: P<Node>) -> NullishKind {
-    let node = ast::skip_parentheses(node);
+    let Some(node) = resolve_constant(checker, node) else {
+        return NullishKind::Unknown;
+    };
     if node.kind() == Kind::NullKeyword {
         return NullishKind::Null;
     }
@@ -127,11 +130,6 @@ fn get_nullish_kind(checker: &mut Checker, node: P<Node>) -> NullishKind {
         || node.kind() == Kind::Identifier && node.text() == "undefined"
     {
         return NullishKind::Undefined;
-    }
-    if node.kind() == Kind::Identifier
-        && let Some(initializer) = variable_initializer(checker, node)
-    {
-        return get_nullish_kind(checker, initializer);
     }
     NullishKind::Unknown
 }
@@ -193,7 +191,7 @@ fn parse_reg_exp_text(pattern: &str) -> Option<String> {
 }
 
 fn parse_reg_exp(checker: &mut Checker, node: P<Node>) -> Option<ParsedRegExp> {
-    let node = ast::skip_parentheses(node);
+    let node = resolve_constant(checker, node)?;
     let (pattern, flags) = match node.kind() {
         Kind::RegularExpressionLiteral => {
             split_regex_literal(node.as_regular_expression_literal().text())?
@@ -216,10 +214,6 @@ fn parse_reg_exp(checker: &mut Checker, node: P<Node>) -> Option<ParsedRegExp> {
                 ""
             };
             (args[0].text(), flags)
-        }
-        Kind::Identifier => {
-            let initializer = variable_initializer(checker, node)?;
-            return parse_reg_exp(checker, initializer);
         }
         _ => return None,
     };

@@ -9,7 +9,7 @@ use tsrs_ipc as ipc;
 use tsrs_spanmap::{MappingError, SpanMap};
 use tsrs_tsoptions::{Mapper, OptionPathSegment};
 
-use crate::hostimpl::{DiagnosticDirectivePolicy, PositionEncoding};
+use crate::protocol_generated::{DiagnosticDirectivePolicy, PositionEncoding};
 
 // TransformErrorKind identifies the stage at which a content mapper transform failed.
 // host.go:14
@@ -237,7 +237,8 @@ impl InitializeError {
 pub struct TransformResultFiles {
     // Text is the virtual TypeScript source text that is parsed into the program.
     pub text: String,
-    // VirtualExtension determines how Text is parsed.
+    // VirtualExtension determines how Text is parsed. Its module format must match the declaration
+    // output determined by OutputExtensions and the declaration's package.json scope.
     pub virtual_extension: String,
     // Diagnostics are syntax errors in the original content.
     pub diagnostics: Vec<P<ast::Diagnostic>>,
@@ -324,6 +325,42 @@ pub struct Timings {
 
 impl Timings {
     // Since returns the non-negative operation delta since previous.
+    // host.go:245
+    #[must_use]
+    pub fn since(&self, previous: &Timings) -> Timings {
+        let mut result = Timings {
+            mappers: OrderedMap::with_capacity_and_hasher(
+                self.mappers.len(),
+                rustc_hash::FxBuildHasher,
+            ),
+            request_wait: self.request_wait.saturating_sub(previous.request_wait),
+        };
+        result.mappers.extend(self.mappers.iter().map(|(identity, current)| {
+            let before = previous.mappers.get(identity).copied().unwrap_or_default();
+            (
+                identity.clone(),
+                MapperTimings {
+                    spawn: operation_timing_since(current.spawn, before.spawn),
+                    initialize: operation_timing_since(current.initialize, before.initialize),
+                    open_project: operation_timing_since(current.open_project, before.open_project),
+                    close_project: operation_timing_since(
+                        current.close_project,
+                        before.close_project,
+                    ),
+                    transform: operation_timing_since(current.transform, before.transform),
+                },
+            )
+        }));
+        result
+    }
+}
+
+// host.go:264
+fn operation_timing_since(current: OperationTiming, previous: OperationTiming) -> OperationTiming {
+    OperationTiming {
+        count: current.count - current.count.min(previous.count),
+        duration: current.duration.saturating_sub(previous.duration),
+    }
 }
 
 // Project is the project-scoped view of a Host. It owns mapper configuration handles and provides the
@@ -347,6 +384,10 @@ pub trait Project: Send + Sync {
     // It returns an error if project configuration cannot be opened or validated.
     // host.go:284
     fn watched_files(&self) -> Result<Vec<String>, Error>;
+    fn collect_watched_files(&self, files: &mut Vec<String>) -> Result<(), Error> {
+        files.extend(self.watched_files()?);
+        Ok(())
+    }
     // Diagnostics returns option diagnostics cached by mapper projects that have already been opened.
     // host.go:286
     fn diagnostics(&self) -> Vec<OptionDiagnostic>;
@@ -521,9 +562,12 @@ impl Error {
     }
 
     // Go `errors.Is(err, ErrProjectUnavailable)`.
+    pub fn is_project_unavailable(&self) -> bool {
+        self.chain().any(|error| matches!(error, Self::ProjectUnavailable))
+    }
 
     // Go `errors.Is(err, sentinel)` for the sentinels of package ipc (io.EOF, ipc.ErrConnClosed,
-    // context.DeadlineExceeded).
+    // context.Canceled, context.DeadlineExceeded).
     pub(crate) fn is(&self, tag: ipc::ErrorTag) -> bool {
         self.chain().any(|err| matches!(err, Error::Ipc(err) if err.is(tag)))
     }

@@ -104,6 +104,8 @@ bitflags! {
         const DoNotIncludeSymbolChain = 1 << 2;
         const AllowUnresolvedNames = 1 << 3;
         const RewriteModuleSpecifiers = 1 << 4;
+        // tsrs-only: comments that tell more than the types do (shapetext.rs, `EmitOptions::shape_text`).
+        const ShapeText = 1 << 5;
     }
 }
 

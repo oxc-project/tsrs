@@ -12,11 +12,12 @@
 // installed from the same dist directory. The binary inside the platform package is whatever --binary packed (normally the
 // tsrs release build; any TypeScript 7 `--api`-compatible binary, e.g. a pinned tsgo, also works for comparison).
 
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import childProcess, { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import module from "node:module";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import url, { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
@@ -51,7 +52,7 @@ try {
 
     const { default: getExePath } = await import(pathToFileURL(path.join(dir, "node_modules/tsrs/lib/getExePath.js")));
     const { getPlatformPackageName } = await import(pathToFileURL(path.join(dir, "node_modules/tsrs/lib/platform.js")));
-    const exe = getExePath();
+    const exe = getExePath({ fs, module, path, url });
     if (args.includes("--noembed")) {
         const binary = fs.readFileSync(exe);
         for (const name of ["lib.es5.d.ts", "lib.dom.d.ts"]) {
@@ -66,7 +67,7 @@ try {
     console.log(cliVersion);
 
     // CLI/API keep using tsrs; Windows also ships the executable name VS Code discovers.
-    const nativeExe = path.join(dir, "node_modules", getPlatformPackageName(), process.platform === "win32" ? "tsrs.exe" : "tsrs");
+    const nativeExe = path.join(dir, "node_modules", getPlatformPackageName({ fs, childProcess }), process.platform === "win32" ? "tsrs.exe" : "tsrs");
     if (fs.realpathSync(nativeExe) !== fs.realpathSync(exe)) throw new Error("CLI/API must resolve the tsrs executable");
     const sdk = process.platform === "win32" ? path.join(path.dirname(nativeExe), "tsgo.exe") : path.join(dir, "node_modules/tsrs/tsdk/tsgo");
     if (process.platform === "win32" && !fs.readFileSync(sdk).equals(fs.readFileSync(nativeExe))) {
@@ -94,6 +95,20 @@ try {
     }));
     run(bin, ["-p", "tsconfig.json"], { shell: process.platform === "win32" });
     console.log("typecheck ok: API declarations from a nodenext consumer");
+
+    // `tsrs-lint` (`tsrs --lint`) as oxlint runs it: the request on stdin, protocol frames on stdout.
+    fs.mkdirSync(path.join(dir, "lint"));
+    fs.writeFileSync(path.join(dir, "lint", "tsconfig.json"), JSON.stringify({ compilerOptions: { strict: true, target: "es2022", types: [] }, include: ["*.ts"] }));
+    fs.writeFileSync(path.join(dir, "lint", "floating.ts"), "declare function load(): Promise<number>;\nexport async function run() {\n    load();\n}\n");
+    const lintBin = path.join(dir, "node_modules", ".bin", process.platform === "win32" ? "tsrs-lint.cmd" : "tsrs-lint");
+    const request = { version: 2, configs: [{ file_paths: [path.join(dir, "lint", "floating.ts")], rules: [{ name: "no-floating-promises" }] }] };
+    const lint = spawnSync(lintBin, ["headless"], { cwd: dir, input: JSON.stringify(request), shell: process.platform === "win32" });
+    const frames = [];
+    for (let bytes = lint.stdout ?? Buffer.alloc(0); bytes.length >= 5; bytes = bytes.subarray(5 + bytes.readUInt32LE(0))) frames.push(bytes[4]);
+    if (lint.status !== 0 || frames.join() !== "1") {
+        throw new Error(`tsrs-lint: expected exit 0 and one diagnostic frame, got ${lint.status} [${frames}]\n${lint.stderr}`);
+    }
+    console.log("lint ok: tsrs-lint headless reports the floating promise");
 
     if (!cliOnly) fs.copyFileSync(path.join(here, "smoke", "consumer.mjs"), path.join(dir, "consumer.mjs"));
     for (const node of nodes) {

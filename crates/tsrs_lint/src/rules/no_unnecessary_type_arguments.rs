@@ -17,9 +17,12 @@ fn is_type_context_declaration(node: P<Node>) -> bool {
 fn is_in_type_context(node: P<Node>) -> bool {
     node.kind() == Kind::TypeReference
         || node.parent().is_some_and(|parent| {
-            matches!(parent.kind(), Kind::InterfaceDeclaration | Kind::TypeReference)
-                || (parent.kind() == Kind::HeritageClause
-                    && parent.as_heritage_clause().token == Kind::ImplementsKeyword)
+            parent.kind() == Kind::TypeReference
+                || parent.kind() == Kind::HeritageClause
+                    && (parent.as_heritage_clause().token == Kind::ImplementsKeyword
+                        || parent.parent().is_some_and(|clause_owner| {
+                            clause_owner.kind() == Kind::InterfaceDeclaration
+                        }))
         })
 }
 
@@ -55,13 +58,18 @@ fn type_parameters_from_type(
                 | Kind::ClassDeclaration
                 | Kind::ClassExpression
         ) {
-            return declaration.type_parameters();
+            let parameters = declaration.type_parameters();
+            if !parameters.is_empty() {
+                return parameters;
+            }
+            continue;
         }
         if declaration.kind() == Kind::VariableDeclaration {
             let ty = context.checker.get_type_of_symbol_exported(symbol);
             let signatures = context.checker.get_signatures_of_type(ty, SignatureKind::Construct);
             if let Some(declaration) =
                 signatures.first().and_then(|signature| signature.declaration())
+                && !declaration.type_parameters().is_empty()
             {
                 return declaration.type_parameters();
             }
@@ -124,7 +132,12 @@ fn constructor_arguments_can_infer(
     else {
         return false;
     };
-    declaration.parameters().iter().any(|parameter| {
+    let arguments = node.arguments();
+    let mut formal_parameters = declaration.parameters();
+    if !arguments.iter().any(|argument| argument.kind() == Kind::SpreadElement) {
+        formal_parameters = &formal_parameters[..arguments.len().min(formal_parameters.len())];
+    }
+    formal_parameters.iter().any(|parameter| {
         parameter.type_node().is_some_and(|ty| references_type_parameter(context, ty, &symbols))
     })
 }
@@ -222,6 +235,9 @@ impl Rule for NoUnnecessaryTypeArguments {
     fn visit(&mut self, listener: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
         let (arguments, parameters) = match listener {
             Listener::Enter(Kind::ExpressionWithTypeArguments) => {
+                if node.parent().is_none_or(|parent| parent.kind() != Kind::HeritageClause) {
+                    return;
+                }
                 let expression = node.as_expression_with_type_arguments();
                 (
                     expression.type_arguments(),

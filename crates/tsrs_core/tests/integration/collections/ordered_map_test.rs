@@ -73,3 +73,21 @@ fn test_diff() {
     );
     assert_eq!(log, vec!["+c4", "-a1", "~b23"]);
 }
+
+// ordered_map_test.go:228
+#[test]
+fn test_ordered_map_delete_suffix() {
+    let mut m: OrderedMap<i32, &str> =
+        OrderedMap::from_iter([(1, "one"), (2, "two"), (3, "three"), (4, "four")]);
+    for key in [4, 3, 2] {
+        let want = m.get(&key).copied();
+        let value = m.shift_remove(&key);
+        assert!(value.is_some());
+        assert_eq!(value, want);
+        assert!(!m.contains_key(&key));
+    }
+    assert_eq!(m.len(), 1);
+    assert_eq!(m.keys().copied().collect::<Vec<_>>(), vec![1]);
+    m.insert(2, "new");
+    assert_eq!(m.values().copied().collect::<Vec<_>>(), vec!["one", "new"]);
+}

@@ -1,0 +1,8 @@
+listed.ts(10,18): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+listed.ts(10,40): error TS2339: Property 'x' does not exist on type 'Lit<"a">'.
+never.ts(8,3): error TS2339: Property 'foo' does not exist on type 'Box<"b">'.
+never.ts(11,21): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+never.ts(11,46): error TS2339: Property 'x' does not exist on type 'Lit<"a", 1>'.
+never.ts(11,67): error TS2339: Property 'x' does not exist on type 'Lit<"a", "a">'.
+replaced.ts(10,18): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+replaced.ts(10,40): error TS2339: Property 'x' does not exist on type 'Lit<"b">'.

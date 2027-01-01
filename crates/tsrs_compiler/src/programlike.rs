@@ -105,7 +105,7 @@ impl ProgramLike for &'static CompilerProgram {
         CompilerProgram::get_suggestion_diagnostics(self, ctx, file)
     }
     fn emit(&self, ctx: &Context, options: EmitOptions) -> Option<EmitResult> {
-        Some(CompilerProgram::emit(self, ctx, &options))
+        CompilerProgram::emit(self, ctx, &options)
     }
     fn common_source_directory(&self) -> String {
         CompilerProgram::common_source_directory(self).to_string()
@@ -142,6 +142,9 @@ pub fn get_diagnostics_of_any_program_like(
             get_semantic_diagnostics,
         );
     }
+    if ctx.is_canceled() {
+        return Vec::new();
+    }
     let mut all_diagnostics = program.get_config_file_parsing_diagnostics();
     let config_file_parsing_diagnostics_length = all_diagnostics.len();
 
@@ -151,10 +154,20 @@ pub fn get_diagnostics_of_any_program_like(
         Option<P<SourceFile>>,
     ) -> Vec<
         P<Diagnostic>,
-    >| match files {
-        None => diagnostics.extend(get_diagnostics(ctx, None)),
-        Some(files) => {
-            diagnostics.extend(files.iter().flat_map(|&file| get_diagnostics(ctx, Some(file))));
+    >| {
+        if ctx.is_canceled() {
+            return;
+        }
+        match files {
+            None => diagnostics.extend(get_diagnostics(ctx, None)),
+            Some(files) => {
+                for &file in files {
+                    if ctx.is_canceled() {
+                        break;
+                    }
+                    diagnostics.extend(get_diagnostics(ctx, Some(file)));
+                }
+            }
         }
     };
 

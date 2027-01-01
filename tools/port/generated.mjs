@@ -41,6 +41,8 @@ try {
     "tools/gen-tsoptions/gen_decls.mjs",
     "--vars",
     "commonOptionsWithBuild,optionsForCompiler",
+    "--model",
+    "ts-ref/tools/scripts/tsc/options.ts",
     go,
   ]);
   generated("crates/tsrs_tsoptions/src/declsbuild.rs", [

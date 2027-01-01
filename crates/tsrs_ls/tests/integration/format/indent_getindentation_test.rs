@@ -25,3 +25,18 @@ fn test_get_indentation_for_named_imports_position() {
 
     assert_eq!(indent, 4, "Expected indentation 4, got {indent} (lineStart={line_start})");
 }
+
+// Go's getCommentIndent subtracts 1 from the position's line, which gives -1 for a comment on the first line; tsrs
+// panicked there ("an enclosing comment has a preceding line"). The expected values are Go's `GetIndentation`.
+#[test]
+fn test_get_indentation_in_comment_on_first_line() {
+    let options = lsutil::get_default_format_code_settings();
+    for (text, position, expected) in [
+        ("/* a b c */ let x = 1;", 5, 0),
+        ("  /* a b c */ let x = 1;", 7, 2),
+        ("/* a\n b */ let x = 1;", 3, 0),
+    ] {
+        let source_file = parse_for_test("/test.ts", text, ScriptKind::TS);
+        assert_eq!(get_indentation(position, source_file, &options, true), expected, "{text:?}");
+    }
+}

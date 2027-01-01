@@ -7,8 +7,7 @@ use tsrs_ipc as ipc;
 use tsrs_spanmap::{Feature, Kind, Segment};
 
 use crate::protocol::{
-    TestHandler, initialize_result, marshal_span_map, no_notifications, quote, unexpected_method,
-    unmarshal_params,
+    TestHandler, initialize_result, no_notifications, quote, unexpected_method, unmarshal_params,
 };
 
 // lisp.go:13
@@ -38,17 +37,18 @@ impl ipc::Handler for LispHandler {
                         kind,
                         features: Feature::All,
                     };
-                let mappings = marshal_span_map(&[
+                let mappings = tsrs_spanmap::new(&[
                     segment(0, 3, 1, 2, Kind::ALIAS),
                     segment(4, 5, 3, 4, Kind::VERBATIM),
                     segment(7, 8, 5, 6, Kind::VERBATIM),
                     segment(10, 16, 7, 13, Kind::VERBATIM),
-                ])?;
+                ])
+                .tuples();
                 Ok(TransformResult {
                     mapped_output: MappedOutput {
                         text: r#"add(1, 2, "oops");"#.to_string(),
                         extension: ".ts".to_string(),
-                        mappings: Some(mappings),
+                        mappings,
                         ..Default::default()
                     },
                     ..Default::default()

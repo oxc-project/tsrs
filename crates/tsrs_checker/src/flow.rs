@@ -68,10 +68,11 @@ impl Checker {
     }
 
     // flow.go:52
+    #[inline]
     fn get_flow_state(&mut self) -> P<FlowState> {
         let f = match self.free_flow_state {
             Some(f) => f,
-            None => P::new(FlowState::default()),
+            None => new_flow_state(),
         };
         self.free_flow_state = f.next.get();
         f
@@ -88,7 +89,7 @@ impl Checker {
         f.shared_flow_start.set(0);
         f.reduce_labels.borrow_mut().clear();
         f.memo_key_state.set(0);
-        f.memo_used.set(false);
+        f.memo_used.borrow_mut().clear();
         f.memo_aborted.set(false);
         f.memo_faithful.set(false);
         f.impure_shared.set(0);
@@ -117,6 +118,39 @@ impl Checker {
         self.get_flow_type_of_reference_ex(reference, declared_type, declared_type, None, None)
     }
 
+    // Fast scheduling can visit a default library after a user's top-level flow depth limit.
+    // Its computed member names still need their unique-symbol types. A terminal Start has
+    // no predecessors or enclosing flow to traverse. Keep Go's bailout for every other walk.
+    fn can_resolve_library_name_after_flow_limit(
+        &self,
+        reference: P<Node>,
+        flow: Option<P<FlowNode>>,
+    ) -> bool {
+        if tsrs_core::compat::go_compatible_history()
+            || !flow.is_some_and(|f| f.flags().intersects(FlowFlags::Start) && f.node().is_none())
+        {
+            return false;
+        }
+        let access = match reference.kind() {
+            Kind::PropertyAccessExpression => reference,
+            Kind::Identifier => match reference.parent() {
+                Some(p)
+                    if ast::is_property_access_expression(p)
+                        && p.expression() == Some(reference) =>
+                {
+                    p
+                }
+                _ => return false,
+            },
+            _ => return false,
+        };
+        access.expression().is_some_and(ast::is_identifier)
+            && access.parent().is_some_and(ast::is_computed_property_name)
+            && ast::get_source_file_of_node(access).is_some_and(|f| {
+                f.is_declaration_file() && self.program.is_source_file_default_library(f.path())
+            })
+    }
+
     // flow.go:81
     pub(crate) fn get_flow_type_of_reference_ex(
         &mut self,
@@ -126,16 +160,13 @@ impl Checker {
         flow_container: Option<P<Node>>,
         flow_node: Option<P<FlowNode>>,
     ) -> P<Type> {
-        if self.flow_analysis_disabled {
+        let flow_node = flow_node.or_else(|| get_flow_node_of_node(reference));
+        if self.flow_analysis_disabled
+            && !self.can_resolve_library_name_after_flow_limit(reference, flow_node)
+        {
             return self.error_type;
         }
-        let flow_node = match flow_node {
-            Some(flow_node) => flow_node,
-            None => match get_flow_node_of_node(reference) {
-                Some(flow_node) => flow_node,
-                None => return declared_type,
-            },
-        };
+        let Some(flow_node) = flow_node else { return declared_type };
         let f = self.get_flow_state();
         f.reference.set(Some(reference));
         f.declared_type.set(Some(declared_type));
@@ -190,7 +221,7 @@ impl Checker {
             // keeps their shared nodes in sharedFlows, so it may not be this deep here: walk again without the memo.
             self.shared_flows.truncate(f.shared_flow_start.get());
             f.memo_aborted.set(false);
-            f.memo_used.set(false);
+            f.memo_used.borrow_mut().clear();
             f.memo_faithful.set(true);
             f.impure_shared.set(0);
             f.depth.set(0);
@@ -262,7 +293,7 @@ impl Checker {
         let entry_flow = flow;
         let mut flow = flow;
         if f.depth.get() == FLOW_DEPTH_LIMIT {
-            if f.memo_used.get() {
+            if !f.memo_used.borrow().is_empty() {
                 // Go, which walked the sub-graphs this walk took from the memo, may not be this deep here:
                 // get_flow_type_of_reference_ex walks again without the memo.
                 f.memo_aborted.set(true);
@@ -271,6 +302,7 @@ impl Checker {
             // We have made 2000 recursive invocations. To avoid overflowing the call stack we report an error
             // and disable further control flow analysis in the containing function or module body.
             self.flow_memo.taint(0);
+            self.shared_track.events |= 8; // sharedresults.rs
             self.flow_analysis_disabled = true;
             self.report_flow_control_error(f.ref_node());
             return flow_type_of(self.error_type);
@@ -342,14 +374,13 @@ impl Checker {
                 shared_flow = Some(flow);
             }
             if let Some(memo) = memo
-                && let Some((memo_hit, ends_iteration)) =
+                && let Some(memo_hit) =
                     self.flow_memo_at_node(f, entry_flow, flow, flags, memo.key, entry_depth)
             {
-                if !ends_iteration {
-                    // Go walks on from here and records the last shared node of the whole iteration, which this
-                    // frame does not know; leave the record out (a later visit walks or hits the memo again).
-                    shared_flow = None;
-                }
+                // Go records the last shared node of the whole iteration, which this frame does not know; leave the
+                // record out (a later visit walks or hits the memo again).
+                shared_flow = None;
+                f.memo_used.borrow_mut().push((entry_flow, entry_depth));
                 hit = Some(memo_hit);
                 break flow_type_of(memo_hit.t);
             }
@@ -383,12 +414,15 @@ impl Checker {
         }
         if let Some(hit) = hit {
             // This frame's answer came from the memo: its height is that sub-walk's (iteration adds no depth).
-            f.memo_used.set(true);
             self.flow_memo.raise_height(hit.height);
             self.flow_memo.add_flags(hit.flags());
         }
-        let (taint, height) = self.flow_frame_end(frame);
+        let (mut taint, height) = self.flow_frame_end(frame);
         if let Some(shared_flow) = shared_flow {
+            if f.reduce_depth.get() != 0 {
+                // The type holds only under the reduce labels above, but the rest of the walk reuses it without them.
+                taint.transient = 0;
+            }
             // Record visited node and the associated type in the cache.
             if taint.transient != UNTAINTED {
                 f.impure_shared.set(f.impure_shared.get() + 1);
@@ -403,18 +437,10 @@ impl Checker {
             });
         }
         if let Some(memo) = memo {
-            self.flow_memo_fill(
-                f,
-                memo,
-                entry_flow,
-                flow,
-                entry_depth,
-                t,
-                taint,
-                height,
-                steps,
-                hit,
-            );
+            self.flow_memo_shadow_settle(f, memo, entry_depth, t, taint);
+            if self.flow_memo_keeps(t, taint, height, steps, hit) {
+                self.flow_memo_fill(f, memo, entry_flow, flow, entry_depth, t, taint, height, hit);
+            }
             self.flow_memo.checkpoints.truncate(memo.checkpoints as usize);
         }
         t
@@ -448,8 +474,11 @@ impl Checker {
         } else if flags.intersects(FlowFlags::SwitchClause) {
             t = self.get_type_at_switch_clause(f, flow);
         } else if flags.intersects(FlowFlags::BranchLabel) {
-            let antecedents =
-                get_branch_label_antecedents(flow, &f.reduce_labels.borrow()).unwrap();
+            let antecedents = if f.reduce_depth.get() == 0 {
+                flow.antecedents().unwrap()
+            } else {
+                get_branch_label_antecedents(flow, &f.reduce_labels.borrow()).unwrap()
+            };
             if antecedents.next.get().is_none() {
                 return FlowStep::Next(antecedents.flow);
             }
@@ -470,6 +499,8 @@ impl Checker {
             // memo key does not have; and Go's sharedFlows keep what a shared node got under a reduce label for the
             // rest of the walk.
             self.flow_memo.taint(0);
+            self.flow_memo_catch_up(f);
+            self.shared_track.events |= 16; // sharedresults.rs
             f.reduce_labels.borrow_mut().push(flow.node().unwrap().as_flow_reduce_label_data_p());
             f.reduce_depth.set(f.reduce_depth.get() + 1);
             t = self.get_type_at_flow_node(f, flow.antecedent().unwrap());
@@ -499,11 +530,29 @@ impl Checker {
         FlowStep::Done(t)
     }
 
-    /// Whether to ask the memo before the handler of this node, and its answer (with whether the node ends the
-    /// iteration). A frame asks at its first node, at a node that ends its iteration (a condition, a switch clause,
-    /// a label with more than one antecedent), and at checkpoints: about one in four of the nodes it iterates past,
-    /// chosen by the node itself so that walks starting at different places agree on them. The answer at any of them
-    /// is the frame's answer (the nodes iterated past pass the type on).
+    /// Replays sub-walks that hit the memo so far before descending past a reduce label: Go populates `sharedFlows`
+    /// for those shared nodes without the label and reuses them below. Loop types along the way are already cached,
+    /// so this is short; restarting the whole walk would miss nodes inside loops where Go recorded incomplete types.
+    fn flow_memo_catch_up(&mut self, f: P<FlowState>) {
+        let answered = f.memo_used.take();
+        if answered.is_empty() {
+            return;
+        }
+        let depth = f.depth.get();
+        let was_faithful = f.memo_faithful.replace(true);
+        for (flow, depth) in answered {
+            f.depth.set(depth);
+            self.get_type_at_flow_node(f, flow);
+        }
+        f.depth.set(depth);
+        f.memo_faithful.set(was_faithful);
+    }
+
+    /// Whether to ask the memo before the handler of this node, and its answer. A frame asks at its first node, at a
+    /// node that ends its iteration (a condition, a switch clause, a label with more than one antecedent), and at
+    /// checkpoints: about one in four of the nodes it iterates past, chosen by the node itself so that walks starting
+    /// at different places agree on them. The answer at any of them is the frame's answer (the nodes iterated past
+    /// pass the type on).
     fn flow_memo_at_node(
         &mut self,
         f: P<FlowState>,
@@ -512,7 +561,7 @@ impl Checker {
         flags: FlowFlags,
         key: u128,
         entry_depth: u32,
-    ) -> Option<(MemoHit, bool)> {
+    ) -> Option<MemoHit> {
         let ends_iteration = flags.intersects(FlowFlags::Condition | FlowFlags::SwitchClause)
             || flags.intersects(FlowFlags::BranchLabel | FlowFlags::LoopLabel)
                 && flow.antecedents().is_some_and(|a| a.next.get().is_some());
@@ -528,7 +577,7 @@ impl Checker {
             self.flow_memo.shadow_hits.push(shadow_hit);
             return None;
         }
-        Some((hit, ends_iteration))
+        Some(hit)
     }
 
     fn flow_memo_lookup(
@@ -550,6 +599,24 @@ impl Checker {
         Some(hit)
     }
 
+    /// Whether the memo keeps a frame's answer.
+    #[inline]
+    fn flow_memo_keeps(
+        &self,
+        t: FlowType,
+        taint: FrameTaint,
+        height: u16,
+        steps: u32,
+        hit: Option<MemoHit>,
+    ) -> bool {
+        taint.is_pure()
+            && taint.flags & FLAG_EFFECTS == 0
+            && !t.incomplete
+            && !self.flow_analysis_disabled
+            // A short iteration ending without recursion costs less to walk again than to keep.
+            && !(height == 0 && steps < 4 && hit.is_none())
+    }
+
     /// Stores the frame's answer under its first node, the node that ended its iteration and the checkpoints it
     /// iterated past (the type is the same at all of them; so is the height, iteration adds no depth).
     fn flow_memo_fill(
@@ -562,24 +629,9 @@ impl Checker {
         t: FlowType,
         taint: FrameTaint,
         height: u16,
-        steps: u32,
         hit: Option<MemoHit>,
     ) {
-        self.flow_memo_shadow_settle(f, memo, entry_depth, t, taint);
         let key = memo.key;
-        if !taint.is_pure() {
-            return;
-        }
-        if taint.flags & FLAG_EFFECTS != 0 {
-            return;
-        }
-        if t.incomplete || self.flow_analysis_disabled {
-            return;
-        }
-        if height == 0 && steps < 4 && hit.is_none() {
-            // A short iteration ending without recursion costs less to walk again than to keep.
-            return;
-        }
         if self.flow_memo.mode == FlowMemoMode::Shadow {
             self.flow_memo_shadow_key_bytes(f);
             self.flow_memo.shadow_origin_next = (f.reference.get(), entry_depth);
@@ -603,7 +655,11 @@ impl Checker {
     }
 
     /// Shadow mode: checks the answers the memo had for this frame's nodes against what the frame computed.
-    #[inline]
+    #[expect(
+        clippy::inline_always,
+        reason = "with #[inline] release builds call it once per memo frame: +0.14% instructions on typeorm"
+    )]
+    #[inline(always)]
     fn flow_memo_shadow_settle(
         &mut self,
         f: P<FlowState>,
@@ -613,9 +669,21 @@ impl Checker {
         taint: FrameTaint,
     ) {
         if self.flow_memo.shadow_hits.len() > memo.shadow as usize {
-            for shadow_hit in self.flow_memo.shadow_hits.split_off(memo.shadow as usize) {
-                self.flow_memo_shadow_check(f, entry_depth, t, taint, shadow_hit);
-            }
+            self.flow_memo_shadow_settle_hits(f, memo, entry_depth, t, taint);
+        }
+    }
+
+    #[cold]
+    fn flow_memo_shadow_settle_hits(
+        &mut self,
+        f: P<FlowState>,
+        memo: FrameMemo,
+        entry_depth: u32,
+        t: FlowType,
+        taint: FrameTaint,
+    ) {
+        for shadow_hit in self.flow_memo.shadow_hits.split_off(memo.shadow as usize) {
+            self.flow_memo_shadow_check(f, entry_depth, t, taint, shadow_hit);
         }
     }
 
@@ -661,6 +729,35 @@ impl Checker {
         let ok = self.serialize_flow_memo_key(&mut buf, f);
         assert!(ok, "TSRS_FLOW_MEMO=shadow: a keyed walk's key does not serialize");
         self.flow_memo.key_buf = buf;
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn new_flow_state() -> P<FlowState> {
+    P::new(FlowState::default())
+}
+
+/// The shared nodes that one `isReachableFlowNode` walk found unreachable under reduce labels. Go caches reachability
+/// only without reduce labels, so under them it walks a shared node once per path, and each `if` of a `finally` block
+/// that control never reaches doubles the walk. A path that finds a reachable node ends the walk, so only unreachable
+/// nodes are worth keeping.
+#[derive(Default)]
+struct ReachabilityWalk {
+    /// Result may differ on a later walk (`FlowMemo::last_reachable_by_chance`).
+    by_chance: bool,
+    shared_visits: u32,
+    /// By node and the reduce labels that still apply there.
+    unreachable: FxHashSet<(P<FlowNode>, Vec<P<FlowReduceLabelData>>)>,
+}
+
+impl ReachabilityWalk {
+    /// Counts a visit to a shared node under a reduce label. Nearly every walk ends within a few, which cost less to
+    /// repeat than to keep.
+    fn keeps_unreachable(&mut self) -> bool {
+        const FREE_VISITS: u32 = 64;
+        self.shared_visits = self.shared_visits.saturating_add(1);
+        self.shared_visits > FREE_VISITS
     }
 }
 
@@ -987,6 +1084,7 @@ impl Checker {
                             // Flow memo: whether this inlines depends on how deep the inlining already is, which no
                             // key has.
                             self.flow_memo.taint(0);
+                            self.shared_track.events |= 32; // sharedresults.rs
                         }
                     }
                 }
@@ -1898,8 +1996,8 @@ impl Checker {
                 };
                 c.map_type(t, |c, t| {
                     if c.maybe_type_of_kind(t, TypeFlags::Instantiable) {
-                        let constraint = c.get_base_constraint_of_type(t);
-                        if constraint.is_none() || is_related(c, n, constraint.unwrap()) {
+                        let constraint = c.get_base_constraint_of_type(t).unwrap_or(c.unknown_type);
+                        if is_related(c, n, constraint) {
                             return Some(c.get_intersection_type(&[t, n]));
                         }
                     }
@@ -2475,6 +2573,8 @@ impl Checker {
         if let Some((in_process_types, serial)) = in_process {
             // Everything computed from these types (every frame younger than the loop's stack entry) is transient.
             self.flow_memo.taint(serial);
+            self.shared_track.events |= 64; // sharedresults.rs
+            self.shared_track.loop_serial = self.shared_track.loop_serial.min(serial);
             let union_type = self.get_union_or_evolving_array_type(
                 f,
                 &in_process_types,
@@ -2549,7 +2649,9 @@ impl Checker {
         if first_antecedent_type.incomplete {
             return self.new_flow_type(result, true /*incomplete*/);
         }
-        self.flow_loop_cache.insert(key, result);
+        // Evaluating the loop can cache this key re-entrantly: `for (;;) { p = p; while (u) {} p = has(p) && p; }`.
+        let previous = self.flow_loop_cache.insert(key, result);
+        self.note_replaced_type(previous, result);
         flow_type_of(result)
     }
 
@@ -2762,25 +2864,49 @@ impl Checker {
     pub(crate) fn is_evolving_array_operation_target(&mut self, node: P<Node>) -> bool {
         let root = Self::get_reference_root(node);
         let parent = root.parent().unwrap();
-        let is_length_push_or_unshift = ast::is_property_access_expression(parent)
-            && (parent.name().unwrap().text() == "length"
-                || ast::is_call_expression(parent.parent().unwrap())
-                    && ast::is_identifier(parent.name().unwrap())
-                    && ast::is_push_or_unshift_identifier(parent.name().unwrap()));
-        let is_element_assignment = ast::is_element_access_expression(parent)
-            && parent.expression() == Some(root)
-            && ast::is_binary_expression(parent.parent().unwrap())
-            && parent.parent().unwrap().as_binary_expression().operator_token.kind()
-                == Kind::EqualsToken
-            && parent.parent().unwrap().as_binary_expression().left == parent
-            && !ast::is_assignment_target(parent.parent().unwrap())
-            && {
-                let index_type = self.get_type_of_expression(
-                    parent.as_element_access_expression().argument_expression,
-                );
+        match parent.kind() {
+            Kind::PropertyAccessExpression => {
+                let name = parent.as_property_access_expression().name;
+                if name.kind() == Kind::Identifier {
+                    let ident = name.as_identifier();
+                    if ident.text_len() == 6 && ident.text() == "length" {
+                        return true;
+                    }
+                    return parent.parent().unwrap().kind() == Kind::CallExpression
+                        && ast::is_push_or_unshift_identifier(name);
+                }
+                false
+            }
+            Kind::ElementAccessExpression => {
+                if !Self::is_element_assignment_target(node) {
+                    return false;
+                }
+                let access = parent.as_element_access_expression();
+                let index_type = self.get_type_of_expression(access.argument_expression);
                 self.is_type_assignable_to_kind(index_type, TypeFlags::NumberLike)
-            };
-        is_length_push_or_unshift || is_element_assignment
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `node` is 'x' in an 'x[n] = value' operation: the only case in which
+    /// `is_evolving_array_operation_target` reads types (it relates the type of 'n') and not just the tree.
+    pub(crate) fn is_element_assignment_target(node: P<Node>) -> bool {
+        let root = Self::get_reference_root(node);
+        let parent = root.parent().unwrap();
+        if parent.kind() != Kind::ElementAccessExpression
+            || parent.as_element_access_expression().expression != root
+        {
+            return false;
+        }
+        let grandparent = parent.parent().unwrap();
+        if grandparent.kind() != Kind::BinaryExpression {
+            return false;
+        }
+        let binary = grandparent.as_binary_expression();
+        binary.operator_token.kind() == Kind::EqualsToken
+            && binary.left == parent
+            && !ast::is_assignment_target(grandparent)
     }
 
     // When adding evolving array element types we do not perform subtype reduction. Instead,
@@ -2852,58 +2978,182 @@ impl Checker {
     }
 
     // flow.go:1597
-    pub(crate) fn is_matching_reference(&mut self, source: P<Node>, target: P<Node>) -> bool {
-        match target.kind() {
-            Kind::ParenthesizedExpression | Kind::NonNullExpression => {
-                return self.is_matching_reference(source, target.expression().unwrap());
+    pub(crate) fn is_matching_reference(
+        &mut self,
+        mut source: P<Node>,
+        mut target: P<Node>,
+    ) -> bool {
+        loop {
+            match target.kind() {
+                Kind::ParenthesizedExpression => {
+                    target = target.as_parenthesized_expression().expression();
+                    continue;
+                }
+                Kind::NonNullExpression => {
+                    target = target.as_non_null_expression().expression();
+                    continue;
+                }
+                Kind::BinaryExpression => {
+                    return self.is_matching_reference_slow(source, target);
+                }
+                _ => {}
             }
-            Kind::BinaryExpression => {
-                return ast::is_assignment_expression(target, false)
-                    && self.is_matching_reference(source, target.as_binary_expression().left)
-                    || ast::is_binary_expression(target)
-                        && target.as_binary_expression().operator_token.kind() == Kind::CommaToken
-                        && self
-                            .is_matching_reference(source, target.as_binary_expression().right());
+            match source.kind() {
+                Kind::Identifier => match target.kind() {
+                    Kind::Identifier => {
+                        let source_ident = source.as_identifier();
+                        if source_ident.text_len() == 4 && ast::is_this_in_type_query(source) {
+                            return false;
+                        }
+                        let target_ident = target.as_identifier();
+                        if source_ident.text_len() != target_ident.text_len()
+                            || source_ident.text() != target_ident.text()
+                        {
+                            let source_sym = self.get_resolved_symbol(source);
+                            if source_sym != self.unknown_symbol {
+                                return false;
+                            }
+                            return self.get_resolved_symbol(target) == self.unknown_symbol;
+                        }
+                        return self.get_resolved_symbol(source)
+                            == self.get_resolved_symbol(target);
+                    }
+                    Kind::VariableDeclaration | Kind::BindingElement => {
+                        let name = if target.kind() == Kind::VariableDeclaration {
+                            Some(target.as_variable_declaration().name)
+                        } else {
+                            target.as_binding_element().name
+                        };
+                        if let Some(name) = name
+                            && ast::is_identifier(name)
+                        {
+                            let source_ident = source.as_identifier();
+                            let target_ident = name.as_identifier();
+                            if target_ident.text_len() != source_ident.text_len()
+                                || target_ident.text() != source_ident.text()
+                            {
+                                return false;
+                            }
+                        }
+                        return self.is_matching_declaration_reference(source, target);
+                    }
+                    Kind::ThisKeyword => {
+                        return source.as_identifier().text_len() == 4
+                            && ast::is_this_in_type_query(source);
+                    }
+                    _ => return false,
+                },
+                Kind::PropertyAccessExpression => {
+                    if target.kind() != Kind::PropertyAccessExpression {
+                        if target.kind() == Kind::ElementAccessExpression {
+                            return self.is_matching_reference_slow(source, target);
+                        }
+                        return false;
+                    }
+                    let source_pa = source.as_property_access_expression();
+                    let target_pa = target.as_property_access_expression();
+                    let source_name = source_pa.name;
+                    let target_name = target_pa.name;
+                    if ast::is_identifier(source_name) && ast::is_identifier(target_name) {
+                        let sn = source_name.as_identifier();
+                        let tn = target_name.as_identifier();
+                        if sn.text_len() != tn.text_len() || sn.text() != tn.text() {
+                            return false;
+                        }
+                    } else if source_name.text() != target_name.text() {
+                        return false;
+                    }
+                    source = source_pa.expression;
+                    target = target_pa.expression;
+                }
+                Kind::ThisKeyword => return target.kind() == Kind::ThisKeyword,
+                Kind::SuperKeyword => return target.kind() == Kind::SuperKeyword,
+                _ => return self.is_matching_reference_slow(source, target),
             }
-            _ => {}
+        }
+    }
+
+    #[inline(never)]
+    fn is_matching_declaration_reference(&mut self, source: P<Node>, target: P<Node>) -> bool {
+        if ast::is_this_in_type_query(source) {
+            return false;
+        }
+        let source_symbol = self.get_resolved_symbol(source);
+        let export_symbol =
+            self.get_export_symbol_of_value_symbol_if_exported(Some(source_symbol)).unwrap();
+        Some(export_symbol) == self.get_symbol_of_declaration(target)
+    }
+
+    #[inline(never)]
+    fn is_matching_reference_slow(&mut self, source: P<Node>, target: P<Node>) -> bool {
+        if target.kind() == Kind::BinaryExpression {
+            let bin = target.as_binary_expression();
+            return ast::is_assignment_expression(target, false)
+                && self.is_matching_reference(source, bin.left)
+                || bin.operator_token.kind() == Kind::CommaToken
+                    && self.is_matching_reference(source, bin.right());
         }
         match source.kind() {
             Kind::MetaProperty => {
                 return ast::is_meta_property(target)
                     && source.as_meta_property().keyword_token
                         == target.as_meta_property().keyword_token
-                    && source.name().unwrap().text() == target.name().unwrap().text();
+                    && source.as_meta_property().name.text()
+                        == target.as_meta_property().name.text();
             }
-            Kind::Identifier | Kind::PrivateIdentifier => {
-                if ast::is_this_in_type_query(source) {
-                    return target.kind() == Kind::ThisKeyword;
+            Kind::PrivateIdentifier => {
+                if !matches!(
+                    target.kind(),
+                    Kind::Identifier
+                        | Kind::ThisKeyword
+                        | Kind::VariableDeclaration
+                        | Kind::BindingElement
+                ) {
+                    return false;
                 }
-                if ast::is_identifier(target)
-                    && self.get_resolved_symbol(source) == self.get_resolved_symbol(target)
-                {
-                    return true;
+                if ast::is_identifier(target) {
+                    return self.get_resolved_symbol(source) == self.get_resolved_symbol(target);
                 }
                 if ast::is_variable_declaration(target) || ast::is_binding_element(target) {
-                    let source_symbol = self.get_resolved_symbol(source);
-                    let export_symbol = self
-                        .get_export_symbol_of_value_symbol_if_exported(Some(source_symbol))
-                        .unwrap();
-                    return Some(export_symbol) == self.get_symbol_of_declaration(target);
+                    if let Some(name) = target.name()
+                        && ast::is_identifier(name)
+                        && name.as_identifier().text() != source.text()
+                    {
+                        return false;
+                    }
+                    return self.is_matching_declaration_reference(source, target);
                 }
                 return false;
             }
-            Kind::ThisKeyword => {
-                return target.kind() == Kind::ThisKeyword;
+            Kind::NonNullExpression => {
+                return self
+                    .is_matching_reference(source.as_non_null_expression().expression(), target);
             }
-            Kind::SuperKeyword => {
-                return target.kind() == Kind::SuperKeyword;
+            Kind::ParenthesizedExpression => {
+                return self.is_matching_reference(
+                    source.as_parenthesized_expression().expression(),
+                    target,
+                );
             }
-            Kind::NonNullExpression | Kind::ParenthesizedExpression | Kind::SatisfiesExpression => {
-                return self.is_matching_reference(source.expression().unwrap(), target);
+            Kind::SatisfiesExpression => {
+                return self
+                    .is_matching_reference(source.as_satisfies_expression().expression(), target);
             }
             Kind::PropertyAccessExpression | Kind::ElementAccessExpression => {
+                if !ast::is_access_expression(target) {
+                    return false;
+                }
+                if source.kind() == Kind::PropertyAccessExpression {
+                    let source_pa = source.as_property_access_expression();
+                    let target_ea = target.as_element_access_expression();
+                    let (target_property_name, ok) =
+                        self.try_get_element_access_expression_name(target);
+                    return ok
+                        && target_property_name == source_pa.name.text()
+                        && self.is_matching_reference(source_pa.expression, target_ea.expression);
+                }
                 let (source_property_name, ok) = self.get_accessed_property_name(source);
-                if ok && ast::is_access_expression(target) {
+                if ok {
                     let (target_property_name, ok) = self.get_accessed_property_name(target);
                     if ok {
                         return target_property_name == source_property_name
@@ -2946,9 +3196,9 @@ impl Checker {
                 }
             }
             Kind::BinaryExpression => {
-                return ast::is_binary_expression(source)
-                    && source.as_binary_expression().operator_token.kind() == Kind::CommaToken
-                    && self.is_matching_reference(source.as_binary_expression().right(), target);
+                let bin = source.as_binary_expression();
+                return bin.operator_token.kind() == Kind::CommaToken
+                    && self.is_matching_reference(bin.right(), target);
             }
             _ => {}
         }
@@ -3004,10 +3254,19 @@ impl Checker {
                 }
                 return true;
             }
-            Kind::NonNullExpression | Kind::ParenthesizedExpression => {
+            Kind::NonNullExpression => {
                 return self.write_flow_cache_key(
                     b,
-                    node.expression().unwrap(),
+                    node.as_non_null_expression().expression(),
+                    declared_type,
+                    initial_type,
+                    flow_container,
+                );
+            }
+            Kind::ParenthesizedExpression => {
+                return self.write_flow_cache_key(
+                    b,
+                    node.as_parenthesized_expression().expression(),
                     declared_type,
                     initial_type,
                     flow_container,
@@ -3027,7 +3286,22 @@ impl Checker {
                 b.write_string(node.as_qualified_name().right.text());
                 return true;
             }
-            Kind::PropertyAccessExpression | Kind::ElementAccessExpression => {
+            Kind::PropertyAccessExpression => {
+                let pa = node.as_property_access_expression();
+                if !self.write_flow_cache_key(
+                    b,
+                    pa.expression,
+                    declared_type,
+                    initial_type,
+                    flow_container,
+                ) {
+                    return false;
+                }
+                b.write_byte(b'.');
+                b.write_string(pa.name.text());
+                return true;
+            }
+            Kind::ElementAccessExpression => {
                 let (prop_name, ok) = self.get_accessed_property_name(node);
                 if ok {
                     if !self.write_flow_cache_key(
@@ -3258,15 +3532,19 @@ impl Checker {
     }
 
     // flow.go:1841
+    #[inline]
     fn contains_matching_reference(&mut self, source: P<Node>, target: P<Node>) -> bool {
         let mut source = source;
-        while ast::is_access_expression(source) {
-            source = source.expression().unwrap();
+        loop {
+            source = match source.kind() {
+                Kind::PropertyAccessExpression => source.as_property_access_expression().expression,
+                Kind::ElementAccessExpression => source.as_element_access_expression().expression,
+                _ => return false,
+            };
             if self.is_matching_reference(source, target) {
                 return true;
             }
         }
-        false
     }
 
     // flow.go:1851
@@ -3333,12 +3611,8 @@ impl Checker {
             return true;
         }
         let callee = expression.expression().unwrap();
-        if ast::is_property_access_expression(callee)
+        ast::is_property_access_expression(callee)
             && self.is_or_contains_matching_reference(reference, callee.expression().unwrap())
-        {
-            return true;
-        }
-        false
     }
 
     // flow.go:1898
@@ -3734,7 +4008,10 @@ impl Checker {
         }
         if symbol.flags().intersects(SymbolFlags::Variable | SymbolFlags::Property) {
             if symbol.check_flags().intersects(CheckFlags::Mapped) {
-                let origin = self.mapped_symbol_links.get(symbol).synthetic_origin.get();
+                let origin = self
+                    .value_symbol_links
+                    .try_mapped(symbol)
+                    .and_then(|links| links.synthetic_origin.get());
                 if let Some(origin) = origin
                     && self.get_explicit_type_of_symbol(origin, diagnostic).is_some()
                 {
@@ -3875,11 +4152,12 @@ impl Checker {
         // Return the cached type if one is available. If the type of the variable was inferred
         // from its initializer, we'll already have cached the type. Otherwise we compute it now
         // without caching such that transient types are reflected.
-        if self.type_node_links.has(node) {
-            let t = self.type_node_links.get(node).resolved_type.get();
-            if let Some(t) = t {
-                return t;
-            }
+        if let Some(t) = self
+            .type_node_links
+            .try_get_if_id_assigned(node)
+            .and_then(|links| links.resolved_type.get())
+        {
+            return t;
         }
         self.get_type_of_expression(node)
     }
@@ -4239,37 +4517,67 @@ impl Checker {
 
     // flow.go:2513
     pub(crate) fn is_reachable_flow_node(&mut self, flow: P<FlowNode>) -> bool {
-        let f = self.get_flow_state();
-        let result = self.is_reachable_flow_node_worker(f, flow, false /*noCacheCheck*/);
-        self.put_flow_state(f);
+        let mut walk = ReachabilityWalk::default();
+        let result =
+            self.is_reachable_flow_node_worker(&mut walk, flow, false /*noCacheCheck*/, None);
         self.last_flow_node = Some(flow);
         self.last_flow_node_reachable = result;
+        self.flow_memo.last_reachable_by_chance = walk.by_chance;
+        if walk.by_chance {
+            self.flow_memo.taint(0);
+        }
         result
     }
 
+    /// `reduce_labels` is `None` until the walk passes a reduce label, then Go's stack of them without the ones whose
+    /// target the walk has passed: it never meets a label again (it leaves a loop through its entry).
     // flow.go:2522
     fn is_reachable_flow_node_worker(
         &mut self,
-        f: P<FlowState>,
+        walk: &mut ReachabilityWalk,
         flow: P<FlowNode>,
         no_cache_check: bool,
+        reduce_labels: Option<&[P<FlowReduceLabelData>]>,
     ) -> bool {
         let mut flow = flow;
         let mut no_cache_check = no_cache_check;
         loop {
             if Some(flow) == self.last_flow_node {
+                walk.by_chance |=
+                    reduce_labels.is_some() || self.flow_memo.last_reachable_by_chance;
                 return self.last_flow_node_reachable;
             }
             let flags = flow.flags();
             if flags.intersects(FlowFlags::Shared) {
-                if !no_cache_check && f.reduce_labels.borrow().is_empty() {
-                    if let Some(&reachable) = self.flow_node_reachable.get(&flow) {
+                if !no_cache_check {
+                    if let Some(labels) = reduce_labels {
+                        if walk.keeps_unreachable() {
+                            let key = (flow, labels.to_vec());
+                            if walk.unreachable.contains(&key) {
+                                return false;
+                            }
+                            let reachable = self.is_reachable_flow_node_worker(
+                                walk,
+                                flow,
+                                true, /*noCacheCheck*/
+                                reduce_labels,
+                            );
+                            if !reachable {
+                                walk.unreachable.insert(key);
+                            }
+                            return reachable;
+                        }
+                    } else {
+                        if let Some(&reachable) = self.flow_node_reachable.get(&flow) {
+                            return reachable;
+                        }
+                        let reachable = self.is_reachable_flow_node_worker(
+                            walk, flow, true, /*noCacheCheck*/
+                            None,
+                        );
+                        self.flow_node_reachable.insert(flow, reachable);
                         return reachable;
                     }
-                    let reachable =
-                        self.is_reachable_flow_node_worker(f, flow, true /*noCacheCheck*/);
-                    self.flow_node_reachable.insert(flow, reachable);
-                    return reachable;
                 }
                 no_cache_check = false;
             }
@@ -4304,10 +4612,23 @@ impl Checker {
                 flow = flow.antecedent().unwrap();
             } else if flags.intersects(FlowFlags::BranchLabel) {
                 // A branching point is reachable if any branch is reachable.
-                let mut next = get_branch_label_antecedents(flow, &f.reduce_labels.borrow());
+                let labels = reduce_labels.unwrap_or_default();
+                let mut next = get_branch_label_antecedents(flow, labels);
+                let remaining: Vec<_>;
+                let reduce_labels = if labels.iter().any(|data| data.target == flow) {
+                    remaining = labels.iter().copied().filter(|data| data.target != flow).collect();
+                    Some(&remaining[..])
+                } else {
+                    reduce_labels
+                };
                 while let Some(list) = next {
                     next = list.next.get();
-                    if self.is_reachable_flow_node_worker(f, list.flow, false /*noCacheCheck*/) {
+                    if self.is_reachable_flow_node_worker(
+                        walk,
+                        list.flow,
+                        false, /*noCacheCheck*/
+                        reduce_labels,
+                    ) {
                         return true;
                     }
                 }
@@ -4331,15 +4652,17 @@ impl Checker {
             } else if flags.intersects(FlowFlags::ReduceLabel) {
                 // Cache is unreliable once we start adjusting labels
                 self.last_flow_node = None;
-                f.reduce_labels
-                    .borrow_mut()
-                    .push(flow.node().unwrap().as_flow_reduce_label_data_p());
+                self.flow_memo.last_reachable_by_chance = false;
+                let mut labels = reduce_labels.unwrap_or_default().to_vec();
+                labels.push(flow.node().unwrap().as_flow_reduce_label_data_p());
+                self.flow_memo.below_reduce_labels += 1;
                 let result = self.is_reachable_flow_node_worker(
-                    f,
+                    walk,
                     flow.antecedent().unwrap(),
                     false, /*noCacheCheck*/
+                    Some(&labels),
                 );
-                f.reduce_labels.borrow_mut().pop();
+                self.flow_memo.below_reduce_labels -= 1;
                 return result;
             } else {
                 return !flags.intersects(FlowFlags::Unreachable);
@@ -4398,6 +4721,7 @@ impl Checker {
                     let post_super =
                         self.is_post_super_flow_node_worker(f, flow, true /*noCacheCheck*/);
                     self.flow_node_post_super.insert(flow, post_super);
+                    return post_super;
                 }
                 no_cache_check = false;
             }
@@ -4449,15 +4773,18 @@ impl Checker {
     // flow.go:2655
     pub(crate) fn is_symbol_assigned_definitely(&mut self, symbol: P<Symbol>) -> bool {
         self.ensure_assignments_marked(symbol);
-        self.marked_assignment_symbol_links.get(symbol).has_definite_assignment.get()
+        self.marked_assignment_symbol_links
+            .try_get(symbol)
+            .is_some_and(|links| links.has_definite_assignment.get())
     }
 
     // Check if a parameter, catch variable, or mutable local variable is assigned anywhere
     // flow.go:2661
     pub(crate) fn is_symbol_assigned(&mut self, symbol: P<Symbol>) -> bool {
         self.ensure_assignments_marked(symbol);
-        self.marked_assignment_symbol_links.get(symbol).last_assignment_pos.get()
-            != LastAssignmentPosition::None
+        self.marked_assignment_symbol_links
+            .try_get(symbol)
+            .is_some_and(|links| links.last_assignment_pos.get() != LastAssignmentPosition::None)
     }
 
     // Return true if there are no assignments to the given symbol or if the given location
@@ -4469,8 +4796,10 @@ impl Checker {
         location: Option<P<Node>>,
     ) -> bool {
         self.ensure_assignments_marked(symbol);
-        let last_assignment_pos =
-            self.marked_assignment_symbol_links.get(symbol).last_assignment_pos.get();
+        let last_assignment_pos = self
+            .marked_assignment_symbol_links
+            .try_get(symbol)
+            .map_or(LastAssignmentPosition::None, |links| links.last_assignment_pos.get());
         match last_assignment_pos {
             LastAssignmentPosition::None => true,
             LastAssignmentPosition::Position(pos) => {
@@ -4497,15 +4826,12 @@ impl Checker {
     }
 
     // flow.go:2688
-    fn has_parent_with_assignments_marked(&mut self, node: P<Node>) -> bool {
+    fn has_parent_with_assignments_marked(&self, node: P<Node>) -> bool {
         ast::find_ancestor(node.parent(), |node| {
             ast::is_function_or_source_file(node)
-                && self
-                    .node_links
-                    .get(node)
-                    .flags
-                    .get()
-                    .intersects(NodeCheckFlags::AssignmentsMarked)
+                && self.node_links.try_get(node).is_some_and(|links| {
+                    links.flags.get().intersects(NodeCheckFlags::AssignmentsMarked)
+                })
         })
         .is_some()
     }
@@ -4518,36 +4844,25 @@ impl Checker {
     // only a single walk over the AST).
     // flow.go:2700
     pub(crate) fn mark_node_assignments_worker(&mut self, node: P<Node>) -> bool {
-        match node.kind() {
+        let kind = node.kind();
+        match kind {
             Kind::Identifier => {
-                let assignment_kind = get_assignment_target_kind(node);
-                if assignment_kind != AssignmentKind::None {
-                    let symbol = self.get_resolved_symbol(node);
-                    if Self::is_parameter_or_mutable_local_variable(symbol) {
-                        let links = self.marked_assignment_symbol_links.get(symbol);
-                        let pos = links.last_assignment_pos.get();
-                        if pos != LastAssignmentPosition::BeyondAll {
-                            let referencing_function =
-                                ast::find_ancestor(node, ast::is_function_or_source_file);
-                            let declaring_function = ast::find_ancestor(
-                                symbol.value_declaration(),
-                                ast::is_function_or_source_file,
-                            );
-                            if referencing_function == declaring_function {
-                                links.last_assignment_pos.set(LastAssignmentPosition::Position(
-                                    Self::extend_assignment_position(
-                                        Some(node),
-                                        symbol.value_declaration().unwrap(),
-                                    ),
-                                ));
-                            } else {
-                                links.last_assignment_pos.set(LastAssignmentPosition::BeyondAll);
-                            }
-                        }
-                        if assignment_kind == AssignmentKind::Definite {
-                            links.has_definite_assignment.set(true);
-                        }
-                    }
+                if matches!(
+                    node.parent().unwrap().kind(),
+                    Kind::BinaryExpression
+                        | Kind::PrefixUnaryExpression
+                        | Kind::PostfixUnaryExpression
+                        | Kind::ForInStatement
+                        | Kind::ForOfStatement
+                        | Kind::ParenthesizedExpression
+                        | Kind::ArrayLiteralExpression
+                        | Kind::SpreadElement
+                        | Kind::NonNullExpression
+                        | Kind::SpreadAssignment
+                        | Kind::ShorthandPropertyAssignment
+                        | Kind::PropertyAssignment
+                ) {
+                    self.mark_identifier_assignment(node);
                 }
                 return false;
             }
@@ -4579,15 +4894,215 @@ impl Checker {
             Kind::InterfaceDeclaration
             | Kind::TypeAliasDeclaration
             | Kind::JSTypeAliasDeclaration
-            | Kind::EnumDeclaration => {
+            | Kind::EnumDeclaration
+            | Kind::ImportDeclaration
+            | Kind::ImportEqualsDeclaration
+            | Kind::TypeParameter => {
                 return false;
             }
+            Kind::Block => {
+                for &stmt in node.as_block().statements.nodes() {
+                    self.mark_node_assignments_worker(stmt);
+                }
+                return false;
+            }
+            Kind::ExpressionStatement => {
+                self.mark_node_assignments_worker(node.as_expression_statement().expression);
+                return false;
+            }
+            Kind::ReturnStatement => {
+                if let Some(expr) = node.as_return_statement().expression() {
+                    self.mark_node_assignments_worker(expr);
+                }
+                return false;
+            }
+            Kind::IfStatement => {
+                let stmt = node.as_if_statement();
+                self.mark_node_assignments_worker(stmt.expression);
+                self.mark_node_assignments_worker(stmt.then_statement);
+                if let Some(else_stmt) = stmt.else_statement {
+                    self.mark_node_assignments_worker(else_stmt);
+                }
+                return false;
+            }
+            Kind::VariableStatement => {
+                let list = node.as_variable_statement().declaration_list;
+                for &decl in list.as_variable_declaration_list().declarations.nodes() {
+                    self.mark_node_assignments_worker(decl);
+                }
+                return false;
+            }
+            Kind::VariableDeclarationList => {
+                for &decl in node.as_variable_declaration_list().declarations.nodes() {
+                    self.mark_node_assignments_worker(decl);
+                }
+                return false;
+            }
+            Kind::VariableDeclaration => {
+                let decl = node.as_variable_declaration();
+                if decl.name.kind() != Kind::Identifier {
+                    self.mark_node_assignments_worker(decl.name);
+                }
+                if let Some(init) = decl.initializer() {
+                    self.mark_node_assignments_worker(init);
+                }
+                return false;
+            }
+            Kind::PropertyAccessExpression => {
+                self.mark_node_assignments_worker(node.as_property_access_expression().expression);
+                return false;
+            }
+            Kind::ElementAccessExpression => {
+                let access = node.as_element_access_expression();
+                self.mark_node_assignments_worker(access.expression);
+                self.mark_node_assignments_worker(access.argument_expression);
+                return false;
+            }
+            Kind::BinaryExpression => {
+                let bin = node.as_binary_expression();
+                self.mark_node_assignments_worker(bin.left);
+                self.mark_node_assignments_worker(bin.right.get());
+                return false;
+            }
+            Kind::CallExpression => {
+                let call = node.as_call_expression();
+                self.mark_node_assignments_worker(call.expression);
+                for &arg in call.arguments.nodes() {
+                    self.mark_node_assignments_worker(arg);
+                }
+                return false;
+            }
+            Kind::NewExpression => {
+                let new_expr = node.as_new_expression();
+                self.mark_node_assignments_worker(new_expr.expression);
+                if let Some(args) = new_expr.arguments {
+                    for &arg in args.nodes() {
+                        self.mark_node_assignments_worker(arg);
+                    }
+                }
+                return false;
+            }
+            Kind::ParenthesizedExpression => {
+                self.mark_node_assignments_worker(node.as_parenthesized_expression().expression());
+                return false;
+            }
+            Kind::NonNullExpression => {
+                self.mark_node_assignments_worker(node.as_non_null_expression().expression());
+                return false;
+            }
+            Kind::AsExpression => {
+                self.mark_node_assignments_worker(node.as_as_expression().expression);
+                return false;
+            }
+            Kind::SatisfiesExpression => {
+                self.mark_node_assignments_worker(node.as_satisfies_expression().expression);
+                return false;
+            }
+            Kind::ConditionalExpression => {
+                let cond = node.as_conditional_expression();
+                self.mark_node_assignments_worker(cond.condition);
+                self.mark_node_assignments_worker(cond.when_true);
+                self.mark_node_assignments_worker(cond.when_false);
+                return false;
+            }
+            Kind::PrefixUnaryExpression => {
+                self.mark_node_assignments_worker(node.as_prefix_unary_expression().operand);
+                return false;
+            }
+            Kind::PostfixUnaryExpression => {
+                self.mark_node_assignments_worker(node.as_postfix_unary_expression().operand);
+                return false;
+            }
+            Kind::AwaitExpression => {
+                self.mark_node_assignments_worker(node.as_await_expression().expression);
+                return false;
+            }
+            Kind::ArrayLiteralExpression => {
+                for &elem in node.as_array_literal_expression().elements.nodes() {
+                    self.mark_node_assignments_worker(elem);
+                }
+                return false;
+            }
+            Kind::ObjectLiteralExpression => {
+                for &prop in node.as_object_literal_expression().properties.nodes() {
+                    self.mark_node_assignments_worker(prop);
+                }
+                return false;
+            }
+            Kind::PropertyAssignment => {
+                let prop = node.as_property_assignment();
+                let name = prop.name();
+                if name.kind() == Kind::ComputedPropertyName {
+                    self.mark_node_assignments_worker(name);
+                }
+                self.mark_node_assignments_worker(prop.initializer());
+                return false;
+            }
+            Kind::CaseBlock => {
+                for &clause in node.as_case_block().clauses.nodes() {
+                    self.mark_node_assignments_worker(clause);
+                }
+                return false;
+            }
+            Kind::CaseClause => {
+                let clause = node.as_case_clause();
+                self.mark_node_assignments_worker(clause.expression);
+                for &stmt in clause.statements().nodes() {
+                    self.mark_node_assignments_worker(stmt);
+                }
+                return false;
+            }
+            Kind::DefaultClause => {
+                for &stmt in node.as_default_clause().statements().nodes() {
+                    self.mark_node_assignments_worker(stmt);
+                }
+                return false;
+            }
+            _ if kind <= Kind::LAST_TOKEN => return false,
             _ => {}
         }
         if ast::is_type_node(node) {
             return false;
         }
-        node.for_each_child(&mut |child| self.mark_node_assignments(child))
+        node.for_each_child(&mut |child| self.mark_node_assignments_worker(child))
+    }
+
+    #[inline(never)]
+    fn mark_identifier_assignment(&mut self, node: P<Node>) {
+        let assignment_kind = get_assignment_target_kind(node);
+        if assignment_kind != AssignmentKind::None {
+            let symbol = self.get_resolved_symbol(node);
+            if Self::is_parameter_or_mutable_local_variable(symbol) {
+                let links = self.marked_assignment_symbol_links.get(symbol);
+                let pos = links.last_assignment_pos.get();
+                if pos != LastAssignmentPosition::BeyondAll {
+                    let referencing_function =
+                        ast::find_ancestor(node, ast::is_function_or_source_file);
+                    let declaring_function = ast::find_ancestor(
+                        symbol.value_declaration(),
+                        ast::is_function_or_source_file,
+                    );
+                    if referencing_function == declaring_function {
+                        let pos = Self::extend_assignment_position(
+                            Some(node),
+                            symbol.value_declaration().unwrap(),
+                        );
+                        // Go stores the position in an integer whose zero value means "not assigned", so an
+                        // assignment at the very start of the file does not count.
+                        links.last_assignment_pos.set(if pos == TextPos::default() {
+                            LastAssignmentPosition::None
+                        } else {
+                            LastAssignmentPosition::Position(pos)
+                        });
+                    } else {
+                        links.last_assignment_pos.set(LastAssignmentPosition::BeyondAll);
+                    }
+                }
+                if assignment_kind == AssignmentKind::Definite {
+                    links.has_definite_assignment.set(true);
+                }
+            }
+        }
     }
 
     // Extend the position of the given assignment target node to the end of any intervening variable statement,

@@ -26,6 +26,7 @@ use crate::codeactions_missingmemberfixer::{new_missing_member_fixer, preserveOp
 use crate::completions::*;
 use crate::languageservice::LanguageService;
 use crate::lsutil::{self, JsxAttributeCompletionStyle, QuotePreference, UserPreferences};
+use crate::string_completions::jsx_attribute_initializer_text;
 use crate::utilities::{
     TrackerValue, get_possible_generic_signatures, get_possible_type_arguments_info,
     new_case_clause_tracker, quote,
@@ -155,7 +156,12 @@ impl LanguageService {
         );
 
         sorted_entries.extend(literals.iter().map(|literal| {
-            let literal_entry = create_completion_item_for_literal(file, &preferences, literal);
+            let literal_entry = create_completion_item_for_literal(
+                file,
+                &preferences,
+                literal,
+                data.jsx_initializer.is_initializer,
+            );
             unique_names.insert(literal_entry.label.clone());
             CompletionItem::new(literal_entry)
         }));
@@ -180,7 +186,6 @@ impl LanguageService {
                 case_block,
                 file,
                 position,
-                compiler_options,
                 self.get_program(),
                 type_checker,
             )?;
@@ -325,7 +330,7 @@ impl LanguageService {
 
             if let Some(import_statement_completion) = &data.import_statement_completion {
                 is_snippet = client_supports_item_snippet(ctx);
-                (insert_text, replacement_span) =
+                let completion = |snippet| {
                     get_insert_text_and_replacement_span_for_import_completion(
                         &auto_import.fix,
                         autoimport::get_import_kind_for_import_statement(
@@ -337,11 +342,13 @@ impl LanguageService {
                         use_semicolons,
                         file,
                         &preferences,
-                        is_snippet,
-                    );
+                        snippet,
+                    )
+                };
+                (insert_text, replacement_span) = completion(is_snippet);
                 // The edit range covers the whole import statement typed so far, and clients match that text against the
                 // filter text, so it has to be the statement being inserted (as in Strada), not just the bare name.
-                filter_text.clone_from(&insert_text);
+                filter_text = if is_snippet { completion(false).0 } else { insert_text.clone() };
                 sort_text = SORT_TEXT_LOCATION_PRIORITY.to_string();
             }
 
@@ -438,8 +445,7 @@ fn get_insert_text_and_replacement_span_for_import_completion(
 ) -> (String, Option<lsproto::Range>) {
     let mut quoted_module_specifier = quote(file, preferences, &fix.module_specifier);
     if is_snippet {
-        quoted_module_specifier =
-            escape_snippet_text(&quoted_module_specifier.replace('\\', "\\\\"));
+        quoted_module_specifier = escape_snippet_text(&quoted_module_specifier);
     }
     let tab_stop = if is_snippet { "$1" } else { "" };
     let suffix = if use_semicolons { ";" } else { "" };
@@ -448,7 +454,7 @@ fn get_insert_text_and_replacement_span_for_import_completion(
     } else {
         " ".to_string()
     };
-    let name = escape_snippet_text(&fix.name);
+    let name = if is_snippet { escape_snippet_text(&fix.name) } else { fix.name.clone() };
     let replacement_span = import_statement_completion.replacement_span;
 
     match import_kind {
@@ -495,14 +501,25 @@ fn create_completion_item_for_literal(
     file: P<SourceFile>,
     preferences: &UserPreferences,
     literal: &LiteralValue,
+    is_jsx_initializer: bool,
 ) -> lsproto::CompletionItem {
-    lsproto::CompletionItem {
+    let mut item = lsproto::CompletionItem {
         label: completion_name_for_literal(file, preferences, literal),
         kind: Some(lsproto::CompletionItemKind::CONSTANT),
         sort_text: Some(SORT_TEXT_LOCATION_PRIORITY.to_string()),
         commit_characters: Some(Vec::new()),
         ..Default::default()
+    };
+    if is_jsx_initializer {
+        let insert_text = match literal {
+            LiteralValue::String(value) => jsx_attribute_initializer_text(file, preferences, value),
+            _ => format!("{{{}}}", item.label),
+        };
+        if insert_text != item.label {
+            item.insert_text = Some(insert_text);
+        }
     }
+    item
 }
 
 impl LanguageService {
@@ -534,6 +551,13 @@ impl LanguageService {
         let mut source = get_source_from_origin(origin).to_string();
         let mut label_details: Option<lsproto::CompletionItemLabelDetails> = None;
         let preferences = self.user_preferences().clone();
+        if data.completion_kind == CompletionKind::String {
+            let escaped =
+                lsutil::escape_string(&name, lsutil::quote_char_of_literal(context_token.unwrap()));
+            if escaped != tsrs_core::stringutil::js_string_for_json(&name) {
+                insert_text = escaped;
+            }
+        }
         let insert_question_dot = origin_is_nullable_member(origin);
         let use_braces = origin_is_symbol_member(origin) || needs_convert_property_access;
         if origin_is_this_type_node(origin) {
@@ -804,7 +828,7 @@ impl LanguageService {
             ast::find_ancestor(data.location, is_named_imports_or_exports);
         if let Some(parent_named_import_or_export) = parent_named_import_or_export {
             if !scanner::is_identifier_text(&name, LanguageVariant::Standard) {
-                insert_text = quote_property_name(file, &preferences, &name);
+                insert_text = quote(file, &preferences, &name);
 
                 if parent_named_import_or_export.kind() == Kind::NamedImports {
                     // Check if it is `import { ^here as name } from '...'``.
@@ -850,7 +874,7 @@ impl LanguageService {
             is_recommended_completion_match(symbol, data.recommended_completion, type_checker);
         let kind_modifiers = lsutil::get_symbol_modifiers(Some(type_checker), Some(symbol));
 
-        Ok(Some(Self::create_lsp_completion_item(
+        let mut item = Self::create_lsp_completion_item(
             ctx,
             &name,
             &insert_text,
@@ -871,7 +895,22 @@ impl LanguageService {
             None, /*autoImportFix*/
             additional_text_edits,
             None, /*detail*/
-        )))
+        );
+        // Keep the cooked name for resolution and escaping. A string edit with
+        // no explicit insert text defaults to the displayed label.
+        if (needs_convert_property_access || data.completion_kind == CompletionKind::String)
+            && let std::borrow::Cow::Owned(label) =
+                tsrs_core::stringutil::js_string_for_json(&item.label)
+        {
+            if data.completion_kind == CompletionKind::String
+                && insert_text.is_empty()
+                && let Some(edit) = item.text_edit.as_mut().and_then(|edit| edit.text_edit.as_mut())
+            {
+                edit.new_text.clone_from(&label);
+            }
+            item.label = label;
+        }
+        Ok(Some(item))
     }
 }
 
@@ -893,6 +932,7 @@ impl LanguageService {
         enclosing_declaration: P<Node>,
         file: P<SourceFile>,
     ) -> Option<SymbolOriginInfoObjectLiteralMethod> {
+        let is_snippet = client_supports_item_snippet(ctx);
         let mut snippet_printer = create_snippet_printer(
             printer::PrinterOptions {
                 remove_comments: true,
@@ -900,10 +940,9 @@ impl LanguageService {
                 target: self.get_program().options().get_emit_script_target(),
                 ..Default::default()
             },
-            None, /*emitContext*/
+            None,
+            is_snippet,
         );
-
-        let is_snippet = client_supports_item_snippet(ctx);
         let method = self.create_object_literal_method(
             &snippet_printer,
             type_checker,
@@ -1271,6 +1310,7 @@ impl LanguageService {
                 ..Default::default()
             },
             Some(change_tracker.emit_context),
+            is_snippet,
         );
 
         let mut decorated_node: Option<P<Node>> = None;
@@ -1832,7 +1872,7 @@ fn should_include_symbol(
 
     all_flags |= symbol_origin.combined_local_and_export_symbol_flags();
     if symbol.flags().intersects(SymbolFlags::Alias) {
-        all_flags |= type_checker.get_symbol_flags_exported(symbol);
+        all_flags |= type_checker.get_symbol_flags_exported(symbol, false);
     }
 
     // import m = /**/ <-- It can only access namespace (if typing import = x. this would get member symbols and not namespace)

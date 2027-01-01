@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use tsrs_core::context::Context;
 
 use tsrs_ast::Diagnostic;
 use tsrs_core::json::Value;
@@ -45,9 +46,9 @@ pub struct BuildRequest {
 
 pub trait BuildOrchestrator: Send {
     /// Go `Orchestrator.Build` (`only_references = false`) / `BuildReferences`.
-    fn build(&mut self, project: &str, only_references: bool) -> BuildOutcome;
+    fn build(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome;
     /// Go `Orchestrator.Clean` / `CleanReferences`.
-    fn clean(&mut self, project: &str, only_references: bool) -> BuildOutcome;
+    fn clean(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome;
 }
 
 pub trait BuildBackend: Send + Sync {
@@ -182,10 +183,11 @@ impl Session {
         };
         // A moduleResolution number with no named kind fails (stable client error, see `Session::handle_request`)
         // only where a module is actually resolved, where pinned Go panics; import-free builds succeed as in Go.
+        let ctx = crate::session::request_context();
         let outcome = if clean {
-            o.backend.clean(project, only_references)
+            o.backend.clean(&ctx, project, only_references)
         } else {
-            o.backend.build(project, only_references)
+            o.backend.build(&ctx, project, only_references)
         };
         Ok(outcome_response(outcome, clean))
     }
@@ -311,17 +313,17 @@ fn outcome(result: tsrs_execute::build::OrchestratorResult) -> BuildOutcome {
 }
 
 impl BuildOrchestrator for ExecuteOrchestrator {
-    fn build(&mut self, project: &str, only_references: bool) -> BuildOutcome {
+    fn build(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome {
         let o = self.fresh();
-        let result = outcome(o.0.build_for_api(project, only_references));
+        let result = outcome(o.0.build_for_api(ctx, project, only_references));
         self.orchestrator = Some(o);
         result
     }
-    fn clean(&mut self, project: &str, only_references: bool) -> BuildOutcome {
+    fn clean(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome {
         if self.orchestrator.is_none() {
             self.orchestrator = Some(self.fresh());
         }
         let o = self.orchestrator.as_ref().unwrap();
-        outcome(o.0.clean_for_api(project, only_references))
+        outcome(o.0.clean_for_api(ctx, project, only_references))
     }
 }

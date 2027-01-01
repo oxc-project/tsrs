@@ -1,0 +1,26 @@
+consumer1.ts(4,19): error TS1362: 'alpha' cannot be used as a value because it was exported using 'export type'.
+consumer1.ts(5,19): error TS1362: 'beta' cannot be used as a value because it was exported using 'export type'.
+consumer1.ts(6,23): error TS1362: 'Gamma' cannot be used as a value because it was exported using 'export type'.
+consumer1.ts(9,23): error TS2339: Property 'alpha' does not exist on type 'typeof import("<dir>/importer1")'.
+consumer2.ts(3,19): error TS1362: 'alpha' cannot be used as a value because it was exported using 'export type'.
+consumer2.ts(4,19): error TS1362: 'beta' cannot be used as a value because it was exported using 'export type'.
+consumer2.ts(5,19): error TS1362: 'Gamma' cannot be used as a value because it was exported using 'export type'.
+consumer2.ts(7,23): error TS2339: Property 'beta' does not exist on type 'typeof import("<dir>/importer2")'.
+consumer3.ts(4,19): error TS1362: 'alpha' cannot be used as a value because it was exported using 'export type'.
+consumer3.ts(6,19): error TS1362: 'omega' cannot be used as a value because it was exported using 'export type'.
+consumer3.ts(7,23): error TS1362: 'Psi' cannot be used as a value because it was exported using 'export type'.
+consumer3.ts(8,19): error TS1362: 'Gamma' cannot be used as a value because it was exported using 'export type'.
+consumer3.ts(9,28): error TS1362: 'alpha2' cannot be used as a value because it was exported using 'export type'.
+consumer4.ts(5,10): error TS2305: Module '"./legacy-hub"' has no exported member 'legacyValue'.
+consumer4.ts(6,15): error TS2305: Module '"./legacy-hub"' has no exported member 'LegacyOptions'.
+consumer4.ts(7,19): error TS1362: 'alpha' cannot be used as a value because it was exported using 'export type'.
+consumer4.ts(7,27): error TS1362: 'alpha2' cannot be used as a value because it was exported using 'export type'.
+consumer4.ts(8,23): error TS1362: 'Gamma' cannot be used as a value because it was exported using 'export type'.
+consumer4.ts(9,19): error TS1362: 'Gamma2' cannot be used as a value because it was exported using 'export type'.
+consumer4.ts(10,19): error TS1362: 'fromA' cannot be used as a value because it was exported using 'export type'.
+consumer5.ts(11,19): error TS1362: 'tw' cannot be used as a value because it was exported using 'export type'.
+consumer5.ts(13,19): error TS1362: 'dm' cannot be used as a value because it was exported using 'export type'.
+consumer5.ts(13,24): error TS1362: 'dmo' cannot be used as a value because it was exported using 'export type'.
+consumer5.ts(14,19): error TS1362: 'saa' cannot be used as a value because it was exported using 'export type'.
+consumer5.ts(14,33): error TS1362: 'sba' cannot be used as a value because it was exported using 'export type'.
+legacy-hub.ts(1,20): error TS2498: Module '"<dir>/legacy"' uses 'export =' and cannot be used with 'export *'.

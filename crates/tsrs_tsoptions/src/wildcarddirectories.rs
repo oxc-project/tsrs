@@ -49,13 +49,13 @@ pub fn get_wildcard_directories(
             continue;
         }
 
-        let match_ = get_wildcard_directory_from_spec(
-            &spec,
-            compare_paths_options.use_case_sensitive_file_names,
-        );
+        let match_ = get_wildcard_directory_from_spec(&spec);
         if let Some(match_) = match_ {
-            let key = match_.key;
-            let path = match_.path;
+            let mut path = match_.path;
+            if path.is_empty() {
+                path = spec[..tspath::get_root_length(&spec)].to_string();
+            }
+            let key = to_canonical_key(&path, compare_paths_options.use_case_sensitive_file_names);
             let recursive = match_.recursive;
 
             let existing_path = wild_card_key_to_path.get(&key).cloned();
@@ -110,45 +110,42 @@ fn to_canonical_key(path: &str, use_case_sensitive_file_names: bool) -> String {
 
 // wildcardDirectoryMatch represents the result of a wildcard directory match
 struct WildcardDirectoryMatch {
-    key: String,
     path: String,
     recursive: bool,
 }
 
-fn get_wildcard_directory_from_spec(
-    spec: &str,
-    use_case_sensitive_file_names: bool,
-) -> Option<WildcardDirectoryMatch> {
+// Go's `RootedDirectoryPathFromAbsolute`, which normalizes the path and keeps the separator of a path that is only a
+// root (`c:` becomes `c:/`). Go's typed current directory makes every spec absolute; tsrs takes any string, so a spec
+// that is not absolute keeps its text instead of panicking.
+fn rooted_directory_path(path: &str) -> String {
+    tspath::try_rooted_path_from_absolute(path).unwrap_or_else(|| path.to_string())
+}
+
+fn get_wildcard_directory_from_spec(spec: &str) -> Option<WildcardDirectoryMatch> {
     // Find the first occurrence of a wildcard character
     if let Some(first_wildcard) = spec.find(['*', '?']) {
         // Find the last directory separator before the wildcard
         if let Some(last_sep_before_wildcard) =
             spec[..first_wildcard].rfind(tspath::DIRECTORY_SEPARATOR as char)
         {
-            let path = &spec[..last_sep_before_wildcard];
+            let path_text = &spec[..last_sep_before_wildcard];
+            let path =
+                if path_text.is_empty() { String::new() } else { rooted_directory_path(path_text) };
             // Determine if this should be watched recursively:
             // recursive if the wildcard appears in a directory segment (not just the final file segment)
             let recursive = spec
                 .rfind(tspath::DIRECTORY_SEPARATOR as char)
                 .is_some_and(|last_separator| first_wildcard < last_separator);
 
-            return Some(WildcardDirectoryMatch {
-                key: to_canonical_key(path, use_case_sensitive_file_names),
-                path: path.to_string(),
-                recursive,
-            });
+            return Some(WildcardDirectoryMatch { path, recursive });
         }
     }
 
     if let Some((_, last_segment)) = spec.rsplit_once(tspath::DIRECTORY_SEPARATOR as char)
         && vfsmatch::is_implicit_glob(last_segment)
     {
-        let path = tspath::remove_trailing_directory_separator(spec);
-        return Some(WildcardDirectoryMatch {
-            key: to_canonical_key(path, use_case_sensitive_file_names),
-            path: path.to_string(),
-            recursive: true,
-        });
+        let path = rooted_directory_path(tspath::remove_trailing_directory_separator(spec));
+        return Some(WildcardDirectoryMatch { path, recursive: true });
     }
 
     None

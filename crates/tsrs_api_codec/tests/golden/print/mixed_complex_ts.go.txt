@@ -109,26 +109,10 @@ debugger;
 export default class {
 }
 export = o;
-export async function run</// <reference path="./other.ts" />
-T extends object>(/// <reference path="./other.ts" />
-a?: string, /// <reference path="./other.ts" />
-...rest: number[]): Promise</// <reference path="./other.ts" />
-void> {
-    const /// <reference path="./other.ts" />
-    s = `t\u00E9\`x`;
+export async function run<T extends object>(a?: string, ...rest: number[]): Promise<void> {
+    const s = `t\u00E9\`x`;
     if (!a)
         return;
-    await console
-        .
-            log(/// <reference path="./other.ts" />
-    a, /// <reference path="./other.ts" />
-    ...rest);
-    /// <reference path="./other.ts" />
-    /// <reference types="node" />
-    /// <reference lib="es2022" />
+    await console.log(a, ...rest);
 }
-let /// <reference path="./other.ts" />
-café = "\uD83D\uDE00";
-/// <reference path="./other.ts" />
-/// <reference types="node" />
-/// <reference lib="es2022" />
+let café = "\uD83D\uDE00";

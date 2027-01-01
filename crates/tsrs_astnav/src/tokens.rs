@@ -6,7 +6,7 @@ use tsrs_ast::{
     self as ast, Kind, ModifierList, Node, NodeFlags, NodeList, NodeVisitor, NodeVisitorHooks,
     SourceFile,
 };
-use tsrs_core::{P, binary_search_unique_func};
+use tsrs_core::{P, binary_search_unique_func, index_bytes, map_non_nil, stringutil};
 use tsrs_scanner::{self as scanner, Scanner};
 
 pub type VisitNodeFn = Rc<dyn Fn(Option<P<Node>>, &mut NodeVisitor) -> Option<P<Node>>>;
@@ -42,6 +42,82 @@ pub fn get_touching_property_name(source_file: P<SourceFile>, position: u32) -> 
                 || ast::is_private_identifier(node)
         }),
     )
+}
+
+// tokens.go:32
+pub fn get_possible_symbol_reference_nodes(
+    source_file: P<SourceFile>,
+    symbol_name: &str,
+    container: Option<P<Node>>,
+) -> Vec<P<Node>> {
+    map_non_nil(
+        &get_possible_symbol_reference_positions(source_file, symbol_name, container),
+        |&pos| {
+            let reference_location = get_touching_property_name(source_file, pos);
+            if reference_location != source_file.as_node() {
+                return Some(reference_location);
+            }
+            None
+        },
+    )
+}
+
+// tokens.go:41
+pub fn get_possible_symbol_reference_positions(
+    source_file: P<SourceFile>,
+    symbol_name: &str,
+    container: Option<P<Node>>,
+) -> Vec<u32> {
+    let mut positions = Vec::new();
+
+    // TODO: Cache symbol existence for files to save text search
+    // Also, need to make this work for unicode escapes.
+
+    // Be resilient in the face of a symbol with no name or zero length name
+    if symbol_name.is_empty() {
+        return positions;
+    }
+
+    // Byte search, as Go's strings.Index: the search restarts one byte past a match, which need not be a
+    // character boundary.
+    let text = source_file.text().as_bytes();
+    let source_length = text.len();
+    let symbol_name_length = symbol_name.len();
+
+    let container = container.unwrap_or_else(|| source_file.as_node());
+
+    let container_pos =
+        container.pos().expect_source("reference-search containers have source positions") as usize;
+    let Some(found_index) = index_bytes(&text[container_pos..], symbol_name.as_bytes()) else {
+        return positions;
+    };
+    let mut position = container_pos + found_index;
+    let end_pos =
+        container.end().expect_source("reference-search containers have source positions") as usize;
+    while position < end_pos {
+        // We found a match. Make sure the runes before and after it are not identifier parts.
+        let end_position = position + symbol_name_length;
+        let (before, _) = stringutil::decode_last_rune(&text[..position]);
+        let (after, _) = stringutil::decode_rune(&text[end_position..]);
+
+        if (position == 0 || !scanner::is_identifier_part(before))
+            && (end_position == source_length || !scanner::is_identifier_part(after))
+        {
+            // Found a real match.  Keep searching.
+            positions.push(u32::try_from(position).expect("source position exceeds u32"));
+        }
+        let start_index = position + symbol_name_length + 1;
+        if start_index > text.len() {
+            break;
+        }
+        if let Some(found_index) = index_bytes(&text[start_index..], symbol_name.as_bytes()) {
+            position = start_index + found_index;
+        } else {
+            break;
+        }
+    }
+
+    positions
 }
 
 // tokens.go:30
@@ -167,7 +243,7 @@ fn get_token_at_position_worker(
             // and do nothing on subsequent visits.
             let node = node?;
             if node.flags().intersects(NodeFlags::Reparsed) {
-                return None;
+                return Some(node);
             }
             if st.node_after_left.get().is_none() {
                 st.node_after_left.set(Some(node));
@@ -277,13 +353,9 @@ fn get_token_at_position_worker(
         })
     };
 
+    let mut visitor = get_node_visitor(Some(visit_node), Some(visit_node_list));
     loop {
-        visit_each_child_and_jsdoc(
-            current,
-            source_file,
-            Some(Rc::clone(&visit_node)),
-            Some(Rc::clone(&visit_node_list)),
-        );
+        visit_each_child_and_jsdoc_worker(current, source_file, &mut visitor);
         // If prevSubtree was set on the last iteration, it ends at the target position.
         // Check if the rightmost token of prevSubtree should be returned based on the
         // `includePrecedingTokenAtEndPosition` callback.
@@ -393,25 +465,37 @@ fn get_position(
     scanner::get_token_pos_of_node(node, source_file, true /*includeJSDoc*/)
 }
 
-// tokens.go:312
+// tokens.go:313
 pub fn visit_each_child_and_jsdoc(
     node: P<Node>,
     source_file: P<SourceFile>,
     visit_node: Option<VisitNodeFn>,
     visit_nodes: Option<VisitNodesFn>,
 ) {
-    let mut visitor = get_node_visitor(visit_node, visit_nodes);
+    visit_each_child_and_jsdoc_worker(
+        node,
+        source_file,
+        &mut get_node_visitor(visit_node, visit_nodes),
+    );
+}
+
+// tokens.go:322
+fn visit_each_child_and_jsdoc_worker(
+    node: P<Node>,
+    source_file: P<SourceFile>,
+    visitor: &mut NodeVisitor,
+) {
     for &jsdoc in node.jsdoc(Some(source_file.get())) {
         match visitor.hooks.visit_node.clone() {
             Some(hook) => {
-                hook(Some(jsdoc), &mut visitor);
+                hook(Some(jsdoc), visitor);
             }
             _ => {
                 visitor.visit_node(Some(jsdoc));
             }
         }
     }
-    node.visit_each_child(&mut visitor);
+    node.visit_each_child(visitor);
 }
 
 // tokens.go:330
@@ -611,8 +695,10 @@ fn is_valid_preceding_node(node: P<Node>, source_file: P<SourceFile>) -> bool {
         return !node.jsdoc(Some(source_file.get())).is_empty();
     }
     let start = get_start_of_node(node, source_file, false /*includeJSDoc*/);
-    let width = node.end().expect_source("parsed nodes have source positions") - start;
-    !(ast::is_whitespace_only_jsx_text(node) || width == 0)
+    let end = node.end().expect_source("parsed nodes have source positions");
+    // Go: `width == 0` with `width = node.End() - start`. The width is negative for some JSDoc nodes: with several
+    // comments in a row, the parser (Go's too) also creates one that ends before it starts.
+    !(ast::is_whitespace_only_jsx_text(node) || end == start)
 }
 
 // tokens.go:474

@@ -27,7 +27,7 @@ impl ParseConfigHost for ParseConfigHostImpl {
     }
 }
 
-fn host_for(files: &[(&str, &str)]) -> Arc<dyn CompilerHost> {
+pub fn host_for(files: &[(&str, &str)]) -> Arc<dyn CompilerHost> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
     new_compiler_host("/", fs, "", None, None, None)
 }
@@ -64,10 +64,14 @@ fn later_relative_import_restarts_package_imports_at_lower_depth() {
         None,
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
-    let program = new_program(ProgramOptions::new(
-        P::new(config.unwrap()),
-        new_compiler_host("/", fs, "", None, None, None),
-    ));
+    let program = new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(
+            P::new(config.unwrap()),
+            new_compiler_host("/", fs, "", None, None, None),
+        ),
+    )
+    .unwrap();
     let util = program.get_source_file("/src/lib/util.ts").expect("transitive util import");
     assert!(!program.is_source_file_from_external_library(util));
     assert!(program.source_file_may_be_emitted(util, false));
@@ -90,7 +94,11 @@ fn source_phase_imports_do_not_resolve_or_keep_stale_programs() {
             ("/src/a.ts", "export const a = 1;"),
         ];
         let config = config_for(&files);
-        let program = new_program(ProgramOptions::new(config, host_for(&files)));
+        let program = new_program(
+            &tsrs_compiler::Context::default(),
+            ProgramOptions::new(config, host_for(&files)),
+        )
+        .unwrap();
         assert!(program.get_source_file("/src/a.ts").is_none());
         let file = program.get_source_file("/src/index.ts").unwrap();
         assert!(
@@ -105,11 +113,13 @@ fn source_phase_imports_do_not_resolve_or_keep_stale_programs() {
         let edited = format!("{evaluation}{}", content.strip_prefix(source).unwrap());
         let edited_files = [files[0], ("/src/index.ts", edited.as_str()), files[2]];
         let (updated, _, reused) = program.update_program(
+            &Context::default(),
             &Path::from("/src/index.ts"),
             host_for(&edited_files),
             None,
             None,
         );
+        let updated = updated.unwrap();
         assert!(!reused);
         assert!(updated.get_source_file("/src/a.ts").is_some());
         let updated_file = updated.get_source_file("/src/index.ts").unwrap();
@@ -122,14 +132,20 @@ fn source_phase_imports_do_not_resolve_or_keep_stale_programs() {
             );
         }
 
-        let (restored, _, reused) =
-            updated.update_program(&Path::from("/src/index.ts"), host_for(&files), None, None);
+        let (restored, _, reused) = updated.update_program(
+            &Context::default(),
+            &Path::from("/src/index.ts"),
+            host_for(&files),
+            None,
+            None,
+        );
+        let restored = restored.unwrap();
         assert!(!reused);
         assert!(restored.get_source_file("/src/a.ts").is_none());
     }
 }
 
-fn config_for(files: &[(&str, &str)]) -> P<tsoptions::ParsedCommandLine> {
+pub fn config_for(files: &[(&str, &str)]) -> P<tsoptions::ParsedCommandLine> {
     let fs: Arc<dyn FS> = Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true));
     let host: &'static ParseConfigHostImpl = Box::leak(Box::new(ParseConfigHostImpl { fs }));
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
@@ -141,6 +157,45 @@ fn config_for(files: &[(&str, &str)]) -> P<tsoptions::ParsedCommandLine> {
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
     P::new(config.unwrap())
+}
+
+#[test]
+fn program_emit_returns_the_maps_written_for_javascript_and_declarations() {
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"target":"esnext","sourceMap":true,"declaration":true,"declarationMap":true},"files":["a.ts"]}"#,
+        ),
+        ("/src/a.ts", "export const word = \"📚\";"),
+    ];
+    let emit = |collect| {
+        let host = host_for(&files);
+        let program = new_program(
+            &tsrs_compiler::Context::default(),
+            ProgramOptions::new(config_for(&files), Arc::clone(&host)),
+        )
+        .unwrap();
+        let ctx = Context::default();
+        let options = tsrs_compiler::EmitOptions::default();
+        let result = if collect {
+            program.emit(&ctx, &options).unwrap()
+        } else {
+            program.emit_with_map_data(&ctx, &options, false).unwrap()
+        };
+        let outputs =
+            ["/src/a.js.map", "/src/a.d.ts.map"].map(|path| host.fs().read_file(path).unwrap());
+        for map in &result.source_maps {
+            let written = host.fs().read_file(&format!("{}.map", map.generated_file)).unwrap();
+            let json = tsrs_core::json::unmarshal(&written).unwrap();
+            assert_eq!(map.source_map, tsrs_sourcemap::RawSourceMap::from_json(&json).unwrap());
+        }
+        (outputs, result.source_maps.len())
+    };
+    let (api_output, api_maps) = emit(true);
+    let (file_output, file_maps) = emit(false);
+    assert_eq!(api_maps, 2);
+    assert_eq!(file_maps, 0);
+    assert_eq!(api_output, file_output);
 }
 
 // A pool outside the built-in one: hands out checkers through `CheckerHandle::from_raw` and takes them back on
@@ -196,7 +251,7 @@ fn program_hosts_and_factories() {
             Box::new(tsrs_module::new_resolver(options))
         },
     ));
-    let p = new_program(opts);
+    let p = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
     assert_eq!(pools.load(Ordering::Relaxed), 1);
     assert_eq!(resolvers.load(Ordering::Relaxed), 1);
     let old_file = p.get_source_file("/src/index.ts").unwrap();
@@ -280,11 +335,13 @@ fn program_hosts_and_factories() {
     ];
     let rebuild_host = host_for(&rebuild_files);
     let (rebuilt, _, reused) = p.update_program(
+        &Context::default(),
         &Path::from("/src/index.ts"),
         std::sync::Arc::clone(&rebuild_host),
         None,
         None,
     );
+    let rebuilt = rebuilt.unwrap();
     assert!(!reused);
     assert!(rebuilt.compiler_checker_pool().is_some());
     assert!(Arc::ptr_eq(rebuilt.host(), &rebuild_host));
@@ -309,7 +366,11 @@ fn external_checker_pool_diagnostics() {
         ),
     ];
     let config = config_for(&files);
-    let builtin = new_program(ProgramOptions::new(config, host_for(&files)));
+    let builtin = new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(config, host_for(&files)),
+    )
+    .unwrap();
     let idle = Arc::new(Mutex::new(Vec::new()));
     let acquired = Arc::new(AtomicUsize::new(0));
     let mut opts = ProgramOptions::new(config, host_for(&files));
@@ -322,7 +383,7 @@ fn external_checker_pool_diagnostics() {
                 acquired: std::sync::Arc::clone(&acquired_c),
             })
         }));
-    let external = new_program(opts);
+    let external = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
     assert!(external.compiler_checker_pool().is_none());
 
     let ctx = Context::default();
@@ -379,7 +440,7 @@ fn single_file_diagnostics_of_a_freed_leaf_panic() {
     );
     let mut opts = ProgramOptions::new(config_for(&files), host_for(&files));
     opts.leaf_files = tsrs_compiler::LeafMode::Free;
-    let program = new_program(opts);
+    let program = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
     let ctx = Context::default();
     let _ = program.get_semantic_diagnostics(&ctx, None);
     let file = program.get_source_file("/src/a.test.ts").unwrap();
@@ -414,7 +475,11 @@ fn a_reused_program_keeps_the_checker_assignment() {
         [files[0], ("/src/a.ts", "// edited\nexport const a = 1;"), files[2], files[3], files[4]];
     let a = Path::from("/src/a.ts");
 
-    let p = new_program(ProgramOptions::new(config_for(&files), host_for(&files)));
+    let p = new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(config_for(&files), host_for(&files)),
+    )
+    .unwrap();
     let (unassigned, _, reused) = p.reuse_program(&a, host_for(&edited), None, None);
     assert!(reused);
     assert!(
@@ -460,7 +525,11 @@ fn a_reused_program_computes_the_tsgo_slots_of_a_fresh_one() {
         slots
     };
 
-    let p = new_program(ProgramOptions::new(config_for(&files), host_for(&files)));
+    let p = new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(config_for(&files), host_for(&files)),
+    )
+    .unwrap();
     let before = by_path(p);
     let (reused_program, _, reused) =
         p.reuse_program(&Path::from("/src/a.ts"), host_for(&edited), None, None);
@@ -470,7 +539,13 @@ fn a_reused_program_computes_the_tsgo_slots_of_a_fresh_one() {
         reused_program.tsgo_import_adjacency.get().unwrap(),
         p.tsgo_import_adjacency.get().unwrap()
     ));
-    let fresh = by_path(new_program(ProgramOptions::new(config_for(&edited), host_for(&edited))));
+    let fresh = by_path(
+        new_program(
+            &tsrs_compiler::Context::default(),
+            ProgramOptions::new(config_for(&edited), host_for(&edited)),
+        )
+        .unwrap(),
+    );
     assert_ne!(before, fresh, "the edit must move a slot");
     assert_eq!(by_path(reused_program), fresh);
 }
@@ -487,7 +562,11 @@ fn emit_of_a_synthesized_return_expression() {
         ),
         ("/src/a.ts", "export function f(p: object) {\n    return { a: 1, ...p } as object;\n}\n"),
     ];
-    let program = new_program(ProgramOptions::new(config_for(&files), host_for(&files)));
+    let program = new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(config_for(&files), host_for(&files)),
+    )
+    .unwrap();
     let written = Mutex::new(Vec::new());
     let write_file =
         |name: &str, text: &str, _: &mut tsrs_compiler::WriteFileData| -> Result<(), String> {
@@ -522,7 +601,11 @@ fn repeated_js_and_declaration_emit_with_shared_context() {
             "export const value = { answer: 42 };\nexport function identity<T>(arg: T) { return arg; }\n",
         ),
     ];
-    let program = new_program(ProgramOptions::new(config_for(&files), host_for(&files)));
+    let program = new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(config_for(&files), host_for(&files)),
+    )
+    .unwrap();
     let written = Mutex::new(Vec::<(String, String)>::new());
     let write_file =
         |name: &str, text: &str, _: &mut tsrs_compiler::WriteFileData| -> Result<(), String> {
@@ -545,4 +628,747 @@ fn repeated_js_and_declaration_emit_with_shared_context() {
     written.lock().unwrap().clear();
     program.emit(&Context::default(), &options);
     assert_eq!(*written.lock().unwrap(), first);
+}
+
+// With project references and the source of referenced projects (the linter and the language server), module
+// resolution goes through the dts faking host, whose file system panics in `get_accessible_entries`. tsrs listed the
+// `types: ["*"]` type roots through that host and panicked with "should not be called by resolver"; Go lists them
+// with the compiler host's file system (fileloader.go:293).
+#[test]
+fn wildcard_types_with_project_reference_sources() {
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":["*"]},"files":["index.ts"],"references":[{"path":"./ref"}]}"#,
+        ),
+        ("/src/index.ts", "export const value: number = fake;"),
+        (
+            "/src/ref/tsconfig.json",
+            r#"{"compilerOptions":{"composite":true,"noLib":true},"files":["index.ts"]}"#,
+        ),
+        ("/src/ref/index.ts", "export const reference = 1;"),
+        ("/src/node_modules/@types/fake/index.d.ts", "declare const fake: number;"),
+        (
+            "/src/node_modules/@types/fake/package.json",
+            r#"{"name":"@types/fake","version":"1.0.0","types":"index.d.ts"}"#,
+        ),
+    ];
+    let mut options = ProgramOptions::new(config_for(&files), host_for(&files));
+    options.use_source_of_project_reference = true;
+    let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();
+    let mut file_names: Vec<_> =
+        program.get_source_files().iter().map(|file| file.file_name()).collect();
+    file_names.sort_unstable();
+    assert_eq!(file_names, ["/src/index.ts", "/src/node_modules/@types/fake/index.d.ts"]);
+    assert_eq!(program.get_program_diagnostics(), [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
+}
+
+// The loader's walk ahead takes a file only if the project it belongs to loads it. Here the root project allows
+// JavaScript; the referenced project, whose source is used, does not.
+#[test]
+fn walk_ahead_follows_the_options_of_the_referenced_project() {
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":[],"allowJs":true},"files":["a.ts","b.ts"],"references":[{"path":"./ref"}]}"#,
+        ),
+        ("/src/a.ts", "import { x } from './ref/x.js';\nexport const a = x;"),
+        ("/src/b.ts", "export const b = 1;"),
+        (
+            "/src/ref/tsconfig.json",
+            r#"{"compilerOptions":{"composite":true,"noLib":true,"types":[]},"files":["index.ts","x.js"]}"#,
+        ),
+        ("/src/ref/index.ts", "export {};"),
+        ("/src/ref/x.js", "export const x = 1;"),
+    ];
+    let host = Arc::new(CancellingCompilerHost {
+        inner: host_for(&files),
+        cancel: None,
+        reads: AtomicUsize::new(0),
+    });
+    let mut options =
+        ProgramOptions::new(config_for(&files), Arc::clone(&host) as Arc<dyn CompilerHost>);
+    options.use_source_of_project_reference = true;
+    let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();
+    let file_names: Vec<_> =
+        program.get_source_files().iter().map(|file| file.file_name()).collect();
+    assert_eq!(file_names, ["/src/a.ts", "/src/b.ts"]);
+    assert_eq!(host.reads.load(Ordering::SeqCst), 2, "ref/x.js was parsed though it is not loaded");
+}
+
+#[test]
+fn a_declaration_piece_returns_its_cached_diagnostics() {
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"strict":true},"files":["types.d.ts","augment.d.ts"]}"#,
+        ),
+        (
+            "/src/types.d.ts",
+            "interface Base { job: string }\ninterface Service extends Base {}\ninterface Options<T> {}\ninterface Other<T> {}",
+        ),
+        (
+            "/src/augment.d.ts",
+            "interface Service { job?: string }\ninterface Options<U> {}\ninterface Other<U> {}",
+        ),
+    ];
+    let program = new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(config_for(&files), host_for(&files)),
+    )
+    .unwrap();
+    program.bind_source_files();
+    let ctx = Context::default();
+    let types = program.get_source_file("/src/types.d.ts").unwrap();
+    let augment = program.get_source_file("/src/augment.d.ts").unwrap();
+    let mut worker = tsrs_checker::new_checker(program);
+    worker.get_diagnostics_exported(&ctx, augment);
+    let (diagnostics, _) = worker.check_source_file_piece(&ctx, types, 1..3);
+    let reports: Vec<_> = diagnostics.iter().map(|d| (d.file(), d.pos(), d.code())).collect();
+    let name_pos = |name| types.text().find(name).map(|i| i as u32);
+    assert_eq!(
+        reports,
+        [(Some(types), name_pos("Service"), 2430), (Some(types), name_pos("Options"), 2428),]
+    );
+}
+
+// program_test.go: TestUpdateProgramCommonJSFile
+#[test]
+fn update_program_common_js_file() {
+    let config_file = r#"{"compilerOptions":{"allowJs":true,"noLib":true},"files":["index.js"]}"#;
+    let files = [("/src/tsconfig.json", config_file), ("/src/index.js", "exports.a = 1;")];
+    let mut program = new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(config_for(&files), host_for(&files)),
+    )
+    .unwrap();
+    program.bind_source_files();
+
+    let mut update = |content: &str| {
+        let files = [("/src/tsconfig.json", config_file), ("/src/index.js", content)];
+        let (updated, _, reused) = program.update_program(
+            &Context::default(),
+            &Path::from("/src/index.js"),
+            host_for(&files),
+            None,
+            None,
+        );
+        program = updated.unwrap();
+        program.bind_source_files();
+        reused
+    };
+
+    assert!(update("exports.a = 2;"), "editing a CommonJS file should reuse the program");
+    assert!(
+        !update("var a = 2;"),
+        "a CommonJS file becoming a script should not reuse the program"
+    );
+    assert!(
+        !update("exports.a = 2;"),
+        "a script becoming a CommonJS file should not reuse the program"
+    );
+}
+
+// program_test.go cancellingCompilerHost: counts the files it gives out and, with `cancel`, cancels on every one.
+struct CancellingCompilerHost {
+    inner: Arc<dyn CompilerHost>,
+    cancel: Option<tsrs_core::context::CancelFunc>,
+    reads: AtomicUsize,
+}
+
+impl CompilerHost for CancellingCompilerHost {
+    fn fs(&self) -> &dyn FS {
+        self.inner.fs()
+    }
+    fn default_library_path(&self) -> &str {
+        self.inner.default_library_path()
+    }
+    fn get_current_directory(&self) -> &str {
+        self.inner.get_current_directory()
+    }
+    fn trace(&self, msg: &'static tsrs_diagnostics::Message, args: &[&dyn std::fmt::Display]) {
+        self.inner.trace(msg, args);
+    }
+    fn get_source_file(
+        &self,
+        opts: tsrs_ast::SourceFileParseOptions,
+    ) -> Option<P<tsrs_ast::SourceFile>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        let file = self.inner.get_source_file(opts);
+        if let Some(cancel) = &self.cancel {
+            cancel.call();
+        }
+        file
+    }
+    fn get_content_mapped_source_files(
+        &self,
+        parse_options: tsrs_ast::SourceFileParseOptions,
+        mapper: &tsrs_tsoptions::Mapper,
+    ) -> Result<tsrs_contentmapper::SourceFiles, tsrs_contentmapper::Error> {
+        self.inner.get_content_mapped_source_files(parse_options, mapper)
+    }
+    fn content_mapper_project(&self) -> Option<Arc<dyn tsrs_contentmapper::Project>> {
+        self.inner.content_mapper_project()
+    }
+    fn get_resolved_project_reference(
+        &self,
+        file_name: &str,
+        path: Path,
+    ) -> Option<P<tsoptions::ParsedCommandLine>> {
+        self.inner.get_resolved_project_reference(file_name, path)
+    }
+}
+
+fn two_file_config(code: (&str, &str)) -> (P<tsoptions::ParsedCommandLine>, Arc<dyn CompilerHost>) {
+    let files = [
+        ("/src/tsconfig.json", r#"{"compilerOptions":{"noLib":true},"files":["a.ts","b.ts"]}"#),
+        ("/src/a.ts", code.0),
+        ("/src/b.ts", code.1),
+    ];
+    (config_for(&files), host_for(&files))
+}
+
+// program_test.go TestProgramLoadingStopsOnCancellation: loading stops at the file being read when the context is
+// cancelled, and a program is not made; an already cancelled context reads nothing.
+#[test]
+fn program_loading_stops_on_cancellation() {
+    let (config, inner) = two_file_config(("export const a = 1;", "export const b = 2;"));
+    let (ctx, cancel) = Context::default().with_cancel();
+    let host = Arc::new(CancellingCompilerHost {
+        inner,
+        cancel: Some(cancel),
+        reads: AtomicUsize::new(0),
+    });
+    let mut opts = ProgramOptions::new(config, Arc::clone(&host) as Arc<dyn CompilerHost>);
+    opts.single_threaded = tsrs_core::Tristate::True;
+    assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
+    assert_eq!(host.reads.load(Ordering::SeqCst), 1);
+
+    let opts = ProgramOptions::new(config, Arc::clone(&host) as Arc<dyn CompilerHost>);
+    assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
+    assert_eq!(host.reads.load(Ordering::SeqCst), 1);
+}
+
+// program_test.go TestProgramSharedData (its cancellation part): updating with a cancelled context acquires nothing.
+#[test]
+fn update_program_with_cancelled_context() {
+    let (config, host) = two_file_config(("export const a = 1;", "export const b = 2;"));
+    let p =
+        new_program(&Context::default(), ProgramOptions::new(config, Arc::clone(&host))).unwrap();
+    let (ctx, cancel) = Context::default().with_cancel();
+    cancel.call();
+    let (cancelled, acquired, reused) =
+        p.update_program(&ctx, &Path::from("/src/a.ts"), host, None, None);
+    assert_eq!(cancelled.err(), Some(tsrs_core::context::ContextError::Canceled));
+    assert!(acquired.is_none());
+    assert!(!reused);
+}
+
+// checkerpool_test.go TestCheckerGroupStopsOnCancellation: a checker group stops at the next file.
+#[test]
+fn checker_group_stops_on_cancellation() {
+    let (config, host) = two_file_config(("export const a = 1;", "export const b = 2;"));
+    let mut opts = ProgramOptions::new(config, host);
+    opts.single_threaded = tsrs_core::Tristate::True;
+    let program = new_program(&Context::default(), opts).unwrap();
+    let (ctx, cancel) = Context::default().with_cancel();
+    let visited = AtomicUsize::new(0);
+    assert!(program.for_each_checker_group(&ctx, program.get_source_files(), |c, _, file| {
+        visited.fetch_add(1, Ordering::SeqCst);
+        cancel.call();
+        let _ = c.get_diagnostics_exported(&ctx, file);
+    }));
+    assert_eq!(visited.load(Ordering::SeqCst), 1);
+}
+
+// checkerpool_test.go TestSemanticDiagnosticsWithCancelledContext: a cancelled context gives no diagnostics, and a
+// later call with a live one gives them all.
+#[test]
+fn semantic_diagnostics_with_cancelled_context() {
+    for single_threaded in [tsrs_core::Tristate::True, tsrs_core::Tristate::False] {
+        let (config, host) =
+            two_file_config(("export const a: string = 1;", "export const b: string = 2;"));
+        let mut opts = ProgramOptions::new(config, host);
+        opts.single_threaded = single_threaded;
+        let program = new_program(&Context::default(), opts).unwrap();
+        let (ctx, cancel) = Context::default().with_cancel();
+        cancel.call();
+        assert_eq!(program.get_semantic_diagnostics(&ctx, None).len(), 0, "{single_threaded:?}");
+        assert_eq!(
+            program.get_semantic_diagnostics(&Context::default(), None).len(),
+            2,
+            "{single_threaded:?}"
+        );
+    }
+}
+
+// emit_test.go TestEmitStopsWritingOnCancellation: the emit writes no file after the context is cancelled and gives
+// no result.
+#[test]
+fn emit_stops_writing_on_cancellation() {
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"declaration":true,"sourceMap":true},"files":["a.ts","b.ts"]}"#,
+        ),
+        ("/src/a.ts", "export const a = 1;"),
+        ("/src/b.ts", "export const b = 2;"),
+    ];
+    let mut opts = ProgramOptions::new(config_for(&files), host_for(&files));
+    opts.single_threaded = tsrs_core::Tristate::True;
+    let program = new_program(&Context::default(), opts).unwrap();
+    let (ctx, cancel) = Context::default().with_cancel();
+    let writes = AtomicUsize::new(0);
+    let write_file =
+        |_: &str, _: &str, _: &mut tsrs_compiler::WriteFileData| -> Result<(), String> {
+            writes.fetch_add(1, Ordering::SeqCst);
+            cancel.call();
+            Ok(())
+        };
+    let result = program.emit(
+        &ctx,
+        &tsrs_compiler::EmitOptions { write_file: Some(&write_file), ..Default::default() },
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 1, "wrote files after cancellation");
+    assert!(result.is_none(), "cancelled emit returned a completed result");
+}
+
+const SPLIT_CANCEL_CHILD: &str = "TSRS_SPLIT_CANCEL_TEST";
+
+// tsrs-only (splitcheck.rs): with stealing, a declaration file is checked in pieces, the owner taking the pieces no
+// other checker has started. A cancellation that comes while the owner checks its first piece must not make it check
+// another piece with the checker that saw the cancellation ("Checker was previously cancelled"); Go's pool, which has
+// no pieces, stops before the next file. A child process runs the check: fast mode and the forced split are read once
+// per process. The other checker is busy with `work.ts` while the owner checks its first piece, so the owner takes the
+// second; the cancellation comes from a timer, so a slow start can only make the test pass without the split.
+#[test]
+fn a_cancelled_split_check_stops_the_owner() {
+    use std::fmt::Write as _;
+
+    if std::env::var_os(SPLIT_CANCEL_CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "program_test::a_cancelled_split_check_stops_the_owner",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(SPLIT_CANCEL_CHILD, "1")
+            .env("TSRS_FAST", "1")
+            .env("TSRS_SPLIT_FILES", "force:2")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success(), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
+        assert!(stdout.contains("1 passed;"), "the child must run the check:\n{stdout}");
+        return;
+    }
+    let count = |name: &str, default: usize| {
+        std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    };
+    let (decls, statements, delay_ms) = (
+        count("SPLIT_DECLS", 40000),
+        count("SPLIT_STATEMENTS", 24000),
+        count("SPLIT_DELAY_MS", 250),
+    );
+    let mut big = String::new();
+    for i in 0..decls {
+        let _ = writeln!(
+            big,
+            "export declare const v{i}: {{ a: {{ b: number }}; c: [string, number] }};"
+        );
+    }
+    let mut work = String::new();
+    for i in 0..statements {
+        let _ = writeln!(
+            work,
+            "export const w{i} = {{ a: {{ b: {i} }}, c: [\"s\", {i}] as [string, number] }};"
+        );
+    }
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"checkers":2},"files":["big.d.ts","work.ts"]}"#,
+        ),
+        ("/src/big.d.ts", big.as_str()),
+        ("/src/work.ts", work.as_str()),
+    ];
+    let program =
+        new_program(&Context::default(), ProgramOptions::new(config_for(&files), host_for(&files)))
+            .unwrap();
+    program.bind_source_files();
+    let (ctx, cancel) = Context::default().with_cancel();
+    let timer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(delay_ms as u64));
+        cancel.call();
+    });
+    let start = std::time::Instant::now();
+    let _ = program.get_semantic_diagnostics(&ctx, None);
+    println!("checked in {:?}", start.elapsed());
+    timer.join().unwrap();
+}
+
+const RENEW_CHILD: &str = "TSRS_RENEW_CHECKERS_TEST";
+
+// tsrs-only: `renew_checkers` also renews a checker that only checked a piece of one of the files (splitcheck.rs), and
+// the next pass can share the files between the checkers as the first one did. A child process runs the checks: fast
+// mode and the forced split are read once per process.
+#[test]
+fn renewed_checkers_forget_the_pieces_they_checked() {
+    use std::fmt::Write as _;
+    use std::sync::Condvar;
+    use std::time::Duration;
+
+    if std::env::var_os(RENEW_CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "program_test::renewed_checkers_forget_the_pieces_they_checked",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(RENEW_CHILD, "1")
+            .env("TSRS_FAST", "1")
+            .env("TSRS_SPLIT_FILES", "force:2,stats")
+            .output()
+            .unwrap();
+        let (stdout, stderr) =
+            (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        assert!(output.status.success(), "{stdout}{stderr}");
+        assert!(stdout.contains("1 passed;"), "the child must run the check:\n{stdout}");
+        // Two passes over each program, and both split the file.
+        let programs = stdout.lines().filter(|line| line.contains("checked a program")).count();
+        let splits = stderr.matches("split check: 1 files, 2 pieces").count();
+        assert_eq!(splits, 2 * programs, "{stdout}{stderr}");
+        return;
+    }
+    // The owner takes a piece that the other checker does not start in time, which a busy machine can cause. Each
+    // attempt's file is longer, up to a limit, so that a checker that starts late still gets its piece. The attempts are
+    // few because their programs are never freed.
+    let mut big = String::new();
+    for attempt in 0..12 {
+        if attempt < 10 {
+            for i in attempt * 20000..(attempt + 1) * 20000 {
+                let _ =
+                    writeln!(big, "export declare const v{i}: {{ a: {{ b: number }}; c: [{i}] }};");
+            }
+        }
+        let files = [
+            (
+                "/src/tsconfig.json",
+                r#"{"compilerOptions":{"noLib":true,"checkers":2},"files":["big.d.ts","work.ts"]}"#,
+            ),
+            ("/src/big.d.ts", big.as_str()),
+            ("/src/work.ts", "export const w = 1;\n"),
+        ];
+        let options = ProgramOptions::new(config_for(&files), host_for(&files));
+        let program = new_program(&Context::default(), options).unwrap();
+        let type_counts = || {
+            let counts = Mutex::new([0; 2]);
+            program.for_each_checker_parallel(|index, checker| {
+                counts.lock().unwrap()[index] = checker.type_count;
+            });
+            counts.into_inner().unwrap()
+        };
+        let check = || {
+            let context = Context::default();
+            // Each checker waits at its file until the other is at the other file. Without this, one that is done
+            // could steal the other's file and own both, and a pass with one active checker splits nothing.
+            let (arrived, both_arrived) = (Mutex::new(0), Condvar::new());
+            assert!(program.for_each_checker_group_with_post(
+                &context,
+                program.get_source_files(),
+                true,
+                true,
+                |checker, _, file| {
+                    let mut count = arrived.lock().unwrap();
+                    *count += 1;
+                    both_arrived.notify_all();
+                    let (count, wait) = both_arrived
+                        .wait_timeout_while(count, Duration::from_mins(1), |count| *count < 2)
+                        .unwrap();
+                    drop(count);
+                    assert!(!wait.timed_out(), "one checker got both files");
+                    program.get_semantic_diagnostics_with_checker(&context, checker, file);
+                },
+                |_, _| {},
+            ));
+        };
+        let fresh = type_counts();
+        check();
+        let has_helper = type_counts().iter().all(|&count| count > fresh[0] + 1000);
+        program.renew_checkers(&[program.get_source_file("/src/big.d.ts").unwrap()]);
+        let renewed = type_counts();
+        check();
+        println!("checked a program");
+        if has_helper {
+            assert_eq!(renewed, fresh, "both checkers checked a piece");
+            return;
+        }
+    }
+    panic!("the other checker never checked a piece");
+}
+
+// A file system that records the paths `file_exists` is asked about and cancels the context at the first path that
+// starts with `cancel_at`.
+struct ProbeFs {
+    inner: Arc<dyn FS>,
+    cancel_at: &'static str,
+    cancel: tsrs_core::context::CancelFunc,
+    probes: Mutex<Vec<String>>,
+}
+
+impl FS for ProbeFs {
+    fn use_case_sensitive_file_names(&self) -> bool {
+        self.inner.use_case_sensitive_file_names()
+    }
+    fn file_exists(&self, path: &str) -> bool {
+        self.probes.lock().unwrap().push(path.to_string());
+        if path.starts_with(self.cancel_at) {
+            self.cancel.call();
+        }
+        self.inner.file_exists(path)
+    }
+    fn read_file(&self, path: &str) -> Option<String> {
+        self.inner.read_file(path)
+    }
+    fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
+        self.inner.write_file(path, data)
+    }
+    fn append_file(&self, path: &str, data: &str) -> Result<(), String> {
+        self.inner.append_file(path, data)
+    }
+    fn remove(&self, path: &str) -> Result<(), String> {
+        self.inner.remove(path)
+    }
+    fn chtimes(
+        &self,
+        path: &str,
+        a_time: std::time::SystemTime,
+        m_time: std::time::SystemTime,
+    ) -> Result<(), String> {
+        self.inner.chtimes(path, a_time, m_time)
+    }
+    fn directory_exists(&self, path: &str) -> bool {
+        self.inner.directory_exists(path)
+    }
+    fn get_accessible_entries(&self, path: &str) -> tsrs_vfs::Entries {
+        self.inner.get_accessible_entries(path)
+    }
+    fn stat(&self, path: &str) -> Option<tsrs_vfs::FileInfo> {
+        self.inner.stat(path)
+    }
+    fn realpath(&self, path: &str) -> String {
+        self.inner.realpath(path)
+    }
+}
+
+// Loads `files` with a host whose file system cancels at the first `file_exists` of a path starting with
+// `cancel_at`, and returns the paths under `under` it was asked about.
+fn probes_until_cancelled(
+    files: &[(&str, &str)],
+    cancel_at: &'static str,
+    under: &str,
+    single_threaded: bool,
+) -> Vec<String> {
+    let (ctx, cancel) = Context::default().with_cancel();
+    let fs = Arc::new(ProbeFs {
+        inner: Arc::new(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true)),
+        cancel_at,
+        cancel,
+        probes: Mutex::new(Vec::new()),
+    });
+    let host = new_compiler_host("/", Arc::clone(&fs) as Arc<dyn FS>, "", None, None, None);
+    let mut opts = ProgramOptions::new(config_for(files), host);
+    if single_threaded {
+        opts.single_threaded = tsrs_core::Tristate::True;
+    } else {
+        // Rounds of two files or more go to the worker pool, which resolves a parsed file's imports ahead.
+        opts.single_threaded = tsrs_core::Tristate::False;
+    }
+    assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
+    let probes = fs.probes.lock().unwrap();
+    probes.iter().filter(|p| p.starts_with(under)).cloned().collect()
+}
+
+// fileloader.go processAllProgramFiles: once the context is cancelled, the root files after the current one are not
+// looked up.
+#[test]
+fn root_file_lookups_stop_on_cancellation() {
+    let roots: Vec<String> = (0..8).map(|i| format!("r{i}.ts")).collect();
+    let config = format!(r#"{{"compilerOptions":{{"noLib":true,"types":[]}},"files":{roots:?}}}"#);
+    let mut files = vec![("/src/tsconfig.json", config.as_str())];
+    let paths: Vec<String> = roots.iter().map(|r| format!("/src/{r}")).collect();
+    files.extend(paths.iter().map(|p| (p.as_str(), "export {};")));
+    assert_eq!(probes_until_cancelled(&files, "/src/r", "/src/r", true), ["/src/r0.ts"]);
+}
+
+// fileloader.go resolveImportsAndModuleAugmentations checks the context before each module name; so does the
+// resolution a parallel round does ahead for a parsed file: once the first import's lookup cancels, no later import
+// is resolved.
+#[test]
+fn import_resolution_ahead_stops_on_cancellation() {
+    let imports = (0..8).map(|i| format!("import \"./m{i}\";\n")).collect::<Vec<_>>().concat();
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":[]},"files":["a.ts","b.ts"]}"#,
+        ),
+        ("/src/a.ts", imports.as_str()),
+        ("/src/b.ts", "export {};"),
+    ];
+    let probes = probes_until_cancelled(&files, "/src/m0", "/src/m", false);
+    assert!(probes.iter().any(|p| p.starts_with("/src/m0")), "{probes:?}");
+    assert!(probes.iter().all(|p| p.starts_with("/src/m0")), "{probes:?}");
+}
+
+// A compiler host that cancels its context on the first resolution trace. The loader writes the traces of a task
+// after the walk that collects the files has passed its cancellation check for that task. Here the only traces are
+// those of the automatic type reference directives, the last task, so the cancellation is first seen by
+// `new_program`'s last check.
+struct CancelOnTraceHost {
+    inner: Arc<dyn CompilerHost>,
+    cancel: tsrs_core::context::CancelFunc,
+}
+
+impl CompilerHost for CancelOnTraceHost {
+    fn fs(&self) -> &dyn FS {
+        self.inner.fs()
+    }
+    fn default_library_path(&self) -> &str {
+        self.inner.default_library_path()
+    }
+    fn get_current_directory(&self) -> &str {
+        self.inner.get_current_directory()
+    }
+    fn trace(&self, _msg: &'static tsrs_diagnostics::Message, _args: &[&dyn std::fmt::Display]) {
+        self.cancel.call();
+    }
+    fn get_source_file(
+        &self,
+        opts: tsrs_ast::SourceFileParseOptions,
+    ) -> Option<P<tsrs_ast::SourceFile>> {
+        self.inner.get_source_file(opts)
+    }
+    fn get_content_mapped_source_files(
+        &self,
+        parse_options: tsrs_ast::SourceFileParseOptions,
+        mapper: &tsrs_tsoptions::Mapper,
+    ) -> Result<tsrs_contentmapper::SourceFiles, tsrs_contentmapper::Error> {
+        self.inner.get_content_mapped_source_files(parse_options, mapper)
+    }
+    fn content_mapper_project(&self) -> Option<Arc<dyn tsrs_contentmapper::Project>> {
+        self.inner.content_mapper_project()
+    }
+    fn get_resolved_project_reference(
+        &self,
+        file_name: &str,
+        path: Path,
+    ) -> Option<P<tsoptions::ParsedCommandLine>> {
+        self.inner.get_resolved_project_reference(file_name, path)
+    }
+}
+
+// tsrs-only (Go leaves a cancelled program to the GC): a program cancelled after its files were collected is freed
+// before `new_program` returns, so nothing keeps its compiler host.
+#[test]
+fn a_program_cancelled_late_releases_its_host() {
+    let files = [
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":["missing"],"traceResolution":true},"files":["a.ts"]}"#,
+        ),
+        ("/src/a.ts", "export {};"),
+    ];
+    let (ctx, cancel) = Context::default().with_cancel();
+    let host = Arc::new(CancelOnTraceHost { inner: host_for(&files), cancel });
+    let mut opts =
+        ProgramOptions::new(config_for(&files), Arc::clone(&host) as Arc<dyn CompilerHost>);
+    opts.single_threaded = tsrs_core::Tristate::True;
+    assert_eq!(new_program(&ctx, opts).err(), Some(tsrs_core::context::ContextError::Canceled));
+    assert_eq!(Arc::strong_count(&host), 1, "the cancelled program still holds its host");
+}
+
+// includeprocessor.go addProcessingDiagnosticsForFileCasing (the tsc/forceConsistentCasingInFileNames scenarios): two
+// files whose names differ only in casing on a case-sensitive file system. When the casing already in the program was
+// imported by a file, the later one gets TS1261; otherwise TS1149.
+#[test]
+fn file_name_casing_conflict_names_the_already_included_import() {
+    for (import, roots, code) in
+        [("./D", r#""c.ts", "d.ts""#, 1261), ("./d", r#""D.ts", "c.ts""#, 1149)]
+    {
+        let config = format!(r#"{{"compilerOptions":{{"noLib":true}},"files":[{roots}]}}"#);
+        let c = format!(r#"import {{}} from "{import}";"#);
+        let files = [
+            ("/src/tsconfig.json", config.as_str()),
+            ("/src/D.ts", "export const x = 10;"),
+            ("/src/d.ts", "export const y = 20;"),
+            ("/src/c.ts", c.as_str()),
+        ];
+        let program = new_program(
+            &tsrs_compiler::Context::default(),
+            ProgramOptions::new(config_for(&files), host_for(&files)),
+        )
+        .unwrap();
+        let c_ts = program.get_source_file("/src/c.ts").unwrap();
+        let codes: Vec<i32> =
+            program.get_include_processor_diagnostics(c_ts).iter().map(|d| d.code()).collect();
+        assert_eq!(codes, [code], "c.ts imports {import}, files [{roots}]");
+    }
+}
+
+// tsrs-only: a parallel load resolves the imports of a file with many of them (`PARALLEL_RESOLVE_IMPORTS`) in chunks on
+// the worker pool. Files, include reasons and resolutions must be those of the single-threaded load, in import order:
+// here with missing modules, a repeated name, a locally declared module and a module augmentation among them.
+#[test]
+fn a_barrel_file_loads_the_same_in_parallel() {
+    use std::fmt::Write;
+
+    const MODULES: usize = 1200;
+    let mut barrel =
+        String::from("import \"local\";\ndeclare module \"./m3\" { interface A {} }\n");
+    for i in 0..MODULES {
+        writeln!(barrel, "export * from \"./m{i}\";").unwrap();
+        if i % 100 == 0 {
+            barrel += "export * from \"./m7\";\n";
+        }
+    }
+    let modules: Vec<(String, String)> = (0..MODULES)
+        .filter(|i| i % 50 != 49)
+        .map(|i| {
+            (format!("/src/m{i}.ts"), format!("import \"./m{}\";\nexport const v{i} = 1;", i / 2))
+        })
+        .collect();
+    let mut files = vec![
+        (
+            "/src/tsconfig.json",
+            r#"{"compilerOptions":{"noLib":true,"types":[]},"files":["barrel.ts","ambient.d.ts","b.ts"]}"#,
+        ),
+        ("/src/barrel.ts", barrel.as_str()),
+        ("/src/ambient.d.ts", "declare module \"local\" {}\nimport \"./barrel\";"),
+        ("/src/b.ts", "import \"./m11\";"),
+    ];
+    files.extend(modules.iter().map(|(name, text)| (name.as_str(), text.as_str())));
+    let load = |single_threaded| {
+        let mut opts = ProgramOptions::new(config_for(&files), host_for(&files));
+        opts.single_threaded = single_threaded;
+        let program = new_program(&Context::default(), opts).unwrap();
+        let barrel = program.get_source_file("/src/barrel.ts").unwrap();
+        assert!(barrel.imports().len() > MODULES);
+        let resolutions: Vec<(&str, Option<&str>)> = barrel
+            .imports()
+            .iter()
+            .map(|&specifier| {
+                let resolved = program.get_resolved_module_from_module_specifier(barrel, specifier);
+                (specifier.text(), resolved.map(|module| module.get().resolved_file_name))
+            })
+            .collect();
+        let mut explained = Vec::new();
+        program.explain_files(&Context::default(), &mut explained);
+        (resolutions, String::from_utf8(explained).unwrap())
+    };
+    let sequential = load(tsrs_core::Tristate::True);
+    assert!(sequential.0.contains(&("./m48", Some("/src/m48.ts"))));
+    assert!(sequential.0.contains(&("./m49", Some(""))));
+    assert_eq!(load(tsrs_core::Tristate::False), sequential);
 }

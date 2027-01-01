@@ -1,12 +1,12 @@
 //! Port of tsgolint's `internal/rules/no_unsafe_assignment/no_unsafe_assignment.go`.
 
 use rustc_hash::FxHashMap;
-use tsrs_ast::{self as ast, Kind, Node};
-use tsrs_checker::{Type, TypeFlags};
+use tsrs_ast::{self as ast, Kind, ModifierFlags, Node};
+use tsrs_checker::{ContextFlags, Type, TypeFlags};
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
-use crate::rule::{Listener, Rule, RuleContext};
+use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
 use crate::utils;
 
 pub struct NoUnsafeAssignment;
@@ -275,7 +275,7 @@ fn check_array_destructure(
     for (index, &element) in receiver.elements().iter().enumerate() {
         let value = match receiver.kind() {
             Kind::ArrayLiteralExpression => {
-                if element.kind() == Kind::SpreadElement {
+                if matches!(element.kind(), Kind::SpreadElement | Kind::OmittedExpression) {
                     None
                 } else {
                     Some(element)
@@ -301,10 +301,14 @@ fn receiver_type(
     context: &mut RuleContext<'_>,
     receiver: P<Node>,
     sender_node: P<Node>,
+    sender: P<Type>,
     comparison: Comparison,
 ) -> P<Type> {
     if comparison == Comparison::Contextual {
-        if let Some(ty) = utils::get_contextual_type(context.checker, sender_node) {
+        if (receiver.parent().is_none_or(|parent| parent.kind() != Kind::JsxAttribute)
+            || !sender.flags().intersects(TypeFlags::Any))
+            && let Some(ty) = context.checker.get_contextual_type(sender_node, ContextFlags::None)
+        {
             return ty;
         }
         if let Some(ty) = utils::get_contextual_type(context.checker, receiver) {
@@ -312,6 +316,19 @@ fn receiver_type(
         }
     }
     context.checker.get_type_at_location(receiver)
+}
+
+/// Default values of binding elements and parameter properties are reported from the binding name,
+/// where the `ESTree` `AssignmentPattern` starts.
+fn report_assignment(context: &mut RuleContext<'_>, node: P<Node>, message: RuleMessage) {
+    let mut range = trim_node_range(context.source_file, node);
+    if node.kind() == Kind::BindingElement
+        || node.kind() == Kind::Parameter
+            && ast::has_syntactic_modifier(node, ModifierFlags::ParameterPropertyModifier)
+    {
+        range.pos = trim_node_range(context.source_file, node.name().unwrap()).pos;
+    }
+    context.report_range(range, message);
 }
 
 fn check_assignment(
@@ -326,9 +343,29 @@ fn check_assignment(
     }
     let sender = context.checker.get_type_at_location(sender_node);
     if sender.flags().intersects(TypeFlags::Any) {
-        let receiver = receiver_type(context, receiver, sender_node, comparison);
-        if receiver.flags().intersects(TypeFlags::Unknown) {
+        let receiver_ty = receiver_type(context, receiver, sender_node, sender, comparison);
+        if receiver_ty.flags().intersects(TypeFlags::Unknown) {
             return false;
+        }
+        let mut diagnostic_receiver = receiver_ty;
+        if let Some(attribute) =
+            receiver.parent().filter(|parent| parent.kind() == Kind::JsxAttribute)
+        {
+            if let Some(ty) = utils::get_contextual_type(context.checker, sender_node) {
+                diagnostic_receiver = ty;
+            }
+            if diagnostic_receiver.flags().intersects(TypeFlags::Unknown)
+                && let Some(attributes_type) = context.checker.get_apparent_type_of_contextual_type(
+                    attribute.parent().unwrap(),
+                    ContextFlags::None,
+                )
+                && let Some(ty) = context.checker.get_type_of_property_or_index_signature_of_type(
+                    attributes_type,
+                    receiver.text(),
+                )
+            {
+                diagnostic_receiver = ty;
+            }
         }
         let options = context.program.options();
         if !options.get_strict_option_value(options.no_implicit_this)
@@ -340,31 +377,31 @@ fn check_assignment(
             let message = assignment_message(
                 context,
                 sender,
-                receiver,
+                diagnostic_receiver,
                 comparison == Comparison::None,
                 MessageId::AnyAssignmentThis.message(sender),
             );
             if let Some(message) = message {
-                context.report_node(reporting_node, message);
+                report_assignment(context, reporting_node, message);
             }
             return true;
         }
         let message = assignment_message(
             context,
             sender,
-            receiver,
+            diagnostic_receiver,
             comparison == Comparison::None,
             MessageId::AnyAssignment.message(sender),
         );
         if let Some(message) = message {
-            context.report_node(reporting_node, message);
+            report_assignment(context, reporting_node, message);
         }
         return true;
     }
     if comparison == Comparison::None || !tsrs_checker::is_non_deferred_type_reference(sender) {
         return false;
     }
-    let receiver = receiver_type(context, receiver, sender_node, comparison);
+    let receiver = receiver_type(context, receiver, sender_node, sender, comparison);
     let Some((receiver, sender)) =
         utils::is_unsafe_assignment(sender, receiver, context.checker, Some(sender_node))
     else {
@@ -382,7 +419,7 @@ fn check_assignment(
         },
     );
     if let Some(message) = message {
-        context.report_node(reporting_node, message);
+        report_assignment(context, reporting_node, message);
     }
     true
 }
@@ -493,16 +530,12 @@ impl Rule for NoUnsafeAssignment {
                         _ => continue,
                     };
                     let Some(initializer) = initializer else {
-                        return;
+                        continue;
                     };
-                    let initializer = ast::skip_parentheses(initializer);
-                    if ast::is_assignment_expression(initializer, false) {
-                        return;
-                    }
                     check_assignment(
                         context,
                         property.name().unwrap(),
-                        initializer,
+                        ast::skip_parentheses(initializer),
                         property,
                         Comparison::Contextual,
                     );

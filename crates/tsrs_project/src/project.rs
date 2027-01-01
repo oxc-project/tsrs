@@ -1,4 +1,5 @@
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use tsrs_ast::Diagnostic;
@@ -24,7 +25,10 @@ use crate::compilerhost::CompilerHostImpl;
 use crate::dirty::Cloneable;
 use crate::logging::LogTree;
 use crate::memregions::ProgramOwner;
-use crate::parsecache::{parse_cache_key_for_duplicate, parse_cache_key_for_file};
+use crate::parsecache::{
+    content_mapped_parse_cache_key_for_duplicate, content_mapped_parse_cache_key_for_file,
+    parse_cache_key_for_duplicate, parse_cache_key_for_file,
+};
 use crate::projectcollectionbuilder::ProjectCollectionBuilder;
 use crate::snapshot::{ModuleResolverFactory, ProjectTreeRequest};
 use crate::watch::{
@@ -39,6 +43,17 @@ pub(crate) const HR: &str = "-----------------------------------------------";
 
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub struct ID(pub String);
+
+// Handle identifies a project's lifetime across snapshot clones.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
+pub struct Handle(pub u64);
+
+static NEXT_PROJECT_HANDLE: AtomicU64 = AtomicU64::new(0);
+
+// Go `Handle(nextProjectHandle.Add(1))`.
+pub fn next_project_handle() -> Handle {
+    Handle(NEXT_PROJECT_HANDLE.fetch_add(1, Ordering::SeqCst) + 1)
+}
 
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub struct ConfiguredProjectID(pub(crate) Path);
@@ -174,6 +189,7 @@ pub enum PendingReload {
 pub struct Project {
     pub kind: Kind,
     id: ID,
+    handle: Handle,
     pub(crate) current_directory: String,
     config_file_name: String,
     pub(crate) config_file_path: Path,
@@ -187,9 +203,9 @@ pub struct Project {
     command_line_with_typings_files: Arc<OnceLock<P<ParsedCommandLine>>>,
     pub program: Option<&'static Program>,
     // The kind of update that was performed on the program last time it was updated.
-    pub(crate) program_update_kind: ProgramUpdateKind,
+    pub program_update_kind: ProgramUpdateKind,
     // The ID of the snapshot that created the program stored in this project.
-    pub(crate) program_last_update: u64,
+    pub program_last_update: u64,
     // Set of projects that this project could be referencing.
     // Only set before actually loading config file to get actual project references
     potential_project_references: Option<Arc<Set<Path>>>,
@@ -240,7 +256,7 @@ pub(crate) fn new_inferred_project(
     current_directory: &str,
     compiler_options: Option<P<CompilerOptions>>,
     root_file_names: Vec<String>,
-    project_references: Vec<ProjectReference>,
+    project_references: Option<Vec<ProjectReference>>,
     content_mappers: Vec<Mapper>,
     errors: Vec<P<Diagnostic>>,
     builder: &ProjectCollectionBuilder,
@@ -289,7 +305,7 @@ pub(crate) fn new_synthetic_project(
     current_directory: &str,
     compiler_options: P<CompilerOptions>,
     root_file_names: Vec<String>,
-    project_references: Vec<ProjectReference>,
+    project_references: Option<Vec<ProjectReference>>,
     content_mappers: Vec<Mapper>,
     errors: Vec<P<Diagnostic>>,
     builder: &ProjectCollectionBuilder,
@@ -316,17 +332,19 @@ pub(crate) fn new_synthetic_project(
 pub(crate) fn new_inferred_project_command_line(
     compiler_options: P<CompilerOptions>,
     root_file_names: Vec<String>,
-    project_references: Vec<ProjectReference>,
+    project_references: Option<Vec<ProjectReference>>,
     content_mappers: Vec<Mapper>,
     compare_paths_options: ComparePathsOptions,
     errors: Vec<P<Diagnostic>>,
 ) -> P<ParsedCommandLine> {
+    let project_references_is_nil = project_references.is_none();
     let mut command_line = tsoptions::new_parsed_command_line(
         compiler_options,
         root_file_names,
-        project_references,
+        project_references.unwrap_or_default(),
         compare_paths_options,
     );
+    command_line.parsed_config.project_references_is_nil = project_references_is_nil;
     command_line.parsed_config.content_mappers = content_mappers.into();
     command_line.errors = errors;
     P::new(command_line)
@@ -385,6 +403,7 @@ fn new_project(
     Project {
         kind,
         id,
+        handle: next_project_handle(),
         current_directory: current_directory.to_string(),
         config_file_name: String::new(),
         config_file_path: Path::default(),
@@ -453,6 +472,15 @@ impl Project {
         self.id.clone()
     }
 
+    pub(crate) fn id_ref(&self) -> &ID {
+        &self.id
+    }
+
+    // project.go:362
+    pub fn handle(&self) -> Handle {
+        self.handle
+    }
+
     // project.go:338
     // ConfigFileName panics if Kind() is not KindConfigured.
     pub fn config_file_name(&self) -> &str {
@@ -499,7 +527,7 @@ impl Project {
     }
 
     // project.go:380
-    pub(crate) fn has_file(&self, file_name: &str) -> bool {
+    pub fn has_file(&self, file_name: &str) -> bool {
         self.contains_file(&self.to_path(file_name))
     }
 
@@ -509,7 +537,7 @@ impl Project {
     }
 
     // project.go:388
-    pub(crate) fn is_source_from_project_reference(&self, path: &Path) -> bool {
+    pub fn is_source_from_project_reference(&self, path: &Path) -> bool {
         self.program.is_some_and(|program| program.is_source_from_project_reference(path))
     }
 
@@ -531,7 +559,7 @@ impl Project {
 
     // project.go:443
     // getCommandLineWithTypingsFiles returns the command line augmented with typing files if ATA is enabled.
-    fn get_command_line_with_typings_files(&self) -> Option<P<ParsedCommandLine>> {
+    pub(crate) fn get_command_line_with_typings_files(&self) -> Option<P<ParsedCommandLine>> {
         if self.typings_files.is_empty() {
             return self.command_line;
         }
@@ -591,8 +619,11 @@ impl Project {
         false
     }
 
-    // project.go:499
-    pub(crate) fn create_program(&self) -> CreateProgramResult {
+    // project.go:529
+    pub(crate) fn create_program(&self, ctx: &Context) -> CreateProgramResult {
+        // Snapshot construction must finish so all acquired parse-cache entries have an owner.
+        // (Go `context.WithoutCancel(ctx)`: program creation reads nothing from the context but its cancellation.)
+        let program_ctx = Context::background();
         let host = self.host.clone().unwrap();
         let mut update_kind = ProgramUpdateKind::NewFiles;
         let mut program_cloned = false;
@@ -613,7 +644,7 @@ impl Project {
         let create_module_resolver: CreateModuleResolver = {
             let factory = self.module_resolver_factory.clone();
             let cleanup_module_resolver = Arc::clone(&cleanup_module_resolver);
-            let ctx = host.builder_ctx();
+            let ctx = ctx.clone();
             Arc::new(move |options: ResolverOptions<'static>| -> Box<dyn Resolver> {
                 let Some(factory) = &factory else {
                     return Box::new(module::new_resolver(options));
@@ -627,41 +658,70 @@ impl Project {
         // Create the command line, potentially augmented with typing files
         let command_line = self.get_command_line_with_typings_files();
         // Memory regions: what the new program version allocates lives in its own region (memregions.rs). The
-        // command line above is memoized in the project and outlives the program, so it is made before.
-        let region = Region::new(1 << 20);
+        // command line above is memoized in the project and outlives the program, so it is made before. Building
+        // allocates mostly in the loader's regions (programregions.rs) and the files' own, and a first chunk over a
+        // quarter of a slab would take a slab of its own: 1 MiB of the compressed-pointer range per program (#1357).
+        let region = Region::new(64 << 10);
         let region_scope = region.enter();
         let reuse = !self.dirty_file_path.0.is_empty()
             && self.program.is_some_and(|program| Some(program.command_line()) == command_line);
         if reuse {
             let old_program = self.program.unwrap();
             let (program, dirty_file, cloned) = old_program.update_program(
+                &program_ctx,
                 &self.dirty_file_path,
                 Arc::<CompilerHostImpl>::clone(&host),
                 Some(create_checker_pool),
                 Some(create_module_resolver),
             );
-            new_program_result = program;
+            new_program_result = program.unwrap_or_else(|err| panic!("{err}"));
             program_cloned = cloned;
             let (parse_cache, journal) = host.builder_parse_cache_journal();
+            let content_mapped_parse_cache = host.builder_content_mapped_parse_cache();
             if program_cloned {
                 update_kind = ProgramUpdateKind::Cloned;
                 for &file in new_program_result.source_files() {
                     // Use pointer identity: dirtyFile is the exact instance UpdateProgram acquired,
                     // and it is the only file whose refcount is already accounted for.
-                    // (Content mappers are not ported: no file is a failure stub, supplemental or content-mapped.)
-                    if Some(file) != dirty_file {
+                    if Some(file) != dirty_file
+                        && !file.is_content_mapper_failure_stub()
+                        && !file.is_content_mapper_supplemental()
+                    {
                         // UpdateProgram acquired the changed file only, so we need to ref everything else
-                        journal.ref_(&parse_cache, parse_cache_key_for_file(file));
+                        if file.content_mapper().is_empty() {
+                            journal.ref_(&parse_cache, parse_cache_key_for_file(file));
+                        } else {
+                            journal.ref_content_mapped(
+                                &content_mapped_parse_cache,
+                                content_mapped_parse_cache_key_for_file(file),
+                            );
+                        }
                     }
                 }
                 for file in new_program_result.duplicate_source_files() {
-                    journal.ref_(&parse_cache, parse_cache_key_for_duplicate(file));
+                    if !file.is_content_mapper_failure_stub {
+                        if file.content_mapper.is_empty() {
+                            journal.ref_(&parse_cache, parse_cache_key_for_duplicate(file));
+                        } else {
+                            journal.ref_content_mapped(
+                                &content_mapped_parse_cache,
+                                content_mapped_parse_cache_key_for_duplicate(file),
+                            );
+                        }
+                    }
                 }
             } else if let Some(dirty_file) = dirty_file {
                 // UpdateProgram always acquires the dirty file before deciding whether it can
                 // reuse the old program. If it falls back to a full rebuild, release that
                 // speculative acquire so the rebuilt program is the only remaining owner.
-                journal.deref(&parse_cache, &parse_cache_key_for_file(dirty_file));
+                if dirty_file.content_mapper().is_empty() {
+                    journal.deref(&parse_cache, &parse_cache_key_for_file(dirty_file));
+                } else {
+                    journal.deref_content_mapped(
+                        &content_mapped_parse_cache,
+                        &content_mapped_parse_cache_key_for_file(dirty_file),
+                    );
+                }
             }
         } else {
             let mut typings_location = String::new();
@@ -673,7 +733,10 @@ impl Project {
             opts.typings_location = typings_location;
             opts.create_checker_pool = Some(create_checker_pool);
             opts.create_module_resolver = Some(create_module_resolver);
-            new_program_result = new_program(opts);
+            opts.regions = Some(Arc::default());
+            opts.size_load_pool = true;
+            new_program_result =
+                new_program(&program_ctx, opts).unwrap_or_else(|err| panic!("{err}"));
         }
         let cleanup = cleanup_module_resolver.lock().unwrap().take();
         if let Some(cleanup) = cleanup {
@@ -812,6 +875,7 @@ impl Cloneable for Project {
         Project {
             kind: self.kind,
             id: self.id.clone(),
+            handle: self.handle,
             current_directory: self.current_directory.clone(),
             config_file_name: self.config_file_name.clone(),
             config_file_path: self.config_file_path.clone(),

@@ -11,7 +11,7 @@
   "handles.invalid.location": "api: client error: invalid node handle \"not-a-node-handle\"",
   "handles.invalid.params": "api: invalid request: failed to unmarshal *api.GetSourceFileNamesParams: json: cannot unmarshal JSON string into Go api.SnapshotID within \"/snapshot\"",
   "handles.invalid.position": null,
-  "handles.invalid.project": "api: client error: project /nope/tsconfig.json not found",
+  "handles.invalid.project": "api: client error: project 987654 not found",
   "handles.invalid.snapshot": "api: client error: snapshot 987654 not found",
   "handles.invalid.symbol": "api: client error: symbol handle 1073741824 not found in source file",
   "handles.release.invalid": "api: client error: snapshot 424242 not found",

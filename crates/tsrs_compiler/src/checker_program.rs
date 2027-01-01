@@ -1,7 +1,7 @@
 // `impl checker.Program for *compiler.Program` (the Go assertion `var _ checker.Program = (*Program)(nil)`).
 
-use rustc_hash::FxHashMap;
-use tsrs_ast::{Node, SourceFile, SourceFileMetaData};
+use rustc_hash::{FxHashMap, FxHashSet};
+use tsrs_ast::{Diagnostic, Node, SourceFile, SourceFileMetaData};
 use tsrs_core::tspath::Path;
 use tsrs_core::{CompilerOptions, ModuleKind, P, ResolutionMode};
 use tsrs_module::symlinks::KnownSymlinks;
@@ -15,8 +15,16 @@ impl tsrs_checker::Program for Program {
         Program::options(self)
     }
 
+    fn wants_suggestions(&self) -> bool {
+        self.opts.suggestions
+    }
+
     fn source_files(&self) -> &'static [P<SourceFile>] {
         self.files
+    }
+
+    fn js_emit_const_enum_names(&self) -> Option<&FxHashSet<&'static str>> {
+        self.js_emit_const_enum_names.get()
     }
 
     fn bind_source_files(&self) {
@@ -145,6 +153,19 @@ impl tsrs_checker::Program for Program {
             .get(&file)
             .copied()
     }
+
+    fn diagnostics_slot(&self, file: P<SourceFile>) -> Option<(u32, bool)> {
+        if self.skip_type_checking(file, false) {
+            return None;
+        }
+        self.compiler_checker_pool()?
+            .diagnostics_slot(file)
+            .map(|(i, collected)| (i as u32, collected))
+    }
+
+    fn hidden_by_ts_ignore(&self, diagnostic: P<Diagnostic>) -> bool {
+        diagnostic.file().is_some_and(|file| self.ts_ignore_hides(file, diagnostic))
+    }
 }
 
 // Go `*compiler.Program` satisfies `modulespecifiers.ModuleSpecifierGenerationHost` structurally (its supertrait
@@ -210,10 +231,10 @@ impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for Program {
         Program::get_mode_for_usage_location(self, file, module_specifier)
     }
 
-    fn exports_module_name_cache(
+    fn module_name_cache(
         &self,
         options: &tsrs_core::CompilerOptions,
-    ) -> Option<&tsrs_modulespecifiers::ExportsModuleNameCache> {
-        std::ptr::eq(options, &raw const *self.options()).then_some(&self.exports_module_name_cache)
+    ) -> Option<&tsrs_modulespecifiers::ModuleNameCache> {
+        std::ptr::eq(options, &raw const *self.options()).then_some(&self.module_name_cache)
     }
 }

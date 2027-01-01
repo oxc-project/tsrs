@@ -1,10 +1,8 @@
 use crate::*;
-use std::cell::Cell;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in checker.go:8749-10856 (hand-ported by checker-foundation):
 //   type constructorAccessibilityError (checker.go:8829)
@@ -228,15 +226,12 @@ pub fn some_signature(
     signatures: &[P<Signature>],
     mut f: impl FnMut(P<Signature>) -> bool,
 ) -> bool {
-    if signatures.iter().any(|&sig| {
+    signatures.iter().any(|&sig| {
         let composite = sig.composite();
         composite.is_some_and(|composite| {
             composite.is_union.get() && composite.signatures.get().iter().any(|&s| f(s))
         }) || composite.is_none() && f(sig)
-    }) {
-        return true;
-    }
-    false
+    })
 }
 
 impl Checker {
@@ -1119,15 +1114,12 @@ impl Checker {
                 let type_argument = type_argument_types[i];
                 let error_node = if report_errors { Some(*element) } else { None };
                 let mut diags: Vec<P<Diagnostic>> = Vec::new();
-                let instantiated_constraint = self.instantiate_type(constraint, mapper);
-                let target = self.get_type_with_this_argument(
-                    instantiated_constraint,
-                    Some(type_argument),
-                    false,
-                );
+                let instantiated = self.instantiate_type(constraint, mapper);
+                let instantiated_constraint =
+                    self.get_type_with_this_argument(instantiated, Some(type_argument), false);
                 if !self.check_type_assignable_to_ex(
                     type_argument,
-                    target,
+                    instantiated_constraint,
                     error_node,
                     Some(type_argument_head_message),
                     &mut diags,
@@ -1135,10 +1127,13 @@ impl Checker {
                     if !diags.is_empty() {
                         let mut diagnostic = diags[0];
                         if head_message.is_some() {
+                            let type_argument_string = self.type_to_string(type_argument, None);
+                            let constraint_string =
+                                self.type_to_string(instantiated_constraint, None);
                             diagnostic = ast::new_diagnostic_chain(
                                 diagnostic,
                                 &diagnostics::TYPE_0_DOES_NOT_SATISFY_THE_CONSTRAINT_1,
-                                &[],
+                                &[&type_argument_string, &constraint_string],
                             );
                         }
                         self.add_diagnostic(diagnostic);
@@ -1471,6 +1466,15 @@ impl Checker {
                 }
                 let inference_target_type = self.get_return_type_of_signature(signature);
                 if self.could_contain_type_variables(inference_target_type) {
+                    // tsrs: in fast mode, walks that can add no candidate stop after a budget of steps and report
+                    // TS2589 (deadreturn.rs); 0 is no budget.
+                    let budget = match self.dead_return_budget {
+                        Some(budget) if Self::return_type_names_no_type_parameter(signature) => {
+                            budget
+                        }
+                        _ => 0,
+                    };
+                    let mut out_of_steps = false;
                     let outer_context = self.get_inference_context(node);
                     let is_from_binding_pattern = !skip_binding_patterns
                         && self.get_contextual_type(node, ContextFlags::SkipBindingPatterns)
@@ -1517,12 +1521,12 @@ impl Checker {
                             _ => instantiated_type,
                         };
                         // Inferences made from return types have lower priority than all other inferences.
-                        self.infer_types(
+                        out_of_steps = self.infer_types_with_budget(
                             context.inferences.get(),
                             inference_source_type,
                             inference_target_type,
                             InferencePriority::RETURN_TYPE,
-                            false,
+                            budget,
                         );
                         // The snapshot is garbage now unless its mapper was stored (notes/mem-scoped-arenas.md).
                         if let Some(cloned) = cloned {
@@ -1547,15 +1551,24 @@ impl Checker {
                     if let Some(outer_context) = outer_context {
                         outer_return_mapper = Some(Self::create_outer_return_mapper(outer_context));
                     }
-                    let return_source_type =
-                        self.instantiate_type(contextual_type, outer_return_mapper);
-                    self.infer_types(
-                        return_context.inferences.get(),
-                        return_source_type,
-                        inference_target_type,
-                        InferencePriority::NONE,
-                        false,
-                    );
+                    if !out_of_steps {
+                        let return_source_type =
+                            self.instantiate_type(contextual_type, outer_return_mapper);
+                        out_of_steps = self.infer_types_with_budget(
+                            return_context.inferences.get(),
+                            return_source_type,
+                            inference_target_type,
+                            InferencePriority::RETURN_TYPE,
+                            budget,
+                        );
+                    }
+                    if out_of_steps {
+                        self.error(
+                            Some(node),
+                            &diagnostics::TYPE_INSTANTIATION_IS_EXCESSIVELY_DEEP_AND_POSSIBLY_INFINITE,
+                            &[],
+                        );
+                    }
                     if return_context
                         .inferences
                         .get()
@@ -2748,7 +2761,8 @@ impl Checker {
                             return_only_type.object_flags.get_lazy()
                                 | ObjectFlags::NonInferrableType,
                         );
-                        self.context_free_types.insert(node, return_only_type);
+                        let previous = self.context_free_types.insert(node, return_only_type);
+                        self.note_replaced_type(previous, return_only_type);
                         return return_only_type;
                     }
                 }
@@ -3079,7 +3093,7 @@ impl Checker {
             target_parameter_count += 1;
         }
         if !parameters.is_empty() && is_this_parameter(parameters[0]) {
-            target_parameter_count -= 1;
+            target_parameter_count = target_parameter_count.saturating_sub(1);
         }
         !self.has_effective_rest_parameter(signature)
             && self.get_parameter_count(signature) < target_parameter_count

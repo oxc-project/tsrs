@@ -7,9 +7,11 @@
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use tsrs_ast::{SourceFile, SourceFileParseOptions, new_compiler_diagnostic};
-use tsrs_compiler::{CompilerHost, Program, ProgramOptions, new_compiler_host, new_program};
+use tsrs_compiler::{
+    CompilerHost, Context, Program, ProgramOptions, WriteFileData, new_compiler_host, new_program,
+};
 use tsrs_contentmapper as contentmapper;
 use tsrs_core::arena::Region;
 use tsrs_core::collections::SyncMap;
@@ -108,6 +110,22 @@ impl CompilerHost for WatchCompilerHost {
 // Files per declaration emit of `start_signature_job`: what a new cycle may wait for once it cancels the job.
 pub(crate) const SIGNATURE_JOB_CHUNK: usize = 256;
 
+// tsrs-only: a build's file system cache. It is disabled and cleared when this is dropped: at the end of a build that
+// starts no signature job, or when the job ends (`start_signature_job`), however either ends.
+struct BuildCache(Arc<cachedvfs::FS<Arc<dyn FS>>>);
+
+impl BuildCache {
+    fn new(fs: Arc<dyn FS>) -> BuildCache {
+        BuildCache(Arc::new(cachedvfs::from(fs)))
+    }
+}
+
+impl Drop for BuildCache {
+    fn drop(&mut self) {
+        self.0.disable_and_clear_cache();
+    }
+}
+
 pub struct Watcher {
     sys: &'static dyn System,
     // tsrs-only: what the programs since the last full build share (`install_program`).
@@ -144,16 +162,18 @@ pub struct Watcher {
     // What the file loader allocated for the last full build (resolutions, include reasons, processed-file data),
     // freed after the data the programs updated from it share (`install_program`).
     full_build_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
+    // The region of `config` (none for the session's first config or one with content mappers, which are kept), and that
+    // of the last full build's config, which the programs updated from that build share.
+    config_region: Option<Region>,
+    full_build_config_region: Option<Region>,
     // The diagnostics the current snapshot keeps from the cycles before (`install_program`).
     snapshot_diagnostics: Option<Region>,
     freer: Freer,
 
     wm: Arc<WatchManager>,
     seen_files: FxHashSet<Path>, // all build dependencies (for event filtering)
-    // tsrs-only (`directory_change_matters`): the directories that contain a seen file, at any depth.
-    seen_dirs: FxHashSet<Path>,
-    // tsrs-only (`drop_own_output_events`): what the config's builds write.
-    own_outputs: FxHashSet<Path>,
+    seen_directories: FxHashSet<Path>,
+    emitted_files: SyncMap<Path, Path>, // output → source; empty source for build info
     config_mtimes: FxHashMap<String, Option<SystemTime>>,
     watch_set_dirty: bool,
     // A reason that requires a full `new_program` rebuild (an overflow, a mid-cycle watch failure, a newly appeared
@@ -168,13 +188,14 @@ pub struct Watcher {
 }
 
 impl tsc::Watcher for Watcher {
-    fn do_cycle(&mut self) {
-        Watcher::do_cycle(self);
+    fn do_cycle(&mut self, ctx: &Context) {
+        Watcher::do_cycle(self, ctx);
     }
 }
 
-/// Go `createWatcher` + `start`. Without the test harness this blocks, running cycles until the process ends.
+/// Go `createWatcher` + `start`. Without the test harness this blocks, running cycles until ctx is cancelled.
 pub(crate) fn run_watcher(
+    ctx: &Context,
     sys: &'static dyn System,
     config: P<ParsedCommandLine>,
     compiler_options_from_command_line: P<CompilerOptions>,
@@ -184,6 +205,8 @@ pub(crate) fn run_watcher(
     testing: Option<&'static dyn CommandLineTesting>,
     backend: Option<Arc<dyn watchmanager::WatchBackend>>,
 ) -> Option<Box<Watcher>> {
+    // TSRS_MEM_SPLIT: the file watcher's threads start before the first build, so no report walks the allocator.
+    tsrs_core::memsplit::set_watch_session();
     let writer: tsc::SyncWriter = Arc::new(move |t: &str| sys.write(t));
     let fs = sys.fs();
     let wm =
@@ -191,7 +214,11 @@ pub(crate) fn run_watcher(
     if testing.is_none()
         && sys.get_environment_variable("TS_WATCH_DEBUG").is_some_and(|v| !v.is_empty())
     {
-        wm.set_debug_log(Arc::clone(&writer));
+        // Each line at once: stdout is block-buffered, and the next status line can be an edit away.
+        wm.set_debug_log(Arc::new(move |t: &str| {
+            sys.write(t);
+            sys.flush();
+        }));
     }
     if let Some(backend) = backend {
         WatchManager::set_backend(&mut wm.lock(), backend);
@@ -205,8 +232,7 @@ pub(crate) fn run_watcher(
         signature_job: None,
         config_file_name: config
             .config_file
-            .map(|f| f.source_file.file_name().to_string())
-            .unwrap_or_default(),
+            .map_or_default(|f| f.source_file.file_name().to_string()),
         config,
         compiler_options_from_command_line,
         command_line_raw,
@@ -221,7 +247,7 @@ pub(crate) fn run_watcher(
         content_mapper_host: None,
         content_mapper_project: None,
         program: None,
-        extended_config_cache: Arc::new(ExtendedConfigCache::default()),
+        extended_config_cache: Arc::new(ExtendedConfigCache::for_watch()),
         config_modified: false,
         config_has_errors: false,
         config_file_paths: Vec::new(),
@@ -229,12 +255,14 @@ pub(crate) fn run_watcher(
         file_regions: Arc::default(),
         full_build_files: Vec::new(),
         full_build_regions: None,
+        config_region: None,
+        full_build_config_region: None,
         snapshot_diagnostics: None,
         freer: Freer::new(testing.is_some()),
         wm,
         seen_files: FxHashSet::default(),
-        seen_dirs: FxHashSet::default(),
-        own_outputs: FxHashSet::default(),
+        seen_directories: FxHashSet::default(),
+        emitted_files: SyncMap::default(),
         config_mtimes: FxHashMap::default(),
         watch_set_dirty: false,
         force_full_rebuild: false,
@@ -242,23 +270,29 @@ pub(crate) fn run_watcher(
         fast_path_builds: 0,
         full_builds: 0,
     });
-    w.start();
+    w.start(ctx);
     if testing.is_some() {
         return Some(w);
     }
     let wm = Arc::clone(&w.wm);
     w.freer.after_cycle();
-    wm.run_loop(|| {
-        w.do_cycle();
+    wm.run_loop(ctx, |ctx| {
+        w.do_cycle(ctx);
         w.freer.after_cycle();
+    });
+    // The session ended (ctx was cancelled). Go's content mapper host closes itself with the context.
+    w.stop_signature_job();
+    drop(tsc::ContentMapperCloser {
+        host: w.content_mapper_host.take(),
+        project: w.content_mapper_project.take(),
     });
     None
 }
 
 impl Watcher {
-    fn start(&mut self) {
+    fn start(&mut self, ctx: &Context) {
         self.content_mapper_host =
-            tsc::new_content_mapper_host(self.sys, &self.config.compiler_options().unwrap());
+            tsc::new_content_mapper_host(ctx, self.sys, &self.config.compiler_options().unwrap());
         self.replace_content_mapper_project(self.config);
         let wm = Arc::clone(&self.wm);
         let mut state = wm.lock();
@@ -282,19 +316,21 @@ impl Watcher {
             &[],
         ));
         self.watch_set_dirty = true;
-        if self.do_build(&mut state).is_err() {
+        if self.do_build(ctx, &mut state, true).is_err() {
             wm.force_overflow();
-        }
-        if self.testing.is_none() {
-            self.queue_files_changed_during_build();
         }
     }
 
     // tsrs-only: the watches start after the first build, so a file saved while that build ran (after it was read)
     // has no event; Go misses the edit until the next save (tsgo too). A file whose modification time is no longer
     // the one it was parsed at is queued as a change, and the first cycle picks it up. One stat per source file
-    // (about 15 ms for 9k files), once.
-    fn queue_files_changed_during_build(&self) {
+    // (about 15 ms for 9k files), once, before the first build's status line (`do_build`): a file saved as soon as
+    // "Watching for file changes." is printed would otherwise be queued here too, and its event, which arrives ~12 ms
+    // later on macOS, would run a second cycle (as `-b --watch`, orchestrator.rs `watch`).
+    fn queue_files_changed_during_build(&self, ctx: &Context) {
+        if self.testing.is_some() || ctx.is_canceled() {
+            return;
+        }
         let fs = self.sys.fs();
         let mut changed: Vec<String> = Vec::new();
         for path in self.source_file_cache.keys() {
@@ -382,7 +418,7 @@ impl Watcher {
         )
     }
 
-    fn compiler_program(&self) -> &'static Program {
+    pub fn compiler_program(&self) -> &'static Program {
         self.program.expect("built").get_program()
     }
 
@@ -473,13 +509,14 @@ impl Watcher {
     }
 
     /// Go `DoCycle`.
-    fn do_cycle(&mut self) {
+    fn do_cycle(&mut self, ctx: &Context) {
         let wm = Arc::clone(&self.wm);
         let mut state = wm.lock();
+        if ctx.is_canceled() {
+            return;
+        }
 
         let (mut changed_paths, overflow) = wm.drain_events();
-        self.drop_own_output_events(&mut changed_paths);
-        self.drop_unchanged_file_events(&mut changed_paths);
         let has_events = !changed_paths.is_empty() || overflow;
 
         let manifest_changed = self.content_mapper_manifest_changed(&changed_paths);
@@ -489,11 +526,12 @@ impl Watcher {
 
         if has_events && !overflow && !self.config_modified {
             // Filter fswatch events against known dependencies
-            if !self.is_relevant_change(&state, &changed_paths) {
+            let event_count = changed_paths.len();
+            self.filter_relevant_changes(&state, &mut changed_paths);
+            if changed_paths.is_empty() {
                 if let Some(log) = wm.debug_log() {
                     log(&format!(
-                        "[watch] DoCycle: {} event(s) not relevant to compilation, skipping rebuild\n",
-                        changed_paths.len()
+                        "[watch] DoCycle: {event_count} event(s) not relevant to compilation, skipping rebuild\n"
                     ));
                 }
                 if let Some(testing) = self.testing {
@@ -508,11 +546,14 @@ impl Watcher {
                 self.content_mapper_watched_files().iter().map(|f| self.to_path(f)).collect();
             let mut content_mapper_config_changed = false;
             for event_path in sorted_keys(&changed_paths) {
-                if fs.directory_exists(event_path) {
+                if self.is_directory_change(event_path) {
                     // A watched directory changed: the wildcard file set may have changed, so reload file names on
                     // the next build.
-                    if self.directory_change_matters(&self.to_path(event_path)) {
-                        self.watch_set_dirty = true;
+                    self.watch_set_dirty = true;
+                    if changed_paths[event_path] == EventKind::DELETE
+                        || self.seen_directories.contains(&self.to_path(event_path))
+                    {
+                        self.force_full_rebuild = true;
                     }
                     continue;
                 }
@@ -592,137 +633,84 @@ impl Watcher {
                 &[],
             )
         });
-        if self.do_build(&mut state).is_err() {
+        if self.do_build(ctx, &mut state, false).is_err() {
             // Mid-cycle watch failure; force a full rebuild on the next event
             wm.force_overflow();
         }
     }
 
-    // tsrs-only: the build's own writes (its outputs and build info) come back as events. When they land under a
-    // watched directory that the config's wildcards cover (an outDir inside `include: ["**/*"]`, or the build info
-    // beside the config), each would look like a new project file and start a full rebuild after every cycle; the
-    // TypeScript (JavaScript) watch ignores the program's emitted files the same way (isIgnoredFileFromWildCardWatching).
-    // Go does not (tsgo runs that second cycle). An output that is also a source of the program is kept.
-    fn drop_own_output_events(&self, changed_paths: &mut FxHashMap<String, EventKind>) {
-        if self.own_outputs.is_empty() || self.program.is_none() {
-            return;
-        }
-        let program_files = self.compiler_program().files_by_path();
-        let before = changed_paths.len();
-        let mut dropped: Vec<Path> = Vec::new();
-        changed_paths.retain(|event_path, _| {
-            let p = self.to_path(event_path);
-            let keep = !self.own_outputs.contains(&p) || program_files.contains_key(&p);
-            if !keep {
-                dropped.push(p);
-            }
-            keep
-        });
-        // A backend that reports the ancestors of a changed file (the test harness's, FSEvents for a created file)
-        // reports those of the outputs too.
-        if !dropped.is_empty() {
-            let options = self.compare_paths_options();
-            changed_paths.retain(|event_path, _| {
-                let p = self.to_path(event_path);
-                !dropped
-                    .iter()
-                    .any(|output| tspath::contains_path(p.as_str(), output.as_str(), &options))
-            });
-        }
-        if changed_paths.len() != before
-            && let Some(log) = self.wm.debug_log()
-        {
-            log(&format!(
-                "[watch] ignoring {} event(s) for the build's own outputs\n",
-                before - changed_paths.len()
-            ));
-        }
-    }
-
-    // tsrs-only: an event for a source file whose modification time is still the one it was parsed at changes
-    // nothing: the cycle would reuse the parsed file (`watchCompilerHost`), so it is dropped. Such events come from
-    // metadata changes (chmod, extended attributes) and from writes made just before the watch started, which
-    // FSEvents delivers after (about 12 ms late). Go runs a cycle for them.
-    fn drop_unchanged_file_events(&self, changed_paths: &mut FxHashMap<String, EventKind>) {
-        let fs = self.sys.fs();
-        let before = changed_paths.len();
-        changed_paths.retain(|event_path, kind| {
-            if *kind != EventKind::UPDATE {
-                return true;
-            }
-            let Some(cached) = self.source_file_cache.load(&self.to_path(event_path)) else {
-                return true;
-            };
-            // The program's spelling: a case-only rename must still be seen.
-            cached.file.file_name() != event_path.as_str()
-                || fs.stat(event_path).is_none_or(|s| s.mod_time() != cached.mod_time)
-        });
-        if changed_paths.len() != before
-            && let Some(log) = self.wm.debug_log()
-        {
-            log(&format!(
-                "[watch] ignoring {} event(s) for files unchanged since they were read\n",
-                before - changed_paths.len()
-            ));
-        }
-    }
-
-    fn compute_own_outputs(&self) -> FxHashSet<Path> {
-        let options = self.config.compiler_options().unwrap();
-        if options.no_emit.is_true() {
-            return FxHashSet::default();
-        }
-        let mut outputs: FxHashSet<Path> =
-            self.config.get_output_file_names().iter().map(|f| self.to_path(f)).collect();
-        let build_info = self.config.get_build_info_file_name();
-        if !build_info.is_empty() {
-            outputs.insert(self.to_path(&build_info));
-        }
-        outputs
-    }
-
-    fn is_relevant_change(
+    // watcher.go:401
+    fn filter_relevant_changes(
         &self,
         state: &WatchState,
-        changed_paths: &FxHashMap<String, EventKind>,
-    ) -> bool {
-        let fs = self.sys.fs();
-        let opts = self.compare_paths_options();
+        changed_paths: &mut FxHashMap<String, EventKind>,
+    ) {
+        let use_case_sensitive_file_names = self.sys.fs().use_case_sensitive_file_names();
+        let options = self.config.compiler_options();
+        let mut supported_extensions =
+            tsoptions::get_supported_extensions_with_json_if_resolve_json_module(
+                options.as_deref(),
+                &tsoptions::get_supported_extensions(
+                    options.as_deref(),
+                    &self.config.content_mapper_extensions(),
+                ),
+            );
+        if !use_case_sensitive_file_names {
+            for extensions in &mut supported_extensions {
+                for extension in extensions {
+                    *extension =
+                        tspath::get_canonical_file_name(extension, use_case_sensitive_file_names);
+                }
+            }
+        }
+        let supported_extensions: Vec<Vec<&str>> = supported_extensions
+            .iter()
+            .map(|extensions| extensions.iter().map(String::as_str).collect())
+            .collect();
         let content_mapper_watched_files: FxHashSet<Path> =
             self.content_mapper_watched_files().iter().map(|f| self.to_path(f)).collect();
-        sorted_keys(changed_paths).into_iter().any(|event_path| {
+        let opts = self.compare_paths_options();
+        changed_paths.retain(|event_path, _| {
             let p = self.to_path(event_path);
-            // tsrs-only: Go also asks `PossiblyMatchesDirectoryName` of a changed file, which is true of any file under a
-            // recursive wildcard directory (an editor's swap file, a log, a .md), so each write to one rebuilt the
-            // program. Only a directory (or a deleted path, which may have been one) can bring in files that match.
-            let maybe_directory = || {
-                changed_paths[event_path] == EventKind::DELETE || fs.directory_exists(event_path)
-            };
-            content_mapper_watched_files.contains(&p)
-                || self.seen_files.contains(&p)
-                || (self.config.config_file.is_some()
-                    && self.config.possibly_matches_file_name(event_path))
-                || (self.config.config_file.is_some()
-                    && self.config.possibly_matches_directory_name(&p)
-                    && maybe_directory())
-                || (fs.directory_exists(event_path)
-                    && WatchManager::is_path_under_watch(state, event_path, &opts)
-                    && self.directory_change_matters(&p))
-        })
+            if content_mapper_watched_files.contains(&p) || self.seen_files.contains(&p) {
+                return true;
+            }
+            if self.is_directory_change(event_path) {
+                WatchManager::is_path_under_watch(state, event_path, &opts)
+                    && (self.seen_directories.contains(&p)
+                        || !self.config.is_excluded_directory(event_path))
+            } else {
+                self.emitted_files.load(&p).is_none()
+                    && supported_extensions
+                        .iter()
+                        .any(|extensions| tspath::file_extension_is_one_of(p.as_str(), extensions))
+                    && self.config.config_file.is_some()
+                    && self.config.possibly_matches_file_name(event_path)
+            }
+        });
     }
 
-    // tsrs-only: a directory that appeared or changed under a watched one matters when the config's wildcards may
-    // match it, when a file the build read or looked for lies below it, or when it is or lies in a node_modules (an
-    // installed package). Go
-    // counts any directory under any watch, so a new directory beside the project (the watch of its parent is for a
-    // node_modules lookup) ran a full cycle.
-    fn directory_change_matters(&self, p: &Path) -> bool {
-        (self.config.config_file.is_some() && self.config.possibly_matches_directory_name(p))
-            || self.seen_dirs.contains(p)
-            || watchmanager::is_in_node_modules(p)
+    // watcher.go:435
+    fn is_directory_change(&self, path: &str) -> bool {
+        if self.sys.fs().directory_exists(path) {
+            return true;
+        }
+        // Events do not distinguish files from directories. A former directory may
+        // now be absent or a file after a coalesced update, but its dependencies
+        // must still invalidate the file set and module resolutions.
+        self.seen_directories.contains(&self.to_path(path))
     }
 
-    fn do_build(&mut self, state: &mut WatchState) -> Result<(), tsrs_fswatch::Error> {
+    // `first`: tsrs-only, the session's first build (`queue_files_changed_during_build`).
+    fn do_build(
+        &mut self,
+        ctx: &Context,
+        state: &mut WatchState,
+        first: bool,
+    ) -> Result<(), tsrs_fswatch::Error> {
+        if let Some(err) = ctx.err() {
+            return Err(tsrs_fswatch::Error::new(err.to_string()));
+        }
         if self.config_modified {
             self.source_file_cache = Arc::default();
             self.watch_set_dirty = true;
@@ -733,13 +721,10 @@ impl Watcher {
             if self.config.config_file.is_some()
                 && self.config.wildcard_directories().is_some_and(|w| !w.is_empty())
             {
-                let new_config =
-                    P::new(self.config.reload_file_names_of_parsed_command_line(&*self.sys.fs()));
                 reloaded_file_names = true;
-                if self.config.file_names() == new_config.file_names() {
+                if !self.reload_config_file_names() {
                     self.watch_set_dirty = false;
                 }
-                self.config = new_config;
             } else if !self.config_modified {
                 self.watch_set_dirty = false;
             }
@@ -751,8 +736,8 @@ impl Watcher {
             && !self.watch_set_dirty
             && !self.force_full_rebuild
         {
-            let cached = Arc::new(cachedvfs::from(self.sys.fs()));
-            let inner_host = self.new_compiler_host(Arc::clone(&cached) as Arc<dyn FS>);
+            let cached = BuildCache::new(self.sys.fs());
+            let inner_host = self.new_compiler_host(Arc::clone(&cached.0) as Arc<dyn FS>);
             let host: Arc<dyn CompilerHost> = Arc::new(WatchCompilerHost {
                 inner: inner_host,
                 cache: Arc::clone(&self.source_file_cache),
@@ -760,23 +745,24 @@ impl Watcher {
             });
             if self.try_update_program(host) {
                 self.fast_path_builds += 1;
-                let result = self.compile_and_emit();
-                cached.disable_and_clear_cache();
+                let result = self.compile_and_emit(ctx);
+                if let Some(err) = ctx.err() {
+                    return Err(tsrs_fswatch::Error::new(err.to_string()));
+                }
                 self.record_config_mtimes();
                 self.config_modified = false;
                 self.report_error_count(result.diagnostics.len());
                 self.free_replaced_program();
-                self.start_signature_job();
+                self.start_signature_job(cached);
                 if let Some(testing) = self.testing {
                     testing.on_program(self.program.unwrap());
                 }
                 return Ok(());
             }
-            cached.disable_and_clear_cache();
         }
 
-        let cached = Arc::new(cachedvfs::from(self.sys.fs()));
-        let tfs = Arc::new(trackingvfs::FS::new(Arc::clone(&cached)));
+        let cached = BuildCache::new(self.sys.fs());
+        let tfs = Arc::new(trackingvfs::FS::new(Arc::clone(&cached.0)));
         let inner_host = self.new_compiler_host(Arc::clone(&tfs) as Arc<dyn FS>);
         let host: Arc<dyn CompilerHost> = Arc::new(WatchCompilerHost {
             inner: inner_host,
@@ -794,8 +780,7 @@ impl Watcher {
                 && !self.watch_set_dirty
                 && self.config.wildcard_directories().is_some_and(|w| !w.is_empty())
             {
-                self.config =
-                    P::new(self.config.reload_file_names_of_parsed_command_line(&*self.sys.fs()));
+                self.reload_config_file_names();
             }
         }
         for path in &self.config_file_paths {
@@ -806,31 +791,55 @@ impl Watcher {
         }
 
         let mut program_options = ProgramOptions::new(self.config, Arc::clone(&host));
+        program_options.suggestions = false;
         // Each cycle replaces the program; its checkers' regions are freed with it (`install_program`), and what the
         // file loader allocates with the data the programs updated from it share.
         program_options.checker_regions = true;
-        // `full_build_files` keeps the parents of the synthetic imports the reused programs keep.
-        program_options.reuse_synthetic_imports = true;
         // The harness reads diagnostics of programs that are freed (`install_program`).
         program_options.checker_diagnostic_regions = self.testing.is_none();
         let regions = Arc::new(tsrs_compiler::ProgramRegions::default());
         program_options.regions = Some(Arc::clone(&regions));
-        let program = new_program(program_options);
+        let program = match new_program(ctx, program_options) {
+            Ok(program) => program,
+            Err(err) => return Err(tsrs_fswatch::Error::new(err.to_string())),
+        };
         self.install_program(program, host, Some(regions));
+        if !self.program_ready {
+            let fs = self.sys.fs();
+            self.program.unwrap().for_each_emitted_declaration_file(&mut |output, source_file| {
+                // Restored emit signatures confirm prior emission. Do not track these
+                // output probes as input dependencies.
+                if fs.file_exists(output) {
+                    self.emitted_files.store(self.to_path(output), source_file.path().clone());
+                }
+            });
+        }
         self.program_ready = true;
         self.full_builds += 1;
 
-        let result = self.compile_and_emit();
-        cached.disable_and_clear_cache();
+        let result = self.compile_and_emit(ctx);
+        if let Some(err) = ctx.err() {
+            return Err(tsrs_fswatch::Error::new(err.to_string()));
+        }
 
         let seen = tfs.seen_files();
-        self.seen_files = seen.iter().map(|p| self.to_path(p)).collect();
-        self.seen_dirs = seen_directories(&self.seen_files);
-        self.own_outputs = self.compute_own_outputs();
+        self.seen_files = FxHashSet::with_capacity_and_hasher(seen.len(), FxBuildHasher);
+        self.seen_directories.clear();
+        for p in &seen {
+            let path = self.to_path(p);
+            let mut dir = path.get_directory_path();
+            while self.seen_directories.insert(dir.clone()) {
+                dir = dir.get_directory_path();
+            }
+            self.seen_files.insert(path);
+        }
         self.record_config_mtimes();
 
         if let Err(err) = self.reconcile_watches(state, &seen) {
             self.sys.write(&format!("{}\n", err.message()));
+            if first {
+                self.queue_files_changed_during_build(ctx);
+            }
             // tsrs-only: the build's diagnostics and status line still go out (Go returns here and prints neither);
             // the status line also flushes the output, which would otherwise hold the error until the next cycle.
             self.report_error_count(result.diagnostics.len());
@@ -847,13 +856,29 @@ impl Watcher {
             }
         }
 
+        if first {
+            self.queue_files_changed_during_build(ctx);
+        }
         self.report_error_count(result.diagnostics.len());
         self.free_replaced_program();
-        self.start_signature_job();
+        self.start_signature_job(cached);
         if let Some(testing) = self.testing {
             testing.on_program(self.program.unwrap());
         }
         Ok(())
+    }
+
+    // Matches the config's file specs again. Returns whether that changed the root files.
+    // tsrs-only (Go's GC): the reloaded config gets a region of its own. Each has the whole list of root files, so a
+    // session would otherwise keep one list for every file added or removed.
+    fn reload_config_file_names(&mut self) -> bool {
+        let new_config = self.config.reload_file_names_of_parsed_command_line(&*self.sys.fs());
+        let changed = self.config.file_names() != new_config.file_names();
+        let (config, region) = crate::watchmem::config_in_region(new_config);
+        self.config = config;
+        // The programs of the last full build may still use the replaced config: they hold its region too.
+        self.config_region = Some(region);
+        changed
     }
 
     fn record_config_mtimes(&mut self) {
@@ -916,6 +941,25 @@ impl Watcher {
         reused
     }
 
+    // watcher.go:650
+    // FastPathBuilds reports how many builds reused an existing program via the
+    // UpdateProgram single-file fast path. It is intended for tests that need to
+    // verify which build path was taken.
+    pub fn fast_path_builds(&self) -> usize {
+        self.fast_path_builds
+    }
+
+    // FullBuilds reports how many builds constructed a full program via NewProgram.
+    // It is intended for tests that need to verify which build path was taken.
+    pub fn full_builds(&self) -> usize {
+        self.full_builds
+    }
+
+    // tsrs-only: the current config, for tests of what a reload keeps.
+    pub fn config(&self) -> P<ParsedCommandLine> {
+        self.config
+    }
+
     // tsrs-only (Go's GC): makes `program` the current one and frees the compiler program it replaces, with its
     // checkers, once the new incremental program has taken what it keeps of the old snapshot (plain data, and
     // diagnostics, which it copies to a region of its own: the old program's checkers made some in theirs). A full
@@ -961,14 +1005,15 @@ impl Watcher {
             // incremental programs are made on this thread (`install_program`).
             unsafe { tsrs_incremental::Program::free_replaced(old_incremental) };
         }
-        let (shared, old_regions) = if full_build {
+        let (shared, old_regions, old_config_region) = if full_build {
             self.full_build_files = program.get_source_files().to_vec();
             (
                 self.shared_program_data.replace(tsrs_compiler::shared_program_data(program)),
                 std::mem::replace(&mut self.full_build_regions, full_build_regions),
+                std::mem::replace(&mut self.full_build_config_region, self.config_region.clone()),
             )
         } else {
-            (None, None)
+            (None, None, None)
         };
         let dead_files = self.file_regions.take_unreachable(&self.live_files(new));
         let free = move || {
@@ -991,6 +1036,7 @@ impl Watcher {
             drop(dead_files);
             // Last: the programs and the shared data above point into them (the programs hold the set too).
             drop(old_regions);
+            drop(old_config_region);
         };
         // The test harness frees in place, for deterministic runs.
         if self.testing.is_some() {
@@ -1007,7 +1053,9 @@ impl Watcher {
     // the next edit of a file whose declarations do not change rechecks that file instead of everything importing
     // it. The next cycle cancels the computation and waits for the chunk in progress (`stop_signature_job`). The
     // test harness leaves the placeholders, as Go does, unless the scenario asks for the job (`run_signature_job`).
-    fn start_signature_job(&mut self) {
+    // `cached`: the file system cache of the program's build. The declaration emit looks up files for each module
+    // specifier it makes, most of which the build looked up too.
+    fn start_signature_job(&mut self, cached: BuildCache) {
         let Some(program) = self.program else { return };
         if let Some(testing) = self.testing {
             if testing.run_signature_job() {
@@ -1020,11 +1068,15 @@ impl Watcher {
         }
         let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
         let wm = Arc::clone(&self.wm);
+        // When one checker has all of the files, their declarations are emitted on this thread: it needs a checker
+        // thread's stack.
         let job = std::thread::Builder::new()
             .name("tsrs-signatures".to_string())
+            .stack_size(512 << 20)
             .spawn(move || {
                 let start = std::time::Instant::now();
                 let stored = program.compute_placeholder_signatures(&ctx, SIGNATURE_JOB_CHUNK);
+                drop(cached);
                 if let Some(log) = wm.debug_log() {
                     let state = if ctx.err().is_some() { "canceled" } else { "done" };
                     log(&format!(
@@ -1074,8 +1126,12 @@ impl Watcher {
     }
 
     fn evict_changed_source_files(&self, changed_paths: &FxHashMap<String, EventKind>) {
+        let mut changed_directories: FxHashSet<Path> = FxHashSet::default();
         for event_path in sorted_keys(changed_paths) {
             let p = self.to_path(event_path);
+            if self.seen_directories.contains(&p) {
+                changed_directories.insert(p.clone());
+            }
             if self.source_file_cache.load(&p).is_some() {
                 if let Some(log) = self.wm.debug_log() {
                     log(&format!("[watch] evicting cached source file: {p}\n"));
@@ -1083,24 +1139,99 @@ impl Watcher {
                 self.source_file_cache.delete(&p);
             }
         }
+        if changed_directories.is_empty() {
+            return;
+        }
+        self.source_file_cache.range(|path, _| {
+            let mut dir = path.get_directory_path();
+            loop {
+                if changed_directories.contains(&dir) {
+                    self.source_file_cache.delete(path);
+                    break;
+                }
+                let parent = dir.get_directory_path();
+                if dir == parent {
+                    break;
+                }
+                dir = parent;
+            }
+            true
+        });
     }
 
-    fn compile_and_emit(&self) -> tsc::CompileAndEmitResult {
+    // watcher.go:704
+    fn prune_emitted_files(&self, program: &'static Program) {
+        // Go's PathKey of an empty build info file name is empty; `to_path` would resolve it to the directory.
+        let build_info_file_name = self.config.get_build_info_file_name();
+        let build_info_path = if build_info_file_name.is_empty() {
+            Path::default()
+        } else {
+            self.to_path(&build_info_file_name)
+        };
+        let options = program.options();
+        self.emitted_files.retain(|output_path, source_path| {
+            if source_path.is_empty() {
+                return *output_path == build_info_path;
+            }
+            let source_file = program.get_source_file_by_path(source_path).filter(|source_file| {
+                !options.no_emit.is_true()
+                    && program.source_file_may_be_emitted(*source_file, false)
+            });
+            let Some(source_file) = source_file else {
+                return false;
+            };
+            let paths = tsoptions::outputpaths::get_output_paths_for(
+                source_file,
+                &options,
+                program,
+                tsoptions::outputpaths::ForceEmitPaths::default(),
+            );
+            [
+                paths.js_file_path(),
+                paths.source_map_file_path(),
+                paths.declaration_file_path(),
+                paths.declaration_map_path(),
+                paths.external_output_file_path(),
+            ]
+            .iter()
+            .any(|path| !path.is_empty() && self.to_path(path) == *output_path)
+        });
+    }
+
+    fn compile_and_emit(&self, ctx: &Context) -> tsc::CompileAndEmitResult {
         let program = self.program.unwrap();
-        tsc::emit_files_and_report_errors(&EmitInput {
-            sys: self.sys,
-            program: program.get_program(),
-            config: self.config,
-            report_diagnostic: &self.report_diagnostic,
-            format_diagnostic: None,
-            report_error_summary: &self.report_error_summary,
-            compile_times: tsc::CompileTimes::default(),
-            incremental: Some(program),
-            writer: None,
-            write_file: None,
-            testing: self.testing,
-            testing_m_times_cache: None,
-        })
+        let compiler_program = program.get_program();
+        self.prune_emitted_files(compiler_program);
+        let emitted_files = &self.emitted_files;
+        let current_directory = self.sys.get_current_directory();
+        let use_case_sensitive_file_names = self.sys.fs().use_case_sensitive_file_names();
+        let write_file = |file_name: &str, text: &str, data: &mut WriteFileData| {
+            compiler_program.host().fs().write_file(file_name, text)?;
+            let source_path =
+                data.source_file.map_or_default(|source_file| source_file.path().clone());
+            emitted_files.store(
+                tspath::to_path(file_name, current_directory, use_case_sensitive_file_names),
+                source_path,
+            );
+            Ok(())
+        };
+        tsc::emit_files_and_report_errors(
+            ctx,
+            &EmitInput {
+                sys: self.sys,
+                program: compiler_program,
+                config: self.config,
+                report_diagnostic: &self.report_diagnostic,
+                format_diagnostic: None,
+                report_error_summary: &self.report_error_summary,
+                compile_times: tsc::CompileTimes::default(),
+                incremental: Some(program),
+                writer: None,
+                write_file: Some(&write_file),
+                testing: self.testing,
+                testing_m_times_cache: None,
+            },
+        )
     }
 
     fn content_mapper_manifest_changed(
@@ -1158,6 +1289,8 @@ impl Watcher {
         let Some(config_parse_result) = self.parse_config_file() else {
             return true;
         };
+        let (config_parse_result, config_region) =
+            crate::watchmem::parsed_config_in_region(config_parse_result);
         if self.config_has_errors {
             self.config_modified = true;
         }
@@ -1170,11 +1303,13 @@ impl Watcher {
         }
         self.replace_content_mapper_project(config_parse_result);
         self.config = config_parse_result;
+        // As in `reload_config_file_names`.
+        self.config_region = config_region;
         false
     }
 
-    fn parse_config_file(&mut self) -> Option<P<ParsedCommandLine>> {
-        let extended_config_cache = Arc::new(ExtendedConfigCache::default());
+    fn parse_config_file(&mut self) -> Option<ParsedCommandLine> {
+        let extended_config_cache = Arc::new(ExtendedConfigCache::for_watch());
         let host = crate::execute::parse_config_host(self.sys);
         let (config_parse_result, errors) = tsrs_compiler::worker_pool().install(|| {
             tsoptions::get_parsed_command_line_of_config_file(
@@ -1195,26 +1330,8 @@ impl Watcher {
             return None;
         }
         self.extended_config_cache = extended_config_cache;
-        config_parse_result.map(P::new)
+        config_parse_result
     }
-}
-
-// tsrs-only: every directory that contains one of `files`, at any depth.
-fn seen_directories(files: &FxHashSet<Path>) -> FxHashSet<Path> {
-    let mut dirs: FxHashSet<Path> = FxHashSet::default();
-    #[expect(clippy::iter_over_hash_type, reason = "builds a set; the order does not matter")]
-    for file in files {
-        let mut dir = file.get_directory_path();
-        // Stop at a directory already added: its ancestors are too.
-        while dirs.insert(dir.clone()) {
-            let parent = dir.get_directory_path();
-            if parent == dir {
-                break;
-            }
-            dir = parent;
-        }
-    }
-    dirs
 }
 
 // Go ranges over the event map; the order only matters for debug logs and the first matching reason.

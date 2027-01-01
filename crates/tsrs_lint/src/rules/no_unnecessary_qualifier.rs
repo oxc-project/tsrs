@@ -1,5 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_unnecessary_qualifier/no_unnecessary_qualifier.go`.
 
+use rustc_hash::FxHashSet;
 use tsrs_ast::{Kind, Node, Symbol, SymbolFlags};
 use tsrs_core::P;
 
@@ -26,20 +27,24 @@ impl NoUnnecessaryQualifier {
     fn symbol_is_namespace_in_scope(
         &self,
         context: &mut RuleContext<'_>,
-        symbol: P<Symbol>,
+        mut symbol: P<Symbol>,
     ) -> bool {
-        if symbol
-            .declarations()
-            .iter()
-            .any(|declaration| self.namespaces_in_scope.contains(declaration))
-        {
-            return true;
+        // `export var x; export { x }` merges into one symbol whose alias target is itself, and two
+        // files can form a longer cycle, so stop at the first alias that has been visited.
+        let mut visited = FxHashSet::default();
+        loop {
+            if symbol
+                .declarations()
+                .iter()
+                .any(|declaration| self.namespaces_in_scope.contains(declaration))
+            {
+                return true;
+            }
+            if !symbol.flags().intersects(SymbolFlags::Alias) || !visited.insert(symbol) {
+                return false;
+            }
+            symbol = context.checker.get_aliased_symbol(symbol);
         }
-        if symbol.flags().intersects(SymbolFlags::Alias) {
-            let target = context.checker.get_aliased_symbol(symbol);
-            return self.symbol_is_namespace_in_scope(context, target);
-        }
-        false
     }
 
     fn qualifier_is_unnecessary(
@@ -57,11 +62,16 @@ impl NoUnnecessaryQualifier {
         let Some(accessed) = context.checker.get_symbol_at_location_exported(name) else {
             return false;
         };
+        let name_text = tsrs_scanner::get_source_text_of_node_from_source_file(
+            context.source_file,
+            name,
+            false,
+        );
         let in_scope = context
             .checker
             .get_symbols_in_scope_exported(qualifier, accessed.flags())
             .into_iter()
-            .find(|symbol| symbol.name() == name.text());
+            .find(|symbol| symbol.name() == name_text.as_str());
         in_scope
             .is_some_and(|symbol| accessed == context.checker.get_export_symbol_of_symbol(symbol))
     }
@@ -86,7 +96,7 @@ impl NoUnnecessaryQualifier {
                 id: "unnecessaryQualifier".into(),
                 description: format!(
                     "Qualifier is unnecessary since '{}' is in scope.",
-                    name.text()
+                    tsrs_scanner::get_source_text_of_node_from_source_file(file, name, false)
                 ),
                 ..Default::default()
             },

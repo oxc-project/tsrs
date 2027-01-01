@@ -23,8 +23,14 @@ impl OutputPathsHost for MockModuleSpecifierGenerationHost {
     fn common_source_directory(&self) -> String {
         self.current_dir.clone()
     }
-    fn content_mapper_extensions(&self) -> Vec<String> {
-        self.content_mapper_extensions.clone()
+    fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
+        let extensions: Vec<&str> =
+            self.content_mapper_extensions.iter().map(String::as_str).collect();
+        tspath::get_longest_extension_from_path(
+            file_name,
+            &extensions,
+            !self.use_case_sensitive_file_names,
+        )
     }
     fn get_current_directory(&self) -> &str {
         &self.current_dir
@@ -237,6 +243,55 @@ fn test_try_get_real_file_name_for_non_js_declaration_file_name() {
 
 #[test]
 fn test_try_get_module_name_from_exports_or_imports() {
+    // trailing separator target
+    let exports = packagejson::parse(r#"{"exports": "./dist/internal/"}"#).unwrap().exports;
+    assert_eq!(exports.type_(), packagejson::JSONValueType::String);
+    let host = MockModuleSpecifierGenerationHost {
+        use_case_sensitive_file_names: true,
+        ..Default::default()
+    };
+    let result = try_get_module_name_from_exports_or_imports(
+        &CompilerOptions::default(),
+        &host,
+        "/pkg/dist/internal/file.ts",
+        "/pkg",
+        "#internal/",
+        &exports,
+        &[],
+        MatchingMode::Directory,
+        true,
+        false,
+    );
+    assert!(!result.is_empty(), "directory target with a trailing separator should match");
+    let result = try_get_module_name_from_exports_or_imports(
+        &CompilerOptions::default(),
+        &host,
+        "/pkg/dist/internal/file.ts",
+        "/pkg",
+        "#internal",
+        &exports,
+        &[],
+        MatchingMode::Exact,
+        true,
+        false,
+    );
+    assert!(result.is_empty(), "exact target with a trailing separator matched as {result:?}");
+    // Go's ResolveFile panics on the trailing separator, so the case above fails there without the
+    // specifiers.go:1269 guard. Here the target normalizes to `/pkg/dist/internal`, which only this path equals.
+    let result = try_get_module_name_from_exports_or_imports(
+        &CompilerOptions::default(),
+        &host,
+        "/pkg/dist/internal",
+        "/pkg",
+        "#internal",
+        &exports,
+        &[],
+        MatchingMode::Exact,
+        true,
+        false,
+    );
+    assert!(result.is_empty(), "exact target with a trailing separator matched as {result:?}");
+
     // with exports pattern
     let tests = [
         ("match", "/pkg/src/things/thing1/index.ts", "./src/things/thing1"),

@@ -162,12 +162,26 @@ impl crate::NodeFactory {
         });
         Some(expression)
     }
+}
 
-    //
-    // Utilities
-    //
+//
+// Utilities
+//
 
-    // factory.go:283
+// factory.go:284
+pub fn create_entity_name_from_expression(f: &ast::NodeFactory, node: P<Node>) -> P<Node> {
+    if ast::is_identifier(node) {
+        return f.deep_clone_node(Some(node)).unwrap();
+    }
+    assert!(ast::is_property_access_expression(node) && ast::is_identifier(node.name().unwrap()));
+    f.new_qualified_name(
+        create_entity_name_from_expression(f, node.expression().unwrap()),
+        f.deep_clone_node(node.name()).unwrap(),
+    )
+}
+
+impl crate::NodeFactory {
+    // factory.go:295
     pub fn create_expression_from_entity_name(&self, node: P<Node>) -> P<Node> {
         if ast::is_qualified_name(node) {
             let left = self.create_expression_from_entity_name(node.as_qualified_name().left);
@@ -1464,7 +1478,7 @@ impl crate::NodeFactory {
     ) -> P<Node> {
         self.emit_context().request_emit_helper(helper(&REWRITE_RELATIVE_IMPORT_EXTENSIONS_HELPER));
         let mut arguments = vec![first_argument];
-        if extra_extensions.is_empty() {
+        if !tspath::has_runtime_extension_rewrites(extra_extensions) {
             if preserve_jsx {
                 arguments.push(self.new_token(Kind::TrueKeyword));
             }
@@ -1478,6 +1492,7 @@ impl crate::NodeFactory {
         }));
         let properties = extra_extensions
             .iter()
+            .filter(|extension| extension.runtime)
             .map(|extension| {
                 self.new_property_assignment(
                     None,

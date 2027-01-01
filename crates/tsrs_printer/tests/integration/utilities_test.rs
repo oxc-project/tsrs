@@ -76,7 +76,6 @@ fn test_escape_jsx_attribute_string() {
 
 #[test]
 fn test_escape_lone_surrogate() {
-    // The scanner stores a lone surrogate as its WTF-8 sentinel; the printer escapes it as a UTF-16 escape.
     let s = stringutil::encode_js_string_rune(0xD800);
     assert_eq!(escape_string(&s, QuoteChar::DoubleQuote), "\\uD800");
 }

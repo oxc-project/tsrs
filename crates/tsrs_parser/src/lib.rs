@@ -13,4 +13,4 @@ pub use parser_1::{
     parse_source_file_keep_text, parse_source_file_owned,
 };
 pub(crate) use types::ParseFlags;
-pub use utilities::get_jsdoc_comment_ranges;
+pub use utilities::{append_jsdoc_comment_ranges, get_jsdoc_comment_ranges};

@@ -15,7 +15,7 @@ use tsrs_lsproto as lsproto;
 use tsrs_modulespecifiers::{
     self as modulespecifiers, ImportModuleSpecifierPreference, ResultKind,
 };
-use tsrs_printer::{self as printer, QuoteChar};
+
 use tsrs_scanner as scanner;
 
 use super::export::{Export, ExportSyntax, ModuleID};
@@ -259,14 +259,9 @@ pub fn add_import_type(
         panic!("UsagePosition must be set for JSDoc type import fix");
     };
     let quote_preference = lsutil::get_quote_preference(file, preferences);
-    let (quote_char, quote_kind) = if quote_preference == QuotePreference::Single {
-        ('\'', QuoteChar::SingleQuote)
-    } else {
-        ('"', QuoteChar::DoubleQuote)
-    };
     let import_type_prefix = format!(
-        "import({quote_char}{}{quote_char}).",
-        printer::escape_string(&f.module_specifier, quote_kind)
+        "import({}).",
+        lsutil::quote_string(&f.module_specifier, quote_preference.quote_char())
     );
     tracker.insert_text(file, usage_position, &import_type_prefix);
     diagnostics::CHANGE_0_TO_1.localize(&[&f.name, &format!("{}{}", import_type_prefix, f.name)])
@@ -921,13 +916,12 @@ impl View {
             get_add_as_type_only(is_valid_type_only_use_site, export, &self.program.options());
 
         let mut name = export.name().to_string();
-        let starts_with_upper =
-            tsrs_core::stringutil::unicode_is_upper(u32::from(name.as_bytes()[0]));
-        if for_jsx && !starts_with_upper {
+        if for_jsx && scanner::is_intrinsic_jsx_name(&name) {
             if export.is_renameable() {
-                let first = u32::from(name.as_bytes()[0]);
-                let upper = char::from_u32(tsrs_core::stringutil::unicode_to_upper(first)).unwrap();
-                name = format!("{}{}", upper, &name[1..]);
+                let first = name.chars().next().unwrap();
+                let upper =
+                    char::from_u32(tsrs_core::stringutil::unicode_to_upper(first as u32)).unwrap();
+                name = format!("{}{}", upper, &name[first.len_utf8()..]);
             } else {
                 return Vec::new();
             }
@@ -1504,25 +1498,26 @@ impl View {
         if !comparison.is_eq() {
             return comparison;
         }
-        if a.module_specifier_kind == ResultKind::Ambient
-            && b.module_specifier_kind == ResultKind::Ambient
-        {
-            let comparison =
-                self.compare_node_core_module_specifiers(&a.module_specifier, &b.module_specifier);
-            if !comparison.is_eq() {
-                return comparison;
-            }
+        let comparison =
+            self.compare_node_core_module_specifiers(&a.module_specifier, &b.module_specifier);
+        if !comparison.is_eq() {
+            return comparison;
         }
-        if a.module_specifier_kind == ResultKind::Relative
-            && b.module_specifier_kind == ResultKind::Relative
-        {
-            let comparison = tsrs_core::compare_booleans(
-                is_fix_possibly_re_exporting_importing_file(a, self.importing_file.file_name()),
-                is_fix_possibly_re_exporting_importing_file(b, self.importing_file.file_name()),
-            );
-            if !comparison.is_eq() {
-                return comparison;
-            }
+        let use_case_sensitive_file_names = self.program.use_case_sensitive_file_names();
+        let comparison = tsrs_core::compare_booleans(
+            is_fix_possibly_re_exporting_importing_file(
+                a,
+                self.importing_file.file_name(),
+                use_case_sensitive_file_names,
+            ),
+            is_fix_possibly_re_exporting_importing_file(
+                b,
+                self.importing_file.file_name(),
+                use_case_sensitive_file_names,
+            ),
+        );
+        if !comparison.is_eq() {
+            return comparison;
         }
         let comparison = tspath::compare_number_of_directory_separators(
             &a.module_specifier,
@@ -1587,12 +1582,18 @@ impl View {
 // E.g., do not `import { Foo } from ".."` when you could `import { Foo } from "../Foo"`.
 // This can produce false positives or negatives if re-exports cross into sibling directories
 // (e.g. `export * from "../whatever"`) or are not named "index". Technically this should do
-// a tspath.Path comparison, but it's not worth it to run a heuristic in such a hot path.
-fn is_fix_possibly_re_exporting_importing_file(fix: &Fix, importing_file_name: &str) -> bool {
+// a tspath.PathKey comparison, but it's not worth it to run a heuristic in such a hot path.
+fn is_fix_possibly_re_exporting_importing_file(
+    fix: &Fix,
+    importing_file_name: &str,
+    use_case_sensitive_file_names: bool,
+) -> bool {
     if fix.is_re_export && is_index_file_name(&fix.module_file_name) {
-        let re_export_dir = tspath::get_directory_path(&fix.module_file_name);
-        return importing_file_name
-            .starts_with(&tspath::ensure_trailing_directory_separator(&re_export_dir));
+        return tspath::starts_with_directory(
+            importing_file_name,
+            &tspath::get_directory_path_cow(&fix.module_file_name),
+            use_case_sensitive_file_names,
+        );
     }
     false
 }
@@ -1633,9 +1634,8 @@ fn promote_from_type_only(
                     let elements = named_imports_node.elements.nodes();
                     if elements.len() > 1 {
                         // Create a synthetic specifier with isTypeOnly=false to compute sorted position
-                        let property_name = spec
-                            .property_name()
-                            .map(|p| changes.node_factory.new_identifier(p.text()));
+                        let property_name =
+                            changes.node_factory.deep_clone_node(spec.property_name());
                         let new_specifier = changes.node_factory.new_import_specifier(
                             false, // isTypeOnly = false
                             property_name,

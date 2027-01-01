@@ -148,13 +148,24 @@ fn pattern_source_type(context: &mut RuleContext<'_>, pattern: P<Node>) -> Optio
     }
 }
 
+fn default_initializer(node: P<Node>) -> Option<P<Node>> {
+    match node.kind() {
+        Kind::ShorthandPropertyAssignment => {
+            node.as_shorthand_property_assignment().object_assignment_initializer()
+        }
+        Kind::BinaryExpression => {
+            ast::is_assignment_expression(node, true).then(|| node.as_binary_expression().right())
+        }
+        _ => node.initializer(),
+    }
+}
+
 fn remove_default(node: P<Node>) -> Fix {
-    let target = if node.kind() == Kind::Parameter {
-        node.type_node().or_else(|| node.name())
-    } else if node.kind() == Kind::BindingElement {
-        node.name()
-    } else {
-        None
+    let target = match node.kind() {
+        Kind::Parameter => node.type_node().or_else(|| node.name()),
+        Kind::BindingElement | Kind::ShorthandPropertyAssignment => node.name(),
+        Kind::BinaryExpression => Some(node.as_binary_expression().left),
+        _ => None,
     };
     Fix {
         range: Range {
@@ -219,7 +230,7 @@ fn report_undefined(
     assignment: &str,
     optional: bool,
 ) {
-    let Some(initializer) = node.initializer() else {
+    let Some(initializer) = default_initializer(node) else {
         return;
     };
     let file = context.source_file;
@@ -264,30 +275,33 @@ fn check_function_parameter(context: &mut RuleContext<'_>, node: P<Node>) {
         return;
     };
     let signatures = context.checker.get_signatures_of_type(contextual, SignatureKind::Call);
-    let Some(&signature) =
-        signatures.first().filter(|signature| signature.declaration() != Some(parent))
-    else {
-        return;
-    };
-    let Some(&symbol) = signature.parameters().get(index) else {
-        return;
-    };
-    if symbol.value_declaration().is_some_and(|declaration| {
-        declaration.kind() == Kind::Parameter
-            && declaration.as_parameter_declaration().dot_dot_dot_token().is_some()
-    }) {
+    if signatures.first().is_none_or(|signature| signature.declaration() == Some(parent)) {
         return;
     }
-    if !symbol.flags().intersects(SymbolFlags::Optional) {
-        let ty = context.checker.get_type_of_symbol_exported(symbol);
-        if !ty.flags().intersects(TypeFlags::TypeParameter) && !can_be_undefined(ty) {
-            report_default(context, node, "parameter", ty);
+    let mut report_type = None;
+    let default_can_be_used = signatures.iter().any(|&signature| {
+        let Some(&symbol) = signature.parameters().get(index) else {
+            return true;
+        };
+        if symbol.value_declaration().is_some_and(|declaration| {
+            declaration.kind() == Kind::Parameter
+                && (declaration.as_parameter_declaration().dot_dot_dot_token().is_some()
+                    || declaration.initializer().is_some())
+        }) || symbol.flags().intersects(SymbolFlags::Optional)
+        {
+            return true;
         }
+        let ty = context.checker.get_type_of_symbol_exported(symbol);
+        report_type.get_or_insert(ty);
+        ty.flags().intersects(TypeFlags::TypeParameter) || can_be_undefined(ty)
+    });
+    if !default_can_be_used && let Some(ty) = report_type {
+        report_default(context, node, "parameter", ty);
     }
 }
 
 fn check_assignment(context: &mut RuleContext<'_>, node: P<Node>) {
-    let Some(initializer) = node.initializer() else {
+    let Some(initializer) = default_initializer(node) else {
         return;
     };
     let initializer = ast::skip_parentheses(initializer);
@@ -370,7 +384,13 @@ impl Rule for NoUselessDefaultAssignment {
         }
     }
     fn listens_to(&self, listener: Listener) -> bool {
-        matches!(listener, Listener::Enter(Kind::BindingElement | Kind::Parameter))
+        matches!(
+            listener,
+            Listener::Enter(Kind::BindingElement | Kind::Parameter)
+                | Listener::PatternEnter(
+                    Kind::ShorthandPropertyAssignment | Kind::BinaryExpression
+                )
+        )
     }
     fn visit(&mut self, _: Listener, node: P<Node>, context: &mut RuleContext<'_>) {
         check_assignment(context, node);

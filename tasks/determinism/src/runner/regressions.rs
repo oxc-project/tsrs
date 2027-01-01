@@ -2,9 +2,12 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use super::{Input, REPETITIONS, Result, Settings, invoke, report, summary, write_json};
+use super::{
+    Case, Input, Outcome, REPETITIONS, Result, Settings, invoke, report, summary, write_json,
+};
 
 pub(super) const SEEDS: usize = 6;
+const FAST_EXPECTED: &str = "expected.fast.txt";
 
 pub(super) fn selection(root: &Path, selected: &str) -> Result<Vec<String>> {
     let mut all = Vec::new();
@@ -41,26 +44,28 @@ pub(super) fn run(settings: &Settings, names: &[String]) -> Result<()> {
             identity: serde_json::Value::Null,
             regression: true,
         };
-        let mut reference = invoke(
+        // Default mode prints what Go prints: expected.txt is Go's single-threaded output.
+        check_expected(
             settings,
+            &mut cases,
             &input,
-            &settings.tsrs,
+            &["--singleThreaded".into()],
+            "default",
+            "expected.txt",
+        )?;
+        // A case whose fast history differs from Go's keeps what --fast prints in expected.fast.txt
+        // (tools/regressions.sh). The schedules below are compared in fast history, as the previous determinism
+        // gate did.
+        let expected_file =
+            if input.cwd.join(FAST_EXPECTED).is_file() { FAST_EXPECTED } else { "expected.txt" };
+        let (reference, output, failure) = check_expected(
+            settings,
+            &mut cases,
+            &input,
             &["--singleThreaded".into(), "--fast".into()],
             "single",
+            expected_file,
         )?;
-        let mut failure = reference.failure.clone();
-        let output = full_output(settings, &input, "single")?;
-        // These fixtures include intentional canonical-history differences from Go. Keep their checked-in
-        // expectations and compare schedules in fast history, as the previous determinism gate did.
-        let expected = fs::read_to_string(input.cwd.join("expected.txt"))?.replace("\r\n", "\n");
-        if failure.is_none() && output.trim_end_matches('\n') != expected.trim_end_matches('\n') {
-            write_diff(settings, &input, "single", &expected, &output)?;
-            failure =
-                Some("single-threaded output differs from expected.txt; see single.diff".into());
-            reference.failure.clone_from(&failure);
-            write_json(&settings.out.join(name).join("single.json"), &reference)?;
-        }
-        report(&mut cases, &input, "single", failure.clone());
         if failure.is_none() {
             for count in [2, 4] {
                 let variants = (1..=REPETITIONS)
@@ -102,6 +107,31 @@ pub(super) fn run(settings: &Settings, names: &[String]) -> Result<()> {
         return Err(format!("{failed} regression cases failed").into());
     }
     Ok(())
+}
+
+/// Runs the fixture with `flags` and compares the output with `expected_file`. Returns the outcome, the output and
+/// the failure, which `report` has recorded.
+fn check_expected(
+    settings: &Settings,
+    cases: &mut Vec<Case>,
+    input: &Input,
+    flags: &[String],
+    label: &str,
+    expected_file: &str,
+) -> Result<(Outcome, String, Option<String>)> {
+    let mut outcome = invoke(settings, input, &settings.tsrs, flags, label)?;
+    let mut failure = outcome.failure.clone();
+    let output = full_output(settings, input, label)?;
+    let expected = fs::read_to_string(input.cwd.join(expected_file))?.replace("\r\n", "\n");
+    if failure.is_none() && output.trim_end_matches('\n') != expected.trim_end_matches('\n') {
+        write_diff(settings, input, label, &expected, &output)?;
+        failure =
+            Some(format!("single-threaded output differs from {expected_file}; see {label}.diff"));
+        outcome.failure.clone_from(&failure);
+        write_json(&settings.out.join(&input.name).join(format!("{label}.json")), &outcome)?;
+    }
+    report(cases, input, label, failure.clone());
+    Ok((outcome, output, failure))
 }
 
 fn full_output(settings: &Settings, input: &Input, label: &str) -> Result<String> {

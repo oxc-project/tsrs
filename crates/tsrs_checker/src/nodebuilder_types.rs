@@ -172,6 +172,8 @@ pub struct NodeBuilderImpl {
 
     // state
     pub(crate) ctx: Cell<Option<P<NodeBuilderContext>>>,
+    /// tsrs-only: how many object types `InternalFlags::ShapeText` has numbered (shapetext.rs).
+    pub(crate) shape_types: Cell<u32>,
 
     // reusable visitor
     /// Go's `cloneBindingNameVisitor` (visit callback `b.cloneBindingName`), kept as its callback: a `NodeVisitor`
@@ -181,7 +183,7 @@ pub struct NodeBuilderImpl {
     pub(crate) clone_binding_name_visitor: OnceCell<VisitFn>,
 
     // symbols for synthesized identifiers, needed for e.g. inlay hints
-    pub(crate) id_to_symbol: P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>,
+    pub(crate) id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
 
     /// Rust only: lends the checker to visitor callbacks (`cloneBindingName`, `getExistingNodeTreeVisitor`), which
     /// Go writes as closures over `b.ch`. See `CheckerSlot`.
@@ -267,6 +269,11 @@ pub struct SignatureToSignatureDeclarationOptions {
 }
 
 pub(crate) const MAX_REVERSE_MAPPED_NESTING_INSPECTION_DEPTH: usize = 3;
+
+// displayFlags make the node builder record display type arguments.
+pub(crate) const DISPLAY_FLAGS: Flags = Flags::UseInstantiationExpressions
+    .union(Flags::WriteTypeArgumentsOfSignature)
+    .union(Flags::WriteTypeParametersInQualifiedName);
 
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]

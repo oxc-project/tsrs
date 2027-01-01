@@ -1,0 +1,1 @@
+{"compilerOptions":{"strict":true,"target":"es2020","module":"esnext","noLib":true},"files":["a.ts","b.ts"]}

@@ -17,26 +17,24 @@ tsrs_vfs.workspace = true
 rustc-hash.workspace = true
 
 [dev-dependencies]
-codspeed.workspace = true
 criterion2.workspace = true
 mimalloc-safe.workspace = true
 
+# As in tsrs_lint: without this, a separate build crashes on ARMv8.0 CPUs (issue #1457).
+[target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dev-dependencies]
+mimalloc-safe = { workspace = true, features = ["no_opt_arch"] }
+
 [features]
-codspeed = ["criterion2/codspeed"]
+# criterion2's `callgrind` feature marks the measured routine, so Seabed counts only the routine.
+seabed = ["criterion2/callgrind"]
+# The system allocator instead of mimalloc, for Seabed's memory tool (Valgrind DHAT), which sees only its blocks.
+system-alloc = []
 
 [[bench]]
 name = "compiler"
 harness = false
-# A CLI compilation keeps its arenas until exit. CodSpeed runs a bounded number of iterations;
-# ordinary Criterion calibration would keep allocating programs until the process runs out of memory.
-required-features = ["codspeed"]
-
-[[bench]]
-name = "compiler_default"
-harness = false
-# One compilation per process: memory must not include earlier arena-heavy warmups. Walltime samples are child
-# processes.
-required-features = ["codspeed"]
+# A CLI compilation keeps its arenas until exit, so the benchmark runs only in test mode, as Seabed runs it.
+required-features = ["seabed"]
 
 [lib]
 test = false

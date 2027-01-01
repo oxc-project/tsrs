@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs a scripted sequence of edits on a copy of a small project with tsgo and with tsrs, and compares
-# the tsbuildinfo (modulo the build-stamped version) and the emitted files after every step.
+# the tsbuildinfo (modulo the build-stamped version and tsrs's `tsrsVersion`) and the emitted files after every step.
 # usage: steps.sh <project-dir> <steps-file> [extra tsc flags...]
 # steps-file: one shell command per line, run inside the project copy before each build (first line: initial build, use `true`).
 set -u
@@ -25,12 +25,12 @@ while IFS= read -r step; do
   d=$(diff -r -q -x node_modules "$W/go" "$W/rs" 2>&1 | grep -v tsbuildinfo)
   if [ -n "$d" ]; then echo "step $n ($step): trees differ"; echo "$d" | head; fail=1; fi
   for b in $(cd "$W/go" && find . -name '*.tsbuildinfo'); do
-    if ! sed -e 's/"version":"[^"]*"/"version":"V"/' -e "s#$W/go#<W>#g" "$W/go/$b" | cmp -s - <(sed -e 's/"version":"[^"]*"/"version":"V"/' -e "s#$W/rs#<W>#g" "$W/rs/$b"); then
+    if ! sed -e 's/"version":"[^"]*"/"version":"V"/' -e "s#$W/go#<W>#g" "$W/go/$b" | cmp -s - <(sed -e 's/"version":"[^"]*"/"version":"V"/' -e 's/,"tsrsVersion":"[^"]*"//' -e "s#$W/rs#<W>#g" "$W/rs/$b"); then
       echo "step $n ($step): $b differs"; fail=1
       node --input-type=module - "$W/go/$b" "$W/rs/$b" <<'JS'
 import fs from 'node:fs'; import { isDeepStrictEqual } from 'node:util';
 const [a,b]=process.argv.slice(2).map(f=>JSON.parse(fs.readFileSync(f,'utf8')));
-for(const k of [...new Set([...Object.keys(a),...Object.keys(b)])].sort()) if(k!=='version'&&!isDeepStrictEqual(a[k],b[k])) console.log('  ',k,'go:',JSON.stringify(a[k]??null).slice(0,400),'\n   rs:',JSON.stringify(b[k]??null).slice(0,400));
+for(const k of [...new Set([...Object.keys(a),...Object.keys(b)])].sort()) if(k!=='version'&&k!=='tsrsVersion'&&!isDeepStrictEqual(a[k],b[k])) console.log('  ',k,'go:',JSON.stringify(a[k]??null).slice(0,400),'\n   rs:',JSON.stringify(b[k]??null).slice(0,400));
 JS
     fi
   done

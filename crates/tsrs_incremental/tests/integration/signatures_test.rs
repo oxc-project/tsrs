@@ -117,7 +117,11 @@ fn compiler_program(files: &[(&'static str, String)]) -> &'static CompilerProgra
         None,
     );
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
-    new_program(ProgramOptions::new(P::new(config.unwrap()), compiler_host(files)))
+    new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(P::new(config.unwrap()), compiler_host(files)),
+    )
+    .unwrap()
 }
 
 fn describe(diagnostics: &[P<Diagnostic>]) -> Vec<String> {
@@ -126,7 +130,7 @@ fn describe(diagnostics: &[P<Diagnostic>]) -> Vec<String> {
         .map(|d| {
             format!(
                 "{}:{:?} TS{} {}",
-                d.file().map(|f| f.file_name().to_string()).unwrap_or_default(),
+                d.file().map_or_default(|f| f.file_name().to_string()),
                 d.pos(),
                 d.code(),
                 d.message_text()
@@ -172,6 +176,7 @@ fn fresh_diagnostics(ctx: &Context, program: &'static CompilerProgram) -> Vec<St
                 ctx,
                 &tsrs_compiler::EmitOptions { write_file: Some(&write_file), ..Default::default() },
             )
+            .unwrap()
             .diagnostics
             .iter()
             .copied(),

@@ -36,6 +36,9 @@ impl Host for TestHost {
     fn get_preferences(&self, _active_file: &str) -> UserPreferences {
         new_default_user_preferences()
     }
+    fn get_workspace_folders(&self) -> &[tsrs_ls::WorkspaceFolder] {
+        &[]
+    }
     fn get_ecma_line_info(&self, _file_name: &str) -> Option<Arc<ECMALineInfo>> {
         None
     }
@@ -96,7 +99,11 @@ fn setup_with(files: &[(&str, &str)], vs: bool) -> (LanguageService, Context) {
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
     let host: Arc<dyn CompilerHost> =
         new_compiler_host("/", std::sync::Arc::clone(&fs), &bundled::lib_path(), None, None, None);
-    let program: &'static Program = new_program(ProgramOptions::new(P::new(config.unwrap()), host));
+    let program: &'static Program = new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(P::new(config.unwrap()), host),
+    )
+    .unwrap();
     let fs_for_lines = std::sync::Arc::clone(&fs);
     let converters =
         lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, move |file_name| {
@@ -163,7 +170,7 @@ fn position_of(text: &str, marker: &str) -> lsproto::Position {
     lsproto::Position { line, character }
 }
 
-const INDEX: &str = r"/**
+const INDEX: &str = "/**
  * Adds two numbers.
  * @param a the first
  * @returns the sum
@@ -273,7 +280,7 @@ fn hover_jsdoc_aliases_overloads() {
             )
             .unwrap()
         ),
-        r"null",
+        "null",
         "{}",
         "Widget<number>"
     );

@@ -7,17 +7,17 @@ use std::time::SystemTime;
 use rustc_hash::FxHashMap;
 
 use tsrs_ast::{Diagnostic, NodeFactory, detach_diagnostic_source_files, new_compiler_diagnostic};
-use tsrs_compiler::{ProgramOptions, WriteFileData, new_program};
+use tsrs_compiler::{Context, ProgramOptions, WriteFileData, new_program};
 use tsrs_core::P;
 use tsrs_core::arena::Region;
 use tsrs_core::collections::{Set, new_set_from_items};
 use tsrs_core::tspath::{self, Path};
 use tsrs_diagnostics::{self as diagnostics, Message};
 use tsrs_incremental::{
-    BuildInfo, BuildInfoRootInfoReader, is_build_info_file_name_default_library,
+    BuildInfo, BuildInfoRootInfoReader, TSRS_VERSION, VersionMismatch,
+    is_build_info_file_name_default_library,
 };
 use tsrs_tsoptions::ParsedCommandLine;
-use tsrs_vfs::FS;
 
 use super::compilerhost::CompilerHostImpl;
 use super::host::IncrementalHost;
@@ -28,8 +28,20 @@ use crate::tsc::{
     emit_and_report_statistics,
 };
 
+// tsrs-only: the smallest loader round a project sends to the worker pool while other builders share it
+// (`ProgramOptions::min_parallel_round_files`); a smaller round is parsed on the builder thread. Under `-b` most rounds
+// are a few files, and handing each one to the pool costs more than parsing it. Parsing every round on the builder
+// thread was no faster than this.
+const SHARED_POOL_MIN_PARALLEL_ROUND: usize = 128;
+
 // tsrs-only (watch mode): the most changed paths a cycle can have and still reparse one file (`single_changed_file`).
 const MAX_ONE_FILE_CHANGES: usize = 256;
+
+// tsrs-only: `--build --verbose` reports this instead of TS6381 for `VersionMismatch::NamesNoCommit`, where TS6381
+// would show the build's own version twice.
+static TSRS_VERSION_NAMES_NO_COMMIT: Message = Message::ad_hoc(
+    "Project '{0}' is out of date because tsrs version '{1}' names no commit, so buildinfo files are never reused",
+);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum BuildKind {
@@ -112,6 +124,16 @@ impl CloseSignal {
         *closed
     }
 
+    // `wait` that also returns once ctx is cancelled (Go selects on ctx.Done()); a cancellation wakes the waiters
+    // through `wake` (orchestrator.rs `build_or_clean_order`).
+    pub(crate) fn wait_or_cancel(&self, aborted: &AtomicBool, ctx: &Context) -> bool {
+        let mut closed = self.closed.lock().unwrap();
+        while !*closed && !aborted.load(Ordering::SeqCst) && !ctx.is_canceled() {
+            closed = self.cond.wait(closed).unwrap();
+        }
+        *closed || !aborted.load(Ordering::SeqCst)
+    }
+
     pub(crate) fn wake(&self) {
         let _guard = self.closed.lock().unwrap();
         self.cond.notify_all();
@@ -155,6 +177,10 @@ pub struct BuildTask {
     // tsrs-only, watch mode: the changed paths that made the task's inputs out of date this cycle, or None when
     // something else did (`single_changed_file`).
     watch_changes: Mutex<Option<Vec<(Path, tsrs_fswatch::EventKind)>>>,
+    // tsrs-only, watch mode: the changed paths of earlier cycles in which the task built no program (it was up to date,
+    // as after an edit that kept the file's time), or None after an event overflow. Go reads every file again in the
+    // task's next build; `single_changed_file` checks that these did not change.
+    unbuilt_watch_changes: Mutex<Option<FxHashMap<Path, tsrs_fswatch::EventKind>>>,
     // tsrs-only, watch mode: the task built a program this cycle (reset by the orchestrator each cycle).
     pub(crate) built_program: AtomicBool,
 }
@@ -197,6 +223,7 @@ impl BuildTask {
             watch_full_build: Mutex::new(None),
             watch_incremental: Mutex::new(None),
             watch_changes: Mutex::new(None),
+            unbuilt_watch_changes: Mutex::new(Some(FxHashMap::default())),
             built_program: AtomicBool::new(false),
         }
     }
@@ -308,15 +335,18 @@ impl BuildTask {
         self.result.lock().unwrap().as_mut().unwrap().exit_status = status;
     }
 
-    // buildtask.go:109
-    fn wait_on_upstream(&self, orchestrator: &Orchestrator) {
+    // buildtask.go:104
+    fn wait_on_upstream(&self, ctx: &Context, orchestrator: &Orchestrator) {
         let upstream: Vec<P<BuildTask>> =
             self.up_stream.lock().unwrap().iter().map(|u| u.task).collect();
         for task in upstream {
             assert!(
-                task.done.wait(&orchestrator.aborted),
+                task.done.wait_or_cancel(&orchestrator.aborted, ctx),
                 "build aborted: a builder thread panicked"
             );
+            if ctx.is_canceled() {
+                return;
+            }
         }
     }
 
@@ -374,17 +404,46 @@ impl BuildTask {
         }
     }
 
-    // buildtask.go:154
-    pub(crate) fn build_project(&'static self, orchestrator: &'static Orchestrator, path: &Path) {
+    // buildtask.go:152
+    pub(crate) fn build_project(
+        &'static self,
+        ctx: &Context,
+        orchestrator: &'static Orchestrator,
+        path: &Path,
+    ) {
+        // Go defers unblockDownstream: a cancelled build releases its downstream tasks too.
+        self.build_project_worker(ctx, orchestrator, path);
+        self.unblock_downstream();
+    }
+
+    fn build_project_worker(
+        &'static self,
+        ctx: &Context,
+        orchestrator: &'static Orchestrator,
+        path: &Path,
+    ) {
         // Wait on upstream tasks to complete
-        self.wait_on_upstream(orchestrator);
+        self.wait_on_upstream(ctx, orchestrator);
+        if ctx.is_canceled() {
+            self.set_exit_status(ExitStatus::Cancelled);
+            return;
+        }
         // API builds: the task allocates in its own collectable region, entered after the upstream wait and left
         // before downstream tasks are released.
-        let region = orchestrator.enter_api_region();
+        let _region = orchestrator.enter_api_region();
         if self.pending.load(Ordering::SeqCst) {
-            self.set_status(self.get_up_to_date_status(orchestrator, path));
+            let Some(status) = self.get_up_to_date_status(ctx, orchestrator, path) else {
+                self.set_exit_status(ExitStatus::Cancelled);
+                return;
+            };
+            self.set_status(status);
             self.report_up_to_date_status(orchestrator);
-            if self.handle_status_that_doesnt_require_build(orchestrator) {
+            let handled = self.handle_status_that_doesnt_require_build(ctx, orchestrator);
+            if ctx.is_canceled() {
+                self.set_exit_status(ExitStatus::Cancelled);
+                return;
+            }
+            if handled {
                 if let Some(resolved) = self.resolved_opt() {
                     for diagnostic in resolved.get_config_file_parsing_diagnostics() {
                         self.report_diagnostic(diagnostic);
@@ -394,8 +453,15 @@ impl BuildTask {
                     self.set_exit_status(ExitStatus::DiagnosticsPresentOutputsSkipped);
                 }
             } else {
-                self.compile_and_emit(orchestrator, path);
-                self.update_downstream(orchestrator, path);
+                let resolved = self.resolved();
+                let _checkers = orchestrator.reserve_checkers(
+                    &resolved.compiler_options().unwrap(),
+                    resolved.file_names().len(),
+                );
+                self.compile_and_emit(ctx, orchestrator, path);
+                if !ctx.is_canceled() {
+                    self.update_downstream(orchestrator, path);
+                }
             }
         } else if !self.errors.lock().unwrap().is_empty() {
             self.report_up_to_date_status(orchestrator);
@@ -406,8 +472,6 @@ impl BuildTask {
                 (result.as_ref().unwrap().diagnostic_reporter.as_ref().unwrap())(err);
             }
         }
-        drop(region);
-        self.unblock_downstream();
     }
 
     // buildtask.go:184
@@ -533,6 +597,36 @@ impl BuildTask {
         });
     }
 
+    // tsrs-only (watch mode): frees what `replace_watch_program` would free on the task's next build, which it does not
+    // have: an edit of its config replaced the task, or its project left the graph.
+    pub(crate) fn free_watch_program(&self, orchestrator: &Orchestrator) {
+        let program = self.watch_program.lock().unwrap().take();
+        let full_build = self.watch_full_build.lock().unwrap().take();
+        let incremental = self.watch_incremental.lock().unwrap().take();
+        if program.is_none() && full_build.is_none() && incremental.is_none() {
+            return;
+        }
+        orchestrator.freer.run(move || {
+            // Without a region (the test harness) the snapshot is kept, as in `compile_and_emit`.
+            if let Some((incremental, Some(diagnostics))) = incremental {
+                // SAFETY: the task's kept state, taken above. The signature job, which reads it too, does not run
+                // during a cycle, and the next one starts from the tasks of the new graph.
+                unsafe { tsrs_incremental::Program::drop_replaced(incremental) };
+                drop(diagnostics);
+            }
+            if let Some(program) = program {
+                // SAFETY: only the task held it, and the cycle that built it has reported.
+                unsafe { tsrs_compiler::free_program(program) };
+            }
+            if let Some(full_build) = full_build {
+                // SAFETY: as in `replace_watch_program`; the last program that shared this data was freed above.
+                unsafe { full_build.shared.free() };
+                // Last: the program and the shared data above point into them.
+                drop(full_build.regions);
+            }
+        });
+    }
+
     // tsrs-only (Go's GC; `Orchestrator::frees_built_programs`): frees the program the task just built, its checkers
     // (their regions) and its snapshot's heap, once nothing reads them: its outputs and build info are written, its
     // report takes only the text, statistics and diagnostics already collected, and downstream programs read this
@@ -554,12 +648,7 @@ impl BuildTask {
         }
     }
 
-    #[expect(
-        clippy::unused_self,
-        reason = "Keeps the same method-call site as before the region-detaching change."
-    )]
     pub(crate) fn free_built_program(
-        &self,
         program: P<tsrs_incremental::Program>,
         regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     ) {
@@ -576,7 +665,7 @@ impl BuildTask {
     }
 
     // tsrs-only (watch mode): adds the files the task's program, its last full build's processed-file data and the
-    // diagnostics its snapshot keeps refer to (`Orchestrator::free_unreachable_watch_files`).
+    // diagnostics its snapshot keeps refer to (`Orchestrator::free_unreachable_watch_data`).
     pub(crate) fn add_live_watch_files(&self, live: &mut rustc_hash::FxHashSet<usize>) {
         if let Some(program) = *self.watch_program.lock().unwrap() {
             live.extend(program.get_source_files().iter().map(|f| f.addr()));
@@ -591,6 +680,20 @@ impl BuildTask {
                 live.insert(f.addr());
             });
         }
+    }
+
+    // tsrs-only (watch mode): whether a program of the task refers to `config`, which it knows by `path`: a program keeps
+    // the configs it was built with, its own and its references', until the task is built again.
+    pub(crate) fn programs_use_config(&self, path: &Path, config: P<ParsedCommandLine>) -> bool {
+        let result = self.result.lock().unwrap().as_ref().and_then(|r| r.program);
+        [
+            self.watch_program(),
+            self.watch_incremental_program().and_then(|p| p.compiler_program()),
+            result.and_then(|p| p.compiler_program()),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|program| program.uses_config(path, config))
     }
 
     // tsrs-only (watch mode): the program `kept` was made from, when `kept`, the incremental program of the task's last
@@ -619,8 +722,24 @@ impl BuildTask {
         orchestrator: &Orchestrator,
         previous: &'static tsrs_compiler::Program,
         compiler_host: &Arc<dyn tsrs_compiler::CompilerHost>,
+        changes: Option<&[(Path, tsrs_fswatch::EventKind)]>,
+        unbuilt: Option<&FxHashMap<Path, tsrs_fswatch::EventKind>>,
     ) -> Option<&'static tsrs_compiler::Program> {
-        let changed = self.single_changed_file(orchestrator, previous, compiler_host.fs())?;
+        let changed =
+            self.single_changed_file(orchestrator, previous, &**compiler_host, changes?, unbuilt?)?;
+        // The config of a referenced project was read again since `previous` was built (`reset_config`, or a new file
+        // list): `reuse_program` keeps the references and the diagnostics of `previous`, so build a new program, which
+        // checks the references again (Go `verifyProjectReferences`) and maps their outputs with the new config.
+        let mut reference_changed = false;
+        previous.range_resolved_project_reference(|path, config, parent, index| {
+            let file_name = &parent.resolved_project_reference_paths()[index];
+            reference_changed =
+                compiler_host.get_resolved_project_reference(file_name, path.clone()) != config;
+            !reference_changed
+        });
+        if reference_changed {
+            return None;
+        }
         match previous.reuse_program(&changed, Arc::clone(compiler_host), None, None) {
             (Some(program), _, true) => Some(program),
             _ => None,
@@ -635,18 +754,34 @@ impl BuildTask {
     //
     // A directory that was moved away is not seen: its path no longer exists, and an editor's temporary files without
     // an extension (vim's `4913`) look the same. A module it resolved to stays resolved until the next full build.
+    //
+    // The paths of cycles in which the task built nothing (`unbuilt`) count too: a file of `previous` among them is
+    // reused only if it still has the tree `previous` has (it was read again: `get_watch_source_file`).
     fn single_changed_file(
         &self,
         orchestrator: &Orchestrator,
         previous: &'static tsrs_compiler::Program,
-        fs: &dyn FS,
+        compiler_host: &dyn tsrs_compiler::CompilerHost,
+        changes: &[(Path, tsrs_fswatch::EventKind)],
+        unbuilt: &FxHashMap<Path, tsrs_fswatch::EventKind>,
     ) -> Option<Path> {
-        let changes = self.watch_changes.lock().unwrap().take()?;
         // A one-file edit changes the file and its ancestors; more is a checkout or a generator, which a full build
         // handles, and which would make the ancestor check below quadratic.
-        if changes.len() > MAX_ONE_FILE_CHANGES {
+        if changes.len() + unbuilt.len() > MAX_ONE_FILE_CHANGES {
             return None;
         }
+        let mut changes: Vec<(&Path, tsrs_fswatch::EventKind, bool)> =
+            changes.iter().map(|(path, kind)| (path, *kind, false)).collect();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "the loop below does not depend on the order"
+        )]
+        for (path, kind) in unbuilt {
+            if !changes.iter().any(|(changed, _, _)| *changed == path) {
+                changes.push((path, *kind, true));
+            }
+        }
+        let fs = compiler_host.fs();
         if self
             .up_stream
             .lock()
@@ -670,9 +805,16 @@ impl BuildTask {
             })
             .collect();
         let mut changed = None;
-        for (path, kind) in &changes {
-            if previous.get_source_file_by_path(path).is_some() {
-                if *kind == tsrs_fswatch::EventKind::DELETE
+        for &(path, kind, earlier) in &changes {
+            if let Some(file) = previous.get_source_file_by_path(path) {
+                if earlier
+                    && kind != tsrs_fswatch::EventKind::DELETE
+                    && file.content_mapper().is_empty()
+                    && compiler_host.get_source_file(file.parse_options().clone()) == Some(file)
+                {
+                    continue;
+                }
+                if kind == tsrs_fswatch::EventKind::DELETE
                     || changed.replace(path.clone()).is_some()
                 {
                     return None;
@@ -682,7 +824,7 @@ impl BuildTask {
             if output_dirs
                 .iter()
                 .any(|dir| tspath::contains_path(dir.as_str(), path.as_str(), compare))
-                || changes.iter().any(|(other, _)| {
+                || changes.iter().any(|&(other, _, _)| {
                     other != path && tspath::contains_path(path.as_str(), other.as_str(), compare)
                 })
             {
@@ -700,6 +842,23 @@ impl BuildTask {
         *self.watch_changes.lock().unwrap() = changes;
     }
 
+    // tsrs-only (watch mode), as a cycle starts: the changes of the last cycle, which a build would have taken, are
+    // changes the task has not built.
+    pub(crate) fn defer_watch_changes(&self) {
+        let Some(changes) = self.watch_changes.lock().unwrap().take() else {
+            return;
+        };
+        if let Some(unbuilt) = self.unbuilt_watch_changes.lock().unwrap().as_mut() {
+            unbuilt.extend(changes);
+        }
+    }
+
+    // tsrs-only (watch mode): the task's next build, in this cycle or a later one, is a full one. After an event
+    // overflow the changes are not known; a new file list or a directory event changes more than the files they name.
+    pub(crate) fn forget_unbuilt_watch_changes(&self) {
+        *self.unbuilt_watch_changes.lock().unwrap() = None;
+    }
+
     // buildtask.go:821
     pub(crate) fn update_watch(
         &self,
@@ -714,7 +873,12 @@ impl BuildTask {
     }
 
     // buildtask.go:225
-    fn compile_and_emit(&'static self, orchestrator: &'static Orchestrator, path: &Path) {
+    fn compile_and_emit(
+        &'static self,
+        ctx: &Context,
+        orchestrator: &'static Orchestrator,
+        path: &Path,
+    ) {
         self.errors.lock().unwrap().clear();
         let build_options = &orchestrator.opts.command.build_options;
         if build_options.verbose.is_true() {
@@ -776,30 +940,59 @@ impl BuildTask {
             sys,
             self.resolved().compiler_options().unwrap().diagnostics_enabled(),
         );
-        let reused = previous
-            .and_then(|previous| self.reuse_watch_program(orchestrator, previous, &compiler_host));
-        let mut regions = None;
-        let program = reused.unwrap_or_else(|| {
-            let mut program_options = ProgramOptions::new(self.resolved(), compiler_host);
-            program_options.canonical_diagnostics = orchestrator.uses_canonical_diagnostics();
-            // Watch mode frees the program when the task builds again (`replace_watch_program`), with the diagnostics
-            // its checkers make: the task's errors are cleared first, and the snapshot that keeps some copies them.
-            // Other CLI builds free it once the task is built (`free_built_program`); the diagnostics stay.
-            let frees = watch || orchestrator.frees_built_programs();
-            program_options.checker_regions = frees;
-            // `watch_full_build` keeps the parents of the synthetic imports the reused programs keep.
-            program_options.reuse_synthetic_imports = watch;
-            program_options.checker_diagnostic_regions =
-                watch && orchestrator.opts.testing.is_none();
-            regions = frees.then(|| Arc::new(tsrs_compiler::ProgramRegions::default()));
-            program_options.regions.clone_from(&regions);
-            new_program(program_options)
+        // Every build takes the cycle's changes; those of earlier cycles stay until a program is built.
+        let changes = self.watch_changes.lock().unwrap().take();
+        let unbuilt = self.unbuilt_watch_changes.lock().unwrap().clone();
+        let reused = previous.and_then(|previous| {
+            self.reuse_watch_program(
+                orchestrator,
+                previous,
+                &compiler_host,
+                changes.as_deref(),
+                unbuilt.as_ref(),
+            )
         });
+        let mut regions = None;
+        if !watch && orchestrator.frees_built_programs() && orchestrator.opts.testing.is_none() {
+            tsrs_core::allocator::enable_huge_heap_pages();
+        }
+        let program = reused.map_or_else(
+            || {
+                let mut program_options = ProgramOptions::new(self.resolved(), compiler_host);
+                program_options.suggestions = false;
+                program_options.canonical_diagnostics = orchestrator.uses_canonical_diagnostics();
+                // Watch mode frees the program when the task builds again (`replace_watch_program`), with the diagnostics
+                // its checkers make: the task's errors are cleared first, and the snapshot that keeps some copies them.
+                // Other CLI builds free it once the task is built (`free_built_program`); the diagnostics stay.
+                let frees = watch || orchestrator.frees_built_programs();
+                program_options.checker_regions = frees;
+                program_options.checker_diagnostic_regions =
+                    watch && orchestrator.opts.testing.is_none();
+                regions = frees.then(|| Arc::new(tsrs_compiler::ProgramRegions::default()));
+                program_options.regions.clone_from(&regions);
+                if orchestrator.builder_count() > 1 {
+                    program_options.min_parallel_round_files = SHARED_POOL_MIN_PARALLEL_ROUND;
+                }
+                // With --fast, each project's checkers are sized for a machine that several projects share.
+                program_options.build_checkers = orchestrator.fast_build_sizing();
+                new_program(ctx, program_options)
+            },
+            Ok,
+        );
+        let Ok(program) = program else {
+            if let Some(changes) = changes {
+                self.set_watch_changes(Some(changes));
+                self.defer_watch_changes();
+            }
+            self.set_exit_status(ExitStatus::Cancelled);
+            return;
+        };
         self.built_program.store(true, Ordering::SeqCst);
         if watch {
             // Bind before any checker exists: single-threaded, the first checker would bind the files in its region,
             // and later cycles reuse the parsed files (host.rs `get_watch_source_file`).
             program.bind_source_files();
+            *self.unbuilt_watch_changes.lock().unwrap() = Some(FxHashMap::default());
         }
         compile_times.parse_time = parse_start.elapsed();
         let changes_compute_start = tsc::DiagnosticTimer::new(
@@ -871,25 +1064,31 @@ impl BuildTask {
         // argument list would live until the call returns, and `host.get_m_time` (WriteFile of a `.d.ts` that differs
         // only in its map, emitfileshandler.go:240) locks the same mutex during emit, which deadlocked.
         let testing_m_times_cache = host.m_times.read().unwrap().clone();
-        let (result, statistics) = emit_and_report_statistics(&EmitInput {
-            sys,
-            program,
-            config: self.resolved(),
-            report_diagnostic: &report_diagnostic,
-            format_diagnostic: None,
-            report_error_summary: &report_error_summary,
-            compile_times,
-            incremental: Some(incremental_program),
-            writer: Some(&writer),
-            write_file: Some(&write_file),
-            testing: orchestrator.opts.testing,
-            testing_m_times_cache: Some(testing_m_times_cache),
-        });
+        let (result, statistics) = emit_and_report_statistics(
+            ctx,
+            &EmitInput {
+                sys,
+                program,
+                config: self.resolved(),
+                report_diagnostic: &report_diagnostic,
+                format_diagnostic: None,
+                report_error_summary: &report_error_summary,
+                compile_times,
+                incremental: Some(incremental_program),
+                writer: Some(&writer),
+                write_file: Some(&write_file),
+                testing: orchestrator.opts.testing,
+                testing_m_times_cache: Some(testing_m_times_cache),
+            },
+        );
         {
             let mut r = self.result.lock().unwrap();
             let r = r.as_mut().unwrap();
             r.exit_status = result.status;
             r.statistics = statistics;
+        }
+        if ctx.is_canceled() {
+            return;
         }
         *self.package_jsons.lock().unwrap() = incremental_program.package_json_lookup_paths();
         let emitted_files = result.emitted_files.clone();
@@ -899,10 +1098,15 @@ impl BuildTask {
         {
             // Update time stamps for rest of the outputs
             self.update_time_stamps(
+                ctx,
                 orchestrator,
                 &emitted_files,
                 &diagnostics::UPDATING_UNCHANGED_OUTPUT_TIMESTAMPS_OF_PROJECT_0,
             );
+        }
+        if ctx.is_canceled() {
+            self.set_exit_status(ExitStatus::Cancelled);
+            return;
         }
         self.result.lock().unwrap().as_mut().unwrap().build_kind = BuildKind::Program;
         if result.status == ExitStatus::DiagnosticsPresentOutputsSkipped
@@ -922,8 +1126,15 @@ impl BuildTask {
         }
     }
 
-    // buildtask.go:296
-    fn handle_status_that_doesnt_require_build(&self, orchestrator: &Orchestrator) -> bool {
+    // buildtask.go:330
+    fn handle_status_that_doesnt_require_build(
+        &self,
+        ctx: &Context,
+        orchestrator: &Orchestrator,
+    ) -> bool {
+        if ctx.is_canceled() {
+            return true;
+        }
         let build_options = &orchestrator.opts.command.build_options;
         let status = self.status();
         match status.kind {
@@ -970,10 +1181,14 @@ impl BuildTask {
             }
 
             self.update_time_stamps(
+                ctx,
                 orchestrator,
                 &[],
                 &diagnostics::UPDATING_OUTPUT_TIMESTAMPS_OF_PROJECT_0,
             );
+            if ctx.is_canceled() {
+                return true;
+            }
             self.set_status(UpToDateStatus::with(UpToDateStatusType::UpToDate, status.data));
             self.result.lock().unwrap().as_mut().unwrap().build_kind = BuildKind::Pseudo;
             return true;
@@ -991,11 +1206,35 @@ impl BuildTask {
     }
 
     // buildtask.go:353
+    // Returns None when ctx is cancelled; the caller must check before adopting the status.
     fn get_up_to_date_status(
         &self,
+        ctx: &Context,
+        orchestrator: &Orchestrator,
+        config_path: &Path,
+    ) -> Option<UpToDateStatus> {
+        if ctx.is_canceled() {
+            return None;
+        }
+        let status = self.get_up_to_date_status_worker(ctx, orchestrator, config_path);
+        if ctx.is_canceled() { None } else { Some(status) }
+    }
+
+    // Go's getUpToDateStatus, whose `return nil` on cancellation is the `cancelled!()` early return: its status is
+    // dropped by the wrapper above.
+    fn get_up_to_date_status_worker(
+        &self,
+        ctx: &Context,
         orchestrator: &Orchestrator,
         config_path: &Path,
     ) -> UpToDateStatus {
+        macro_rules! cancelled {
+            () => {
+                if ctx.is_canceled() {
+                    return UpToDateStatus::new(UpToDateStatusType::BuildErrors);
+                }
+            };
+        }
         let status = self.status.lock().unwrap().clone();
         if let Some(status) = status {
             return status;
@@ -1012,6 +1251,9 @@ impl BuildTask {
 
         let build_options = &orchestrator.opts.command.build_options;
         let upstream_error = self.up_stream.lock().unwrap().iter().find_map(|upstream| {
+            if ctx.is_canceled() {
+                return Some(UpToDateStatus::new(UpToDateStatusType::BuildErrors));
+            }
             if build_options.stop_build_on_errors.is_true() && upstream.task.status().is_error() {
                 // Upstream project has errors, so we cannot build this project
                 return Some(UpToDateStatus::with(
@@ -1049,6 +1291,7 @@ impl BuildTask {
         };
         let (build_info, build_info_time) =
             self.load_or_store_build_info(orchestrator, config_path, &build_info_path);
+        cancelled!();
         let Some(build_info) = build_info else {
             return UpToDateStatus::with(
                 UpToDateStatusType::OutputMissing,
@@ -1058,19 +1301,24 @@ impl BuildTask {
 
         // build info version
         if !build_info.is_valid_version() {
-            return UpToDateStatus::with(
-                UpToDateStatusType::TsVersionOutputOfDate,
-                StatusData::String(build_info.version.clone()),
-            );
+            let data = match build_info.version_mismatch(TSRS_VERSION) {
+                VersionMismatch::Differs(written, current) => {
+                    StatusData::Versions(written.to_string(), current.to_string())
+                }
+                VersionMismatch::NamesNoCommit => StatusData::NamesNoCommit,
+            };
+            return UpToDateStatus::with(UpToDateStatusType::TsVersionOutputOfDate, data);
         }
 
         // If a configured content mapper's identity has changed, files it produced may be stale.
         let (content_mapper_project, err) = self.get_content_mapper_project(orchestrator);
+        cancelled!();
         let (content_mapper_identities, identity_err) =
             match tsrs_incremental::content_mapper_identities(content_mapper_project.as_deref()) {
                 Ok(identities) => (identities, None),
                 Err(identity_err) => (None, Some(identity_err)),
             };
+        cancelled!();
         if let Some(identity_err) = &identity_err {
             *self.content_mapper_project_err.lock().unwrap() = Some(identity_err.clone());
         }
@@ -1154,7 +1402,9 @@ impl BuildTask {
         let host = orchestrator.host();
         let testing = orchestrator.opts.testing.is_some();
         for input_file in resolved.file_names() {
+            cancelled!();
             let input_time = host.get_m_time(input_file);
+            cancelled!();
             if input_time.is_none() {
                 return UpToDateStatus::with(
                     UpToDateStatusType::InputFileMissing,
@@ -1176,6 +1426,7 @@ impl BuildTask {
                         if let Some(text) =
                             tsrs_compiler::CompilerHost::fs(host).read_file(&resolved_input_path)
                         {
+                            cancelled!();
                             current_version = tsrs_incremental::compute_hash(&text, testing);
                             if version == current_version {
                                 input_text_unchanged = true;
@@ -1201,27 +1452,34 @@ impl BuildTask {
             seen_roots.add(input_path);
         }
 
-        if let Some(root) =
-            get_build_info_root_info_reader().roots().find(|root| !seen_roots.has(root))
-        {
-            // File was root file when project was built but its not any more
-            return UpToDateStatus::with(
-                UpToDateStatusType::OutOfDateRoots,
-                StatusData::InputOutputName(InputOutputName {
-                    input: root.to_string(),
-                    output: build_info_path,
-                }),
-            );
+        for root in get_build_info_root_info_reader().roots() {
+            cancelled!();
+            if !seen_roots.has(root) {
+                // File was root file when project was built but its not any more
+                return UpToDateStatus::with(
+                    UpToDateStatusType::OutOfDateRoots,
+                    StatusData::InputOutputName(InputOutputName {
+                        input: root.to_string(),
+                        output: build_info_path,
+                    }),
+                );
+            }
         }
 
         if build_info.is_incremental() {
             let mut resolved_roots: Set<Path> = Set::default();
-            resolved_roots.m.extend(get_build_info_root_info_reader().roots().filter_map(|root| {
-                let (_, resolved) =
-                    get_build_info_root_info_reader().get_build_info_file_info(root);
-                if resolved.is_empty() { None } else { Some(resolved) }
-            }));
+            resolved_roots.m.extend(
+                get_build_info_root_info_reader()
+                    .roots()
+                    .take_while(|_| !ctx.is_canceled())
+                    .filter_map(|root| {
+                        let (_, resolved) =
+                            get_build_info_root_info_reader().get_build_info_file_info(root);
+                        if resolved.is_empty() { None } else { Some(resolved) }
+                    }),
+            );
             for (index, build_info_file_info) in build_info.file_infos.iter().enumerate() {
+                cancelled!();
                 let build_info_file_name = &build_info.file_names[index];
                 // Lib files bundled with the compiler can change only with the version of the compiler,
                 // which is already verified with buildInfo.Version
@@ -1237,14 +1495,15 @@ impl BuildTask {
                 if seen_roots.has(&input_path) || resolved_roots.has(&input_path) {
                     continue;
                 }
-                if is_content_mapper_supplemental_build_info_path(
+                if is_content_mapper_virtual_file_path(
                     &input_path,
-                    get_build_info_root_info_reader().roots(),
+                    get_build_info_root_info_reader(),
                 ) && !tsrs_compiler::CompilerHost::fs(host).file_exists(&input_file)
                 {
                     continue;
                 }
                 let input_time = host.get_m_time(&input_file);
+                cancelled!();
                 if input_time.is_none() {
                     // Input file that was part of the program is missing (eg: dependency was removed)
                     return UpToDateStatus::with(
@@ -1260,6 +1519,7 @@ impl BuildTask {
                         && let Some(text) =
                             tsrs_compiler::CompilerHost::fs(host).read_file(&input_file)
                     {
+                        cancelled!();
                         current_version = tsrs_incremental::compute_hash(&text, testing);
                     }
                     if version.is_empty() || version != current_version {
@@ -1279,6 +1539,7 @@ impl BuildTask {
         if !options.is_incremental() {
             // Check output file stamps
             for output_file in resolved.get_output_file_names() {
+                cancelled!();
                 let output_time = host.get_m_time(&output_file);
                 if output_time.is_none() {
                     // Output file missing
@@ -1308,6 +1569,7 @@ impl BuildTask {
 
         let mut ref_dts_unchanged = false;
         for upstream in self.up_stream.lock().unwrap().iter() {
+            cancelled!();
             let upstream_status = upstream.task.status();
             if upstream_status.kind == UpToDateStatusType::Solution {
                 // Not dependent on the status or this upstream project
@@ -1363,6 +1625,9 @@ impl BuildTask {
         }
 
         let check_input_file_time = |input_file: &str| -> Option<UpToDateStatus> {
+            if ctx.is_canceled() {
+                return None;
+            }
             let input_time = host.get_m_time(input_file);
             if after(input_time, oldest_output_file_and_time.time) {
                 // Output file is older than input file
@@ -1377,12 +1642,17 @@ impl BuildTask {
             None
         };
 
-        if let Some(config_status) = check_input_file_time(&self.config) {
+        let config_status = check_input_file_time(&self.config);
+        cancelled!();
+        if let Some(config_status) = config_status {
             return config_status;
         }
 
         if let Some(result) =
             resolved.extended_source_files().into_iter().find_map(|extended_config| {
+                if ctx.is_canceled() {
+                    return Some(UpToDateStatus::new(UpToDateStatusType::BuildErrors));
+                }
                 if let Some(extended_config_status) = check_input_file_time(&extended_config) {
                     return Some(extended_config_status);
                 }
@@ -1395,6 +1665,9 @@ impl BuildTask {
 
         let package_jsons = build_info.get_package_jsons(&get_build_info_directory());
         if let Some(result) = package_jsons.iter().find_map(|package_json| {
+            if ctx.is_canceled() {
+                return Some(UpToDateStatus::new(UpToDateStatusType::BuildErrors));
+            }
             let package_json_time = host.get_m_time(package_json);
             if package_json_time.is_none() {
                 return Some(UpToDateStatus::with(
@@ -1419,6 +1692,9 @@ impl BuildTask {
         let missing_package_jsons =
             build_info.get_missing_package_jsons(&get_build_info_directory());
         if let Some(result) = missing_package_jsons.iter().find_map(|package_json| {
+            if ctx.is_canceled() {
+                return Some(UpToDateStatus::new(UpToDateStatusType::BuildErrors));
+            }
             if host.get_m_time(package_json).is_some() {
                 Some(UpToDateStatus::with(
                     UpToDateStatusType::InputFileNewer,
@@ -1433,6 +1709,7 @@ impl BuildTask {
         }) {
             return result;
         }
+        cancelled!();
         let mut all = package_jsons;
         all.extend(missing_package_jsons);
         *self.package_jsons.lock().unwrap() = all;
@@ -1527,10 +1804,17 @@ impl BuildTask {
                     &[&config, &rel(&input_output.output), &rel(&input_output.input)],
                 ));
             }
-            UpToDateStatusType::TsVersionOutputOfDate => self.report_status(diag(
-                &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_OUTPUT_FOR_IT_WAS_GENERATED_WITH_VERSION_1_THAT_DIFFERS_WITH_CURRENT_VERSION_2,
-                &[&config, &rel(status.data_string()), &tsrs_core::version()],
-            )),
+            UpToDateStatusType::TsVersionOutputOfDate => {
+                if matches!(status.data, StatusData::NamesNoCommit) {
+                    self.report_status(diag(&TSRS_VERSION_NAMES_NO_COMMIT, &[&config, &TSRS_VERSION]));
+                } else {
+                    let (written, current) = status.versions();
+                    self.report_status(diag(
+                        &diagnostics::PROJECT_0_IS_OUT_OF_DATE_BECAUSE_OUTPUT_FOR_IT_WAS_GENERATED_WITH_VERSION_1_THAT_DIFFERS_WITH_CURRENT_VERSION_2,
+                        &[&config, &rel(written), &current],
+                    ));
+                }
+            }
             UpToDateStatusType::ForceBuild => self.report_status(diag(&diagnostics::PROJECT_0_IS_BEING_FORCIBLY_REBUILT, &[&config])),
             UpToDateStatusType::Solution => {
                 // Does not need to report status
@@ -1544,20 +1828,24 @@ impl BuildTask {
         !options.no_emit.is_true() && !options.is_incremental()
     }
 
-    // buildtask.go:739
+    // buildtask.go:862
     fn update_time_stamps(
         &self,
+        ctx: &Context,
         orchestrator: &Orchestrator,
         emitted_files: &[String],
         verbose_message: &'static Message,
     ) {
+        if ctx.is_canceled() {
+            return;
+        }
         let emitted: Set<&str> =
             new_set_from_items(emitted_files.iter().map(std::string::String::as_str));
         let mut verbose_message_reported = false;
         let build_info_name = self.resolved().get_build_info_file_name();
         let now = orchestrator.opts.sys.now_time();
         let mut update_time_stamp = |file: &str| {
-            if emitted.has(&file) {
+            if ctx.is_canceled() || emitted.has(&file) {
                 return;
             }
             if !verbose_message_reported
@@ -1568,6 +1856,9 @@ impl BuildTask {
                     &[&orchestrator.relative_file_name(&self.config)],
                 ));
                 verbose_message_reported = true;
+            }
+            if ctx.is_canceled() {
+                return;
             }
             let err = orchestrator.host().set_m_time(file, now);
             if err.is_ok() {
@@ -1584,14 +1875,21 @@ impl BuildTask {
 
         if self.can_update_js_dts_output_timestamps() {
             for output_file in self.resolved().get_output_file_names() {
+                if ctx.is_canceled() {
+                    return;
+                }
                 update_time_stamp(&output_file);
             }
         }
         update_time_stamp(&self.resolved().get_build_info_file_name());
     }
 
-    // buildtask.go:777
-    pub(crate) fn clean_project(&self, orchestrator: &Orchestrator, _path: &Path) {
+    // buildtask.go:906
+    pub(crate) fn clean_project(&self, ctx: &Context, orchestrator: &Orchestrator, _path: &Path) {
+        if ctx.is_canceled() {
+            self.set_exit_status(ExitStatus::Cancelled);
+            return;
+        }
         let Some(resolved) = self.resolved_opt() else {
             self.report_diagnostic(diag(&diagnostics::FILE_0_NOT_FOUND, &[&self.config]));
             self.set_exit_status(ExitStatus::DiagnosticsPresentOutputsSkipped);
@@ -1601,18 +1899,28 @@ impl BuildTask {
         let inputs: Set<Path> =
             new_set_from_items(resolved.file_names().iter().map(|f| orchestrator.to_path(f)));
         for output_file in resolved.get_output_file_names() {
-            self.clean_project_output(orchestrator, &output_file, &inputs);
+            if ctx.is_canceled() {
+                break;
+            }
+            self.clean_project_output(ctx, orchestrator, &output_file, &inputs);
         }
-        self.clean_project_output(orchestrator, &resolved.get_build_info_file_name(), &inputs);
+        self.clean_project_output(ctx, orchestrator, &resolved.get_build_info_file_name(), &inputs);
+        if ctx.is_canceled() {
+            self.set_exit_status(ExitStatus::Cancelled);
+        }
     }
 
-    // buildtask.go:791
+    // buildtask.go:932
     fn clean_project_output(
         &self,
+        ctx: &Context,
         orchestrator: &Orchestrator,
         output_file: &str,
         inputs: &Set<Path>,
     ) {
+        if ctx.is_canceled() {
+            return;
+        }
         let output_path = orchestrator.to_path(output_file);
         // If output name is same as input file name, do not delete and ignore the error
         if inputs.has(&output_path) {
@@ -1620,6 +1928,9 @@ impl BuildTask {
         }
         let fs = tsrs_compiler::CompilerHost::fs(orchestrator.host());
         if fs.file_exists(output_file) {
+            if ctx.is_canceled() {
+                return;
+            }
             if orchestrator.opts.command.build_options.dry.is_true() {
                 self.result
                     .lock()
@@ -1731,6 +2042,7 @@ impl BuildTask {
     ) -> Result<(), String> {
         let host = orchestrator.host();
         let err = tsrs_compiler::CompilerHost::fs(host).write_file(file_name, text);
+        host.note_watch_write(file_name);
         if err.is_ok() {
             match data.build_info.clone() {
                 Some(build_info) => {
@@ -1763,30 +2075,29 @@ impl BuildTask {
     }
 }
 
-// buildtask.go:621
-pub fn is_content_mapper_supplemental_build_info_path<'a>(
+// buildtask.go:622
+// Go first turns the root name into a `PathKey` with `TryPathKeyFromCanonical`, which rejects a name that is not a
+// normalized rooted path. Root keys are such paths (`to_path`), so here `has_root` alone decides.
+pub fn is_content_mapper_virtual_file_path(
     input_path: &Path,
-    roots: impl IntoIterator<Item = &'a Path>,
+    roots: &BuildInfoRootInfoReader,
 ) -> bool {
-    if roots.into_iter().any(|root| {
-        let Some(suffix) =
-            input_path.as_str().strip_prefix(root.as_str()).and_then(|rest| rest.strip_prefix('.'))
-        else {
-            return false;
-        };
-        let Some((index, extension)) = suffix.split_once('.') else {
-            return false;
-        };
-        if extension.is_empty() {
-            return false;
-        }
-        // Go `strconv.Atoi`: an optional sign and decimal digits.
-        let is_int = index.parse::<i64>().is_ok();
-        is_int && tsrs_contentmapper::is_supported_virtual_extension(&format!(".{extension}"))
-    }) {
-        return true;
+    let extension = tspath::try_get_extension_from_path(input_path);
+    if !tsrs_contentmapper::is_supported_virtual_extension(extension) {
+        return false;
     }
-    false
+
+    let path_without_extension = tspath::remove_extension(input_path, extension);
+    let Some((root_name, index)) = path_without_extension.rsplit_once('.') else {
+        return false;
+    };
+
+    if !roots.has_root(root_name) {
+        return false;
+    }
+
+    // Go `strconv.Atoi`: an optional sign and decimal digits.
+    index.parse::<i64>().is_ok()
 }
 
 // Whether a changed file that is not a file of a program could change its module resolution: a file module

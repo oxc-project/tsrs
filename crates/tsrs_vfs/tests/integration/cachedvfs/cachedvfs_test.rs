@@ -269,3 +269,49 @@ fn test_write_file() {
     let _ = cached.write_file("/some/path/file.txt", "seventh content");
     assert_eq!(7, n());
 }
+
+#[cfg(unix)]
+#[test]
+fn real_paths_by_directory_are_the_file_systems() {
+    use std::os::unix::fs::symlink;
+
+    let root = std::env::temp_dir().join(format!("tsrs_cachedvfs_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join("store/pkg/lib")).unwrap();
+    std::fs::create_dir_all(root.join("app/node_modules")).unwrap();
+    std::fs::write(root.join("store/pkg/lib/a.d.ts"), "").unwrap();
+    symlink("a.d.ts", root.join("store/pkg/lib/link.d.ts")).unwrap();
+    symlink("../../store/pkg", root.join("app/node_modules/pkg")).unwrap();
+    symlink(root.join("store"), root.join("absolute")).unwrap();
+    symlink("loop", root.join("loop")).unwrap();
+    symlink("nowhere", root.join("dangling")).unwrap();
+
+    let os = tsrs_vfs::osvfs::fs();
+    let cached = tsrs_vfs::cachedvfs::from(tsrs_vfs::osvfs::fs());
+    let root_path = root.to_str().unwrap();
+    for name in [
+        "store/pkg/lib/a.d.ts",
+        "store/pkg/lib/link.d.ts",
+        "store/pkg/lib/missing.d.ts",
+        "store/pkg/lib/a.d.ts/below-a-file",
+        "app/node_modules/pkg",
+        "app/node_modules/pkg/lib/a.d.ts",
+        "app/node_modules/pkg/lib/link.d.ts",
+        "app/node_modules/pkg/../pkg/lib/a.d.ts",
+        "absolute/pkg/lib/a.d.ts",
+        "absolute",
+        "loop",
+        "loop/a.d.ts",
+        "dangling",
+        "dangling/a.d.ts",
+        "store//pkg/lib",
+        "store/pkg/",
+        "",
+    ] {
+        let path = format!("{root_path}/{name}");
+        assert_eq!(cached.realpath(&path), os.realpath(&path), "{path}");
+    }
+    assert_eq!(cached.realpath("/"), os.realpath("/"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}

@@ -1,12 +1,15 @@
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
-use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 
 use crate::*;
+
+fn is_identifier_export_name(name: &str) -> bool {
+    tsrs_scanner::is_identifier_text(name, LanguageVariant::Standard)
+}
 
 // TODO: Memoize once per checker to retain threadsafety
 // printer.go:13
@@ -373,6 +376,16 @@ impl Checker {
     }
 
     // printer.go:233
+    pub fn type_predicate_to_string_ex_exported(
+        &mut self,
+        type_predicate: P<TypePredicate>,
+        enclosing_declaration: Option<P<Node>>,
+        flags: TypeFormatFlags,
+    ) -> String {
+        self.type_predicate_to_string_ex(type_predicate, enclosing_declaration, flags)
+    }
+
+    // printer.go:237
     fn type_predicate_to_string_ex(
         &mut self,
         type_predicate: P<TypePredicate>,
@@ -404,12 +417,12 @@ impl Checker {
         result
     }
 
-    // printer.go:249
+    // printer.go:253
     pub(crate) fn value_to_string(value: LiteralValue) -> String {
         crate::value_to_string(value)
     }
 
-    // printer.go:253
+    // printer.go:257
     pub(crate) fn format_union_types(
         &mut self,
         types: &[P<Type>],
@@ -456,8 +469,16 @@ impl Checker {
         }
         result
     }
+}
 
-    // printer.go:288
+// hoverOnlyNodeBuilderFlags affect only printed hover text. These entry points
+// return syntax trees, so they clear the flags.
+// printer.go:294
+const HOVER_ONLY_NODE_BUILDER_FLAGS: Flags =
+    Flags::WriteTypeArgumentsOfSignature.union(Flags::UseInstantiationExpressions);
+
+impl Checker {
+    // printer.go:296
     pub fn type_to_type_node(
         &mut self,
         t: P<Type>,
@@ -465,6 +486,7 @@ impl Checker {
         flags: Flags,
         id_to_symbol: Option<P<RefCell<FxHashMap<P<Node>, P<Symbol>>>>>,
     ) -> Option<P<Node>> {
+        let flags = flags & !HOVER_ONLY_NODE_BUILDER_FLAGS;
         let node_builder = self.get_node_builder_ex(id_to_symbol);
         node_builder.type_to_type_node(
             self,
@@ -476,7 +498,7 @@ impl Checker {
         )
     }
 
-    // printer.go:293
+    // printer.go:302
     pub fn signature_to_signature_declaration(
         &mut self,
         signature: P<Signature>,
@@ -484,6 +506,7 @@ impl Checker {
         enclosing_declaration: Option<P<Node>>,
         flags: Flags,
     ) -> Option<P<Node>> {
+        let flags = flags & !HOVER_ONLY_NODE_BUILDER_FLAGS;
         let (node_builder, mut release) = self.get_node_builder();
         let result = node_builder.signature_to_signature_declaration(
             self,
@@ -498,8 +521,132 @@ impl Checker {
         result
     }
 
+    // printer.go:309
+    pub fn symbol_to_entity_name(
+        &mut self,
+        symbol: P<Symbol>,
+        meaning: SymbolFlags,
+        enclosing_declaration: Option<P<Node>>,
+        flags: Flags,
+    ) -> Option<P<Node>> {
+        let (node_builder, mut release) = self.get_node_builder();
+        let result = node_builder.symbol_to_entity_name(
+            self,
+            symbol,
+            meaning,
+            enclosing_declaration,
+            flags,
+            InternalFlags::None,
+            None,
+        );
+        release(self);
+        result
+    }
+
+    // printer.go:315
+    pub fn symbol_to_expression(
+        &mut self,
+        symbol: P<Symbol>,
+        meaning: SymbolFlags,
+        enclosing_declaration: Option<P<Node>>,
+        flags: Flags,
+    ) -> Option<P<Node>> {
+        let (node_builder, mut release) = self.get_node_builder();
+        let result = node_builder.symbol_to_expression(
+            self,
+            symbol,
+            meaning,
+            enclosing_declaration,
+            flags,
+            InternalFlags::None,
+            None,
+        );
+        release(self);
+        result
+    }
+
+    // printer.go:321
+    pub fn symbol_to_parameter_declaration(
+        &mut self,
+        symbol: P<Symbol>,
+        enclosing_declaration: Option<P<Node>>,
+        flags: Flags,
+    ) -> Option<P<Node>> {
+        let (node_builder, mut release) = self.get_node_builder();
+        let result = node_builder.symbol_to_parameter_declaration(
+            self,
+            symbol,
+            enclosing_declaration,
+            flags,
+            InternalFlags::None,
+            None,
+        );
+        release(self);
+        result
+    }
+
+    // printer.go:327
+    pub fn symbol_to_type_parameter_declarations(
+        &mut self,
+        symbol: P<Symbol>,
+        enclosing_declaration: Option<P<Node>>,
+        flags: Flags,
+    ) -> Vec<P<Node>> {
+        let (node_builder, mut release) = self.get_node_builder();
+        let result = node_builder.symbol_to_type_parameter_declarations(
+            self,
+            symbol,
+            enclosing_declaration,
+            flags,
+            InternalFlags::None,
+            None,
+        );
+        release(self);
+        result
+    }
+
+    // printer.go:333
+    pub fn type_parameter_to_declaration(
+        &mut self,
+        parameter: P<Type>,
+        enclosing_declaration: Option<P<Node>>,
+        flags: Flags,
+    ) -> Option<P<Node>> {
+        let (node_builder, mut release) = self.get_node_builder();
+        let result = node_builder.type_parameter_to_declaration(
+            self,
+            parameter,
+            enclosing_declaration,
+            flags,
+            InternalFlags::None,
+            None,
+        );
+        release(self);
+        result
+    }
+
+    // printer.go:339
+    pub fn index_info_to_index_signature_declaration(
+        &mut self,
+        info: P<IndexInfo>,
+        enclosing_declaration: Option<P<Node>>,
+        flags: Flags,
+    ) -> Option<P<Node>> {
+        let (node_builder, mut release) = self.get_node_builder();
+        let result = node_builder.index_info_to_index_signature_declaration(
+            self,
+            info,
+            enclosing_declaration,
+            flags,
+            InternalFlags::None,
+            None,
+        );
+        release(self);
+        result
+    }
+
     // ExpandSymbolForHover produces declaration strings for a symbol with verbosity support for expandable hover.
-    // printer.go:300
+    // printer.go:346
     pub fn expand_symbol_for_hover(
         &mut self,
         symbol: P<Symbol>,
@@ -533,7 +680,7 @@ impl Checker {
     }
 
     // TypeParameterToStringEx renders a type parameter declaration (e.g. "T extends Foo") with optional verbosity support.
-    // printer.go:328
+    // printer.go:374
     pub fn type_parameter_to_string_ex(
         &mut self,
         t: P<Type>,
@@ -567,7 +714,7 @@ impl Checker {
         result
     }
 
-    // printer.go:348
+    // printer.go:394
     pub fn type_to_type_node_ex(
         &mut self,
         t: P<Type>,
@@ -580,7 +727,7 @@ impl Checker {
         node_builder.type_to_type_node(self, t, enclosing_declaration, flags, internal_flags, None)
     }
 
-    // printer.go:353
+    // printer.go:399
     pub fn type_predicate_to_type_predicate_node(
         &mut self,
         t: P<TypePredicate>,
@@ -609,14 +756,7 @@ impl Checker {
         type_symbol: P<Symbol>,
         enclosing_declaration: Option<P<Node>>,
     ) -> bool {
-        let access = self.is_symbol_accessible_worker(
-            Some(type_symbol),
-            enclosing_declaration,
-            SymbolFlags::Type, /*shouldComputeAliasesToMakeVisible*/
-            false,             /*allowModules*/
-            true,
-        );
-        access.accessibility == SymbolAccessibility::Accessible
+        self.symbol_is_visible(Some(type_symbol), enclosing_declaration, SymbolFlags::Type, true)
     }
 
     // symbolaccessibility.go:16
@@ -625,14 +765,7 @@ impl Checker {
         symbol: Option<P<Symbol>>,
         enclosing_declaration: Option<P<Node>>,
     ) -> bool {
-        let access = self.is_symbol_accessible_worker(
-            symbol,
-            enclosing_declaration,
-            SymbolFlags::Value,
-            false, /*shouldComputeAliasesToMakeVisible*/
-            true,  /*allowModules*/
-        );
-        access.accessibility == SymbolAccessibility::Accessible
+        self.symbol_is_visible(symbol, enclosing_declaration, SymbolFlags::Value, true)
     }
 
     // symbolaccessibility.go:21
@@ -642,14 +775,30 @@ impl Checker {
         enclosing_declaration: Option<P<Node>>,
         flags: SymbolFlags,
     ) -> bool {
-        let access = self.is_symbol_accessible_worker(
-            Some(symbol),
-            enclosing_declaration,
-            flags, /*shouldComputeAliasesToMakeVisible*/
-            false, /*allowModules*/
+        self.symbol_is_visible(Some(symbol), enclosing_declaration, flags, false)
+    }
+
+    /// Declaration and type printers that only need a visibility decision can avoid formatting
+    /// a diagnostic name when no accessible chain exists.
+    pub(crate) fn symbol_is_visible(
+        &mut self,
+        symbol: Option<P<Symbol>>,
+        enclosing_declaration: Option<P<Node>>,
+        meaning: SymbolFlags,
+        allow_modules: bool,
+    ) -> bool {
+        let (Some(symbol), Some(enclosing)) = (symbol, enclosing_declaration) else {
+            return true;
+        };
+        self.is_any_symbol_accessible(
+            &[symbol],
+            Some(enclosing),
+            symbol,
+            meaning,
             false,
-        ); // TODO: Strada bug? Why is this allowModules: false?
-        access.accessibility == SymbolAccessibility::Accessible
+            allow_modules,
+        )
+        .is_some_and(|result| result.accessibility == SymbolAccessibility::Accessible)
     }
 
     // symbolaccessibility.go:26
@@ -886,21 +1035,19 @@ impl Checker {
         }
         let mut results: Vec<P<Symbol>> = Vec::new();
         if !containing_file.imports().is_empty() {
-            // Try to make an import using an import already in the enclosing file, if possible
+            // Each specifier is resolved at the same enclosing declaration. Its mode can depend on
+            // that node (including a resolution-mode override), so share it only within this scan.
+            let location_mode = std::cell::OnceCell::new();
             results.extend(containing_file.imports().iter().filter_map(|&import_ref| {
                 if ast::node_is_synthesized(import_ref) {
                     // Synthetic names can't be resolved by `resolveExternalModuleName` - they'll cause a debug assert if they error
                     return None;
                 }
-                let import_attributes_type =
-                    self.get_import_attributes_type_for_module_specifier(import_ref);
-                let resolved_module = self.resolve_external_module_name(
+                let resolved_module = self.resolve_import_for_symbol_container(
                     enclosing_declaration,
-                    import_ref, /*ignoreErrors*/
-                    true,
-                    import_attributes_type,
-                );
-                let resolved_module = resolved_module?;
+                    import_ref,
+                    &location_mode,
+                )?;
                 let ref_ = self.get_alias_for_symbol_in_container(resolved_module, symbol);
                 ref_?;
                 Some(resolved_module)
@@ -926,8 +1073,14 @@ impl Checker {
                 // tsrs-only: a check leaf another checker may have freed; its answer is nil for any symbol this
                 // checker can name here. Its export table holds only symbols declared in it (no alias, `export *`
                 // or `export =`) and nothing outside it refers to it, so `symbol`, declared elsewhere, is neither
-                // its export nor re-exported by it (`is_unreadable_check_leaf`).
+                // its export nor re-exported by it (`is_unreadable_check_leaf`). Asking it would still resolve
+                // `symbol` when its table has an entry, which matters when `symbol` is an alias this loop is the
+                // first to resolve, or one whose resolution is in progress (the loop runs for both). That
+                // resolution is repeated here, where the reference resolves it.
                 if self.is_unreadable_check_leaf(file) {
+                    if file.check_leaf_has_exports() {
+                        self.get_symbol_target_for_alias_lookup(symbol);
+                    }
                     return None;
                 }
                 let sym = self.get_symbol_of_declaration(file.as_node()).unwrap();
@@ -1077,8 +1230,10 @@ impl Checker {
                     continue;
                 }
                 self.check_expression_cached(left.expression().unwrap());
-                let sym =
-                    self.symbol_node_links.get(left.expression().unwrap()).resolved_symbol.get();
+                let sym = self
+                    .symbol_node_links
+                    .try_get_if_id_assigned(left.expression().unwrap())
+                    .and_then(|links| links.resolved_symbol.get());
                 if let Some(sym) = sym
                     && !candidates.contains(&sym)
                 {
@@ -1134,6 +1289,7 @@ impl Checker {
         let exports = self.get_exports_of_symbol(container);
         let quick = exports.and_then(|exports| exports.lookup(symbol.name()));
         if let Some(quick) = quick
+            && is_identifier_export_name(quick.name())
             && self.get_symbol_if_same_reference(quick, symbol).is_some()
         {
             return Some(quick);
@@ -1142,11 +1298,11 @@ impl Checker {
         if let Some(exports) = exports
             && !self.exports_by_target(exports, symbol, &mut candidates)
         {
-            candidates.extend(
-                exports.values().into_iter().filter(|&exported| {
-                    self.get_symbol_if_same_reference(exported, symbol).is_some()
-                }),
-            );
+            candidates.extend(exports.entries().into_iter().filter_map(|(name, exported)| {
+                (is_identifier_export_name(name)
+                    && self.get_symbol_if_same_reference(exported, symbol).is_some())
+                .then_some(exported)
+            }));
         }
         if !candidates.is_empty() {
             self.sort_symbols(&mut candidates); // _must_ sort exports for stable results - symbol table is randomly iterated
@@ -1195,7 +1351,8 @@ impl Checker {
             // can name here. Its export table holds only symbols declared in it (no alias, `export *` or `export =`)
             // and nothing outside it refers to it, so `symbol`, declared elsewhere, is neither its export nor
             // re-exported by it (`is_unreadable_check_leaf`). It stays pending: if this checker checks it later, it is
-            // asked then, as before.
+            // asked then, as before. Unlike the loop in get_alternative_containing_modules, asking it would resolve
+            // nothing here: `symbol`'s target was resolved above.
             if self.is_unreadable_check_leaf(files[i as usize]) {
                 still_pending.push(i);
                 continue;
@@ -1238,12 +1395,27 @@ impl Checker {
     // - A leaf's export table holds only symbols declared in it: it has no alias export (`export { x }`, `export ...
     //   from`, `export import`, `export default <name>`), no `export *` and no `export =`. So no entry resolves to a
     //   symbol declared elsewhere, and `getAliasForSymbolInContainer(leaf, symbol)` is nil.
-    // - Asking has no effect that reaches output: the leaf's export table needs no `export *` merge (the only part
-    //   of `getExportsOfModule` that reports), and the module export index entries it would add are keyed by the
-    //   leaf's own symbols.
-    // The checker that checks the leaf asks it as before (`checking_file`).
+    // - Asking has one effect that can reach output: when the leaf's export table has an entry, comparing it with
+    //   `symbol` resolves `symbol`'s target (the leaf's own entries are not aliases, so resolving them does nothing).
+    //   The callers repeat that resolution where they skip the leaf (`SourceFile::check_leaf_has_exports`). The rest
+    //   creates no type and reports nothing: the leaf's export table needs no `export *` merge (the only part of
+    //   `getExportsOfModule` that reports), and the module export index entries it would add are keyed by the leaf's
+    //   own symbols.
+    // The checker that checks the leaf asks it as before (`checking_file`), and so does the one that runs its lint
+    // rules (`readable_leaf`). The first point does not hold for them: they name symbols declared in the leaf, the
+    // leaf is such a symbol's parent, and asking it then returns the symbol. A rule prints types without an enclosing
+    // declaration, which never runs these loops, but its type queries can report a relation error, and one whose two
+    // types print alike is printed again from each type's declaration (`get_type_names_for_error_display`), which
+    // does. Without the exception that answer, which is cached for the symbol, would lose the leaf. Reading the leaf
+    // is safe: the thread that runs its rules frees it only after them.
     fn is_unreadable_check_leaf(&self, file: P<SourceFile>) -> bool {
-        file.is_check_leaf() && self.checking_file != Some(file)
+        file.is_check_leaf() && self.checking_file != Some(file) && self.readable_leaf != Some(file)
+    }
+
+    /// tsrs-only: the check leaf whose tree this checker may read until the next call (`readable_leaf`): the linter
+    /// sets it around a leaf's rules and frees the leaf after them.
+    pub fn set_readable_leaf(&mut self, file: Option<P<SourceFile>>) {
+        self.readable_leaf = file;
     }
 
     // See modules_exporting; true when module `i` (symbol `sym`) is summarized.
@@ -1311,12 +1483,15 @@ impl Checker {
             }
             self.get_symbol_target_for_alias_lookup(symbol)
         } else {
-            let entries = exports.values();
+            let entries = exports.entries();
             let mut pairs: Vec<(P<Symbol>, P<Symbol>)> = Vec::with_capacity(entries.len());
             let mut target = None;
-            for (i, &exported) in entries.iter().enumerate() {
+            for (name, exported) in entries {
+                if !is_identifier_export_name(name) {
+                    continue;
+                }
                 let a = self.get_symbol_target_for_alias_lookup(exported);
-                if i == 0 {
+                if target.is_none() {
                     target = Some(self.get_symbol_target_for_alias_lookup(symbol));
                 }
                 pairs.push((a, exported));
@@ -1596,6 +1771,7 @@ impl Checker {
                     // While exports are generally considered to be in scope, export-specifier declared symbols are _not_
                     // See similar comment in `resolveName` for details
                     && (ignore_qualification || get_declarations_of_kind(symbol_from_symbol_table, Kind::ExportSpecifier).is_empty())
+                    && (!ignore_qualification || ctx.meaning.contains(SymbolFlags::Value) || is_identifier_export_name(symbol_from_symbol_table.name()))
             {
                 let resolved_imported_symbol = self.resolve_alias(symbol_from_symbol_table);
                 let candidate = self.get_candidate_list_for_symbol(ctx, symbol_from_symbol_table, resolved_imported_symbol, ignore_qualification);

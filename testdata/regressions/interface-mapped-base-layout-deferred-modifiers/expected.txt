@@ -1,0 +1,13 @@
+base-cycle.ts(5,4): error TS2339: Property 'u' does not exist on type 'wrap.Box'.
+base-cycle.ts(16,39): error TS2339: Property 'foo' does not exist on type 'X0<"c">'.
+base-cycle.ts(18,11): error TS2430: Interface 'X0<U>' incorrectly extends interface 'B0<"b">'.
+  Type 'X0<U>' is not assignable to type '{ [x: string]: "b"; }'.
+    Index signature for type 'string' is missing in type 'X0<U>'.
+interface-reads-base.ts(4,7): error TS2322: Type 'X0<"a">' is not assignable to type 'never'.
+interface-reads-base.ts(9,34): error TS2536: Type '"foo"' cannot be used to index type 'B0<T>'.
+literal-dropped.ts(17,18): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+literal-dropped.ts(17,40): error TS2339: Property 'x' does not exist on type 'Lit<"a">'.
+literal-never.ts(7,3): error TS2339: Property 'x' does not exist on type 'wrap.Box'.
+literal-never.ts(19,21): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+literal-never.ts(19,48): error TS2339: Property 'x' does not exist on type 'Lit<"a", "a">'.
+reads-base.ts(5,3): error TS2339: Property 'y' does not exist on type 'wrap.Box'.

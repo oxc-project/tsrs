@@ -34,28 +34,33 @@ pub(crate) fn initialize_result(source: &str) -> InitializeResult {
 }
 
 // protocol.go:27
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "Go's identityMappedOutput keeps its error result, which callers check."
+)]
 pub(crate) fn identity_mapped_output(content: &str) -> Result<MappedOutput, ipc::Error> {
-    let mappings = marshal_span_map(&[Segment {
+    let mappings = tsrs_spanmap::new(&[Segment {
         virtual_end: content.len() as u32,
         original_end: content.len() as u32,
         kind: Kind::VERBATIM,
         features: Feature::All,
         ..Default::default()
-    }])?;
+    }])
+    .tuples();
     Ok(MappedOutput {
         text: content.to_string(),
         extension: ".ts".to_string(),
-        mappings: Some(mappings),
+        mappings,
         ..Default::default()
     })
 }
 
-// protocol.go:40 (Go embeds the ipc.Handler it wraps.)
+// protocol.go:37 (Go embeds the ipc.Handler it wraps.)
 pub struct StaticProjectHandler {
     pub(crate) handler: Arc<dyn TestHandler>,
 }
 
-// protocol.go:42
+// protocol.go:39
 pub trait ProjectLifecycleHandler {
     fn open_project(&self, params: OpenProjectParams) -> Result<(), ipc::Error>;
     fn close_project(&self, params: CloseProjectParams);
@@ -71,7 +76,7 @@ pub trait TestHandler: Handler {
 }
 
 impl Handler for StaticProjectHandler {
-    // protocol.go:47
+    // protocol.go:44
     fn handle_request(&self, method: &str, params: Option<&Value>) -> Result<Value, ipc::Error> {
         match method {
             METHOD_OPEN_PROJECT => {
@@ -116,17 +121,9 @@ pub(crate) fn unmarshal_params<T: ProtocolJson>(params: Option<&Value>) -> Resul
     unmarshal(params.cloned()).map_err(ipc::Error::new)
 }
 
-// Go's `json.Value(spanmap.New(segments).Marshal())`: the span map's tuple-array JSON, as the value it is sent as.
-pub(crate) fn marshal_span_map(segments: &[Segment]) -> Result<Value, ipc::Error> {
-    let data = tsrs_spanmap::new(segments).marshal().map_err(ipc::Error::new)?;
-    let text =
-        tsrs_core::utf8::into_string(data).map_err(|err| ipc::Error::new(err.to_string()))?;
-    json::unmarshal(&text).map_err(ipc::Error::new)
-}
-
 // Go's `string(raw)` of a json.Value: "" when it is empty (absent), else its compact JSON text.
 pub(crate) fn raw_text(raw: Option<&Value>) -> String {
-    raw.map(|value| json::marshal(value).unwrap_or_default()).unwrap_or_default()
+    raw.map_or_default(|value| json::marshal(value).unwrap_or_default())
 }
 
 // The handlers' error for a method they do not implement: Go's `fmt.Errorf("contentmappertest: unexpected method %q", method)`.

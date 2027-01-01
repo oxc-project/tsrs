@@ -18,7 +18,7 @@ concurrency:
 jobs:
   lint:
     name: Lint
-    runs-on: namespace-profile-linux-x64-default
+    runs-on: &required-linux-runner namespace-profile-linux-x64-default;job.priority=1
     timeout-minutes: 30
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
@@ -27,7 +27,7 @@ jobs:
 
       - name: Source checks
         id: source-checks
-        run: node tools/lint/source.mjs --self-test && node tools/lint/source.mjs && node tools/check-scripts.mjs
+        run: node tools/lint/source.mjs --self-test && node tools/lint/source.mjs && node tools/check-scripts.mjs && node --test tools/release/test_*.mjs
         background: true
 
       - uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
@@ -52,10 +52,22 @@ jobs:
           cache-key: check-windows
       - name: Check workspace
         run: cargo check --locked --all-targets --config 'build.warnings="deny"'
+      # Compares directory-listing answers with the operating system's; the test exists only on Windows.
+      - name: Test directory listings
+        run: cargo test --locked -p tsrs_vfs --test integration listingvfs_test
+      # The ReadDirectoryChangesW backend, and `--watch` and `-b --watch` on top of it, exist only on Windows.
+      - name: Test the file watcher
+        run: cargo test --locked -p tsrs_fswatch --test integration
+      - name: Test watch mode
+        run: cargo test --locked -p tsrs_cli --test integration watch_windows
 
+  # Conformance and every determinism shard wait for these binaries, so they build on a larger runner.
   build-correctness:
     name: Build correctness binaries
-    runs-on: namespace-profile-linux-x64-default
+    runs-on:
+      - nscloud-ubuntu-24.04-amd64-16x32-with-cache;job.priority=1
+      - nscloud-cache-size-50gb
+      - nscloud-cache-tag-tsrs-build-correctness
     timeout-minutes: 30
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
@@ -81,7 +93,10 @@ jobs:
 
   workspace-tests:
     name: Workspace tests
-    runs-on: namespace-profile-linux-x64-default
+    runs-on:
+      - nscloud-ubuntu-24.04-amd64-8x16-with-cache;job.priority=1
+      - nscloud-cache-size-50gb
+      - nscloud-cache-tag-tsrs-workspace-tests
     timeout-minutes: 60
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
@@ -109,14 +124,37 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ts-ref/tsc/go.mod
+          # A branch that misses main's cache would save its own 215 MB, adding to the evictions from the 10 GB of
+          # caches GitHub keeps per repository.
+          cache: false
+
+      # The Go tsc/tsbuild scenarios that tsctests::tsctests replays and compares with Go's baselines. They depend on
+      # the pinned commit and the dump tool, and stay in target on the Namespace cache volume: GitHub's cache evicted
+      # them within the hour. dump.sh clears the directory and the stamp is written last, so a failed dump is repeated.
+      - name: Dump Go scenarios
+        env:
+          STAMP: ${{ steps.ts.outputs.commit }}-${{ hashFiles('tools/oracle/tsctests/**') }}
+        run: |
+          if [ "$(cat target/tsctests-dump/.stamp 2>/dev/null)" = "$STAMP" ]; then
+            echo "scenarios for $STAMP are on the cache volume"
+            exit 0
+          fi
+          tools/oracle/tsctests/dump.sh
+          echo "$STAMP" > target/tsctests-dump/.stamp
+
       # Warnings fail the build; Lint's clippy covers the targets no test builds (tool binaries without tests).
       - name: Workspace tests
+        env:
+          TSCTESTS_REQUIRE_DUMP: "1"
         run: cargo test --profile ci --locked --config 'build.warnings="deny"'
 
   conformance:
     name: Conformance
     needs: build-correctness
-    runs-on: namespace-profile-linux-x64-default
+    runs-on: nscloud-ubuntu-24.04-amd64-8x16;job.priority=1
     timeout-minutes: 60
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
@@ -171,7 +209,7 @@ jobs:
     name: Test Linux
     needs: [workspace-tests, conformance]
     if: always()
-    runs-on: namespace-profile-linux-x64-default
+    runs-on: *required-linux-runner
     timeout-minutes: 5
     steps:
       - name: Require workspace tests and conformance
@@ -187,7 +225,11 @@ jobs:
 
   node-api-clients:
     name: Node API clients and parity
-    runs-on: namespace-profile-linux-x64-default
+    # A cache volume of its own: jobs on the shared profile replace each other's, and the Go oracle with it.
+    runs-on:
+      - nscloud-ubuntu-24.04-amd64-4x8-with-cache
+      - nscloud-cache-size-50gb
+      - nscloud-cache-tag-tsrs-node-api-clients
     timeout-minutes: 90
     permissions:
       contents: read
@@ -217,17 +259,26 @@ jobs:
             ts-ref/packages/typescript/node_modules
             ts-ref/pnpm-lock.yaml
             ts-ref/pnpm-workspace.yaml
-          key: node-api-harness-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.node-version', 'pnpm-lock.yaml') }}-${{ steps.ts.outputs.commit }}
+          key: node-api-harness-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'tools/node-api/setup.sh') }}-${{ steps.ts.outputs.commit }}
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          cache-dependency-path: ts-ref/tsc/go.sum
+          # A branch that misses main's cache would save its own 215 MB, adding to the evictions from the 10 GB of
+          # caches GitHub keeps per repository.
+          cache: false
 
       - uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
           path: /home/runner/.rustup
           cache: rust
+
+      # The Go oracle's build takes about two minutes, and GitHub's cache kept evicting it. setup.sh rebuilds it when
+      # the pinned commit or the script changes; a kept one keeps the Go patch release that built it.
+      - name: Keep the Go oracle on the cache volume
+        run: |
+          mkdir -p target/node-api-oracle tools/node-api/.work
+          ln -s "$PWD/target/node-api-oracle" tools/node-api/.work/oracle
 
       - name: Set up pinned upstream client and Go oracle
         run: tools/node-api/setup.sh
@@ -275,10 +326,10 @@ jobs:
 
   fourslash:
     name: Fourslash
-    runs-on: namespace-profile-linux-x64-default
+    runs-on: *required-linux-runner
     timeout-minutes: 60
     env:
-      # Match the runner's cache directory so setup-go restores and saves its build cache.
+      # The runner's cache directory; target persists on the Namespace cache volume.
       GOCACHE: ${{ github.workspace }}/target/go-fourslash/go-cache
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
@@ -312,7 +363,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          cache-dependency-path: ts-ref/tsc/go.sum
+          # A branch that misses main's cache would save its own 215 MB, adding to the evictions from the 10 GB of
+          # caches GitHub keeps per repository.
+          cache: false
 
       - name: Go Fourslash gate checks
         run: node --test tools/go-fourslash/test_*.mjs
@@ -412,13 +465,22 @@ jobs:
             bench/.work/solutions/webpack
           key: ${{ steps.projects-cache.outputs.cache-primary-key }}
 
-  determinism:
-    name: Determinism
+  # Each shard checks a weighted share of the benchmark projects and regression fixtures
+  # (tsrs_determinism --shard). The runner stays at 8 vCPUs because the `max` checker rows use every CPU.
+  determinism-shard:
+    name: Determinism shard ${{ matrix.shard }}
     needs: build-correctness
-    runs-on: nscloud-ubuntu-24.04-amd64-8x16
-    timeout-minutes: 300
+    runs-on: nscloud-ubuntu-24.04-amd64-8x16;job.priority=1
+    timeout-minutes: 120
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        # Shards share the organization's Namespace concurrency with oxc; more shards queue when it is busy.
+        shard: [1, 2, 3, 4, 5, 6]
+    env:
+      SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
@@ -438,40 +500,67 @@ jobs:
 
       - name: Benchmark cache key
         id: keys
-        run: echo "work=$(node bench/bench.mjs plan --format keys --projects all | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+        run: |
+          projects=$(target/ci/tsrs_determinism plan --shard "$SHARD" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).join(",")')
+          echo "projects=$projects" >> "$GITHUB_OUTPUT"
+          if [ -n "$projects" ]; then
+            echo "set=$(printf %s "$projects" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+            echo "work=$(node bench/bench.mjs plan --format keys --projects "$projects" | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Restore benchmark projects
         id: projects-cache
+        if: steps.keys.outputs.projects != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           # Optional imports must not resolve against the repository's tooling dependencies.
           path: |
             ${{ runner.temp }}/determinism-work/suite
             ${{ runner.temp }}/determinism-work/solutions
-          key: determinism-work-v2-${{ runner.os }}-${{ runner.arch }}-all-${{ steps.keys.outputs.work }}
+          key: determinism-work-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.set }}-${{ steps.keys.outputs.work }}
+          # Preparation replaces only the checkouts whose recipe changed.
+          restore-keys: |
+            determinism-work-v3-${{ runner.os }}-${{ runner.arch }}-${{ steps.keys.outputs.set }}-
 
       - name: Check committed tsgo snapshots
         id: snapshots
-        run: target/ci/tsrs_determinism check --projects all --tsrs target/ci/tsrs --work-dir "$RUNNER_TEMP/determinism-work"
+        run: target/ci/tsrs_determinism check --shard "$SHARD" --tsrs target/ci/tsrs --work-dir "$RUNNER_TEMP/determinism-work"
 
       - name: Check regression scheduling
         if: success() || steps.snapshots.outcome == 'failure'
-        run: target/ci/tsrs_determinism regressions --tsrs target/ci/tsrs
+        run: target/ci/tsrs_determinism regressions --shard "$SHARD" --tsrs target/ci/tsrs
 
       - name: Upload determinism results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: determinism
+          name: determinism-${{ matrix.shard }}
           path: target/determinism/
           if-no-files-found: warn
           retention-days: 14
 
       - name: Save benchmark projects on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.projects-cache.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.keys.outputs.projects != '' && steps.projects-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ runner.temp }}/determinism-work/suite
             ${{ runner.temp }}/determinism-work/solutions
           key: ${{ steps.projects-cache.outputs.cache-primary-key }}
+
+  # The required determinism check, passing only when every shard passed.
+  determinism:
+    name: Determinism
+    needs: determinism-shard
+    if: always()
+    runs-on: *required-linux-runner
+    timeout-minutes: 5
+    steps:
+      - name: Require every determinism shard
+        env:
+          RESULT: ${{ needs.determinism-shard.result }}
+        run: |
+          if [ "$RESULT" != success ]; then
+            echo "::error::determinism shards finished with $RESULT"
+            exit 1
+          fi

@@ -424,7 +424,7 @@ impl CheckerPoolImpl {
         // e.g. context.Background()), that cleanup would never run and
         // requestAssociations would grow unboundedly, so disable affinity entirely.
         if ctx.done_is_nil() {
-            request_id = String::new();
+            request_id.clear();
         }
 
         match lifetime {

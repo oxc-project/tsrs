@@ -1,10 +1,16 @@
 [package]
 name = "tsrs_contentmapper"
-version.workspace = true
+version = "7.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-publish.workspace = true
+publish = true
+categories.workspace = true
+keywords.workspace = true
+repository.workspace = true
+readme.workspace = true
+include = ["/src", "/build.rs", "/LICENSE", "/NOTICE"]
+description = "Source content mapping for the tsrs TypeScript compiler"
 
 [lints]
 workspace = true
@@ -27,3 +33,6 @@ xxhash-rust.workspace = true
 [lib]
 test = false
 doctest = false
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true

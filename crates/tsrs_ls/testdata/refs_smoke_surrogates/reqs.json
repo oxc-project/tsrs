@@ -1,0 +1,7 @@
+[
+ {"m":"textDocument/prepareRename","f":"a.ts","at":"\\uDE03\";"},
+ {"m":"textDocument/prepareCallHierarchy","f":"a.ts","at":"\\uDE00"},
+ {"m":"textDocument/prepareCallHierarchy","f":"a.ts","at":"\\uDE02"},
+ {"m":"textDocument/prepareCallHierarchy","f":"a.ts","at":"inner"},
+ {"m":"workspace/symbol","f":"a.ts","at":"Box","params":{"query":"p"}}
+]

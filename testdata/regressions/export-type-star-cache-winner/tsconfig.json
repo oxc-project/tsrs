@@ -1,0 +1,1 @@
+{"compilerOptions":{"strict":true,"noEmit":true,"isolatedModules":true,"module":"esnext","moduleResolution":"bundler","types":[]},"files":["values.ts","values2.ts","re-a.ts","re-b.ts","re-c.ts","big.ts","order.ts","w1.ts","w2.ts","w3.ts","w4.ts","w5.ts"]}

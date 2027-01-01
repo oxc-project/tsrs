@@ -1,0 +1,6 @@
+a.ts(18,14): error TS2322: Type 'A' is not assignable to type 'Options'.
+  Types of property 'late' are incompatible.
+    Type 'number' is not assignable to type 'string'.
+a.ts(19,14): error TS2322: Type 'A' is not assignable to type '{ late?: string | undefined; a?: string | undefined; }'.
+  Types of property 'late' are incompatible.
+    Type 'number' is not assignable to type 'string'.

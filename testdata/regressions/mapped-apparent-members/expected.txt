@@ -1,0 +1,13 @@
+a.ts(7,7): error TS2322: Type '"a" | "b"' is not assignable to type '"a"'.
+  Type '"b"' is not assignable to type '"a"'.
+a.ts(8,6): error TS2540: Cannot assign to 'value' because it is a read-only property.
+a.ts(9,6): error TS2339: Property 'absent' does not exist on type 'Copy<{ kind: "a"; value: "a"; }> | Copy<{ kind: "b"; value: "b"; }>'.
+  Property 'absent' does not exist on type 'Copy<{ kind: "a"; value: "a"; }>'.
+a.ts(17,7): error TS2322: Type '"a" | "b"' is not assignable to type '"b"'.
+  Type '"a"' is not assignable to type '"b"'.
+a.ts(22,11): error TS2322: Type 'string' is not assignable to type 'number'.
+a.ts(29,7): error TS2322: Type 'Joined<"a">' is not assignable to type '{ value: "b"; extra: boolean; }'.
+  Types of property 'value' are incompatible.
+    Type '"a"' is not assignable to type '"b"'.
+a.ts(33,6): error TS2339: Property 'kind' does not exist on type 'never'.
+  The intersection 'Impossible' was reduced to 'never' because property 'kind' has conflicting types in some constituents.

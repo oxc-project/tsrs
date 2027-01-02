@@ -142,7 +142,7 @@ pub struct Orchestrator {
     realpaths: Mutex<FxHashMap<String, String>>,
     // tsrs-only (`reserve_checkers`): decided at the first build, after the API has set `api_mode`.
     checker_budget: OnceLock<Option<CheckerBudget>>,
-    // API builds (crates/tsrs_cli/src/api.rs): every thread that works on this orchestrator allocates in a
+    // API builds (crates/tsrs_api/src/build.rs): every thread that works on this orchestrator allocates in a
     // region collected here, so dropping the orchestrator frees everything its builds allocated (configs, programs,
     // checkers' arenas, diagnostics): nothing obtained from it may be used afterwards. Empty for the CLI, whose single
     // build runs to process exit. Declared last, so that the regions are freed after the fields above. A program in a
@@ -1977,7 +1977,7 @@ fn add_package_json_watch_dirs(desired_dirs: &mut DirWatchSet, package_json: &st
 impl Drop for Orchestrator {
     fn drop(&mut self) {
         if self.api_mode.load(Ordering::SeqCst) && std::env::var_os("TSRS_REGION_LOG").is_some() {
-            // The lock may be poisoned if the build unwound (`CliOrchestrator::build`); the list itself is intact.
+            // The lock may be poisoned if the build unwound (`ExecuteOrchestrator::build`); the list itself is intact.
             let regions = self.regions.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
             eprintln!(
                 "regions: api orchestrator freed ({} regions, {} KiB)",

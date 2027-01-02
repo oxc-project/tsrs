@@ -70,22 +70,19 @@ fn setup_checker_pool_session(opts: CheckerPoolOptions) -> (Arc<Session>, Arc<Ch
     (session, pool)
 }
 
-fn program_of(session: &Session) -> &'static Program {
-    session
+fn program_of(session: &Session) -> Arc<Program> {
+    let service = session
         .get_language_service(
             &Context::background(),
             &lsproto::DocumentUri("file:///src/index.ts".to_string()),
         )
-        .unwrap()
-        .get_program()
+        .unwrap();
+    Arc::clone(service.get_program())
 }
 
 // checkerpool_test.go:55
-fn new_test_checker_pool(
-    program: &'static Program,
-    opts: CheckerPoolOptions,
-) -> Arc<CheckerPoolImpl> {
-    new_checker_pool(opts, program, Some(Box::new(|_: &str| {})))
+fn new_test_checker_pool(program: &Program, opts: CheckerPoolOptions) -> Arc<CheckerPoolImpl> {
+    new_checker_pool(opts, Arc::clone(program.core()), Some(Box::new(|_: &str| {})))
 }
 
 fn secs(s: u64) -> Duration {
@@ -148,7 +145,7 @@ fn checker_pool_same_request_contention() {
     for lifetime in [CheckerLifetime::Diagnostics, CheckerLifetime::Temporary, CheckerLifetime::API]
     {
         let pool = new_test_checker_pool(
-            program,
+            &program,
             CheckerPoolOptions { max_checkers: 2, ..Default::default() },
         );
         let (ctx, cancel) = Context::background().with_cancel();
@@ -200,7 +197,7 @@ fn checker_pool_idle_cleanup() {
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(10) });
     let program = program_of(&session);
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: Duration::from_millis(200) },
     );
 
@@ -233,7 +230,7 @@ fn checker_pool_file_association_cleanup() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").unwrap();
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: Duration::from_millis(200) },
     );
 
@@ -288,7 +285,7 @@ fn checker_pool_canceled_checker_disposal() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").expect("source file");
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -316,7 +313,7 @@ fn checker_pool_request_association_cleanup_on_disposal() {
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(10) });
     let program = program_of(&session);
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(5) },
     );
 
@@ -351,7 +348,7 @@ fn checker_pool_request_association_cleanup_on_context_done() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -399,7 +396,7 @@ fn checker_pool_diagnostics_cross_release_affinity() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -427,7 +424,7 @@ fn checker_pool_discard_still_functional() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
     pool.discard();
@@ -459,7 +456,7 @@ fn checker_pool_diagnostics_checker_stable_identity() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -478,7 +475,7 @@ fn checker_pool_diagnostics_checker_survives_discard() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -502,7 +499,7 @@ fn checker_pool_diagnostics_checker_independent_from_query() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -519,7 +516,7 @@ fn checker_pool_api_checker_stable_identity() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: Duration::from_millis(100) },
     );
 
@@ -545,7 +542,7 @@ fn checker_pool_api_checker_survives_discard() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -568,7 +565,7 @@ fn checker_pool_all_three_independent() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -590,7 +587,7 @@ fn checker_pool_file_affinity() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").unwrap();
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -619,7 +616,7 @@ fn checker_pool_discard_idempotent() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
     drop(pool.get_checker(&ctx_with("idem", CheckerLifetime::Temporary), None));
@@ -647,7 +644,7 @@ fn checker_pool_api_checker_disposed_on_cancel() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").expect("source file");
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -680,7 +677,7 @@ fn checker_pool_non_cancelable_context_no_affinity() {
     let (session, _) =
         setup_checker_pool_session(CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(10) });
     let pool = new_test_checker_pool(
-        program_of(&session),
+        &program_of(&session),
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -706,7 +703,7 @@ fn checker_pool_disposed_checker_freed_after_last_lease() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").expect("source file");
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(30) },
     );
 
@@ -731,7 +728,7 @@ fn checker_pool_disposed_checker_freed_after_last_lease() {
 
     // Idle disposal of a checker no request holds frees it right away.
     let idle_pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 2, idle_timeout: Duration::from_millis(100) },
     );
     let ctx = with_checker_data_lease(&ctx_with("lease-idle", CheckerLifetime::Temporary));
@@ -751,7 +748,7 @@ fn checker_pool_disposed_checker_parked_when_data_escaped() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").expect("source file");
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 4, idle_timeout: secs(30) },
     );
 
@@ -797,7 +794,7 @@ fn checker_pool_thread_lease_for_background_context() {
     let program = program_of(&session);
     let source_file = program.get_source_file("/src/index.ts").expect("source file");
     let pool = new_test_checker_pool(
-        program,
+        &program,
         CheckerPoolOptions { max_checkers: 2, idle_timeout: secs(30) },
     );
 

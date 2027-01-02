@@ -20,7 +20,7 @@ use crate::snapshot::{
 // snapshottobuildinfo.go:18
 pub fn snapshot_to_build_info(
     snapshot: &Snapshot,
-    program: &'static CompilerProgram,
+    program: &CompilerProgram,
     build_info_file_name: &str,
 ) -> Result<BuildInfo, tsrs_contentmapper::Error> {
     let content_mapper_identities =
@@ -90,7 +90,7 @@ fn relative_to_build_info(
 
 struct ToBuildInfo<'a> {
     snapshot: &'a Snapshot,
-    program: &'static CompilerProgram,
+    program: &'a CompilerProgram,
     build_info: &'a mut BuildInfo,
     build_info_directory: String,
     compare_paths_options: ComparePathsOptions,

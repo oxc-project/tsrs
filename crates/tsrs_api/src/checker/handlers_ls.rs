@@ -25,18 +25,18 @@ fn snapshot_ctx<'h>(host: &'h dyn CheckerHost, p: &Params) -> CheckerResult<Snap
     SnapshotCtx::new(host, p.u64("snapshot")?, p.project()?)
 }
 
-fn program_of(snapshot: &Snapshot, project: Handle) -> CheckerResult<&'static Program> {
+fn program_of(snapshot: &Snapshot, project: Handle) -> CheckerResult<Arc<Program>> {
     let proj = snapshot
         .project_collection
         .get_project_by_handle(project)
         .ok_or_else(|| CheckerError::client(format!("project {} not found", project.0)))?;
-    proj.get_program().ok_or_else(|| CheckerError::client("project has no program"))
+    proj.get_program().cloned().ok_or_else(|| CheckerError::client("project has no program"))
 }
 
 /// Go `setupLanguageService`.
 fn language_service(
     snapshot: &Arc<Snapshot>,
-    program: &'static Program,
+    program: &Arc<Program>,
     project_handle: Handle,
     active_file: &str,
 ) -> CheckerResult<tsrs_ls::LanguageService> {
@@ -44,14 +44,19 @@ fn language_service(
         return Err(CheckerError::client(format!("project {} not found", project_handle.0)));
     };
     let host: Arc<dyn tsrs_ls::Host> = Arc::<Snapshot>::clone(snapshot);
-    Ok(tsrs_ls::new_language_service(LsProjectID(proj.id().0), program, host, active_file))
+    Ok(tsrs_ls::new_language_service(
+        LsProjectID(proj.id().0),
+        Arc::clone(program),
+        host,
+        active_file,
+    ))
 }
 
 pub fn get_signature_usages(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
     let sd = snapshot_ctx(host, p)?;
     let program = sd.program()?;
-    let decl = host.resolve_node_handle(program, p.string("signatureDecl")?)?;
-    let ls = language_service(&sd.scope.snapshot, program, sd.project, "")?;
+    let decl = host.resolve_node_handle(&program, p.string("signatureDecl")?)?;
+    let ls = language_service(&sd.scope.snapshot, &program, sd.project, "")?;
     let usages = ls.get_signature_usages(&host.context(), decl);
     if usages.is_empty() {
         return Ok(Value::Array(Vec::new())); // Go nil slice: json/v2 encodes []
@@ -73,9 +78,9 @@ pub fn get_signature_usages(host: &dyn CheckerHost, p: &Params) -> CheckerResult
 pub fn get_referenced_symbols_for_node(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
     let sd = snapshot_ctx(host, p)?;
     let program = sd.program()?;
-    let node = host.resolve_node_handle(program, p.string("node")?)?;
+    let node = host.resolve_node_handle(&program, p.string("node")?)?;
     let position = p.u32("position")?;
-    let ls = language_service(&sd.scope.snapshot, program, sd.project, "")?;
+    let ls = language_service(&sd.scope.snapshot, &program, sd.project, "")?;
     let entries = ls.get_referenced_symbols_for_node_exported(
         &host.context(),
         position,
@@ -130,7 +135,7 @@ pub fn get_completions_at_position(host: &dyn CheckerHost, p: &Params) -> Checke
         }
     };
     let run = |snapshot: &Arc<Snapshot>,
-               program: &'static Program,
+               program: &Arc<Program>,
                ctx: &Context|
      -> CheckerResult<Result<Option<tsrs_ls::CompletionList>, tsrs_lsproto::Error>> {
         let Some(source_file) =
@@ -147,7 +152,7 @@ pub fn get_completions_at_position(host: &dyn CheckerHost, p: &Params) -> Checke
 
     let program = sd.program()?;
     let mut prepared: Option<Arc<Snapshot>> = None;
-    let mut result = run(&sd.scope.snapshot, program, &ctx)?;
+    let mut result = run(&sd.scope.snapshot, &program, &ctx)?;
     if matches!(&result, Err(e) if tsrs_ls::is_err_needs_auto_imports(e)) {
         if include_symbol {
             return Err(CheckerError::client(format!(
@@ -164,7 +169,7 @@ pub fn get_completions_at_position(host: &dyn CheckerHost, p: &Params) -> Checke
             host.clone_snapshot_with_auto_imports(&sd.scope.snapshot, source_file.file_name())?;
         host.try_adopt_snapshot_in_background(&sd.scope.snapshot, &snapshot);
         let outcome =
-            program_of(&snapshot, sd.project).and_then(|program| run(&snapshot, program, &ctx));
+            program_of(&snapshot, sd.project).and_then(|program| run(&snapshot, &program, &ctx));
         prepared = Some(snapshot);
         result = match outcome {
             Ok(r) => r,
@@ -297,30 +302,29 @@ pub fn get_import_adder_edits(host: &dyn CheckerHost, p: &Params) -> CheckerResu
     })?;
     // Go `handleGetImportAdderEdits`: the per-action checks run inside the action loop, after the working
     // snapshot (possibly a fresh auto-import clone) exists.
-    let validate =
-        |sd: &SnapshotCtx, program: &'static Program| -> CheckerResult<Vec<(P<Symbol>, bool)>> {
-            let mut out = Vec::with_capacity(actions.len());
-            out = actions.iter().enumerate().try_fold(out, |mut out, (i, action)| {
-                match action.kind.as_str() {
-                    "importSymbol" => {
-                        let Some(r) = &action.symbol else {
-                            return Err(CheckerError::client(format!(
-                                "import adder action {i} missing symbol"
-                            )));
-                        };
-                        out.push((resolve_symbol_for_program(sd, program, r)?, action.valid));
-                    }
-                    kind => {
+    let validate = |sd: &SnapshotCtx, program: &Program| -> CheckerResult<Vec<(P<Symbol>, bool)>> {
+        let mut out = Vec::with_capacity(actions.len());
+        out = actions.iter().enumerate().try_fold(out, |mut out, (i, action)| {
+            match action.kind.as_str() {
+                "importSymbol" => {
+                    let Some(r) = &action.symbol else {
                         return Err(CheckerError::client(format!(
-                            "unknown import adder action kind {kind:?}"
+                            "import adder action {i} missing symbol"
                         )));
-                    }
+                    };
+                    out.push((resolve_symbol_for_program(sd, program, r)?, action.valid));
                 }
+                kind => {
+                    return Err(CheckerError::client(format!(
+                        "unknown import adder action kind {kind:?}"
+                    )));
+                }
+            }
 
-                Ok::<_, CheckerError>(out)
-            })?;
-            Ok(out)
-        };
+            Ok::<_, CheckerError>(out)
+        })?;
+        Ok(out)
+    };
 
     let mut working = Arc::clone(&sd.scope.snapshot);
     let mut prepared: Option<Arc<Snapshot>> = None;
@@ -354,17 +358,17 @@ pub fn get_import_adder_edits(host: &dyn CheckerHost, p: &Params) -> CheckerResu
         }
     }
     let _release = Release(prepared);
-    import_adder_edits(host, &sd, &working, program, source_file, project_id, &validate)
+    import_adder_edits(host, &sd, &working, &program, source_file, project_id, &validate)
 }
 
 fn import_adder_edits(
     host: &dyn CheckerHost,
     sd: &SnapshotCtx,
     working: &Arc<Snapshot>,
-    program: &'static Program,
+    program: &Program,
     source_file: P<tsrs_ast::SourceFile>,
     project_id: LsProjectID,
-    validate: &dyn Fn(&SnapshotCtx, &'static Program) -> CheckerResult<Vec<(P<Symbol>, bool)>>,
+    validate: &dyn Fn(&SnapshotCtx, &Program) -> CheckerResult<Vec<(P<Symbol>, bool)>>,
 ) -> CheckerResult<Value> {
     let Some(registry) = working.auto_import_registry() else {
         // Go returns before looking at the actions.

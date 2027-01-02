@@ -1,6 +1,7 @@
 use crate::*;
 use std::cell::OnceCell;
 use std::fmt::Display;
+use std::sync::Arc;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
@@ -405,7 +406,8 @@ impl Checker {
             }
 
             if error_node.is_some() && !resolved_module.is_custom_resolution {
-                let host = self.program.as_module_specifier_generation_host();
+                let program = Arc::clone(&self.program);
+                let host = program.as_module_specifier_generation_host();
                 let all_rewrites = host.content_mapper_extension_rewrites();
                 let case_sensitive = self.program.use_case_sensitive_file_names();
                 let rewrites = tsrs_tsoptions::filematcher::rewrites_for_import(
@@ -1081,7 +1083,7 @@ impl Checker {
         }
 
         let details = crate::create_module_not_found_chain(
-            self.program,
+            &*self.program,
             ast::get_source_file_of_node(error_node).unwrap(),
             module_reference,
             mode,
@@ -1104,7 +1106,7 @@ impl Checker {
         source_file: P<SourceFile>,
         error_node: P<Node>,
     ) -> P<Diagnostic> {
-        let details = crate::create_mode_mismatch_details(self.program, source_file);
+        let details = crate::create_mode_mismatch_details(&*self.program, source_file);
         let args: Vec<&dyn Display> = details.args.iter().map(|a| a as &dyn Display).collect();
         let result = new_diagnostic_for_node(Some(error_node), Some(details.message), &args);
         result.set_repopulate_info(RepopulateDiagnosticInfo {

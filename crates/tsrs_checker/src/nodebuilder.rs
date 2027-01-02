@@ -36,7 +36,7 @@ impl NodeBuilder {
             max_truncation_length: Cell::new(max_truncation_length),
             enclosing_declaration: Cell::new(enclosing_declaration),
             enclosing_file: Cell::new(ast::get_source_file_of_node(enclosing_declaration)),
-            ..NodeBuilderContext::new(self.host)
+            ..NodeBuilderContext::new()
         });
         self.impl_.ctx.set(Some(ctx));
         let tracker = new_symbol_tracker_impl(ctx, tracker);
@@ -518,7 +518,6 @@ pub fn new_node_builder_with_symbol_map(
         NodeBuilder {
             impl_,
             ctx_stack: RefCell::new(Vec::with_capacity(1)),
-            host: ch.program.as_module_specifier_generation_host(),
             verbosity: Cell::new(None),
         },
     )

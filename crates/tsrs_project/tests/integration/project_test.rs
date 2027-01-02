@@ -61,7 +61,7 @@ fn project_program_update_kind_cloned_on_change_to_file_with_unchanged_synthetic
                 ..Default::default()
             }],
         );
-        session.get_language_service(&ctx(), &uri).unwrap().get_program()
+        std::sync::Arc::clone(session.get_language_service(&ctx(), &uri).unwrap().get_program())
     };
     let update_kind = || {
         session

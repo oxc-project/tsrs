@@ -29,7 +29,7 @@ impl ParseConfigHost for ConfigHost {
 }
 
 // affectedfileshandler_internal_test.go:18
-fn build_test_program(fs: &Arc<dyn FS>) -> P<Program> {
+fn build_test_program(fs: &Arc<dyn FS>) -> Arc<Program> {
     let host = new_compiler_host("/", Arc::clone(fs), &bundled::lib_path(), None, None, None);
     let config_host = ConfigHost { fs: Arc::clone(fs) };
     let (config, diagnostics) = tsoptions::get_parsed_command_line_of_config_file(
@@ -48,7 +48,7 @@ fn build_test_program(fs: &Arc<dyn FS>) -> P<Program> {
             ProgramOptions::new(config, Arc::clone(&host)),
         )
         .unwrap(),
-        old,
+        old.as_deref(),
         create_host(host),
         None,
         true,
@@ -58,7 +58,7 @@ fn build_test_program(fs: &Arc<dyn FS>) -> P<Program> {
 // affectedfileshandler_internal_test.go:27
 fn build_and_emit_test_program(fs: &Arc<dyn FS>) {
     let ctx = Context::default();
-    let program = build_test_program(fs).get();
+    let program = build_test_program(fs);
     assert_eq!(program.get_semantic_diagnostics(&ctx, None).len(), 0);
     assert_eq!(program.emit(&ctx, EmitOptions::default()).unwrap().diagnostics.len(), 0);
 }
@@ -98,7 +98,7 @@ fn update_shape_signature_cached_result() {
     let program = build_test_program(&fs);
     assert_eq!(program.snapshot.changed_files_set.size(), 2);
     let ctx = Context::default();
-    assert_eq!(program.get().get_semantic_diagnostics(&ctx, None).len(), 0);
+    assert_eq!(program.get_semantic_diagnostics(&ctx, None).len(), 0);
 
     let kind = |name: &str| program.testing_updated_signature_kind(&Path::from(name));
     assert_eq!(kind("/b.ts"), Some(SignatureUpdateKind::ComputedDts));
@@ -139,7 +139,7 @@ fn collect_files_affected_by_changed_default_library() {
     assert!(program.get_program().is_source_file_default_library(lib.path()));
     assert_eq!(program.snapshot.changed_files_set.size(), 1);
     let ctx = Context::default();
-    assert_eq!(program.get().get_semantic_diagnostics(&ctx, None).len(), 0);
+    assert_eq!(program.get_semantic_diagnostics(&ctx, None).len(), 0);
 
     // The library's change affects every other file, so a.ts is rechecked and its declaration signature computed.
     let a = Path::from("/a.ts");

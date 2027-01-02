@@ -200,7 +200,7 @@ impl LanguageService {
     // file_rename.go:109
     fn update_tsconfig_files(
         &self,
-        program: &'static Program,
+        program: &Program,
         change_tracker: &mut change::Tracker,
         old_to_new: &PathUpdater,
         renames: &[(String, String)],
@@ -344,7 +344,7 @@ impl LanguageService {
     // file_rename.go:221
     fn update_imports_for_file_rename(
         &self,
-        program: &'static Program,
+        program: &Program,
         change_tracker: &mut change::Tracker,
         old_to_new: &PathUpdater,
     ) {
@@ -415,7 +415,7 @@ impl LanguageService {
     // We assume the source file did not move to a different program.
     fn get_updated_import_specifier(
         &self,
-        program: &'static Program,
+        program: &Program,
         checker: &mut Checker,
         source_file: P<SourceFile>, // old importing source file
         import_literal: P<Node>,
@@ -476,7 +476,7 @@ impl LanguageService {
 
         modulespecifiers::update_module_specifier(
             &program.options(),
-            program,
+            &**program,
             source_file,
             new_import_from_path,
             import_literal.text(),
@@ -586,7 +586,7 @@ fn get_reference_path_edit(
 
 // file_rename.go:310
 fn get_source_file_to_import(
-    program: &'static Program,
+    program: &Program,
     source_file: P<SourceFile>,
     import_literal: P<Node>,
     old_to_new: &PathUpdater,
@@ -609,7 +609,7 @@ fn get_source_file_to_import(
 // As a fall back for unresolved modules, we'll check every file affected by the rename to see if any of them would match
 // the import specifier, and if so, we'll obtain the updated specifier for that file.
 fn get_updated_import_specifier_from_moved_source_files(
-    program: &'static Program,
+    program: &Program,
     source_file: P<SourceFile>,
     import_literal: P<Node>,
     moved_files: &[MovedFile],
@@ -620,7 +620,7 @@ fn get_updated_import_specifier_from_moved_source_files(
     if let Some(result) = moved_files.iter().find_map(|candidate| {
         let old_specifier = modulespecifiers::update_module_specifier(
             &program.options(),
-            program,
+            &**program,
             source_file,
             importing_source_file_name,
             import_literal.text(),
@@ -634,7 +634,7 @@ fn get_updated_import_specifier_from_moved_source_files(
 
         Some(modulespecifiers::update_module_specifier(
             &program.options(),
-            program,
+            &**program,
             source_file,
             importing_source_file_name,
             import_literal.text(),

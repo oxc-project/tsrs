@@ -70,7 +70,7 @@ impl Shape {
 
 /// The shapes of `files`, which are TypeScript files. One without a declaration output is missing from the result.
 pub(super) fn shapes(
-    program: &'static Program,
+    program: &Program,
     root: &str,
     files: Vec<P<SourceFile>>,
 ) -> FxHashMap<P<SourceFile>, Shape> {
@@ -126,7 +126,7 @@ pub(super) fn module_file(program: &Program, name: &str) -> Option<P<SourceFile>
 }
 
 fn shape(
-    program: &'static Program,
+    program: &Program,
     root: &str,
     file: P<SourceFile>,
     declarations: &str,

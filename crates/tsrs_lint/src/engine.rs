@@ -510,20 +510,20 @@ fn run_with_mode(
 }
 
 struct ProgramOwner {
-    program: &'static Program,
+    program: Arc<Program>,
     free_on_drop: bool,
-    // Dropped after the program is freed.
+    // Dropped after the program (the fields drop in order).
     _content_mappers: Option<ContentMappers>,
 }
 
 impl Drop for ProgramOwner {
     fn drop(&mut self) {
         if !self.free_on_drop {
-            return;
-        }
-        // SAFETY: each program is created once here, is never shared with another version, and all checker handles have been dropped.
-        unsafe {
-            tsrs_compiler::free_program(self.program);
+            #[expect(
+                clippy::mem_forget,
+                reason = "the process exits once its last program is linted, which frees it faster"
+            )]
+            std::mem::forget(Arc::clone(&self.program));
         }
     }
 }
@@ -985,7 +985,7 @@ fn lint_program(
         shared,
         false,
     );
-    let program_ref = program.program;
+    let program_ref = &program.program;
     // A mapper's reports depend on more than the program's files. The mappers can be those of a referenced project.
     let session = session.filter(|_| program_ref.host().content_mapper_project().is_none());
     let mut program_files = Vec::with_capacity(files.len());
@@ -1110,7 +1110,7 @@ fn lint_unmatched(
         shared,
         keep_non_root_ts_local,
     );
-    run_program(program.program, unmatched, payload, options, writer, file_configs, timings)
+    run_program(&program.program, unmatched, payload, options, writer, file_configs, timings)
 }
 
 fn create_program(
@@ -1174,7 +1174,7 @@ fn create_program(
     options.borrow_import_names = !free_on_drop;
     options.suggestions = false;
     options.leaf_files = leaf_files;
-    // The checkers' memory goes back with the program (`free_program`), before the next program's is built.
+    // The checkers' memory goes back with the program (`ProgramOwner`), before the next program's is built.
     options.checker_regions = free_on_drop;
     options.parallel_pool_drop = true;
     // A content mapper changes the files a resolution sees, so its program keeps its resolutions to itself.
@@ -1230,7 +1230,7 @@ fn rayon_num_threads() -> Option<usize> {
 // and stealing remaining work under the fast preset so every checker stays busy while keeping stolen files on the
 // checker that already built their types. Output keeps the order of `files`.
 fn run_program(
-    program: &'static Program,
+    program: &Program,
     files: &[String],
     payload: &Payload,
     options: Options,
@@ -1629,7 +1629,7 @@ fn run_program(
 /// Runs the configured rules on one file. Rules see a content-mapped file's virtual text: a report is kept only when
 /// both its start and its end map into the original file, so reports on code that only the mapper wrote are dropped.
 fn lint_one(
-    program: &'static Program,
+    program: &Program,
     file: P<SourceFile>,
     configured: &[ConfiguredRule],
     options: Options,
@@ -1877,7 +1877,7 @@ thread_local! {
 }
 
 fn lint_file(
-    program: &'static Program,
+    program: &Program,
     file: P<SourceFile>,
     configured: &[ConfiguredRule],
     options: Options,
@@ -1891,7 +1891,7 @@ fn lint_file(
 }
 
 fn run_rules(
-    program: &'static Program,
+    program: &Program,
     file: P<SourceFile>,
     configured: &[ConfiguredRule],
     options: Options,

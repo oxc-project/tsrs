@@ -11,16 +11,18 @@ use super::handlers_types::{GO_NIL_DEREF, go_panic};
 use super::host::{CachedFileScope, CheckerError, CheckerHost, CheckerResult};
 use super::params::{Params, SYMBOL_OWNER_KIND_FILE, SYMBOL_OWNER_KIND_SNAPSHOT, SymbolReference};
 use super::setup::{
-    Setup, SnapshotCtx, file_symbol_response, symbol_owner_file, touching_property_name_at_utf16,
+    Setup, SnapshotCtx, Target, file_symbol_response, symbol_owner_file,
+    touching_property_name_at_utf16,
 };
 use super::symbol_index::source_file_symbol;
 
-fn setup<'h>(host: &'h dyn CheckerHost, p: &Params) -> CheckerResult<Setup<'h>> {
-    Setup::new(host, p.u64("snapshot")?, p.project()?)
+fn target<'h>(host: &'h dyn CheckerHost, p: &Params) -> CheckerResult<Target<'h>> {
+    Target::new(host, p.u64("snapshot")?, p.project()?)
 }
 
 pub fn get_symbol_at_position(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let file = s.source_file(&p.document("file")?)?;
     let node = touching_property_name_at_utf16(file, p.u32("position")?);
     let symbol = s.c().get_symbol_at_location_exported(node);
@@ -28,7 +30,8 @@ pub fn get_symbol_at_position(host: &dyn CheckerHost, p: &Params) -> CheckerResu
 }
 
 pub fn get_symbols_at_positions(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let file = s.source_file(&p.document("file")?)?;
     let positions = p.u32_array("positions")?;
     let mut out = Vec::with_capacity(positions.len());
@@ -41,14 +44,16 @@ pub fn get_symbols_at_positions(host: &dyn CheckerHost, p: &Params) -> CheckerRe
 }
 
 pub fn get_symbol_at_location(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let node = s.resolve_node(p.string("location")?)?;
     let symbol = s.c().get_symbol_at_location_exported(node);
     s.opt_symbol_response(symbol)
 }
 
 pub fn get_symbols_at_locations(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let locations = p.string_array("locations")?;
     let mut out = Vec::with_capacity(locations.len());
     for loc in locations {
@@ -60,14 +65,16 @@ pub fn get_symbols_at_locations(host: &dyn CheckerHost, p: &Params) -> CheckerRe
 }
 
 pub fn get_symbol_of_source_file(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let file = s.source_file(&p.document("file")?)?;
     let symbol = s.c().get_symbol_at_location_exported(file.as_node());
     s.opt_symbol_response(symbol)
 }
 
 pub fn get_symbols_of_source_files(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let files = p.documents("files")?;
     let mut out = Vec::with_capacity(files.len());
     for f in &files {
@@ -90,7 +97,8 @@ pub fn get_type_of_symbol(
     p: &Params,
     query: SymbolTypeQuery,
 ) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let t = match query {
         SymbolTypeQuery::TypeOf => s.c().get_type_of_symbol_exported(symbol),
@@ -101,7 +109,8 @@ pub fn get_type_of_symbol(
 }
 
 pub fn get_types_of_symbols(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let refs = p.symbol_refs("symbols")?;
     let mut out = Vec::with_capacity(refs.len());
     for r in &refs {
@@ -113,7 +122,8 @@ pub fn get_types_of_symbols(host: &dyn CheckerHost, p: &Params) -> CheckerResult
 }
 
 pub fn resolve_name(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let file = p.opt_document("file")?;
     let location =
         s.resolve_location(p.string("location")?, file.as_ref(), p.opt_u32("position")?)?;
@@ -126,7 +136,8 @@ pub fn resolve_name(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> 
 }
 
 pub fn get_symbols_in_scope(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let file = p.opt_document("file")?;
     let location =
         s.resolve_location(p.string("location")?, file.as_ref(), p.opt_u32("position")?)?;
@@ -142,7 +153,8 @@ pub fn get_shorthand_assignment_value_symbol(
     host: &dyn CheckerHost,
     p: &Params,
 ) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let node = s.resolve_node(p.string("location")?)?;
     let symbol = s.c().get_shorthand_assignment_value_symbol(Some(node));
     s.opt_symbol_response(symbol)
@@ -152,7 +164,8 @@ pub fn get_export_specifier_local_target_symbol(
     host: &dyn CheckerHost,
     p: &Params,
 ) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let node = s.resolve_node(p.string("location")?)?;
     let symbol = s.c().get_export_specifier_local_target_symbol(node);
     s.opt_symbol_response(symbol)
@@ -169,7 +182,8 @@ pub enum AliasQuery {
 }
 
 pub fn alias_query(host: &dyn CheckerHost, p: &Params, query: AliasQuery) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let result = match query {
         AliasQuery::Aliased => Some(s.c().get_aliased_symbol(symbol)),
@@ -187,7 +201,8 @@ pub fn get_symbol_of_node(
     p: &Params,
     declaration: bool,
 ) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let node = s.resolve_node(p.string("location")?)?;
     let symbol = if declaration {
         s.c().get_symbol_of_declaration_exported(node)
@@ -198,7 +213,8 @@ pub fn get_symbol_of_node(
 }
 
 pub fn get_symbol_flags(host: &dyn CheckerHost, params: &Params) -> CheckerResult<Value> {
-    let mut checker = setup(host, params)?;
+    let target = target(host, params)?;
+    let mut checker = target.setup()?;
     let symbol = checker.resolve_symbol(&params.symbol_ref("symbol")?)?;
     let flags =
         checker.c().get_symbol_flags_exported(symbol, params.bool("excludeTypeOnlyMeanings")?);
@@ -206,13 +222,15 @@ pub fn get_symbol_flags(host: &dyn CheckerHost, params: &Params) -> CheckerResul
 }
 
 pub fn get_fully_qualified_name(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     Ok(Value::String(s.c().get_fully_qualified_name_exported(symbol)))
 }
 
 pub fn get_exports_of_module(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let mut exports = s.c().get_exports_of_module_exported(symbol);
     if exports.is_empty() {
@@ -223,7 +241,8 @@ pub fn get_exports_of_module(host: &dyn CheckerHost, p: &Params) -> CheckerResul
 }
 
 pub fn get_member_in_module_exports(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let member = s.c().try_get_member_in_module_exports(
         &tsrs_core::stringutil::encode_js_string(p.string("name")?),
@@ -233,7 +252,8 @@ pub fn get_member_in_module_exports(host: &dyn CheckerHost, p: &Params) -> Check
 }
 
 pub fn get_jsdoc_tags(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let s = setup(host, p)?;
+    let target = target(host, p)?;
+    let s = target.setup()?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let tags = tsrs_ls::get_symbol_jsdoc_tags(Some(symbol));
     if tags.is_empty() {
@@ -250,20 +270,23 @@ pub fn get_jsdoc_tags(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value
 }
 
 pub fn get_documentation_comment(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     Ok(Value::String(tsrs_ls::get_symbol_documentation_comment(s.c(), Some(symbol))))
 }
 
 pub fn is_readonly_symbol(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     Ok(Value::Bool(s.c().is_readonly_symbol_exported(symbol)))
 }
 
 // handleIsImplementationOfOverload returns whether a function-like declaration is the implementation signature of a set of overloads.
 pub fn is_implementation_of_overload(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let node = s.resolve_node(p.string("location")?)?;
     if !tsrs_ast::is_function_like(node) {
         return Ok(Value::Bool(false));
@@ -277,7 +300,8 @@ pub fn get_property_symbol_of_destructuring_assignment(
     host: &dyn CheckerHost,
     p: &Params,
 ) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let node = s.resolve_node(p.string("location")?)?;
     // Go's GetPropertySymbolOfDestructuringAssignment panics when the location has no grandparent
     // (`location.Parent.Parent`, then `IsArrayLiteralExpression(nil)`) and, once a destructuring pattern has a
@@ -323,7 +347,8 @@ fn has_text(node: P<Node>) -> bool {
 
 // handleGetAmbientModules returns all ambient modules declared in the program `declare module "foo" { ... }`.
 pub fn get_ambient_modules(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let mut modules = s.c().get_ambient_modules();
     if modules.is_empty() {
         return Ok(Value::Array(Vec::new())); // Go nil slice: json/v2 encodes []
@@ -339,7 +364,8 @@ pub fn get_references_to_symbol_in_file(
     host: &dyn CheckerHost,
     p: &Params,
 ) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let file = s.source_file(&p.document("file")?)?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let refs = s.c().get_references_to_symbol_in_file(file, symbol);
@@ -479,7 +505,8 @@ pub fn symbol_table_property(
         Owner::Snapshot(sd) => {
             drop(sd);
             // Tables of snapshot-owned symbols may contain symbols from several files: checker ordering.
-            let mut s = Setup::new(host, r.snapshot, r.project)?;
+            let target = Target::new(host, r.snapshot, r.project)?;
+            let mut s = target.setup()?;
             sort_by_checker(&mut s, &mut symbols);
             s.symbols_response(&symbols)
         }

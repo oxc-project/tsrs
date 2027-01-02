@@ -1307,7 +1307,7 @@ fn dynamic_content_mapper_in_project() {
     utils.fs().write_file("/home/project/mapper.config.json", r#"{ "version": 2 }"#).unwrap();
     session.did_change_watched_files(&ctx(), &[changed("/home/project/mapper.config.json")]);
     let language_service = session.get_language_service(&ctx(), &main).unwrap();
-    assert!(!std::ptr::eq(language_service.get_program(), program));
+    assert!(!Arc::ptr_eq(language_service.get_program(), program));
     let mapped_file = language_service.get_program().get_source_file("/home/project/app.box");
     assert!(mapped_file.is_some());
     assert!(!mapped_file.unwrap().is_content_mapper_failure_stub());
@@ -1420,7 +1420,7 @@ fn dynamic_content_mapper_refreshes_for_saved_overlay() {
         let language_service = session.get_language_service(&ctx(), &main).unwrap();
         assert_eq!(lifecycle.closes.load(Ordering::SeqCst), closes + 1, "{name}");
         assert_eq!(lifecycle.opens.load(Ordering::SeqCst), opens + 1, "{name}");
-        assert!(!std::ptr::eq(language_service.get_program(), program), "{name}");
+        assert!(!Arc::ptr_eq(language_service.get_program(), program), "{name}");
 
         session.did_save_file(&ctx(), main.clone());
         session.did_change_watched_files(&ctx(), &[changed("/home/project/main.ts")]);

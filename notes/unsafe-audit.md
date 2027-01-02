@@ -38,9 +38,9 @@ are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
 | site | why safe code can misuse it | #646 work package |
 | --- | --- | --- |
 | `P::get` (`tsrs_core/src/ptr.rs`, both the pointer and the compressed form) | a safe fn returns `&'static T` for a handle whose region or recycled block can be freed; every other `'static` view of arena data derives from it | the root; stays until regions or handles carry an owner (after milestone 1) |
-| `new_program`, `Program::reuse_program` (`tsrs_compiler/src/program.rs`) | a safe fn returns `&'static Program` that `free_program` later frees; 152 signatures carry that view | program ownership (milestone 1): an owner type with `Drop` |
+| `new_program`, `Program::reuse_program` (`tsrs_compiler/src/program.rs`) | removed: both return `Arc<Program>`. The checkers hold `Arc<dyn tsrs_checker::Program>` on the part of the program without the checker pool (`ProgramCore`), so no cycle forms, and the signatures that took `&'static Program` borrow it or clone the `Arc` | done |
 | `assume_static` (`tsrs_project/src/extendedconfigcache.rs`) and its three call sites in `configfileregistrybuilder.rs` | removed: `tsrs_module::DefaultResolver<'h>` borrows its host and config parsing takes `&dyn ParseConfigHost`, so the project system passes its builder directly; the same change removed the per-call host leaks in `tsrs_compiler/src/host.rs`, `tsrs_api/src/session.rs` and the leak / `from_raw` pair in `tsrs_api/src/module_resolution.rs` | done |
-| `assume_static` (`tsrs_ls/src/autoimport/registry.rs`) and `clone_registry_in_scratch` | a lifetime transmute of the clone host; sound while every derived value dies in the update's scratch region | blocked on program/checker ownership: the alias resolver built from the host is handed to `new_checker(&'static dyn Program)`, and `wrapvfs::wrap` / `get_package_realpath_funcs` take `&'static dyn FS` |
+| `assume_static` (`tsrs_ls/src/autoimport/registry.rs`) and `clone_registry_in_scratch` | a lifetime transmute of the clone host; sound while every derived value dies in the update's scratch region | the alias resolver is an `Arc` now, but `new_checker` takes an `Arc<dyn Program>` that must be `'static`, and the resolver borrows the host; `wrapvfs::wrap` / `get_package_realpath_funcs` take `&'static dyn FS` |
 | `FrozenCell::borrow` / `borrow_mut` and its `Sync` (`tsrs_core/src/frozen.rs`) | a `RefCell` API without a borrow flag in release builds; the owner rule is checked only with `checked-cells`. Two of its three users moved to std locks (the `SourceFile` JSDoc caches: a `OnceLock` and an `RwLock`ed map; `TsConfigSourceFile`: two `Mutex`es) and `borrow_mut_locked` is gone; `SymbolTable` is the one user left | thread-sharing invariants (after milestone 1). The honest fix for `SymbolTable` is a borrow flag, and the flag is not free: `checked-cells` (the atomic counter always on) costs +5.3% single-threaded instructions on webpack (5/5 pairs), +2.5% on typeorm (3/5, noisy), +3.9% / +3.6% across all threads at default checkers, +0.5% peak RSS. Readers pay, so it wants an owner-based design (the binder holds the table until the file is bound, checkers write only tables they created), not a counter. Miri cannot see this, the checked build can |
 | `Send` / `Sync` for `P<T>`, `SP<T>`, `ThinSlice<T>`, `StaticSlicePtr<T>`, `SlicePair<A, B>` (`tsrs_core/src/ptr.rs`) | by decree: safe code can hand a checker-owned object to another thread | same |
 
@@ -58,9 +58,13 @@ are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
     (`tsrs_module::ResolutionHostRef`), so they are dropped with their last user. `free_unshared_program`,
     `SharedProgramData`, `free_project_reference_file_mapper` and the leaks they reclaimed are gone. Unlike the
     closed #668, nothing is leaked and then reclaimed.
-  - **Left: `free_program` for `Program` itself.** Checker handles borrow their pool, but a pool inside a
-    `&'static Program` still gives `CheckerHandle<'static>`, and the checkers hold `&'static dyn Program` back. A safe
-    owner needs the signatures that take `&'static Program` to borrow it instead.
+  - **Done for `Program` itself.** `Program` is a checker pool and an `Arc<ProgramCore>`. Checkers and external pools
+    share the core only, so nothing refers back to the pool and the last `Arc<Program>` frees both. `free_program` is
+    gone. A single CLI run still leaves its program to process exit (`mem::forget` of an `Arc`). This frees the
+    program's heap data only: the handles into its regions are still `'static` (`P::get`), so a program kept past its
+    regions must not be read.
+  - **Left: `Program::drop_replaced` / `free_replaced` for the incremental snapshot.** A snapshot is a `P` shared with
+    the program that reuses it; the two free only the snapshot now.
 - **Checker handles (`CheckerHandle::from_raw` and its derefs, `checkerPool::create_release`,
   `get_persistent_checker`, `View::checker`, the API's `node_index_table` / `encode_source_file`).** A handle borrows
   its pool (`CheckerHandle<'pool>`), so dropping an owned pool while a checker is held no longer compiles, and the

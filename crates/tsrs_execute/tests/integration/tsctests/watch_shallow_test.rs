@@ -873,6 +873,7 @@ fn build_watch_frees_replaced_configs() {
         let host = std::sync::Arc::downgrade(before_program.host());
         let holders = host.strong_count();
         assert!(holders > 1);
+        drop(before_program);
         let config = format!(
             r#"{{"compilerOptions":{{"composite":true,"strict":{strict}}},"include":["*.ts"]}}"#
         );

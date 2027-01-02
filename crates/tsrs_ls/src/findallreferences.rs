@@ -924,7 +924,7 @@ impl LanguageService {
     pub(crate) fn provide_symbols_and_entries_at_position(
         &self,
         ctx: &Context,
-        program: &'static Program,
+        program: &Program,
         source_file: P<SourceFile>,
         position: u32,
         is_rename: bool,
@@ -1020,7 +1020,7 @@ impl LanguageService {
         ctx: &Context,
         position: u32,
         node: P<Node>,
-        program: &'static Program,
+        program: &Program,
         is_rename: bool,
         implementations: bool,
         search_cache: &SearchCache,
@@ -1608,7 +1608,7 @@ impl LanguageService {
     // findallreferences.go:1149
     fn merge_references(
         &self,
-        program: &'static Program,
+        program: &Program,
         references_to_merge: Vec<Vec<SymbolAndEntries>>,
     ) -> Vec<SymbolAndEntries> {
         let mut result: Vec<SymbolAndEntries> = Vec::new();
@@ -1767,7 +1767,7 @@ impl LanguageService {
         ctx: &Context,
         position: u32,
         node: P<Node>,
-        program: &'static Program,
+        program: &Program,
         source_files: &[P<SourceFile>],
         options: RefOptions,
         search_cache: &SearchCache,
@@ -2012,7 +2012,7 @@ impl LanguageService {
         &self,
         ctx: &Context,
         symbol: Option<P<Symbol>>,
-        program: &'static Program,
+        program: &Program,
         source_files: &[P<SourceFile>],
         checker: &mut Checker,
         options: RefOptions,
@@ -2451,7 +2451,7 @@ pub fn find_first_jsx_node(root: P<Node>) -> Option<P<Node>> {
 // findallreferences.go:1718
 pub fn get_references_for_non_module(
     _referenced_file: P<SourceFile>,
-    _program: &'static Program,
+    _program: &Program,
 ) -> Vec<Rc<ReferenceEntry>> {
     // !!! not implemented
     Vec::new()
@@ -2478,7 +2478,7 @@ impl LanguageService {
     // findallreferences.go:1735
     fn get_referenced_symbols_for_module(
         checker: &mut Checker,
-        program: &'static Program,
+        program: &Program,
         symbol: P<Symbol>,
         exclude_import_type_of_export_equals: bool,
         source_files: &[P<SourceFile>],
@@ -2631,7 +2631,7 @@ pub fn get_special_search_kind(node: Option<P<Node>>) -> &'static str {
 // findallreferences.go:1853
 pub fn get_referenced_symbols_for_symbol(
     ctx: &Context,
-    program: &'static Program,
+    program: &Program,
     original_symbol: P<Symbol>,
     node: Option<P<Node>>,
     source_files: &[P<SourceFile>],
@@ -2788,7 +2788,7 @@ impl SearchCache {
     pub fn direct_imports(
         &self,
         ctx: &Context,
-        program: &'static Program,
+        program: &Program,
         source_files: &[P<SourceFile>],
         checker: &mut Checker,
     ) -> Rc<DirectImportsMap> {
@@ -2845,7 +2845,7 @@ pub struct RefState<'a> {
     special_search_kind: &'static str, // "none", "constructor", or "class"
     checker: &'a mut Checker,
     ctx: &'a Context,
-    program: &'static Program,
+    program: &'a Program,
     search_meaning: SemanticMeaning,
     options: RefOptions,
     result: Vec<SymbolAndEntries>,
@@ -2862,7 +2862,7 @@ pub struct RefState<'a> {
 // findallreferences.go:1926
 pub fn new_state<'a>(
     ctx: &'a Context,
-    program: &'static Program,
+    program: &'a Program,
     source_files: &'a [P<SourceFile>],
     source_files_set: &'a Set<String>,
     node: Option<P<Node>>,

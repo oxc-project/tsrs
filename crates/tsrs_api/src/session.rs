@@ -90,9 +90,9 @@ impl Drop for SnapshotData {
 
 impl SnapshotData {
     /// Go `snapshotData.getProgram`.
-    pub fn get_program(&self, project_handle: ProjectHandle) -> ApiResult<&'static Program> {
+    pub fn get_program(&self, project_handle: ProjectHandle) -> ApiResult<Arc<Program>> {
         let proj = self.get_project(project_handle)?;
-        proj.get_program().ok_or_else(|| ApiError::client("project has no program"))
+        proj.get_program().cloned().ok_or_else(|| ApiError::client("project has no program"))
     }
 
     /// Go `snapshotData.getProject`.

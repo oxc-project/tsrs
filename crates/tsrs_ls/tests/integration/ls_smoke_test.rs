@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use tsrs_compiler::{CompilerHost, Program, ProgramOptions, new_compiler_host, new_program};
+use tsrs_compiler::{CompilerHost, ProgramOptions, new_compiler_host, new_program};
 use tsrs_core::P;
 use tsrs_core::context::Context;
 use tsrs_lsproto as lsproto;
@@ -99,7 +99,7 @@ fn setup_with(files: &[(&str, &str)], vs: bool) -> (LanguageService, Context) {
     assert_eq!(diagnostics, [] as [tsrs_core::P<tsrs_ast::Diagnostic>; 0]);
     let host: Arc<dyn CompilerHost> =
         new_compiler_host("/", std::sync::Arc::clone(&fs), &bundled::lib_path(), None, None, None);
-    let program: &'static Program = new_program(
+    let program = new_program(
         &tsrs_compiler::Context::default(),
         ProgramOptions::new(P::new(config.unwrap()), host),
     )

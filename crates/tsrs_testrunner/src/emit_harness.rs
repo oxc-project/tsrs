@@ -16,7 +16,7 @@ use tsrs_tsoptions::{ParsedCommandLine, outputpaths};
 use tsrs_vfs::{Entries, FS, FileInfo};
 
 use crate::baseline::NO_CONTENT;
-use crate::compile::{CompilationResult, convert_diagnostics};
+use crate::compile::{CompilationResult, TestProgram, convert_diagnostics};
 use crate::harnessutil::{HarnessOptions, TestFile};
 use crate::tsbaseline;
 
@@ -108,7 +108,7 @@ pub(crate) fn compile_files_with_host_emit(
     config: P<ParsedCommandLine>,
     harness_options: &HarnessOptions,
     create_program: &crate::compile::CreateProgram,
-) -> (Vec<P<tsrs_ast::Diagnostic>>, &'static compiler::Program, compiler::EmitResult) {
+) -> (Vec<P<tsrs_ast::Diagnostic>>, TestProgram, compiler::EmitResult) {
     let ctx = &compiler::Context::default();
 
     let mut pre_errors = Vec::new();
@@ -136,7 +136,7 @@ pub(crate) fn compile_files_with_host_emit(
         ctx,
         host,
         pre_config,
-        pre_program,
+        &pre_program,
         &harness_options.check_order,
         create_program,
     ));
@@ -154,7 +154,7 @@ pub(crate) fn compile_files_with_host_emit(
         ctx,
         host,
         config,
-        post_program,
+        &post_program,
         &harness_options.check_order,
         create_program,
     );
@@ -166,7 +166,7 @@ pub(crate) fn compile_files_with_host_emit(
         ctx,
         host,
         config,
-        post_program,
+        &post_program,
         &harness_options.check_order,
         create_program,
     ));
@@ -206,13 +206,13 @@ pub(crate) fn compile_files_with_host_emit(
         errors.push(diag);
     }
 
-    (errors, post_program.program(), emit_result)
+    (errors, post_program, emit_result)
 }
 
 // harnessutil.go:746 (the output part of newCompilationResult)
 pub(crate) fn new_emit_outputs(
     recorder: &OutputRecorderFS,
-    program: &'static compiler::Program,
+    program: &compiler::Program,
     options: &CompilerOptions,
     host: &dyn CompilerHost,
     emit_result: compiler::EmitResult,
@@ -294,7 +294,7 @@ pub(crate) fn new_emit_outputs(
 
 // harnessutil.go:836
 fn get_output_path(
-    program: &'static compiler::Program,
+    program: &compiler::Program,
     options: &CompilerOptions,
     host: &dyn CompilerHost,
     path: &str,
@@ -331,7 +331,7 @@ fn get_output_path(
         }
     }
     if ext == tspath::get_declaration_emit_extension_for_path(&path) {
-        let declaration_path = outputpaths::change_to_declaration_extension(&file_path, program);
+        let declaration_path = outputpaths::change_to_declaration_extension(&file_path, &**program);
         return tspath::combine_paths(
             &tspath::get_directory_path(&path),
             &[&tspath::get_base_file_name(&declaration_path)],
@@ -442,7 +442,7 @@ pub(crate) fn do_js_emit_baseline(
     let decl_file_context =
         prepare_declaration_compilation_context(to_be_compiled, other_files, result, options)?;
     if let Some((decl_input_files, decl_other_files)) = decl_file_context {
-        let tsconfig = result.program.command_line().config_file.map(|config_file| {
+        let tsconfig = result.program.program().command_line().config_file.map(|config_file| {
             let mut c = tsrs_tsoptions::new_parsed_command_line(
                 P::new(tsrs_core::CompilerOptions::default()),
                 Vec::new(),
@@ -451,7 +451,7 @@ pub(crate) fn do_js_emit_baseline(
             );
             c.config_file = Some(config_file);
             c.parsed_config.content_mappers =
-                Arc::clone(&result.program.command_line().parsed_config.content_mappers);
+                Arc::clone(&result.program.program().command_line().parsed_config.content_mappers);
             P::new(c)
         });
         let decl_result =
@@ -540,7 +540,7 @@ fn prepare_declaration_compilation_context(
     options: &CompilerOptions,
 ) -> Result<Option<(Vec<TestFile>, Vec<TestFile>)>, String> {
     let outputs = result.emit.as_ref().unwrap();
-    let program = result.program;
+    let program = result.program.program();
     if options.declaration.is_true() && result.diagnostics.is_empty() {
         if options.emit_declaration_only.is_true() {
             if !outputs.js.is_empty() {
@@ -581,7 +581,7 @@ fn prepare_declaration_compilation_context(
         };
 
         let d_ts_file_name =
-            outputpaths::change_to_declaration_extension(&source_file_name, program);
+            outputpaths::change_to_declaration_extension(&source_file_name, &**program);
         Ok(outputs.dts.get(&d_ts_file_name).cloned())
     };
 

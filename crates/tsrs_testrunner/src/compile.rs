@@ -138,7 +138,7 @@ enum Compiled {
 pub(crate) struct CompilationResult {
     pub(crate) diagnostics: Vec<P<Diagnostic>>,
     options: &'static CompilerOptions,
-    pub(crate) program: &'static compiler::Program,
+    pub(crate) program: TestProgram,
     harness_options: HarnessOptions,
     pub(crate) host: Arc<dyn CompilerHost>,
     pub(crate) tsconfig: Option<P<ParsedCommandLine>>,
@@ -360,8 +360,13 @@ fn compile_files_ex(
         &create_program_like,
     );
     let options = program.options().get();
-    let emit =
-        crate::emit_harness::new_emit_outputs(&recorder, program, options, &*host, emit_result);
+    let emit = crate::emit_harness::new_emit_outputs(
+        &recorder,
+        program.program(),
+        options,
+        &*host,
+        emit_result,
+    );
     let result = CompilationResult {
         diagnostics,
         options,
@@ -395,11 +400,22 @@ impl tsrs_incremental::BuildInfoReader for TestBuildInfoReader {
     }
 }
 
+/// A program of the harness: the compiler's, or the `incremental` one around it.
+pub(crate) struct TestProgram {
+    program: Arc<dyn compiler::ProgramLike>,
+    pub(crate) compiler: Arc<compiler::Program>,
+}
+
+impl std::ops::Deref for TestProgram {
+    type Target = dyn compiler::ProgramLike;
+
+    fn deref(&self) -> &Self::Target {
+        &*self.program
+    }
+}
+
 // harnessutil.go:1148 (createProgram), used by the emit harness.
-fn create_program_like(
-    host: Arc<dyn CompilerHost>,
-    config: P<ParsedCommandLine>,
-) -> &'static dyn compiler::ProgramLike {
+fn create_program_like(host: Arc<dyn CompilerHost>, config: P<ParsedCommandLine>) -> TestProgram {
     create_program_with_checkers(host, config, None, false)
 }
 
@@ -411,23 +427,26 @@ pub(crate) fn create_program_with_checkers(
     config: P<ParsedCommandLine>,
     assign_checkers: Option<compiler::AssignCheckers>,
     checker_regions: bool,
-) -> &'static dyn compiler::ProgramLike {
+) -> TestProgram {
     let program = create_program(Arc::clone(&host), config, assign_checkers, checker_regions);
     if config.compiler_options().unwrap().incremental.is_true() {
         let reader = TestBuildInfoReader {
             inner: tsrs_incremental::new_build_info_reader(Arc::clone(&host)),
         };
         let old_program = tsrs_incremental::read_build_info_program(config, &reader, &*host);
-        let incremental_program = tsrs_incremental::new_program(
+        let incremental = tsrs_incremental::new_program(
             program,
-            old_program,
+            old_program.as_deref(),
             tsrs_incremental::create_host(host),
             None,
             false,
         );
-        return Box::leak(Box::new(incremental_program.get()));
+        return TestProgram {
+            compiler: Arc::clone(incremental.get_program()),
+            program: incremental,
+        };
     }
-    Box::leak(Box::new(program))
+    TestProgram { compiler: Arc::clone(&program), program }
 }
 
 // harnessutil.go:1153 (createProgramWithCheckers) without the incremental wrapper.
@@ -436,7 +455,7 @@ fn create_program(
     config: P<ParsedCommandLine>,
     assign_checkers: Option<compiler::AssignCheckers>,
     checker_regions: bool,
-) -> &'static compiler::Program {
+) -> Arc<compiler::Program> {
     let mut opts = compiler::ProgramOptions::new(config, host);
     if program_is_single_threaded() {
         opts.single_threaded = Tristate::True;
@@ -449,8 +468,7 @@ fn create_program(
 
 // How the harness makes a program: createProgram (an `incremental` program is wrapped in the emit harness, see
 // `create_program_like`).
-pub(crate) type CreateProgram =
-    dyn Fn(Arc<dyn CompilerHost>, P<ParsedCommandLine>) -> &'static dyn compiler::ProgramLike;
+pub(crate) type CreateProgram = dyn Fn(Arc<dyn CompilerHost>, P<ParsedCommandLine>) -> TestProgram;
 
 // harnessutil.go:740
 // getCheckerDiagnostics returns the semantic and global diagnostics of
@@ -459,7 +477,7 @@ pub(crate) fn get_checker_diagnostics(
     ctx: &compiler::Context,
     host: &Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
-    program: &dyn compiler::ProgramLike,
+    program: &TestProgram,
     order: &str,
     create_program: &CreateProgram,
 ) -> Vec<P<Diagnostic>> {
@@ -517,7 +535,7 @@ pub(crate) fn emit_in_order(
     ctx: &compiler::Context,
     host: &Arc<dyn CompilerHost>,
     config: P<ParsedCommandLine>,
-    program: &dyn compiler::ProgramLike,
+    program: &TestProgram,
     order: &str,
     create_program: &CreateProgram,
 ) -> compiler::EmitResult {
@@ -573,7 +591,7 @@ pub(crate) fn emit_in_order(
     match order {
         "reverse" => {
             for &file in files.iter().rev() {
-                emit_file(program, file);
+                emit_file(&**program, file);
             }
         }
         "isolated" => {
@@ -582,7 +600,7 @@ pub(crate) fn emit_in_order(
                 let isolated_file = isolated
                     .get_source_file(file.file_name())
                     .expect("a program over the same files has the file");
-                emit_file(isolated, isolated_file);
+                emit_file(&*isolated, isolated_file);
             }
         }
         _ => panic!("unknown check order {order}"),
@@ -617,12 +635,8 @@ fn query_nodes(c: &mut tsrs_checker::Checker, file: P<SourceFile>) {
 // makeEditorRequests asks for signature help at every argument of each of
 // files, its inlay hints, then hover over every name, innermost and last
 // first.
-fn make_editor_requests(
-    ctx: &compiler::Context,
-    program: &dyn compiler::ProgramLike,
-    files: &[P<SourceFile>],
-) {
-    let lang = checkorderfuzz_ls::fuzz_language_service(program.program());
+fn make_editor_requests(ctx: &compiler::Context, program: &TestProgram, files: &[P<SourceFile>]) {
+    let lang = checkorderfuzz_ls::fuzz_language_service(&program.compiler);
     for &file in files.iter().rev() {
         let mut nodes = checkorderfuzz::fuzz_nodes(file);
         nodes.retain(|n| !ast::position_is_synthesized(n.pos()));
@@ -714,7 +728,9 @@ fn run_single_config_test(item: &TestItem, table: &OptionTable) -> Outcome {
         .get_source_files()
         .iter()
         .copied()
-        .filter_map(|file| result.program.get_content_mapper(file).map(|mapper| (file, mapper)))
+        .filter_map(|file| {
+            result.program.compiler.get_content_mapper(file).map(|mapper| (file, mapper))
+        })
         .collect::<Vec<_>>();
     let is_mapped = |name: &str| mapped.iter().any(|(file, _)| file.file_name() == name);
     if !mapped.is_empty() {
@@ -858,7 +874,7 @@ fn verify_types_and_symbols(
     if crate::extra_baselines() == 0 || result.harness_options.no_types_and_symbols {
         return None;
     }
-    let program = result.program;
+    let program = result.program.program();
     let all_files: Vec<TestFile> = to_be_compiled
         .iter()
         .chain(other_files)
@@ -887,7 +903,7 @@ fn verify_source_maps(result: &CompilationResult) -> Option<compiler_runner::Sou
         return None;
     }
     let outputs = result.emit.as_ref()?;
-    let program = result.program;
+    let program = result.program.program();
     let get_program_source_text =
         |name: &str| program.get_source_file(name).map(|f| f.original_text().to_string());
     let get_source_map_record = || {

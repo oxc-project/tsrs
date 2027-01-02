@@ -32,7 +32,7 @@ bitflags::bitflags! {
 pub struct MissingMemberFixer<'a> {
     change_tracker: &'a change::Tracker,
     type_checker: &'a mut Checker,
-    program: &'static Program,
+    program: &'a Program,
     preferences: UserPreferences,
     import_adder: Option<&'a mut (dyn ImportAdder + 'static)>,
     #[expect(
@@ -45,7 +45,7 @@ pub struct MissingMemberFixer<'a> {
 // codeactions_missingmemberfixer.go:35
 pub fn new_missing_member_fixer<'a>(
     change_tracker: &'a change::Tracker,
-    program: &'static Program,
+    program: &'a Program,
     type_checker: &'a mut Checker,
     preferences: UserPreferences,
     import_adder: Option<&'a mut (dyn ImportAdder + 'static)>,

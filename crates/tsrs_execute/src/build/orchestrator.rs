@@ -1129,14 +1129,10 @@ impl Orchestrator {
                 // Keep the free thread's overlap with building, but bound the completed programs it retains when
                 // builders outpace it. Watch-mode frees still run in FIFO order (`Freer::run`).
                 self.freer.run_bounded(4, move || BuildTask::free_built_program(program, regions));
-            } else if let (true, Some(program)) = (self.api_mode.load(Ordering::SeqCst), program) {
-                // API builds free each project's program once it is built (its arenas go with the task region when
-                // the orchestrator is freed; this frees the heap side: program, checkers, processed data). It is a
-                // full build that shares nothing, and nothing reads it after its task (statistics and diagnostics are
-                // already taken).
-                // SAFETY: see above; no checker handle of it is held.
-                unsafe { tsrs_compiler::free_program(program.get_program()) };
             }
+            // API builds free each project's program here once it is built, as the last reference to it is dropped (the
+            // program, its checkers and its processed data; its arenas go with the task region when the orchestrator is
+            // freed).
             // In watch mode the task keeps the program as the old state of its next build, which drops it
             // (`BuildTask::compile_and_emit`).
         }
@@ -1363,7 +1359,7 @@ impl Orchestrator {
     // the programs the job reads stay unchanged and alive while it runs.
     fn start_signature_job(&'static self) {
         let order = self.order.lock().unwrap().clone();
-        let programs: Vec<P<tsrs_incremental::Program>> = order
+        let programs: Vec<Arc<tsrs_incremental::Program>> = order
             .iter()
             .filter_map(|config| self.get_task(&self.to_path(config)).watch_incremental_program())
             .collect();
@@ -1885,8 +1881,7 @@ impl OrchestratorWatcher {
     pub fn project(
         &self,
         config: &str,
-    ) -> (Option<P<tsrs_tsoptions::ParsedCommandLine>>, Option<&'static tsrs_compiler::Program>)
-    {
+    ) -> (Option<P<tsrs_tsoptions::ParsedCommandLine>>, Option<Arc<tsrs_compiler::Program>>) {
         let task = self.0.get_task(&self.0.to_path(config));
         (task.resolved_opt(), task.watch_program())
     }

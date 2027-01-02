@@ -210,8 +210,8 @@ pub(crate) fn fuzz_check_order(
         let mut rng = Rand::new_pcg(seed, stream);
         // The queries name nodes of this program, which lives until the seed's last trial.
         let query_program =
-            FuzzProgram(create_program_with_checkers(Arc::clone(host), fuzz_config, None, false));
-        let mut queries = fuzz_queries(query_program.0, &mut rng);
+            create_program_with_checkers(Arc::clone(host), fuzz_config, None, false);
+        let mut queries = fuzz_queries(&*query_program, &mut rng);
         let assign = fuzz_assign_checkers(&mut rng);
         let diverges = |queries: &[FuzzQuery]| {
             !fuzz_diff(&expected, &fuzz_run(ctx, host, fuzz_config, assign.clone(), queries))
@@ -225,13 +225,8 @@ pub(crate) fn fuzz_check_order(
             write!(b, "check order fuzzing with TS_CHECK_ORDER_FUZZ_SEED={seed} changed results");
         if let Some(assign) = &assign {
             b.push_str(" with files checked by checkers:\n");
-            let owner = FuzzProgram(create_program_with_checkers(
-                Arc::clone(host),
-                fuzz_config,
-                None,
-                false,
-            ));
-            let program = owner.0.program();
+            let program =
+                create_program_with_checkers(Arc::clone(host), fuzz_config, None, false).compiler;
             let files = program.get_source_files();
             for (i, c) in assign(files).into_iter().enumerate() {
                 if !program.is_source_file_default_library(files[i].path()) {
@@ -516,22 +511,6 @@ fn fuzz_assign_checkers(rng: &mut Rand) -> Option<AssignCheckers> {
     }))
 }
 
-// tsrs-only: a program of the fuzzing, freed when this is dropped (Go's garbage collector takes it once nothing refers
-// to it). A minimized divergence makes hundreds of programs for one test, which would otherwise all stay. What the
-// fuzzing keeps of a program is owned text (FuzzResult, the report); the nodes its queries name belong to a program
-// that outlives them (`query_program`). Trial programs put their checkers in regions of their own
-// (`create_program_with_checkers`), which the program gives back; their trees stay with the thread's arenas.
-struct FuzzProgram(&'static dyn ProgramLike);
-
-impl Drop for FuzzProgram {
-    fn drop(&mut self) {
-        // SAFETY: `create_program_with_checkers` made the program for this value alone, and it shares nothing with
-        // another program. Everything taken from it (checker handles, the language service, node lists, queries) is
-        // dropped before it: they are made after it, in the same scope.
-        unsafe { compiler::free_program(self.0.program()) };
-    }
-}
-
 // fuzzRun answers queries, given in the files of the program that
 // fuzzQueries was given, in a fresh program, then returns its results.
 fn fuzz_run(
@@ -541,16 +520,17 @@ fn fuzz_run(
     assign: Option<AssignCheckers>,
     queries: &[FuzzQuery],
 ) -> FuzzResult {
-    let owner = FuzzProgram(create_program_with_checkers(Arc::clone(host), config, assign, true));
-    let program = owner.0;
-    let files = fuzz_checked_files(program);
+    // Dropping the program gives back the regions its checkers are in. A minimized divergence makes hundreds of them, whose
+    // trees stay with the thread's arenas.
+    let program = create_program_with_checkers(Arc::clone(host), config, assign, true);
+    let files = fuzz_checked_files(&*program);
     // Queries name nodes of another program over the same files, so find
     // the same nodes here by their index.
     let mut nodes_by_file: FxHashMap<String, Vec<P<Node>>> = FxHashMap::default();
     for &file in &files {
         nodes_by_file.insert(file.file_name().to_string(), fuzz_nodes(file));
     }
-    let lang = FUZZ_LS.then(|| fuzz_language_service(program.program()));
+    let lang = FUZZ_LS.then(|| fuzz_language_service(&program.compiler));
     for q in queries {
         let file = program.get_source_file(q.file.file_name());
         match q.kind {

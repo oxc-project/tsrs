@@ -153,7 +153,7 @@ fn run(s: &Value) -> Value {
                 file,
                 &to,
                 &options,
-                program,
+                &**program,
                 &prefs,
                 modulespecifiers::ModuleSpecifierOptions { override_import_mode },
                 false,

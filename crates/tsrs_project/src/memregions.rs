@@ -22,9 +22,11 @@ use tsrs_core::arena::Region;
 use crate::checkerpool::CheckerPoolImpl;
 
 pub struct ProgramOwner {
-    program: &'static Program,
+    program: Arc<Program>,
     checker_pool: Option<Arc<CheckerPoolImpl>>,
-    // Dropped in this order after `drop` freed the checkers and the program.
+    // Dropped in this order, after `drop` freed the checkers and the program's reference (above) went. The last project
+    // value referring to the program is gone then: no snapshot, language service or held checker can reach it (see the
+    // file comment).
     region: Region,
     pub(crate) base: Region,
     files: Vec<Region>,
@@ -32,7 +34,7 @@ pub struct ProgramOwner {
 
 impl ProgramOwner {
     pub(crate) fn new(
-        program: &'static Program,
+        program: Arc<Program>,
         checker_pool: Option<Arc<CheckerPoolImpl>>,
         region: Region,
         base: Region,
@@ -66,9 +68,6 @@ impl Drop for ProgramOwner {
         if let Some(pool) = &self.checker_pool {
             pool.free_checkers();
         }
-        // SAFETY: the last project value referring to the program is being dropped: no snapshot, language service or
-        // held checker can reach it (see the file comment).
-        unsafe { tsrs_compiler::free_program(self.program) };
     }
 }
 

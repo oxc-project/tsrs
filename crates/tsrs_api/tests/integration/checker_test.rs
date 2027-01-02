@@ -157,12 +157,13 @@ impl TestHost {
         }
     }
 
-    fn program(&self) -> &'static Program {
+    fn program(&self) -> Arc<Program> {
         self.snapshot
             .project_collection
             .get_project_by_handle(self.project)
             .unwrap()
             .get_program()
+            .cloned()
             .unwrap()
     }
 
@@ -222,7 +223,8 @@ impl TestHost {
     /// read while holding the checker as a request does.
     fn api_checker_arena_bytes(&self) -> usize {
         let ctx = with_checker_lifetime(&self.context(), CheckerLifetime::API);
-        let _checker = self.program().get_type_checker(&ctx);
+        let program = self.program();
+        let _checker = program.get_type_checker(&ctx);
         tsrs_core::ptr::arena_used_bytes()
     }
 }
@@ -289,11 +291,7 @@ impl CheckerHost for TestHost {
         Ok(format!("{}.{}.{}", idx + 1, node.kind() as i16, file.path().as_str()))
     }
 
-    fn resolve_node_handle(
-        &self,
-        program: &'static Program,
-        handle: &str,
-    ) -> CheckerResult<P<Node>> {
+    fn resolve_node_handle(&self, program: &Program, handle: &str) -> CheckerResult<P<Node>> {
         let mut parts = handle.splitn(3, '.');
         let (Some(idx), Some(_kind), Some(path)) = (parts.next(), parts.next(), parts.next())
         else {

@@ -195,7 +195,7 @@ pub trait CommandLineTesting: Sync {
         _m_times_cache: Option<&MTimesCache>,
     ) {
     }
-    fn on_program(&self, _program: P<tsrs_incremental::Program>) {}
+    fn on_program(&self, _program: &tsrs_incremental::Program) {}
     // tsrs-only: the watch computes placeholder signatures after each cycle (watcher.rs `start_signature_job`), on the
     // cycle's thread, before the next edit. Off by default, as Go has no such step.
     fn run_signature_job(&self) -> bool {

@@ -4,7 +4,8 @@ use std::time::{Duration, Instant};
 use rustc_hash::FxHashMap;
 use tsrs_ast::{Diagnostic, SourceFile};
 use tsrs_compiler::{
-    Checker, CheckerHandle, CheckerPool, PooledChecker, Program, sort_and_deduplicate_diagnostics,
+    Checker, CheckerHandle, CheckerPool, PooledChecker, ProgramCore,
+    sort_and_deduplicate_diagnostics,
 };
 use tsrs_core::arena::{Region, RegionScope};
 use tsrs_core::context::{CheckerLifetime, Context, get_checker_lifetime, get_request_id};
@@ -91,7 +92,7 @@ impl Semaphore {
 //     Never idle-cleaned.
 pub struct CheckerPoolImpl {
     opts: CheckerPoolOptions,
-    program: &'static Program,
+    program: Arc<ProgramCore>,
 
     mu: Mutex<CheckerPoolState>,
 
@@ -230,7 +231,7 @@ pub fn accumulate_global_diagnostics(all: &[P<Diagnostic>]) -> Vec<P<Diagnostic>
 // checkerpool.go:84
 pub fn new_checker_pool(
     mut opts: CheckerPoolOptions,
-    program: &'static Program,
+    program: Arc<ProgramCore>,
     log: Option<Box<dyn Fn(&str) + Send + Sync>>,
 ) -> Arc<CheckerPoolImpl> {
     if opts.max_checkers == 0 {
@@ -295,7 +296,7 @@ impl CheckerPoolImpl {
         let region = Region::new(1 << 20);
         let mut checker = {
             let _scope = region.enter();
-            PooledChecker::new(tsrs_checker::new_checker(self.program))
+            PooledChecker::new(tsrs_checker::new_checker(Arc::<ProgramCore>::clone(&self.program)))
         };
         self.instances.lock().unwrap().insert(
             checker.as_non_null().as_ptr() as usize,

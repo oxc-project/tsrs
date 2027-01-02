@@ -344,6 +344,18 @@ fn is_node_prefix_of(shorter: P<Node>, longer: P<Node>) -> bool {
     }
     false
 }
+/// typescript-eslint only extends chains from these expressions, so literals,
+/// type assertions and `this` never start a chain.
+fn is_chain_base(node: P<Node>) -> bool {
+    matches!(
+        unwrap_for_comparison(node).kind(),
+        Kind::Identifier
+            | Kind::PropertyAccessExpression
+            | Kind::ElementAccessExpression
+            | Kind::CallExpression
+            | Kind::MetaProperty
+    )
+}
 fn is_inside_jsx(mut node: Option<P<Node>>) -> bool {
     while let Some(n) = node {
         if ast::is_function_like_declaration(n) {
@@ -731,7 +743,7 @@ impl ChainProcessor<'_, '_> {
         if are_nodes_structurally_equal(left, right) {
             C::Equal
         } else if is_node_prefix_of(left, right) {
-            C::Subset
+            if is_chain_base(left) { C::Subset } else { C::Invalid }
         } else if is_node_prefix_of(right, left) {
             C::Superset
         } else {
@@ -1181,7 +1193,13 @@ impl ChainProcessor<'_, '_> {
             if is_access(left) && is_access(right) || !is_access(left) && !is_access(right) {
                 return Operand::invalid(node);
             }
-            return Operand::new(Comparison, node, if is_access(right) { right } else { left });
+            let compared_expr = if is_access(right) { right } else { left };
+            // Like typescript-eslint, don't extend a chain through a comparison whose
+            // compared side already has its own optional chain.
+            if ast::is_optional_chain(compared_expr) {
+                return Operand::invalid(node);
+            }
+            return Operand::new(Comparison, node, compared_expr);
         }
         Operand::new(Plain, node, unwrapped)
     }
@@ -1578,27 +1596,6 @@ impl ChainProcessor<'_, '_> {
         {
             return Vec::new();
         }
-        if chain.len() == 2 {
-            let second = chain[1];
-            if second.compared_expr.is_some_and(|n| self.contains_optional_chain(n)) {
-                let a = self.flatten_for_fix(first.compared_expr.unwrap());
-                let b = self.flatten_for_fix(second.compared_expr.unwrap_or(second.node));
-                let redundant = b.len() == a.len() + 1
-                    && a.iter().zip(&b).all(|(a, b)| a.text == b.text && a.optional == b.optional)
-                    && b.last().unwrap().optional;
-                if !redundant
-                    && b.len() > a.len()
-                    && !a.is_empty()
-                    && a.iter().zip(&b).all(|(a, b)| a.text == b.text)
-                    && b[a.len()..].iter().any(|p| p.optional)
-                {
-                    return Vec::new();
-                }
-                if second.typ == Comparison && redundant {
-                    return Vec::new();
-                }
-            }
-        }
         if first.typ == Plain && first.compared_expr.is_some_and(|n| self.get_type_info(n).has_void)
         {
             return Vec::new();
@@ -1609,14 +1606,7 @@ impl ChainProcessor<'_, '_> {
         {
             return Vec::new();
         }
-        for (i, op) in chain.iter().enumerate() {
-            if op.typ == Plain
-                && i == 0
-                && self.would_change_return_type(op.compared_expr.unwrap())
-                && !self.opts.unsafe_fixes
-            {
-                return Vec::new();
-            }
+        for op in chain {
             if op.typ == TypeofCheck
                 && op.compared_expr.is_some_and(|n| !self.includes_nullish(n))
                 && chain.len() == 2
@@ -1995,7 +1985,7 @@ impl ChainProcessor<'_, '_> {
             return Vec::new();
         }
         for op in &chain {
-            if matches!(op.typ, Plain | Not)
+            if op.typ == Plain
                 && self.would_change_return_type(op.compared_expr.unwrap())
                 && !self.opts.unsafe_fixes
             {

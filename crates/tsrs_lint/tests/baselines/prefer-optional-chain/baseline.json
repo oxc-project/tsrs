@@ -5115,6 +5115,103 @@
           "Diagnostics": []
         },
         {
+          "Code": "'x' && 'x'.length;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "1 && (1).toFixed();",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "true && true.toString();",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const s: 'x' | undefined; (s as 'x') && (s as 'x').length;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const s: 'x' | undefined; (<'x'>s) && (<'x'>s).length;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const s: '' | 'x'; s && s.length;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const flag: { done: boolean } | null; flag == null || flag.done;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const thing: true; thing && thing.toString();",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowPotentiallyUnsafeFixesThatModifyTheReturnTypeIKnowWhatImDoing": false,
+            "checkAny": true,
+            "checkBigInt": true,
+            "checkBoolean": false,
+            "checkNumber": true,
+            "checkString": true,
+            "checkUnknown": true,
+            "requireNullish": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "// 1\ndeclare const foo: {bar: number} | null | undefined;\nfoo !== null && foo.bar;",
           "Only": false,
           "Skip": false,
@@ -7905,6 +8002,50 @@
           "Options": null,
           "TSConfig": "",
           "Tsx": true,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const o: { lockfile?: { kind: string } } | undefined; o === undefined || o.lockfile?.kind !== \"x\";",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const o: { lockfile?: { kind: string } } | undefined; !o || o.lockfile?.kind !== \"x\";",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const f: { m?: () => number } | undefined; !f || f.m?.() !== 1;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "declare const g: { a?: { b?: number } } | undefined; !g || 1 !== g.a?.b;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
           "Files": {},
           "Diagnostics": []
         }
@@ -15587,6 +15728,13 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 0,
                 "end": 22
@@ -15599,14 +15747,7 @@
                     "end": 22
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "prefer-optional-chain",
-              "message": {
-                "id": "preferOptionalChain",
-                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
-              },
-              "file_path": "file.ts"
+              ]
             }
           ]
         },
@@ -15634,6 +15775,15 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 0,
+                "end": 27
+              },
               "fixes": [
                 {
                   "text": "foo?.bar != undefined",
@@ -15644,16 +15794,7 @@
                 }
               ],
               "kind": 0,
-              "rule": "prefer-optional-chain",
-              "message": {
-                "id": "preferOptionalChain",
-                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 0,
-                "end": 27
-              }
+              "rule": "prefer-optional-chain"
             }
           ]
         },
@@ -16615,15 +16756,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "fixes": [
-                {
-                  "text": "foo?.bar != null",
-                  "range": {
-                    "pos": 0,
-                    "end": 30
-                  }
-                }
-              ],
               "kind": 0,
               "rule": "prefer-optional-chain",
               "message": {
@@ -16634,7 +16766,16 @@
               "range": {
                 "pos": 0,
                 "end": 30
-              }
+              },
+              "fixes": [
+                {
+                  "text": "foo?.bar != null",
+                  "range": {
+                    "pos": 0,
+                    "end": 30
+                  }
+                }
+              ]
             }
           ]
         },
@@ -38979,15 +39120,14 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "prefer-optional-chain",
               "message": {
                 "id": "preferOptionalChain",
                 "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
               },
               "file_path": "file.ts",
               "range": {
-                "end": 71,
-                "pos": 59
+                "pos": 59,
+                "end": 71
               },
               "fixes": [
                 {
@@ -38998,7 +39138,8 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "prefer-optional-chain"
             }
           ]
         },
@@ -42510,6 +42651,545 @@
                   "range": {
                     "pos": 51,
                     "end": 59
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "declare const g: { a?: { b?: string } } | undefined; g && g.a?.b;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const g: { a?: { b?: string } } | undefined; g?.a?.b;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "g?.a?.b",
+                  "range": {
+                    "pos": 53,
+                    "end": 64
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 53,
+                "end": 64
+              }
+            }
+          ]
+        },
+        {
+          "Code": "declare const g: { a?: { c?: { d: number } } } | undefined; g && g.a?.c?.d;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const g: { a?: { c?: { d: number } } } | undefined; g?.a?.c?.d;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "g?.a?.c?.d",
+                  "range": {
+                    "pos": 60,
+                    "end": 74
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 60,
+                "end": 74
+              }
+            }
+          ]
+        },
+        {
+          "Code": "declare const t: { translations?: { name: string }[] } | undefined; t && t.translations?.[0]?.name;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const t: { translations?: { name: string }[] } | undefined; t?.translations?.[0]?.name;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "end": 98,
+                "pos": 68
+              },
+              "fixes": [
+                {
+                  "text": "t?.translations?.[0]?.name",
+                  "range": {
+                    "pos": 68,
+                    "end": 98
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "declare const g: { a?: { b?: number } } | undefined; g && g.a?.b !== undefined;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const g: { a?: { b?: number } } | undefined; g?.a?.b !== undefined;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "end": 78,
+                "pos": 53
+              },
+              "fixes": [
+                {
+                  "text": "g?.a?.b !== undefined",
+                  "range": {
+                    "pos": 53,
+                    "end": 78
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "declare const g: { a?: { b?: number } } | undefined; g && g.a?.b != null;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const g: { a?: { b?: number } } | undefined; g?.a?.b != null;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 53,
+                "end": 72
+              },
+              "fixes": [
+                {
+                  "text": "g?.a?.b != null",
+                  "range": {
+                    "pos": 53,
+                    "end": 72
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "declare const g: { a?: { c?: { d?: number } } } | undefined; !g || !g.a || g.a.c?.d !== 1;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const g: { a?: { c?: { d?: number } } } | undefined; !g?.a || g.a.c?.d !== 1;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 61,
+                "end": 89
+              },
+              "fixes": [
+                {
+                  "text": "!g?.a",
+                  "range": {
+                    "end": 71,
+                    "pos": 61
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "declare const thing: true; thing && thing.toString();",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "optionalChainSuggest",
+                  "Output": "declare const thing: true; thing?.toString();"
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 27,
+                "end": 52
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "optionalChainSuggest",
+                    "description": "Change to an optional chain."
+                  },
+                  "fixes": [
+                    {
+                      "text": "thing?.toString()",
+                      "range": {
+                        "pos": 27,
+                        "end": 52
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "declare const s: 'x'; s && s.length;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "optionalChainSuggest",
+                  "Output": "declare const s: 'x'; s?.length;"
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 22,
+                "end": 35
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "optionalChainSuggest",
+                    "description": "Change to an optional chain."
+                  },
+                  "fixes": [
+                    {
+                      "text": "s?.length",
+                      "range": {
+                        "pos": 22,
+                        "end": 35
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "declare const thing: true; !thing || !thing.toString();",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const thing: true; !thing?.toString();"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 27,
+                "end": 54
+              },
+              "fixes": [
+                {
+                  "text": "!thing?.toString()",
+                  "range": {
+                    "pos": 27,
+                    "end": 54
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "declare const box: { flag: boolean } | null; box == null || !box.flag;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const box: { flag: boolean } | null; !box?.flag;"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 45,
+                "end": 69
+              },
+              "fixes": [
+                {
+                  "text": "!box?.flag",
+                  "range": {
+                    "end": 69,
+                    "pos": 45
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const addr: { region?: string | null };\ndeclare const region: string;\n!addr.region || !addr.region.toLowerCase().includes(region);\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const addr: { region?: string | null };\ndeclare const region: string;\n!addr.region?.toLowerCase().includes(region);\n"
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferOptionalChain",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "prefer-optional-chain",
+              "message": {
+                "id": "preferOptionalChain",
+                "description": "Prefer using an optional chain expression instead, as it's more concise and easier to read."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 79,
+                "end": 138
+              },
+              "fixes": [
+                {
+                  "text": "!addr.region?.toLowerCase().includes(region)",
+                  "range": {
+                    "pos": 79,
+                    "end": 138
                   }
                 }
               ]

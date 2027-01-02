@@ -255,6 +255,12 @@ fn rebuilt_project_host_does_not_keep_files_its_build_swept_from_the_cache() {
         snapshot.project_collection.configured_project(&Path::from("/b/tsconfig.json")).unwrap();
     assert!(project.program.as_ref().unwrap().get_source_file("/b/old.ts").is_none());
     assert!(snapshot.fs.cache_files.get(&old_path).is_none(), "the rebuild sweeps old.ts");
+    // The first build's loader frees its resolver, which holds that build's compiler host, on a helper thread that
+    // `wait_for_background_tasks` does not wait for.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while cached_old.strong_count() > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     assert!(
         cached_old.upgrade().is_none(),
         "the rebuilt project's compiler host must not keep the swept old.ts"

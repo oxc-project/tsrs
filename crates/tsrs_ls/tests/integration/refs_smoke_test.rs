@@ -4,7 +4,6 @@
 // `tsgo-ref --lsp -stdio` with testdata/refs_smoke/drive.mjs (`node drive.mjs <dir with a.ts b.ts tsconfig.json>
 // reqs.json`), with the project directory replaced by `/`.
 
-use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
 
 use tsrs_compiler::{
@@ -132,7 +131,7 @@ impl ParseConfigHost for ParseConfigHostImpl {
 // gets another checker. Call hierarchy acquires checkers while holding one, as Go does.
 struct TestPoolState {
     program: Arc<ProgramCore>,
-    slots: Mutex<Vec<(PooledChecker, bool)>>,
+    idle: Mutex<Vec<PooledChecker>>,
 }
 
 struct TestPool(&'static TestPoolState);
@@ -144,28 +143,10 @@ impl CheckerPool for TestPool {
         _file: Option<P<tsrs_ast::SourceFile>>,
     ) -> CheckerHandle<'_> {
         let state = self.0;
-        let mut slots = state.slots.lock().unwrap();
-        let index = if let Some(index) = slots.iter().position(|(_, held)| !held) {
-            index
-        } else {
-            slots.push((
-                PooledChecker::new(tsrs_checker::new_checker(Arc::<ProgramCore>::clone(
-                    &state.program,
-                ))),
-                false,
-            ));
-            slots.len() - 1
-        };
-        slots[index].1 = true;
-        let checker: NonNull<tsrs_compiler::Checker> = slots[index].0.as_non_null();
-        drop(slots);
-        // SAFETY: the checker is boxed (stable address), never removed from `slots`, and marked held until the
-        // release function runs, so nothing else hands it out meanwhile (single-threaded test).
-        unsafe {
-            CheckerHandle::from_raw(self, checker, move || {
-                state.slots.lock().unwrap()[index].1 = false;
-            })
-        }
+        let checker = state.idle.lock().unwrap().pop().unwrap_or_else(|| {
+            PooledChecker::new(tsrs_checker::new_checker(Arc::<ProgramCore>::clone(&state.program)))
+        });
+        CheckerHandle::from_pool(checker, |checker| state.idle.lock().unwrap().push(checker))
     }
 }
 
@@ -189,7 +170,7 @@ fn setup(d: &Dataset) -> (LanguageService, Arc<Converters>, Context) {
     let mut options = ProgramOptions::new(P::new(config.unwrap()), host);
     options.create_checker_pool = Some(Arc::new(|program: Arc<ProgramCore>| {
         let state: &'static TestPoolState =
-            Box::leak(Box::new(TestPoolState { program, slots: Mutex::new(Vec::new()) }));
+            Box::leak(Box::new(TestPoolState { program, idle: Mutex::new(Vec::new()) }));
         Box::new(TestPool(state)) as Box<dyn CheckerPool>
     }));
     let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();

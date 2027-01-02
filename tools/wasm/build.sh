@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
 # Builds the WebAssembly module (crates/tsrs_wasm) into npm/tsrs-wasm/tsrs.wasm and checks it.
 #   tools/wasm/build.sh                 release with opt-level s, then wasm-opt -Os
+#   tools/wasm/build.sh api             the API module (crates/tsrs_wasm_api) into npm/tsrs-wasm/tsrs-api.wasm
 #   OPT=z tools/wasm/build.sh           opt-level z (wasm-opt --flatten --rereloop -Oz -Oz)
 #   OPT=s tools/wasm/build.sh           opt-level s + -C llvm-args=-inlinehint-threshold=150 (wasm-opt -Os)
 #   WASM_OPT=none tools/wasm/build.sh   skip wasm-opt (fast development builds)
 #   OUT=<file>                          also copy the module there
 # Fails when a build path (worktree, $HOME, cargo registry, rust sysroot) is left in the module, when the module
-# imports anything but tsrs_host.{fs,fs_take} and wasi_snapshot_preview1.*, or when it imports thread-spawn.
+# imports anything but its own tsrs_host functions and wasi_snapshot_preview1.*, or when it imports thread-spawn.
 # notes/wasm-build.md has the sizes and how the settings were chosen.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 ROOT=$PWD
+case "${1:-}" in
+  "") PKG=tsrs_wasm; NAME=tsrs; HOST_IMPORTS="fs fs_take" ;;
+  api) PKG=tsrs_wasm_api; NAME=tsrs-api; HOST_IMPORTS="call_client panic" ;;
+  *) echo "usage: tools/wasm/build.sh [api]" >&2; exit 2 ;;
+esac
 OPT=${OPT:-s}
 CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 SYSROOT=$(rustc --print sysroot)
@@ -32,14 +38,14 @@ CARGO_PROFILE_RELEASE_OPT_LEVEL="$wasm_opt_level" \
   CARGO_PROFILE_RELEASE_DEBUG=false \
   CARGO_PROFILE_RELEASE_STRIP=debuginfo \
   CARGO_TARGET_WASM32_WASIP1_RUSTFLAGS="$flags" \
-  cargo build --release -p tsrs_wasm --target wasm32-wasip1 --locked
-RAW="$TARGET_DIR/wasm32-wasip1/release/tsrs_wasm.wasm"
+  cargo build --release -p "$PKG" --target wasm32-wasip1 --locked
+RAW="$TARGET_DIR/wasm32-wasip1/release/$PKG.wasm"
 WORK="$TARGET_DIR/wasm-build"
 mkdir -p "$WORK"
-cp "$RAW" "$WORK/tsrs.raw.wasm"
+cp "$RAW" "$WORK/$NAME.raw.wasm"
 
 if [ "${WASM_OPT:-}" = none ]; then
-  cp "$RAW" "$WORK/tsrs.wasm"
+  cp "$RAW" "$WORK/$NAME.wasm"
 else
   # The features rustc enabled, from the module's target_features section.
   features=$(node -e '
@@ -55,9 +61,9 @@ else
     console.log(out.join(" "));' "$RAW")
   if [ "$OPT" = z ]; then passes="--flatten --rereloop -Oz -Oz"; else passes="-Os"; fi
   # shellcheck disable=SC2086 # word splitting of the flag lists is intended
-  wasm-opt $features $passes --strip-debug --strip-producers "$RAW" -o "$WORK/tsrs.wasm"
+  wasm-opt $features $passes --strip-debug --strip-producers "$RAW" -o "$WORK/$NAME.wasm"
 fi
-MOD="$WORK/tsrs.wasm"
+MOD="$WORK/$NAME.wasm"
 
 # Leak check: no build path may remain.
 for prefix in "$ROOT" "$HOME" "$CARGO_HOME" "$SYSROOT"; do
@@ -73,13 +79,13 @@ node -e '
   const wasi = [];
   let bad = false;
   for (const i of WebAssembly.Module.imports(m)) {
-    if (i.module === "tsrs_host" && (i.name === "fs" || i.name === "fs_take")) continue;
+    if (i.module === "tsrs_host" && process.argv[2].split(" ").includes(i.name)) continue;
     if (i.module === "wasi_snapshot_preview1") { wasi.push(i.name); continue; }
     console.error("error: unexpected import " + i.module + "." + i.name); bad = true;
   }
   if (wasi.includes("thread-spawn") || WebAssembly.Module.imports(m).some((i) => i.name === "thread-spawn")) { console.error("error: thread-spawn import"); bad = true; }
   console.log("WASI imports: " + wasi.join(" "));
-  process.exit(bad ? 1 : 0);' "$MOD"
+  process.exit(bad ? 1 : 0);' "$MOD" "$HOST_IMPORTS"
 
 size() {
   # gzip -9 and brotli quality 11 (node's zlib; no brotli binary needed).
@@ -90,7 +96,7 @@ size() {
     console.log(process.argv[2].padEnd(20) + " raw " + String(b.length).padStart(10) + "  gzip -9 " + String(gz).padStart(10) + "  brotli -q 11 " + String(br).padStart(10));' "$1" "$2"
 }
 echo "opt-level $OPT"
-size "$WORK/tsrs.raw.wasm" "before wasm-opt"
+size "$WORK/$NAME.raw.wasm" "before wasm-opt"
 size "$MOD" "after wasm-opt"
 libs=$(node --input-type=module -e '
 import fs from "node:fs"; import path from "node:path";
@@ -98,6 +104,6 @@ const root = "crates/tsrs_vfs/src/bundled";
 const source = fs.readFileSync(path.join(root, "embed_generated.rs"), "utf8");
 console.log([...source.matchAll(/include_str!\("([^\"]+)"\)/g)].reduce((total, m) => total + fs.statSync(path.join(root, m[1])).size, 0));')
 echo "embedded libs: $libs bytes raw"
-cp "$MOD" npm/tsrs-wasm/tsrs.wasm
+cp "$MOD" "npm/tsrs-wasm/$NAME.wasm"
 if [ -n "${OUT:-}" ]; then cp "$MOD" "$OUT"; fi
-echo "wrote npm/tsrs-wasm/tsrs.wasm"
+echo "wrote npm/tsrs-wasm/$NAME.wasm"

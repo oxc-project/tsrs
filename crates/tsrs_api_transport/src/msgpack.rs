@@ -1,8 +1,7 @@
 // Port of tsc/internal/api/protocol_msgpack.go: the custom MessagePack tuple framing
 // [MessageType, method (bin), payload (bin)] used by the synchronous `--api` server. The readers and writers
 // below are Go's `messagePackTransport` (`ReadTuple`, `WriteTuple`) with `TupleProtocol`'s message mapping on
-// top; Go's `TupleTransport` seam, which lets the WebAssembly reactor pass tuples without framing, has no
-// counterpart.
+// top; the WebAssembly reactor passes the same tuples without framing (conn_reactor.rs).
 
 use std::io::{BufReader, BufWriter, Read, Write};
 
@@ -241,13 +240,7 @@ impl<W: Write + Send> ProtocolWriter for MessagePackWriter<W> {
 
     fn write_response(&mut self, id: &Id, result: &Response) -> Result<(), TransportError> {
         let method = id.text();
-        let payload: &[u8] = match result {
-            // json.Marshal of a json.Value validates it.
-            Response::Json(json) => {
-                crate::jsonrpc::validate_json(json).map_err(TransportError::Protocol)?.as_bytes()
-            }
-            Response::ValidJson(json) | Response::Binary(json) => json,
-        };
+        let payload = result.payload().map_err(TransportError::Protocol)?;
         self.write_tuple(MessageType::Response, method.as_bytes(), payload)
     }
 

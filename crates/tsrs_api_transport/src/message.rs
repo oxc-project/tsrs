@@ -124,6 +124,20 @@ impl Response {
         Response::Json(b"null".to_vec())
     }
 
+    /// The payload of a `MessagePack` response tuple. json.Marshal of a json.Value validates it.
+    pub(crate) fn payload(&self) -> Result<&[u8], String> {
+        match self {
+            Response::Json(json) => crate::jsonrpc::validate_json(json).map(str::as_bytes),
+            Response::ValidJson(bytes) | Response::Binary(bytes) => Ok(bytes),
+        }
+    }
+
+    pub(crate) fn into_payload(self) -> Result<Vec<u8>, String> {
+        self.payload()?;
+        let (Response::Json(bytes) | Response::ValidJson(bytes) | Response::Binary(bytes)) = self;
+        Ok(bytes)
+    }
+
     pub fn json<T: serde::Serialize + ?Sized>(value: &T) -> Result<Response, ApiError> {
         serde_json::to_vec(value)
             .map(Response::Json)

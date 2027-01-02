@@ -16,6 +16,7 @@ node_modules/
 npm/tsrs/dist/
 npm/tsrs/tsconfig.tsbuildinfo
 npm/tsrs-wasm/tsrs.wasm
+npm/tsrs-wasm/tsrs-api.wasm
 playground/dist/
 playground/public/js/
 playground/public/css/

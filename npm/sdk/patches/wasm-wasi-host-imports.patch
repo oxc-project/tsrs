@@ -1,0 +1,40 @@
+tsrs patch to microsoft/TypeScript@715a8bf8d11b packages/typescript/src/wasm/wasi.ts
+(applied by npm/sdk/sync-upstream.mjs; the selected original is recorded in npm/tsrs/UPSTREAM.json "patchedFiles").
+
+tsrs's API module (crates/tsrs_wasm_api) needs two imports beside WASI. `tsrs_host.call_client` asks the instance's
+transport to run a callback (wasm-transport-client-calls.patch). `tsrs_host.panic` throws a Rust panic's message, which
+the transport treats like any other exception from an export: the instance is unusable afterwards. Upstream's module
+imports only WASI and ignores both.
+--- a/packages/typescript/src/wasm/wasi.ts
++++ b/packages/typescript/src/wasm/wasi.ts
+@@ -31,6 +31,9 @@
+         options?: { stream?: boolean | undefined; },
+     ): string;
+ }
++
++// tsrs patch (npm/sdk/patches/wasm-wasi-host-imports.patch): how each instance's transport answers a callback.
++export const clientCallHandlers: WeakMap<object, () => void> = new WeakMap();
+ 
+ const errnoSuccess = 0;
+ const errnoBadFileDescriptor = 8;
+@@ -271,11 +274,20 @@
+         random_get: randomGet,
+         sched_yield: () => errnoSuccess,
+         sock_accept: unsupported,
++    };
++
++    // tsrs patch (npm/sdk/patches/wasm-wasi-host-imports.patch): tsrs's module imports these two; upstream's does not.
++    const tsrsHost = {
++        call_client: () => clientCallHandlers.get(instance!.exports)!(),
++        panic(messagePointer: number, messageLength: number) {
++            throw new Error(new TextDecoder().decode(new Uint8Array(getMemory().buffer, messagePointer >>> 0, messageLength)));
++        },
+     };
+ 
+     return {
+         imports: {
+             wasi_snapshot_preview1: wasi,
++            tsrs_host: tsrsHost,
+         },
+         initialize(value) {
+             instance = value;

@@ -1,6 +1,7 @@
 // Go `time.AfterFunc` / `(*time.Timer).Reset` / `Stop` (no Go file: docs/LSP.md "Threading model" maps Go's
 // timers to one timer thread with a deadline heap). Callbacks run on the background workers (Go: each in its own
-// goroutine), so a slow callback does not delay other timers.
+// goroutine), so a slow callback does not delay other timers. Without threads (`tsrs_core::NO_THREADS`) the host calls
+// `run_expired_timers` between requests.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
@@ -26,6 +27,33 @@ struct TimerThread {
     wake: Condvar,
 }
 
+impl TimerState {
+    // Takes the callback of the earliest timer whose deadline `now` has reached. The heap also holds entries of timers
+    // that were stopped or re-armed since; they are dropped.
+    fn take_expired(&mut self, now: Instant) -> Option<Callback> {
+        while let Some(&Reverse((deadline, id, generation))) = self.heap.peek()
+            && deadline <= now
+        {
+            self.heap.pop();
+            if self.pending.get(&id).is_some_and(|(g, _)| *g == generation) {
+                return self.pending.remove(&id).map(|(_, f)| f);
+            }
+        }
+        None
+    }
+}
+
+/// Runs the callbacks of the timers whose deadline has passed, on this thread.
+pub fn run_expired_timers() {
+    let t = timer_thread();
+    loop {
+        // The lock is released before the callback, which may re-arm its timer.
+        let expired = t.st.lock().unwrap().take_expired(Instant::now());
+        let Some(f) = expired else { return };
+        f();
+    }
+}
+
 #[expect(
     clippy::infinite_loop,
     reason = "the process-wide timer thread waits for deadlines until process exit"
@@ -42,30 +70,24 @@ fn timer_thread() -> &'static TimerThread {
             }),
             wake: Condvar::new(),
         }));
+        if tsrs_core::NO_THREADS {
+            return t;
+        }
         std::thread::Builder::new()
             .name("project-timers".to_string())
             .spawn(move || {
                 let mut st = t.st.lock().unwrap();
                 loop {
                     let now = Instant::now();
-                    match st.heap.peek().copied() {
-                        None => st = t.wake.wait(st).unwrap(),
-                        Some(Reverse((deadline, id, generation))) => {
-                            if deadline > now {
-                                st = t.wake.wait_timeout(st, deadline - now).unwrap().0;
-                                continue;
-                            }
-                            st.heap.pop();
-                            let fire = match st.pending.get(&id) {
-                                Some((g, f)) if *g == generation => Some(Arc::clone(f)),
-                                _ => None,
-                            };
-                            if let Some(f) = fire {
-                                st.pending.remove(&id);
-                                go(move || f());
-                            }
-                        }
+                    if let Some(f) = st.take_expired(now) {
+                        go(move || f());
+                        continue;
                     }
+                    let deadline = st.heap.peek().map(|Reverse((deadline, ..))| *deadline);
+                    st = match deadline {
+                        None => t.wake.wait(st).unwrap(),
+                        Some(deadline) => t.wake.wait_timeout(st, deadline - now).unwrap().0,
+                    };
                 }
             })
             .expect("failed to spawn timer thread");

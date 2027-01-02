@@ -2,6 +2,7 @@ mod base64_test;
 mod conn;
 mod go_frames;
 mod node_roundtrip;
+mod reactor;
 mod reentrancy;
 mod stdio_test;
 mod strictjson_oracle;

@@ -8,6 +8,7 @@ import {
     encodeWtf8,
     Wtf8Decoder,
 } from "../api/node/wtf8.ts";
+import { clientCallHandlers } from "./wasi.ts";
 
 export interface WasmReactorExports {
     memory: { readonly buffer: ArrayBufferLike; };
@@ -156,6 +157,7 @@ export class WasmTransport {
             activeTransports.set(this.exports, transports);
         }
         transports.add(this);
+        clientCallHandlers.set(this.exports, () => this.answerCall());
     }
 
     /**
@@ -363,6 +365,22 @@ export class WasmTransport {
                 }
             }
         });
+    }
+
+    // tsrs patch (npm/sdk/patches/wasm-transport-client-calls.patch): tsrs's module cannot suspend a request, so it asks
+    // for a callback through an import, and the reply must be sent before that returns.
+    private answerCall(): void {
+        this.invokeCallback(this.readResponseMethod(), this.readResponsePayloadText());
+        const frame = this.stack.pop();
+        if (frame?.kind !== "call") {
+            // A nested request ended the instance, or the callback closed the transport. Either settled every frame.
+            throw this.isPoisoned() ? createPoisonedError(poisonedExports.get(this.exports)) : new Error("The TypeScript WASM transport is closed");
+        }
+        const reply = frame.reply ?? {
+            type: MessageType.CallError,
+            payload: encoder.encode(`The ${frame.method} callback returned a promise, which the tsrs WASM module cannot wait for`),
+        };
+        this.send(reply.type, frame.method, reply.payload);
     }
 
     private abort(error: Error): void {

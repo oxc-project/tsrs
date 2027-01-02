@@ -34,6 +34,16 @@
             "patch": "npm/sdk/patches/async-client-connection-loss.patch",
             "patchSha256": "7fcb7a76897716ded1d3b6e949172b9107e36f2101f381daa47a1e1a20741e43"
         },
+        "src/wasm/transport.ts": {
+            "upstreamSha256": "22ca388ed709d2f440236418268d8f94f7788ad391abfd2d7638dcb06346aac7",
+            "patch": "npm/sdk/patches/wasm-transport-client-calls.patch",
+            "patchSha256": "82ce4f2e51ee10ee8953ad3cef00e0faff84a0005d1bcae50409bfb70ce57c9a"
+        },
+        "src/wasm/wasi.ts": {
+            "upstreamSha256": "33e5411111322227b737467b819d2619545387875bc855755b6e182fd36ad5c2",
+            "patch": "npm/sdk/patches/wasm-wasi-host-imports.patch",
+            "patchSha256": "9fde61963ec33bd4581b4f8836345e036f29c021cff2c16dbd29d63df51312ed"
+        },
         "vendor/vscode-jsonrpc/package.json": {
             "upstreamSha256": "7cf265657311ba5fe2fef41e631353251cb7802f52766edb031c18a9ee6b9c81",
             "patch": "npm/sdk/patches/vscode-jsonrpc-msgpack-version.patch",
@@ -185,8 +195,8 @@
         "src/vscode/moduleLoader.ts": "e9ae9af6c5af9b3f0b8c66f6edb0ec8f474353affc5a273dc4faa43e24832ac6",
         "src/vscode/protocol.generated.ts": "756ed3e5dfbc8a43bd7bbe2b479bfb634d9d2d893b5793172f2afbaa7b8e40d9",
         "src/wasm/index.ts": "0fccbb006eab095d775362b253d5d209158a493fcc68312a4dee4e6d526012dc",
-        "src/wasm/transport.ts": "22ca388ed709d2f440236418268d8f94f7788ad391abfd2d7638dcb06346aac7",
-        "src/wasm/wasi.ts": "33e5411111322227b737467b819d2619545387875bc855755b6e182fd36ad5c2",
+        "src/wasm/transport.ts": "013c40e2116721e19ac4e7ac7f76c292ddc38375e367a731fc329e3b69e6a1b4",
+        "src/wasm/wasi.ts": "47cd0f6a1062f98ddc4f695399e2cdc6e52ddfe2babf67847301f9811680d6e1",
         "test/astPredicates.test.ts": "f62a312d69d4713e0afd9e9f86a279c1b3c21073139f11a641f0852060fcb398",
         "test/async/api.test.ts": "0ccfa2e49db27dcc162553e86b59122789d72118c085ea13d1554e72e7b416d3",
         "test/async/api.testUtils.ts": "fabfe0a63ebde0f1e2aa04008062d3e1fc868bfb57546fd06d4678e66b4872d7",

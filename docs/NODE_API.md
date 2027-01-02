@@ -18,6 +18,7 @@ and adaptations.
 | `tsrs/ast` (`/is`, `/factory`, `/utils`, `/scanner`, `/visitor`, `/clone`) | AST types, guards, factory and traversal |
 | `tsrs/fs`, `/proto` | filesystem callbacks/request filesystems, protocol types |
 | `tsrs/path` | strongly typed path constructors and helpers |
+| `tsrs/wasm` | `instantiateWasm` and `WasmTransport`, which run the API in browsers and workers ([below](#webassembly)); experimental, as upstream, and not in a release yet |
 | `tsrs/vscode` | `createTypeScriptModuleLoader` and upstream editor SDK types; tsrs does not bundle the VS Code extension |
 
 ```js
@@ -49,9 +50,10 @@ Inferred projects omit `configFileName`; snapshot program and transpile requests
 options, with relative option paths resolved from the API server's current directory. Document
 identifiers must contain a non-empty file name or URI.
 
-The code is TypeScript's, with one intentional difference: if the server process dies, the async API rejects
+The code is TypeScript's, with two intentional differences. If the server process dies, the async API rejects
 every pending and later request with an error starting `API server connection lost: ` instead of leaving them
-pending forever (see [npm packaging](../npm/README.md)).
+pending forever (see [npm packaging](../npm/README.md)). And `tsrs/wasm` drives tsrs's own module
+([below](#webassembly)).
 
 The module loader accepts full `typescript/*` specifiers and resolves them through the
 selected package manifest. Passing a `tsrs` installation's `package.json` loads `tsrs/*` from that
@@ -79,9 +81,38 @@ TypeScript consumers need `esnext.disposable` (or a newer lib) for the declarati
 package's minimum Node (16.20). Since upstream `0b0aeb31e` the JS API loads Node's modules through
 `process.getBuiltinModule`, so starting or connecting to the server needs Node 20.16 or later on 20.x, or 22.3 or
 later (22.0 to 22.2 lack it); upstream's README says 20.16 or later; other runtimes can pass an object implementing the `tsrs/sync/transport` or `tsrs/async/transport` interface
-as `transport`. The package does not export upstream's `wasm` transport, which drives upstream's WebAssembly build
-of the compiler; tsrs builds no WebAssembly API server. Where Node lacks the disposal symbols, call
-`close()` / `dispose()` explicitly.
+as `transport`. Where Node lacks the disposal symbols, call `close()` / `dispose()` explicitly.
+
+### WebAssembly
+
+`tsrs/wasm` runs both API clients in one browser, worker or Node process, over files in memory:
+
+```js
+import { API } from "tsrs/sync";
+import { instantiateWasm, WasmTransport } from "tsrs/wasm";
+
+const module = await WebAssembly.compileStreaming(fetch("/tsrs-api.wasm"));
+const transport = new WasmTransport({ instance: await instantiateWasm(module), cwd: "/" });
+transport.setFile("/tsconfig.json", "{}");
+transport.setFile("/index.ts", "export const n: string = 1;");
+const api = new API({ transport });
+const snapshot = api.createSnapshot({ openProjects: ["/tsconfig.json"] });
+console.log(snapshot.getConfiguredProject("/tsconfig.json").program.getSemanticDiagnostics());
+transport.setFile("/index.ts", "export const n = 1;");
+const next = snapshot.update({ openProjects: ["/tsconfig.json"], fileNotifications: { changed: ["/index.ts"] } });
+```
+
+The module is not published yet: `tools/wasm/build.sh api` writes `npm/tsrs-wasm/tsrs-api.wasm`
+([notes](../notes/wasm-build.md#the-api-module)). It answers the same requests as `tsrs --api`, on one thread.
+`serverFS.useOS` means the files given to `setFile` plus the bundled libraries. Create instances with `instantiateWasm`
+or `instantiateWasmSync`: the module also imports two functions that other WASI hosts lack. Differences from upstream's
+module:
+
+- A custom module resolver in `tsrs/async` must return its result, not a promise: the module cannot suspend a request.
+- Some failures end the instance: that request and every later one throws. They are a panic, a filesystem callback that
+  throws, returns an invalid value (such as a promise) or is `serverFS.error`, and closing the transport inside a
+  callback. Create a new instance from the same compiled module. Upstream fails only the one request.
+- Content mappers need processes, so they do not run (nor do they upstream).
 
 ## Implementation and status
 

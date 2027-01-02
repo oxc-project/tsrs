@@ -235,7 +235,7 @@ function classify(rel, item, kind, body) {
         /^(assume_static$|free_|SharedProgramData::|Program::(drop|free)_replaced$)/.test(item)
     )
         return "ownership";
-    return ["tsrs_fswatch", "tsrs_wasm", "tsrs_cli"].includes(crate) || name === "allocator.rs" ? "boundary" : "logic";
+    return ["tsrs_fswatch", "tsrs_wasm", "tsrs_wasm_api", "tsrs_cli"].includes(crate) || name === "allocator.rs" ? "boundary" : "logic";
 }
 function unsafeSites(rel, text) {
     const code = stripComments(text),

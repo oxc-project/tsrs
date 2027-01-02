@@ -234,7 +234,7 @@ impl Session {
     /// Lints `files` of `program` and writes the output for all of them. `run` lints the files it is given.
     pub(crate) fn lint(
         mut self,
-        program: &'static Program,
+        program: &Arc<Program>,
         files: &[String],
         file_configs: &BTreeMap<String, &[ConfiguredRule]>,
         writer: &mut dyn Write,
@@ -285,12 +285,12 @@ impl Session {
                 let mut entries = FxHashMap::default();
                 self.update_entries(&mut entries, requested.iter().flatten(), frames);
                 let parts = FxHashMap::default();
-                self.save(program, state, &facts, Affected::default(), parts, entries);
+                self.save(program, &state, &facts, Affected::default(), parts, entries);
             }
             return Ok(Outcome::Done);
         };
 
-        let state = new_state(program, Some(old.program));
+        let state = new_state(program, Some(&old.program));
         let mut lint_files = |is_linted: &[bool]| {
             let names: Vec<String> = files
                 .iter()
@@ -392,7 +392,7 @@ impl Session {
                 linted.filter_map(|(file, _)| file.as_ref()),
                 std::mem::take(&mut frames),
             );
-            self.save(program, state, &facts, affected, old.parts, old.entries);
+            self.save(program, &state, &facts, affected, old.parts, old.entries);
         }
         Ok(Outcome::Done)
     }
@@ -420,8 +420,8 @@ impl Session {
     /// Writes both files. The results stand without them, so a failure is only a warning.
     fn save(
         &self,
-        program: &'static Program,
-        state: P<tsrs_incremental::Program>,
+        program: &Program,
+        state: &tsrs_incremental::Program,
         facts: &ProgramFacts,
         affected: Affected,
         mut parts: FxHashMap<Path, PartHashes>,
@@ -620,12 +620,7 @@ struct ProgramFacts {
 }
 
 impl ProgramFacts {
-    fn new(
-        program: &'static Program,
-        root: &str,
-        request: &str,
-        names_packages: bool,
-    ) -> ProgramFacts {
+    fn new(program: &Program, root: &str, request: &str, names_packages: bool) -> ProgramFacts {
         #[derive(Default)]
         struct OfFile {
             outside: u64,
@@ -965,7 +960,7 @@ fn has_shape(file: P<SourceFile>) -> bool {
 
 /// What the last run stored, for this program.
 struct OldState {
-    program: P<tsrs_incremental::Program>,
+    program: Arc<tsrs_incremental::Program>,
     root: String,
     outside: FxHashMap<Path, u64>,
     reach: FxHashMap<Path, Vec<Path>>,
@@ -977,7 +972,7 @@ struct OldState {
 }
 
 impl OldState {
-    fn new(stored: Stored, program: &'static Program) -> Option<OldState> {
+    fn new(stored: Stored, program: &Program) -> Option<OldState> {
         struct Reader(std::cell::RefCell<Option<BuildInfo>>);
         impl BuildInfoReader for Reader {
             fn read_build_info(&self, _: &ParsedCommandLine) -> Option<BuildInfo> {
@@ -995,7 +990,6 @@ impl OldState {
         )?;
         let path = |file: u32| old.snapshot.file_order.get(file as usize).cloned();
         Some(OldState {
-            program: old,
             root: cache.root,
             outside: cache
                 .outside
@@ -1020,6 +1014,7 @@ impl OldState {
                 .into_iter()
                 .map(|(file, entry)| Some((path(file)?, entry)))
                 .collect::<Option<_>>()?,
+            program: old,
         })
     }
 }
@@ -1058,11 +1053,11 @@ pub(super) fn declares_ambient_module(file: P<SourceFile>) -> bool {
 
 /// The state of `program`, with the changes since `old`.
 fn new_state(
-    program: &'static Program,
-    old: Option<P<tsrs_incremental::Program>>,
-) -> P<tsrs_incremental::Program> {
+    program: &Arc<Program>,
+    old: Option<&tsrs_incremental::Program>,
+) -> Arc<tsrs_incremental::Program> {
     let host = tsrs_incremental::create_host(Arc::clone(program.host()));
-    tsrs_incremental::new_program_without_ambient_references(program, old, host)
+    tsrs_incremental::new_program_without_ambient_references(Arc::clone(program), old, host)
 }
 
 /// The files that any cached entry can depend on (directly, transitively through references or JS imports,
@@ -1135,7 +1130,7 @@ fn needed_for_entries(
 
 /// Puts the signatures in the snapshot, and the hashes of the names in `parts`, that the next run compares with.
 fn update_signatures(
-    program: &'static Program,
+    program: &Program,
     root: &str,
     snapshot: &Snapshot,
     facts: &ProgramFacts,

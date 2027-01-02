@@ -145,7 +145,7 @@ pub struct Watcher {
     content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
     content_mapper_project: Option<Arc<dyn contentmapper::Project>>,
 
-    program: Option<P<tsrs_incremental::Program>>,
+    program: Option<Arc<tsrs_incremental::Program>>,
     extended_config_cache: Arc<ExtendedConfigCache>,
     config_modified: bool,
     config_has_errors: bool,
@@ -415,8 +415,8 @@ impl Watcher {
         )
     }
 
-    pub fn compiler_program(&self) -> &'static Program {
-        self.program.expect("built").get_program()
+    pub fn compiler_program(&self) -> &Arc<Program> {
+        self.program.as_ref().expect("built").get_program()
     }
 
     fn compute_desired_watches(&self, seen_file_paths: &[String]) -> FxHashMap<String, bool> {
@@ -532,13 +532,14 @@ impl Watcher {
                     ));
                 }
                 if let Some(testing) = self.testing {
-                    testing.on_program(self.program.unwrap());
+                    testing.on_program(self.program.as_ref().unwrap());
                 }
                 return;
             }
             self.evict_changed_source_files(&changed_paths);
             let fs = self.sys.fs();
-            let program_files = self.compiler_program().files_by_path();
+            let program = Arc::clone(self.compiler_program());
+            let program_files = program.files_by_path();
             let content_mapper_watched_files: FxHashSet<Path> =
                 self.content_mapper_watched_files().iter().map(|f| self.to_path(f)).collect();
             let mut content_mapper_config_changed = false;
@@ -615,7 +616,7 @@ impl Watcher {
                 log("[watch] DoCycle: no events, skipping\n");
             }
             if let Some(testing) = self.testing {
-                testing.on_program(self.program.unwrap());
+                testing.on_program(self.program.as_ref().unwrap());
             }
             return;
         }
@@ -752,7 +753,7 @@ impl Watcher {
                 self.free_replaced_program();
                 self.start_signature_job(cached);
                 if let Some(testing) = self.testing {
-                    testing.on_program(self.program.unwrap());
+                    testing.on_program(self.program.as_ref().unwrap());
                 }
                 return Ok(());
             }
@@ -803,13 +804,15 @@ impl Watcher {
         self.install_program(program, host, Some(regions));
         if !self.program_ready {
             let fs = self.sys.fs();
-            self.program.unwrap().for_each_emitted_declaration_file(&mut |output, source_file| {
-                // Restored emit signatures confirm prior emission. Do not track these
-                // output probes as input dependencies.
-                if fs.file_exists(output) {
-                    self.emitted_files.store(self.to_path(output), source_file.path().clone());
-                }
-            });
+            self.program.as_ref().unwrap().for_each_emitted_declaration_file(
+                &mut |output, source_file| {
+                    // Restored emit signatures confirm prior emission. Do not track these
+                    // output probes as input dependencies.
+                    if fs.file_exists(output) {
+                        self.emitted_files.store(self.to_path(output), source_file.path().clone());
+                    }
+                },
+            );
         }
         self.program_ready = true;
         self.full_builds += 1;
@@ -860,7 +863,7 @@ impl Watcher {
         self.free_replaced_program();
         self.start_signature_job(cached);
         if let Some(testing) = self.testing {
-            testing.on_program(self.program.unwrap());
+            testing.on_program(self.program.as_ref().unwrap());
         }
         Ok(())
     }
@@ -965,7 +968,7 @@ impl Watcher {
     // `full_build_regions`: the file loader's regions of a full build (`None` for a program updated from the current one).
     fn install_program(
         &mut self,
-        program: &'static Program,
+        program: Arc<Program>,
         host: Arc<dyn CompilerHost>,
         full_build_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
     ) {
@@ -980,7 +983,7 @@ impl Watcher {
             let _route = snapshot_diagnostics.as_ref().map(Region::route_diagnostics);
             tsrs_incremental::new_program(
                 program,
-                self.program,
+                self.program.as_deref(),
                 tsrs_incremental::create_host(host),
                 Some(std::time::Instant::now),
                 self.testing.is_some(),
@@ -993,7 +996,7 @@ impl Watcher {
         let old_snapshot_diagnostics =
             std::mem::replace(&mut self.snapshot_diagnostics, snapshot_diagnostics);
         let old_incremental = self.program.replace(new);
-        let old = old_incremental.and_then(|old| old.compiler_program());
+        let old = old_incremental.as_ref().and_then(|old| old.compiler_program().cloned());
         if self.testing.is_none()
             && let Some(old_incremental) = old_incremental
         {
@@ -1003,7 +1006,7 @@ impl Watcher {
             unsafe { tsrs_incremental::Program::free_replaced(old_incremental) };
         }
         let (old_regions, old_config_region) = if full_build {
-            self.full_build_files = program.get_source_files().to_vec();
+            self.full_build_files = self.compiler_program().get_source_files().to_vec();
             (
                 std::mem::replace(&mut self.full_build_regions, full_build_regions),
                 std::mem::replace(&mut self.full_build_config_region, self.config_region.clone()),
@@ -1011,14 +1014,12 @@ impl Watcher {
         } else {
             (None, None)
         };
-        let dead_files = self.file_regions.take_unreachable(&self.live_files(new));
+        let dead_files =
+            self.file_regions.take_unreachable(&self.live_files(self.program.as_ref().unwrap()));
         let free = move || {
-            if let Some(old) = old {
-                // SAFETY: nothing refers to the old compiler program any more: the watcher's only reference was
-                // `self.program`, its checkers are not held (the cycle that used them is over), and the new
-                // incremental program read the old snapshot without keeping the program.
-                unsafe { tsrs_compiler::free_program(old) };
-            }
+            // The last reference: the watcher's was `self.program`'s, and the signature job, which has one while it runs,
+            // is stopped during a cycle. The program's checkers go with it.
+            drop(old);
             // The snapshot that kept them is gone, and the new one keeps copies.
             drop(old_snapshot_diagnostics);
             // The programs that referred to these files are freed (above, or by earlier jobs), and nothing that is
@@ -1046,7 +1047,7 @@ impl Watcher {
     // `cached`: the file system cache of the program's build. The declaration emit looks up files for each module
     // specifier it makes, most of which the build looked up too.
     fn start_signature_job(&mut self, cached: BuildCache) {
-        let Some(program) = self.program else { return };
+        let Some(program) = self.program.clone() else { return };
         if let Some(testing) = self.testing {
             if testing.run_signature_job() {
                 program.compute_placeholder_signatures(
@@ -1099,7 +1100,7 @@ impl Watcher {
     // build's (its processed-file data, which the current program shares, refers to them), and those the
     // diagnostics the new snapshot copied from the old one refer to. The old incremental program also refers to
     // older files, but nothing reads it again.
-    fn live_files(&self, program: P<tsrs_incremental::Program>) -> FxHashSet<usize> {
+    fn live_files(&self, program: &tsrs_incremental::Program) -> FxHashSet<usize> {
         let mut live = FxHashSet::default();
         self.source_file_cache.range(|_, cached| {
             live.insert(cached.file.addr());
@@ -1150,7 +1151,7 @@ impl Watcher {
     }
 
     // watcher.go:704
-    fn prune_emitted_files(&self, program: &'static Program) {
+    fn prune_emitted_files(&self, program: &Program) {
         // Go's PathKey of an empty build info file name is empty; `to_path` would resolve it to the directory.
         let build_info_file_name = self.config.get_build_info_file_name();
         let build_info_path = if build_info_file_name.is_empty() {
@@ -1173,7 +1174,7 @@ impl Watcher {
             let paths = tsoptions::outputpaths::get_output_paths_for(
                 source_file,
                 &options,
-                program,
+                &**program,
                 tsoptions::outputpaths::ForceEmitPaths::default(),
             );
             [
@@ -1189,7 +1190,7 @@ impl Watcher {
     }
 
     fn compile_and_emit(&self, ctx: &Context) -> tsc::CompileAndEmitResult {
-        let program = self.program.unwrap();
+        let program = self.program.as_deref().unwrap();
         let compiler_program = program.get_program();
         self.prune_emitted_files(compiler_program);
         let emitted_files = &self.emitted_files;

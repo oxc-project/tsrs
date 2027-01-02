@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::{self as ast, Kind, Node, NodeFlags, SourceFile, TokenFlags};
-use tsrs_compiler::Program;
+use tsrs_compiler::{Program, ProgramCore};
 use tsrs_core::context::Context;
 use tsrs_core::tspath;
 use tsrs_core::{
@@ -909,7 +909,7 @@ impl View {
         let import_kind = get_import_kind(
             self.importing_file,
             export,
-            self.program,
+            &self.program,
             false, /*forceImportKeyword*/
         );
         let add_as_type_only =
@@ -979,7 +979,7 @@ impl View {
         if get_import_kind(
             self.importing_file,
             export,
-            self.program,
+            &self.program,
             false, /*forceImportKeyword*/
         ) != lsproto::ImportKind::NAMED
         {
@@ -1068,7 +1068,7 @@ impl View {
         let import_kind = get_import_kind(
             self.importing_file,
             export,
-            self.program,
+            &self.program,
             false, /*forceImportKeyword*/
         );
         if import_kind == lsproto::ImportKind::COMMON_JS
@@ -1196,7 +1196,7 @@ pub fn get_import_kind_for_import_statement(
 fn get_import_kind(
     importing_file: P<SourceFile>,
     export: &Export,
-    program: &Program,
+    program: &ProgramCore,
     force_import_keyword: bool,
 ) -> lsproto::ImportKind {
     if program.options().verbatim_module_syntax.is_true()

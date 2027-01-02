@@ -6,11 +6,11 @@ use tsrs_core::P;
 use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_tsoptions::outputpaths;
 
-use crate::program::Program;
+use crate::program::ProgramCore;
 
 pub fn source_file_may_be_emitted(
     source_file: P<SourceFile>,
-    host: &Program,
+    host: &ProgramCore,
     force_dts_emit: bool,
     force_js_emit: bool,
 ) -> bool {
@@ -104,7 +104,7 @@ pub fn source_file_may_be_emitted(
 }
 
 pub fn get_source_files_to_emit(
-    host: &Program,
+    host: &ProgramCore,
     target_source_files: Option<&[P<SourceFile>]>,
     force_dts_emit: bool,
     force_js_emit: bool,
@@ -124,7 +124,7 @@ fn is_source_file_not_json(file: P<SourceFile>) -> bool {
 // emitter.go:566. Runs inside the caller's `CheckerSlot::lend` (the host's resolver borrows the checker from it).
 pub fn get_declaration_diagnostics(
     host: &'static crate::emithost::EmitHost,
-    program: &Program,
+    program: &ProgramCore,
     file: P<SourceFile>,
 ) -> Vec<P<tsrs_ast::Diagnostic>> {
     // TODO: use p.getSourceFilesToEmit cache

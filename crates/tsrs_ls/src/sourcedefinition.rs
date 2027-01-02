@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{
@@ -62,7 +63,7 @@ impl LanguageService {
     fn provide_source_definition_at_position(
         &self,
         ctx: &Context,
-        program: &'static Program,
+        program: &Program,
         file: P<SourceFile>,
         text_pos: u32,
     ) -> Result<lsproto::DefinitionResponse, lsproto::Error> {
@@ -226,7 +227,7 @@ impl LanguageService {
 
 // Go passes `program.Host()` (a compiler.CompilerHost, which has the FS/GetCurrentDirectory methods of
 // module.ResolutionHost) to module.NewResolver; Rust needs the explicit adapter.
-struct CompilerHostResolutionHost(&'static dyn CompilerHost);
+struct CompilerHostResolutionHost(Arc<dyn CompilerHost>);
 
 impl ResolutionHost for CompilerHostResolutionHost {
     fn fs(&self) -> &dyn FS {
@@ -245,9 +246,8 @@ impl ResolutionHost for CompilerHostResolutionHost {
 // sourcedefinition.go:132
 struct SourceDefResolver<'a> {
     ls: &'a LanguageService,
-    fs: &'static dyn FS,
     options: P<CompilerOptions>,
-    program: &'static Program, // Go `getSourceFile func(string) *ast.SourceFile` (program.GetSourceFile)
+    program: &'a Program, // Go `getSourceFile func(string) *ast.SourceFile` (program.GetSourceFile)
     resolve_from: String,
     resolver: module::DefaultResolver<'static>,
     parsed_files: RefCell<FxHashMap<String, Option<P<SourceFile>>>>,
@@ -255,25 +255,22 @@ struct SourceDefResolver<'a> {
 
 impl LanguageService {
     // sourcedefinition.go:142
-    fn new_source_def_resolver(
-        &self,
-        program: &'static Program,
+    fn new_source_def_resolver<'a>(
+        &'a self,
+        program: &'a Program,
         resolve_from: &str,
-    ) -> SourceDefResolver<'_> {
+    ) -> SourceDefResolver<'a> {
         let options = program.options();
         let mut no_dts_options: CompilerOptions = (*options).clone();
         no_dts_options.no_dts_resolution = Tristate::True;
-        let host: &'static dyn CompilerHost = &**program.host();
-        let resolution_host: &'static CompilerHostResolutionHost =
-            tsrs_core::alloc(CompilerHostResolutionHost(host));
+        let resolution_host = Arc::new(CompilerHostResolutionHost(Arc::clone(program.host())));
         SourceDefResolver {
             ls: self,
-            fs: host.fs(),
             options,
             program,
             resolve_from: resolve_from.to_string(),
             resolver: module::new_resolver(module::ResolverOptions {
-                host: module::ResolutionHostRef::Borrowed(resolution_host),
+                host: module::ResolutionHostRef::Shared(resolution_host),
                 compiler_options: P::new(no_dts_options),
                 typings_location: program.get_global_typings_cache_location().to_string(),
                 project_name: String::new(),
@@ -342,7 +339,7 @@ impl SourceDefResolver<'_> {
 // sourcedefinition.go:203
 fn get_source_def_checker_info(
     ctx: &Context,
-    program: &'static Program,
+    program: &Program,
     file: P<SourceFile>,
     node: P<Node>,
 ) -> (Vec<P<Node>>, String) {
@@ -414,7 +411,7 @@ impl SourceDefResolver<'_> {
         &self,
         file: P<SourceFile>,
         pos: u32,
-        program: &'static Program,
+        program: &Program,
     ) -> (Vec<P<Node>>, Option<P<FileReference>>) {
         let Some(ref_) = get_reference_at_position(file, pos, program) else {
             return (Vec::new(), None);
@@ -572,7 +569,7 @@ impl SourceDefResolver<'_> {
         let js_ext = module::try_get_js_extension_for_file(dts_file_name, &self.options);
         if !js_ext.is_empty() {
             let candidate = tspath::change_extension(dts_file_name, js_ext);
-            if self.fs.file_exists(&candidate) {
+            if self.program.host().fs().file_exists(&candidate) {
                 return candidate;
             }
         }

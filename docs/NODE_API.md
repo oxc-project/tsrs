@@ -241,7 +241,7 @@ Core provides (stable API for the checker lane):
 
 - `Session::snapshot_data(SnapshotID) -> ApiResult<Arc<SnapshotData>>` (pins the snapshot);
 - `Session::setup_checker(SnapshotID, project::Handle) -> ApiResult<CheckerSetup>` with fields
-  `sd`, `snapshot`, `project`, `program: &'static Program`, `checker: CheckerHandle`; the setup keeps the
+  `sd`, `snapshot`, `project`, `program: &Program`, `checker: CheckerHandle` (both borrowed from a `Target`, which owns the program); the setup keeps the
   snapshot alive and holds the API-lifetime checker until dropped (not reentrant);
 - `SnapshotData::get_project` / `get_program` (by project handle, Go `getProject` / `getProgram`),
   `SnapshotData::checker_state`;
@@ -255,7 +255,7 @@ Core provides (stable API for the checker lane):
 
 - Snapshot handles map to `Arc<SnapshotData>`; `release` drops the registry reference and the project
   snapshot is dereferenced when the last in-flight request finishes.
-- Region pointers (`P<T>`, `&'static Program`) never cross the wire and are only reached through a live
+- Region pointers (`P<T>`) never cross the wire and are only reached through a live
   `SnapshotData`. Handles from another session or from a released snapshot fail with `api: client error`.
 
 ## Coverage matrix

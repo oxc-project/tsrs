@@ -6,7 +6,7 @@ use tsrs_ast::{Diagnostic, SourceFile};
 use tsrs_core::{CompilerOptions, P};
 
 use crate::checkerpool::Context;
-use crate::program::Program as CompilerProgram;
+use crate::program::{Program as CompilerProgram, ProgramCore};
 use crate::program_emit::{EmitOptions, EmitResult};
 
 // compiler.ProgramLike (program.go:1965).
@@ -45,40 +45,40 @@ pub trait ProgramLike {
     fn emit(&self, ctx: &Context, options: EmitOptions) -> Option<EmitResult>;
     fn common_source_directory(&self) -> String;
     fn is_source_file_default_library(&self, path: &tsrs_core::tspath::Path) -> bool;
-    fn program(&self) -> &'static CompilerProgram;
+    fn program(&self) -> &CompilerProgram;
     // Go's `program.(*compiler.Program)` type assertion in GetDiagnosticsOfAnyProgram.
     fn is_compiler_program(&self) -> bool;
 }
 
-impl ProgramLike for &'static CompilerProgram {
+impl ProgramLike for CompilerProgram {
     fn options(&self) -> P<CompilerOptions> {
-        CompilerProgram::options(self)
+        ProgramCore::options(self)
     }
     fn get_source_file(&self, path: &str) -> Option<P<SourceFile>> {
-        CompilerProgram::get_source_file(self, path)
+        ProgramCore::get_source_file(self, path)
     }
     fn get_source_files(&self) -> &'static [P<SourceFile>] {
-        CompilerProgram::get_source_files(self)
+        ProgramCore::get_source_files(self)
     }
     fn get_config_file_parsing_diagnostics(&self) -> Vec<P<Diagnostic>> {
-        CompilerProgram::get_config_file_parsing_diagnostics(self)
+        ProgramCore::get_config_file_parsing_diagnostics(self)
     }
     fn get_syntactic_diagnostics(
         &self,
         ctx: &Context,
         file: Option<P<SourceFile>>,
     ) -> Vec<P<Diagnostic>> {
-        CompilerProgram::get_syntactic_diagnostics(self, ctx, file)
+        ProgramCore::get_syntactic_diagnostics(self, ctx, file)
     }
     fn get_bind_diagnostics(
         &self,
         ctx: &Context,
         file: Option<P<SourceFile>>,
     ) -> Vec<P<Diagnostic>> {
-        CompilerProgram::get_bind_diagnostics(self, ctx, file)
+        ProgramCore::get_bind_diagnostics(self, ctx, file)
     }
     fn get_program_diagnostics(&self) -> Vec<P<Diagnostic>> {
-        CompilerProgram::get_program_diagnostics(self)
+        ProgramCore::get_program_diagnostics(self)
     }
     fn get_global_diagnostics(&self, ctx: &Context) -> Vec<P<Diagnostic>> {
         CompilerProgram::get_global_diagnostics(self, ctx)
@@ -108,12 +108,12 @@ impl ProgramLike for &'static CompilerProgram {
         CompilerProgram::emit(self, ctx, &options)
     }
     fn common_source_directory(&self) -> String {
-        CompilerProgram::common_source_directory(self).to_string()
+        ProgramCore::common_source_directory(self).to_string()
     }
     fn is_source_file_default_library(&self, path: &tsrs_core::tspath::Path) -> bool {
-        CompilerProgram::is_source_file_default_library(self, path)
+        ProgramCore::is_source_file_default_library(self, path)
     }
-    fn program(&self) -> &'static CompilerProgram {
+    fn program(&self) -> &CompilerProgram {
         self
     }
     fn is_compiler_program(&self) -> bool {

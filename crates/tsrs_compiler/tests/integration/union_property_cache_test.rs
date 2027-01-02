@@ -18,7 +18,7 @@ fn new_checker() -> Box<tsrs_checker::Checker> {
     let program =
         new_program(&Context::default(), ProgramOptions::new(config_for(&files), host_for(&files)))
             .unwrap();
-    tsrs_checker::new_checker(program)
+    tsrs_checker::new_checker(std::sync::Arc::<tsrs_compiler::ProgramCore>::clone(program.core()))
 }
 
 #[test]

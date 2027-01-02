@@ -11,12 +11,12 @@
 //! seed's share of the estimated checking work, in percent (default 5 with `--maxMemory`, 1 without;
 //! notes/spike-shared-graph.md 10.2).
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use tsrs_ast::SourceFile;
 use tsrs_core::P;
 
-use crate::program::Program;
+use crate::program::ProgramCore;
 
 /// Whether the shared graph is on (`TSRS_SHARED_GRAPH=1` in a build with the feature).
 pub fn enabled() -> bool {
@@ -49,7 +49,7 @@ fn seed_ppm(recycle: bool) -> u64 {
 /// once it is checked (one with a region of its own, `fileregions`), since a frozen object must not point into a freed
 /// tree.
 pub fn seed_positions(
-    program: &Program,
+    program: &ProgramCore,
     files: &[P<SourceFile>],
     weight: &dyn Fn(u32) -> u64,
     ppm: u64,
@@ -121,15 +121,15 @@ pub fn note_fresh_checker(c: &crate::checkerpool::Checker) {
 
 /// Starts checking the seed files on a thread of its own (at the start of the type-check pass, once the leaves are
 /// classified, so that the leaf guard also keeps the seed from reading another leaf).
-pub fn start_seed(program: &'static Program, weights: Vec<i64>, recycle: bool) {
+pub fn start_seed(program: Arc<ProgramCore>, weights: Vec<i64>, recycle: bool) {
     let start = tsrs_core::phases::Timer::new(program.options().diagnostics_enabled());
     let handle = std::thread::Builder::new()
         .name("checker-seed".into())
         .stack_size(crate::checkerpool::CHECKER_STACK_SIZE)
         .spawn(move || {
-            let files = &program.files;
+            let files = program.files;
             let positions = seed_positions(
-                program,
+                &program,
                 files,
                 &|i: u32| weights.get(i as usize).copied().unwrap_or(0).max(0) as u64,
                 seed_ppm(recycle),
@@ -141,7 +141,7 @@ pub fn start_seed(program: &'static Program, weights: Vec<i64>, recycle: bool) {
             // it unprotected.
             let region = tsrs_core::arena::Region::new_scratch(32 << 20);
             let scope = region.enter();
-            let mut c = tsrs_checker::new_checker(program);
+            let mut c = tsrs_checker::new_checker(Arc::<ProgramCore>::clone(&program));
             c.seed_mode = true;
             tsrs_core::sharedgraph::enter_overlay(&c.overlay);
             let ctx = tsrs_checker::Context::background();

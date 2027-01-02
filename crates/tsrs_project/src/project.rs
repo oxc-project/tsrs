@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use tsrs_ast::Diagnostic;
 use tsrs_compiler::{
-    CheckerPool, CreateCheckerPool, CreateModuleResolver, Program, ProgramOptions, new_program,
-    sort_and_deduplicate_diagnostics,
+    CheckerPool, CreateCheckerPool, CreateModuleResolver, Program, ProgramCore, ProgramOptions,
+    new_program, sort_and_deduplicate_diagnostics,
 };
 use tsrs_core::collections::{Set, SyncMap};
 use tsrs_core::context::Context;
@@ -201,7 +201,7 @@ pub struct Project {
     pub command_line: Option<P<ParsedCommandLine>>,
     // Go: `commandLineWithTypingsFiles` + `commandLineWithTypingsFilesOnce`.
     command_line_with_typings_files: Arc<OnceLock<P<ParsedCommandLine>>>,
-    pub program: Option<&'static Program>,
+    pub program: Option<Arc<Program>>,
     // The kind of update that was performed on the program last time it was updated.
     pub program_update_kind: ProgramUpdateKind,
     // The ID of the snapshot that created the program stored in this project.
@@ -431,7 +431,7 @@ fn new_project(
 
 // The result of `CreateProgram`.
 pub(crate) struct CreateProgramResult {
-    pub(crate) program: &'static Program,
+    pub(crate) program: Arc<Program>,
     pub(crate) update_kind: ProgramUpdateKind,
     // Go reads the pool back with `program.GetCheckerPool().(*checkerPool)`; the program keeps the pool behind
     // `dyn CheckerPool`, so the factory hands the concrete pool out here.
@@ -501,8 +501,8 @@ impl Project {
     }
 
     // project.go:357
-    pub fn get_program(&self) -> Option<&'static Program> {
-        self.program
+    pub fn get_program(&self) -> Option<&Arc<Program>> {
+        self.program.as_ref()
     }
 
     // project.go:361
@@ -519,7 +519,7 @@ impl Project {
         if let Some(checker_pool) = &self.checker_pool {
             global_diags = checker_pool.get_global_diagnostics();
         }
-        let program = self.program.unwrap();
+        let program = self.program.as_ref().unwrap();
         let mut all = program.get_config_file_parsing_diagnostics();
         all.extend(program.get_program_diagnostics());
         all.extend(global_diags);
@@ -533,12 +533,12 @@ impl Project {
 
     // project.go:384
     pub(crate) fn contains_file(&self, path: &Path) -> bool {
-        self.program.is_some_and(|program| program.get_source_file_by_path(path).is_some())
+        self.program.as_ref().is_some_and(|program| program.get_source_file_by_path(path).is_some())
     }
 
     // project.go:388
     pub fn is_source_from_project_reference(&self, path: &Path) -> bool {
-        self.program.is_some_and(|program| program.is_source_from_project_reference(path))
+        self.program.as_ref().is_some_and(|program| program.is_source_from_project_reference(path))
     }
 
     // project.go:433
@@ -627,13 +627,13 @@ impl Project {
         let host = self.host.clone().unwrap();
         let mut update_kind = ProgramUpdateKind::NewFiles;
         let mut program_cloned = false;
-        let new_program_result: &'static Program;
+        let new_program_result: Arc<Program>;
 
         let pool_slot: Arc<Mutex<Option<Arc<CheckerPoolImpl>>>> = Arc::new(Mutex::new(None));
         let create_checker_pool: CreateCheckerPool = {
             let options = host.session_options.checker_pool_options;
             let pool_slot = Arc::clone(&pool_slot);
-            Arc::new(move |program: &'static Program| -> Box<dyn CheckerPool> {
+            Arc::new(move |program: Arc<ProgramCore>| -> Box<dyn CheckerPool> {
                 let pool = new_checker_pool(options, program, None);
                 *pool_slot.lock().unwrap() = Some(Arc::clone(&pool));
                 Box::new(CheckerPoolHandle(pool))
@@ -664,9 +664,12 @@ impl Project {
         let region = Region::new(64 << 10);
         let region_scope = region.enter();
         let reuse = !self.dirty_file_path.0.is_empty()
-            && self.program.is_some_and(|program| Some(program.command_line()) == command_line);
+            && self
+                .program
+                .as_ref()
+                .is_some_and(|program| Some(program.command_line()) == command_line);
         if reuse {
-            let old_program = self.program.unwrap();
+            let old_program = self.program.as_ref().unwrap();
             let (program, dirty_file, cloned) = old_program.update_program(
                 &program_ctx,
                 &self.dirty_file_path,
@@ -744,7 +747,10 @@ impl Project {
         }
 
         if !program_cloned
-            && self.program.is_some_and(|program| program.has_same_file_names(new_program_result))
+            && self
+                .program
+                .as_ref()
+                .is_some_and(|program| program.has_same_file_names(&new_program_result))
         {
             update_kind = ProgramUpdateKind::SameFileNames;
         }
@@ -757,8 +763,12 @@ impl Project {
             (Some(old), true) => old.base.clone(),
             _ => region.clone(),
         };
-        let owner =
-            Arc::new(ProgramOwner::new(new_program_result, checker_pool.clone(), region, base));
+        let owner = Arc::new(ProgramOwner::new(
+            Arc::clone(&new_program_result),
+            checker_pool.clone(),
+            region,
+            base,
+        ));
         if let Some(pool) = &checker_pool {
             pool.set_owner(Arc::downgrade(&owner));
         }
@@ -804,7 +814,7 @@ impl Project {
         builder: &mut String,
     ) -> String {
         let _ = write!(builder, "\nProject '{}'\n", self.id());
-        match self.program {
+        match &self.program {
             None => builder.push_str("\tFiles (0) NoProgram\n"),
             Some(program) => {
                 let source_files = program.get_source_files();
@@ -847,7 +857,7 @@ impl Project {
     // project.go:642
     // GetUnresolvedImports extracts unresolved imports from this project's program.
     fn get_unresolved_imports(&self) -> Option<Arc<Set<String>>> {
-        let program = self.program?;
+        let program = self.program.as_ref()?;
         Some(Arc::new(program.get_unresolved_imports().clone()))
     }
 
@@ -888,7 +898,7 @@ impl Cloneable for Project {
                 }
                 Arc::new(once)
             },
-            program: self.program,
+            program: self.program.clone(),
             program_update_kind: ProgramUpdateKind::None,
             program_last_update: self.program_last_update,
             potential_project_references: self.potential_project_references.clone(),
@@ -916,8 +926,8 @@ impl ls::Project for Project {
         self.id_string()
     }
 
-    fn get_program(&self) -> Option<&'static Program> {
-        self.program
+    fn get_program(&self) -> Option<&Program> {
+        self.program.as_deref()
     }
 
     fn has_file(&self, file_name: &str) -> bool {

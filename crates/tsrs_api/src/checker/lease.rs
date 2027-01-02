@@ -57,7 +57,7 @@ pub struct ApiCheckerLease {
 
 const RESOURCE: &str = "the program's API checker";
 
-pub fn acquire(program: &'static Program) -> CheckerResult<ApiCheckerLease> {
+pub fn acquire(program: &Program) -> CheckerResult<ApiCheckerLease> {
     let key = std::ptr::from_ref::<Program>(program) as usize;
     let gate =
         Arc::clone(lock_gates().get_or_insert_with(FxHashMap::default).entry(key).or_default());
@@ -139,7 +139,7 @@ impl Drop for ApiCheckerLease {
     }
 }
 
-pub fn is_tracked(program: &'static Program) -> bool {
+pub fn is_tracked(program: &Program) -> bool {
     lock_gates()
         .as_ref()
         .is_some_and(|m| m.contains_key(&(std::ptr::from_ref::<Program>(program) as usize)))

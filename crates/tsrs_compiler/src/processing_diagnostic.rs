@@ -10,7 +10,7 @@ use tsrs_tsoptions as tsoptions;
 use crate::file_include::{
     self, FileIncludeReason, ReferenceKind, get_referenced_location, is_referenced_file,
 };
-use crate::program::Program;
+use crate::program::ProgramCore;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ProcessingDiagnosticKind {
@@ -60,7 +60,7 @@ pub struct IncludeExplainingDiagnostic {
 }
 
 impl ProcessingDiagnostic {
-    pub(crate) fn to_diagnostic(&self, program: &Program) -> P<Diagnostic> {
+    pub(crate) fn to_diagnostic(&self, program: &ProgramCore) -> P<Diagnostic> {
         match self.kind {
             ProcessingDiagnosticKind::UnknownReference => {
                 let ref_ = self.as_file_include_reason();
@@ -99,7 +99,7 @@ impl ProcessingDiagnostic {
         }
     }
 
-    fn create_diagnostic_explaining_file(&self, program: &Program) -> P<Diagnostic> {
+    fn create_diagnostic_explaining_file(&self, program: &ProgramCore) -> P<Diagnostic> {
         let diag = self.as_include_explaining_diagnostic();
         let mut include_details: Option<Vec<P<Diagnostic>>> = None;
         let mut related_info: Option<Vec<P<Diagnostic>>> = None;

@@ -1,5 +1,6 @@
 use crate::*;
 use std::rc::Rc;
+use std::sync::Arc;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
@@ -1805,7 +1806,7 @@ impl NodeBuilderImpl {
         // just like how the declaration emitter does for the ambient module declarations - we can easily accomplish this
         // using the `baseUrl` compiler option (which we would otherwise never use in declaration emit) and a non-relative
         // specifier preference
-        let host = self.ctx().host;
+        let program = Arc::clone(&c.program);
         let specifier_compiler_options = c.compiler_options;
         let specifier_pref = modulespecifiers::ImportModuleSpecifierPreference::ProjectRelative;
         let mut ending_pref = modulespecifiers::ImportModuleSpecifierEndingPreference::None;
@@ -1817,7 +1818,7 @@ impl NodeBuilderImpl {
             c,
             &specifier_compiler_options,
             context_file,
-            host,
+            program.as_module_specifier_generation_host(),
             &modulespecifiers::UserPreferences {
                 import_module_specifier_preference: specifier_pref,
                 import_module_specifier_ending: ending_pref,
@@ -1875,11 +1876,11 @@ impl NodeBuilderImpl {
         {
             return None;
         }
-        let all_rewrites = ctx.host.content_mapper_extension_rewrites();
-        let case_sensitive = ctx.host.use_case_sensitive_file_names();
+        let host = c.program.as_module_specifier_generation_host();
+        let all_rewrites = host.content_mapper_extension_rewrites();
+        let case_sensitive = host.use_case_sensitive_file_names();
         let mut rewrites: &[tspath::ExtensionRewrite] = &all_rewrites;
         if let Some(enclosing_file) = ctx.enclosing_file.get() {
-            let host = ctx.host;
             rewrites = tsrs_tsoptions::filematcher::rewrites_for_import(
                 rewrites,
                 enclosing_file.file_name(),

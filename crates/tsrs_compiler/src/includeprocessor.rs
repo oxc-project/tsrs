@@ -11,7 +11,7 @@ use crate::file_include::{
     self, FileIncludeReason, ReferenceFileLocation, get_referenced_location, is_referenced_file,
 };
 use crate::processing_diagnostic::{IncludeExplainingDiagnostic, ProcessingDiagnostic};
-use crate::program::Program;
+use crate::program::ProgramCore;
 
 #[derive(Default)]
 pub struct FileIncludeData {
@@ -31,7 +31,7 @@ pub struct IncludeProcessor {
 }
 
 impl IncludeProcessor {
-    pub(crate) fn get_diagnostics(&self, p: &Program) -> &Mutex<DiagnosticsCollection> {
+    pub(crate) fn get_diagnostics(&self, p: &ProgramCore) -> &Mutex<DiagnosticsCollection> {
         self.computed_diagnostics.get_or_init(|| {
             let mut computed = DiagnosticsCollection::default();
             let processing_diagnostics = p.processing_diagnostics();
@@ -73,7 +73,7 @@ impl IncludeProcessor {
     pub(crate) fn get_reference_location(
         &self,
         r: P<FileIncludeReason>,
-        program: &Program,
+        program: &ProgramCore,
     ) -> Arc<ReferenceFileLocation> {
         if let Some(existing) = self.reason_to_reference_location.lock().unwrap().get(&r) {
             return Arc::clone(existing);
@@ -84,7 +84,7 @@ impl IncludeProcessor {
 
     pub(crate) fn get_compiler_options_object_literal_syntax(
         &self,
-        program: &Program,
+        program: &ProgramCore,
     ) -> Option<P<Node>> {
         *self.compiler_options_syntax.get_or_init(|| {
             let config_file = program.opts.config.config_file.as_ref()?;
@@ -101,7 +101,7 @@ impl IncludeProcessor {
     pub(crate) fn get_related_info(
         &self,
         r: P<FileIncludeReason>,
-        program: &Program,
+        program: &ProgramCore,
     ) -> Option<P<Diagnostic>> {
         if let Some(existing) = self.include_reason_to_related_info.lock().unwrap().get(&r) {
             return *existing;
@@ -112,7 +112,7 @@ impl IncludeProcessor {
 
     pub(crate) fn explain_redirect_and_implied_format(
         &self,
-        program: &Program,
+        program: &ProgramCore,
         file_path: &Path,
         to_file_name: &dyn Fn(&str) -> String,
     ) -> Option<Vec<P<Diagnostic>>> {

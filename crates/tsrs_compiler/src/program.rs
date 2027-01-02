@@ -23,7 +23,7 @@ use tsrs_module::{
 };
 use tsrs_tsoptions::{self as tsoptions, ParsedCommandLine, outputpaths};
 
-use crate::checkerpool::CheckerPoolImpl;
+use crate::checkerpool::{CheckerPoolImpl, CollectedFiles};
 use crate::emitter::source_file_may_be_emitted;
 use crate::file_include::{self, FileIncludeReason};
 use crate::fileloader::str_slice;
@@ -46,7 +46,9 @@ pub type CreateModuleResolver =
     Arc<dyn Fn(ResolverOptions<'static>) -> Box<dyn Resolver> + Send + Sync>;
 
 // Go `ProgramFactories.CreateCheckerPool func(*Program) CheckerPool`.
-pub type CreateCheckerPool = Arc<dyn Fn(&'static Program) -> Box<dyn CheckerPool> + Send + Sync>;
+// The pool gets the program without its pool, and may keep it: nothing then refers back to the `Program` that owns the
+// pool.
+pub type CreateCheckerPool = Arc<dyn Fn(Arc<ProgramCore>) -> Box<dyn CheckerPool> + Send + Sync>;
 
 // Go `ProgramFactories.AssignCheckers func(files []*ast.SourceFile) []int`.
 pub type AssignCheckers = Arc<dyn Fn(&[P<SourceFile>]) -> Vec<usize> + Send + Sync>;
@@ -85,12 +87,12 @@ pub struct ProgramOptions {
     /// tsrs-only: use virtual four-checker reporting sites and their incremental cache proof. API builds
     /// disable this to retain per-file diagnostics and Go-shaped build info; external pools opt out too.
     pub canonical_diagnostics: bool,
-    /// tsrs-only: each checker of the built-in pool allocates in a region of its own, which `free_program` gives
+    /// tsrs-only: each checker of the built-in pool allocates in a region of its own, which dropping the program gives
     /// back (watch mode, which replaces its program every cycle, and `tsc -b`, which frees each project's program once
     /// it is built; the CLI's single build leaks its checkers).
     pub checker_regions: bool,
     /// tsrs-only, with `checker_regions`: the diagnostics each checker makes go to a region of its own, which
-    /// `free_program` gives back too (checkerpool.rs `SlotChecker`): the caller copies those it keeps (watch
+    /// dropping the program gives back too (checkerpool.rs `SlotChecker`): the caller copies those it keeps (watch
     /// mode's snapshot, `tsrs_incremental` `Program::copy_diagnostics`).
     pub checker_diagnostic_regions: bool,
     /// tsrs-only: what the file loader allocates goes to these regions (programregions.rs), which the caller frees
@@ -244,15 +246,24 @@ enum ProgramCheckerPool {
     External(Box<dyn CheckerPool>),
 }
 
+/// A program and the checker pool that owns its checkers.
+///
+/// The checkers and the pool share the rest of the program (`ProgramCore`), so dropping the last `Arc<Program>` frees
+/// the checkers and then, with the last checker, the core.
 pub struct Program {
+    // First: the checkers go before the program they check.
+    checker_pool: ProgramCheckerPool,
+    core: Arc<ProgramCore>,
+}
+
+/// Go's `Program` without `checkerPool`: all that checkers read of a program.
+pub struct ProgramCore {
     pub(crate) opts: ProgramConfig,
     host: Arc<dyn CompilerHost>,
     resolution_host: CompilerResolutionHost,
     // The dts-faking host of `project_reference_file_mapper`, which resolvers use instead of `resolution_host`.
     dts_faking_host: Option<Arc<dyn ResolutionHost>>,
     pub resolution_data: P<module::ResolutionData>,
-    // Always set once the program is constructed (see `init_checker_pool`).
-    checker_pool: OnceLock<ProgramCheckerPool>,
     pub(crate) include_processor: IncludeProcessor,
     module_resolution_error: Option<String>,
 
@@ -311,6 +322,11 @@ pub struct Program {
     // tsrs-only: `ProgramOptions::checker_recycling`.
     pub(crate) checker_recycling: bool,
     canonical_diagnostics: bool,
+    // tsrs-only: whether the program has the built-in checker pool (Go `compilerCheckerPool != nil`).
+    built_in_pool: bool,
+    // tsrs-only: the built-in pool's record of which files' diagnostics are collected, set with its checkers, which
+    // read it (`diagnostics_slot`).
+    pub(crate) collected_files: OnceLock<Arc<CollectedFiles>>,
     // tsrs-only: `ProgramOptions::checker_regions`.
     pub(crate) checker_regions: bool,
     // tsrs-only: `ProgramOptions::checker_diagnostic_regions`.
@@ -335,17 +351,24 @@ pub struct Program {
 }
 
 impl std::ops::Deref for Program {
+    type Target = ProgramCore;
+    fn deref(&self) -> &ProgramCore {
+        &self.core
+    }
+}
+
+impl std::ops::Deref for ProgramCore {
     type Target = ProcessedFiles;
     fn deref(&self) -> &ProcessedFiles {
         &self.processed
     }
 }
 
-impl Program {
+impl ProgramCore {
     pub fn uses_canonical_diagnostics(&self) -> bool {
         self.canonical_diagnostics
             && !tsrs_core::compat::go_compatible_history()
-            && self.compiler_checker_pool().is_some()
+            && self.built_in_pool
     }
 
     pub(crate) fn file_exists(&self, path: &str) -> bool {
@@ -612,7 +635,7 @@ pub fn load_pool(files: usize) -> &'static rayon::ThreadPool {
 // program.go:317
 // NewProgram stops loading new source files when ctx is cancelled.
 // An in-progress file read, parse, or module resolution must finish first.
-pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Program, ContextError> {
+pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<Arc<Program>, ContextError> {
     if let Some(err) = ctx.err() {
         return Err(err);
     }
@@ -630,7 +653,7 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
     let files = std::mem::take(&mut processed.files);
     let files_by_path = std::mem::take(&mut processed.files_by_path);
     let host = Arc::clone(&opts.host);
-    let mut p = Program {
+    let mut p = ProgramCore {
         opts: opts.program_config(),
         // Go's NewProgram compares paths with the host's case sensitivity (`caseSensitivity`), which has no current
         // directory. So IsGlobalTypingsFile is false when no typings location is set.
@@ -642,7 +665,6 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         dts_faking_host,
         host,
         resolution_data,
-        checker_pool: OnceLock::new(),
         include_processor: IncludeProcessor::default(),
         module_resolution_error,
         files,
@@ -672,6 +694,8 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         tsgo_import_adjacency: OnceLock::new(),
         checker_recycling: opts.checker_recycling,
         canonical_diagnostics: opts.canonical_diagnostics,
+        built_in_pool: opts.create_checker_pool.is_none(),
+        collected_files: OnceLock::new(),
         checker_regions: opts.checker_regions,
         checker_diagnostic_regions: opts.checker_diagnostic_regions,
         build_checkers: opts.build_checkers,
@@ -681,38 +705,17 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         reused_from: 0,
         own_region: None,
     };
-    // Go initializes the checker pool before verifying options; the pool factory takes the program by
-    // `&'static`, so here it runs after verification, once the program is leaked. Neither pool reads anything
-    // verification writes (checkers are created lazily).
+    // Go initializes the checker pool before verifying options; here the pool takes the verified program, which is not
+    // changed after this. Neither pool reads anything verification writes (checkers are created lazily).
     tsrs_core::phases::time(p.options().diagnostics_enabled(), "Program: verify options", || {
         p.verify_compiler_options();
     });
     p.collect_content_mapper_option_diagnostics();
-    let p: &'static Program = Box::leak(Box::new(p));
-    // Go checks the context once the checker pool exists and leaves the program to the GC. The pool of a program no
-    // one receives is never used, so the check comes first here, and a cancelled program is freed with the data it
-    // made (its processed files and project reference mapper).
+    // Go checks the context once the checker pool exists; the pool of a program no one receives is never used.
     if let Some(err) = ctx.err() {
-        // SAFETY: the program has not left this function.
-        unsafe { free_program(p) };
         return Err(err);
     }
-    p.init_checker_pool(opts.create_checker_pool, opts.assign_checkers.as_ref(), None);
-    Ok(p)
-}
-
-/// Releases a program after every external reference to it has ended.
-///
-/// Frees a program made by `new_program` or `update_program` (language server; Go's GC). The caller
-/// guarantees that nothing uses it any more: no checker of its pool is held, and no snapshot or language
-/// service refers to it. What it shares with other versions (`processed`, the project reference file mapper and
-/// its resolution host) goes with the last of them.
-///
-/// # Safety
-/// `program` came from `new_program` / `update_program` and is not used afterwards.
-pub unsafe fn free_program(program: &'static Program) {
-    // SAFETY: both functions leak the program from a `Box`, and nothing uses it afterwards (this function's contract).
-    drop(unsafe { Box::from_raw(std::ptr::from_ref::<Program>(program).cast_mut()) });
+    Ok(Arc::new(Program::new(p, opts.create_checker_pool, opts.assign_checkers.as_ref(), None)))
 }
 
 impl Program {
@@ -725,13 +728,13 @@ impl Program {
     // reused, even if a fallback rebuild was cancelled, since it was acquired speculatively
     // before that decision was made.
     pub fn update_program(
-        &'static self,
+        &self,
         ctx: &Context,
         changed_file_path: &Path,
         new_host: Arc<dyn CompilerHost>,
         create_checker_pool: Option<CreateCheckerPool>,
         create_module_resolver: Option<CreateModuleResolver>,
-    ) -> (Result<&'static Program, ContextError>, Option<P<SourceFile>>, bool) {
+    ) -> (Result<Arc<Program>, ContextError>, Option<P<SourceFile>>, bool) {
         if let Some(err) = ctx.err() {
             return (Err(err), None, false);
         }
@@ -765,12 +768,12 @@ impl Program {
     // full fallback program, so callers that build their own fallback (e.g. with a
     // different host) do not pay for a discarded program build.
     pub fn reuse_program(
-        &'static self,
+        &self,
         changed_file_path: &Path,
         new_host: Arc<dyn CompilerHost>,
         create_checker_pool: Option<CreateCheckerPool>,
         _create_module_resolver: Option<CreateModuleResolver>,
-    ) -> (Option<&'static Program>, Option<P<SourceFile>>, bool) {
+    ) -> (Option<Arc<Program>>, Option<P<SourceFile>>, bool) {
         let old_file = self.files_by_path[changed_file_path];
         let new_file;
         let mut old_supplemental_files: &[P<SourceFile>] = &[];
@@ -841,13 +844,12 @@ impl Program {
             let _scope = own_region.as_ref().map(tsrs_core::arena::Region::enter);
             self.resolution_data.clone_data()
         };
-        let mut result = Program {
+        let mut result = ProgramCore {
             opts: self.opts.clone(),
             resolution_host: CompilerResolutionHost(Arc::clone(&new_host)),
             dts_faking_host: self.dts_faking_host.clone(),
             host: new_host,
             resolution_data,
-            checker_pool: OnceLock::new(),
             include_processor: IncludeProcessor::default(),
             module_resolution_error: None,
             compare_paths_options: self.compare_paths_options.clone(),
@@ -879,13 +881,15 @@ impl Program {
             tsgo_import_adjacency: OnceLock::new(),
             checker_recycling: false,
             canonical_diagnostics: self.canonical_diagnostics,
+            built_in_pool: create_checker_pool.is_none(),
+            collected_files: OnceLock::new(),
             checker_regions: self.checker_regions,
             checker_diagnostic_regions: self.checker_diagnostic_regions,
             build_checkers: self.build_checkers,
             work_stealing: self.work_stealing,
             parallel_pool_drop: self.parallel_pool_drop,
             replaced_synthetic_imports: self.replaced_synthetic_imports.clone(),
-            reused_from: std::ptr::from_ref(self) as usize,
+            reused_from: Arc::as_ptr(&self.core) as usize,
             own_region,
         };
         try_reuse(&result.unresolved_imports, &self.unresolved_imports);
@@ -910,52 +914,60 @@ impl Program {
             tsrs_core::alloc_vec(files)
         };
         result.replace_synthetic_imports(new_file_some, &new_supplemental_files);
-        let result: &'static Program = Box::leak(Box::new(result));
-        result.init_checker_pool(create_checker_pool, None, self.compiler_checker_pool());
-        (Some(result), new_file, true)
+        let result = Program::new(result, create_checker_pool, None, self.compiler_checker_pool());
+        (Some(Arc::new(result)), new_file, true)
     }
 
     /// tsrs-only: whether `reuse_program` made this program from `other`: the files of `other` but one (and its
     /// supplemental files), reparsed with the same imports, references, module augmentation and ambient module names,
     /// and the module resolution of `other`. Only meaningful while `other` is alive.
-    pub fn is_reuse_of(&self, other: &Program) -> bool {
+    pub fn is_reuse_of(&self, other: &ProgramCore) -> bool {
         self.reused_from == std::ptr::from_ref(other) as usize
     }
+}
 
+impl ProgramCore {
     // This program's node for the file loader's synthetic import `import` (Go reads its maps, which
     // `replace_synthetic_imports` updated).
     pub(crate) fn synthetic_import(&self, import: P<Node>) -> P<Node> {
         self.replaced_synthetic_imports.get(&import).copied().unwrap_or(import)
     }
+}
 
+impl Program {
     // program.go:443
     // `previous`: the pool of the program this one reuses (`reuse_program`), whose file assignment it may take over.
-    fn init_checker_pool(
-        &'static self,
+    fn new(
+        core: ProgramCore,
         create: Option<CreateCheckerPool>,
         assign: Option<&AssignCheckers>,
         previous: Option<&CheckerPoolImpl>,
-    ) {
+    ) -> Program {
         assert!(
-            self.finished_processing,
+            core.finished_processing,
             "Program must finish processing files before initializing checker pool"
         );
-
-        let pool = match create {
-            Some(create) => ProgramCheckerPool::External(create(self)),
+        let core = Arc::new(core);
+        let checker_pool = match create {
+            Some(create) => ProgramCheckerPool::External(create(Arc::clone(&core))),
             None => ProgramCheckerPool::Compiler(CheckerPoolImpl::new_with_assignment(
-                self,
+                Arc::clone(&core),
                 previous,
                 assign.map(|assign| &**assign),
             )),
         };
-        assert!(self.checker_pool.set(pool).is_ok(), "checker pool initialized twice");
+        Program { checker_pool, core }
+    }
+
+    /// What the program shares with its checkers, for a checker outside the program's pool.
+    pub fn core(&self) -> &Arc<ProgramCore> {
+        &self.core
     }
 
     // program.go:458
     // GetCheckerPool returns the checker pool associated with this program.
     fn get_checker_pool(&self) -> &dyn CheckerPool {
-        match self.checker_pool.get().unwrap() {
+        match &self.checker_pool {
             ProgramCheckerPool::Compiler(pool) => pool,
             ProgramCheckerPool::External(pool) => &**pool,
         }
@@ -963,9 +975,9 @@ impl Program {
 
     // Go `p.compilerCheckerPool` (nil when the program was created with `CreateCheckerPool`).
     pub fn compiler_checker_pool(&self) -> Option<&CheckerPoolImpl> {
-        match self.checker_pool.get() {
-            Some(ProgramCheckerPool::Compiler(pool)) => Some(pool),
-            _ => None,
+        match &self.checker_pool {
+            ProgramCheckerPool::Compiler(pool) => Some(pool),
+            ProgramCheckerPool::External(_) => None,
         }
     }
 
@@ -973,7 +985,9 @@ impl Program {
     pub fn pool(&self) -> &CheckerPoolImpl {
         self.compiler_checker_pool().expect("program uses an external checker pool")
     }
+}
 
+impl ProgramCore {
     // program.go:462
     fn can_replace_file_in_program(
         &self,
@@ -1265,7 +1279,9 @@ impl Program {
             });
         }
     }
+}
 
+impl Program {
     // program.go:598
     // Return the type checker associated with the program.
     pub fn get_type_checker(&self, ctx: &Context) -> CheckerHandle<'_> {
@@ -1370,7 +1386,9 @@ impl Program {
         }
         self.get_checker_pool().get_checker(ctx, Some(file))
     }
+}
 
+impl ProgramCore {
     pub fn get_resolved_module(
         &self,
         file: P<SourceFile>,
@@ -1477,7 +1495,9 @@ impl Program {
             worker_pool().install(|| source_files.par_iter().map(|&f| collect(f)).collect())
         }
     }
+}
 
+impl Program {
     // program.go:703
     // collectCheckerDiagnostics collects diagnostics from a single file or all files,
     // using a callback that receives the checker for each file. When the checker pool
@@ -1485,7 +1505,7 @@ impl Program {
     // processed in parallel with one task per checker, reducing contention and improving
     // cache locality. Otherwise, falls back to per-file concurrent collection.
     fn collect_checker_diagnostics(
-        &'static self,
+        &self,
         ctx: &Context,
         source_file: Option<P<SourceFile>>,
         collect: impl Fn(&Context, &mut Checker, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync,
@@ -1514,7 +1534,7 @@ impl Program {
     // program.go:728
     // collectCheckerDiagnosticsFromFiles collects checker diagnostics for a list of files.
     fn collect_checker_diagnostics_from_files(
-        &'static self,
+        &self,
         ctx: &Context,
         source_files: &[P<SourceFile>],
         collect: &(impl Fn(&Context, &mut Checker, P<SourceFile>) -> Vec<P<Diagnostic>> + Sync),
@@ -1524,7 +1544,7 @@ impl Program {
 
     // `allow_steal`: files may move between checkers while they are checked (checkerPool::for_each_checker_group_do_ex).
     fn collect_checker_diagnostics_from_files_ex<T: Default + Send>(
-        &'static self,
+        &self,
         ctx: &Context,
         source_files: &[P<SourceFile>],
         allow_steal: bool,
@@ -1566,7 +1586,9 @@ impl Program {
         }
         diagnostics.into_iter().map(|d| d.into_inner().unwrap()).collect()
     }
+}
 
+impl ProgramCore {
     // program.go:751
     pub fn get_syntactic_diagnostics(
         &self,
@@ -1664,10 +1686,12 @@ impl Program {
             file.bind_diagnostics().to_vec()
         })
     }
+}
 
+impl Program {
     // program.go:806
     pub fn get_semantic_diagnostics(
-        &'static self,
+        &self,
         ctx: &Context,
         source_file: Option<P<SourceFile>>,
     ) -> Vec<P<Diagnostic>> {
@@ -1699,7 +1723,7 @@ impl Program {
     // GetSemanticDiagnosticsForIncremental includes newly discovered globals in each
     // file's cached diagnostics and leaves noEmit filtering to the builder.
     pub fn get_semantic_diagnostics_for_incremental(
-        &'static self,
+        &self,
         ctx: &Context,
         source_files: &[P<SourceFile>],
     ) -> FxHashMap<P<SourceFile>, Vec<P<Diagnostic>>> {
@@ -1726,7 +1750,7 @@ impl Program {
 
     // program.go:823
     pub fn get_suggestion_diagnostics(
-        &'static self,
+        &self,
         ctx: &Context,
         source_file: Option<P<SourceFile>>,
     ) -> Vec<P<Diagnostic>> {
@@ -1734,9 +1758,11 @@ impl Program {
             self.get_suggestion_diagnostics_with_checker(ctx, c, file)
         })
     }
+}
 
+impl ProgramCore {
     // program.go:827
-    pub fn get_program_diagnostics(&'static self) -> Vec<P<Diagnostic>> {
+    pub fn get_program_diagnostics(&self) -> Vec<P<Diagnostic>> {
         let mut all = self.program_diagnostics.clone();
         all.extend_from_slice(&self.content_mapper_diagnostics);
         all.extend_from_slice(&self.content_mapper_option_diagnostics);
@@ -1747,7 +1773,7 @@ impl Program {
     }
 
     // program.go:896
-    pub fn get_options_diagnostics(&'static self) -> Vec<P<Diagnostic>> {
+    pub fn get_options_diagnostics(&self) -> Vec<P<Diagnostic>> {
         let mut config_files: FxHashMap<Path, P<SourceFile>> = FxHashMap::default();
         let mut add_config = |config: Option<P<ParsedCommandLine>>| {
             if let Some(config_file) = config.and_then(|config| config.config_file) {
@@ -1824,7 +1850,7 @@ impl Program {
     }
 
     pub fn get_include_processor_diagnostics(
-        &'static self,
+        &self,
         source_file: P<SourceFile>,
     ) -> Vec<P<Diagnostic>> {
         if self.skip_type_checking(source_file, false) {
@@ -2833,9 +2859,11 @@ impl Program {
             self.has_emit_blocking_diagnostics.insert(path);
         }
     }
+}
 
+impl Program {
     // program.go:1463
-    pub fn get_global_diagnostics(&'static self, ctx: &Context) -> Vec<P<Diagnostic>> {
+    pub fn get_global_diagnostics(&self, ctx: &Context) -> Vec<P<Diagnostic>> {
         if self.files.is_empty() || ctx.is_canceled() {
             return Vec::new();
         }
@@ -2859,7 +2887,7 @@ impl Program {
     // checker gives the same diagnostics whether or not it is single-threaded. With an external pool each file takes
     // its checker from the pool, as in Go.
     pub fn get_declaration_diagnostics(
-        &'static self,
+        &self,
         ctx: &Context,
         source_file: Option<P<SourceFile>>,
     ) -> Vec<P<Diagnostic>> {
@@ -2900,7 +2928,7 @@ impl Program {
     // checker that owns it.
     /// Collects a file's declaration diagnostics using an exclusively borrowed checker for this program.
     pub fn get_declaration_diagnostics_with_checker(
-        &'static self,
+        &self,
         ctx: &Context,
         c: &mut Checker,
         source_file: P<SourceFile>,
@@ -2915,7 +2943,7 @@ impl Program {
     // program.go:1626. `c` is the file's checker when the caller already holds it (Go `newEmitHost` takes it from
     // the pool); with `None` it is taken here.
     fn get_declaration_diagnostics_for_file(
-        &'static self,
+        &self,
         ctx: &Context,
         c: Option<&mut Checker>,
         source_file: P<SourceFile>,
@@ -2944,7 +2972,8 @@ impl Program {
             let emit_context = tsrs_printer::new_scratch_emit_context();
             let emit_resolver = c.new_emit_resolver(emit_context);
             let checker_slot = P::new(tsrs_checker::CheckerSlot::default());
-            let host = crate::emithost::new_emit_host(self, emit_resolver, checker_slot);
+            let host =
+                crate::emithost::new_emit_host(Arc::clone(&self.core), emit_resolver, checker_slot);
             checker_slot
                 .lend(c, || crate::emitter::get_declaration_diagnostics(host, self, source_file))
         };
@@ -2959,11 +2988,13 @@ impl Program {
         }
         cache.entry(source_file).or_insert(diagnostics).clone()
     }
+}
 
+impl ProgramCore {
     // program.go:1488
     /// Collects a file's semantic diagnostics using an exclusively borrowed checker for this program.
     pub fn get_semantic_diagnostics_with_checker(
-        &'static self,
+        &self,
         ctx: &Context,
         c: &mut Checker,
         source_file: P<SourceFile>,
@@ -2981,7 +3012,7 @@ impl Program {
 
     // The rest of `get_semantic_diagnostics_with_checker`, from the file's bind and check diagnostics.
     fn semantic_diagnostics_from(
-        &'static self,
+        &self,
         source_file: P<SourceFile>,
         bind_and_check: Vec<P<Diagnostic>>,
     ) -> Vec<P<Diagnostic>> {
@@ -3090,12 +3121,14 @@ impl Program {
         }
         apply_content_mapper_diagnostic_directives(source_file, filtered)
     }
+}
 
+impl Program {
     // With sharing, apply directives once to the complete set of diagnostics, including those
     // another checker found in this file while checking an earlier one. Leaves cannot be reached
     // from other files. Finish them immediately so that their regions can still be freed.
     fn collect_semantic_diagnostics(
-        &'static self,
+        &self,
         ctx: &Context,
         files: &[P<SourceFile>],
         incremental: bool,
@@ -3170,7 +3203,9 @@ impl Program {
             })
             .collect()
     }
+}
 
+impl ProgramCore {
     // program.go:1642
     fn get_suggestion_diagnostics_with_checker(
         &self,
@@ -3277,8 +3312,10 @@ impl Program {
     pub fn identifier_count(&self) -> usize {
         self.files.iter().map(|f| f.identifier_count.get()).sum()
     }
+}
 
-    pub fn symbol_count(&'static self) -> usize {
+impl Program {
+    pub fn symbol_count(&self) -> usize {
         let count: usize = self.files.iter().map(|f| f.symbol_count.get()).sum();
         let val =
             std::sync::atomic::AtomicUsize::new(count + self.retired_checkers(|r| r.symbol_count));
@@ -3288,7 +3325,7 @@ impl Program {
         val.into_inner()
     }
 
-    pub fn type_count(&'static self) -> usize {
+    pub fn type_count(&self) -> usize {
         let val = std::sync::atomic::AtomicUsize::new(self.retired_checkers(|r| r.type_count));
         self.for_each_checker_parallel(|_, c| {
             val.fetch_add(c.type_count as usize, std::sync::atomic::Ordering::Relaxed);
@@ -3296,7 +3333,7 @@ impl Program {
         val.into_inner()
     }
 
-    pub fn instantiation_count(&'static self) -> usize {
+    pub fn instantiation_count(&self) -> usize {
         let val =
             std::sync::atomic::AtomicUsize::new(self.retired_checkers(|r| r.instantiation_count));
         self.for_each_checker_parallel(|_, c| {
@@ -3308,7 +3345,7 @@ impl Program {
         val.into_inner()
     }
 
-    pub fn lazy_member_stats(&'static self) -> tsrs_core::lazymembers::LazyMemberStats {
+    pub fn lazy_member_stats(&self) -> tsrs_core::lazymembers::LazyMemberStats {
         let mut retired = tsrs_core::lazymembers::LazyMemberStats::default();
         if let Some(pool) = self.compiler_checker_pool() {
             retired.add(&pool.state().retired.lock().unwrap().lazy_member_stats);
@@ -3325,7 +3362,9 @@ impl Program {
         self.compiler_checker_pool()
             .map_or(0, |pool| f(&pool.state().retired.lock().unwrap()) as usize)
     }
+}
 
+impl ProgramCore {
     /// Go returns the struct by value (sharing its strings); a reference here, so the hot callers (module mode
     /// lookups during checking) do not copy two strings.
     pub fn get_source_file_meta_data(&self, path: &Path) -> &SourceFileMetaData {
@@ -4248,7 +4287,7 @@ fn compact_and_merge_related_infos(diagnostics: Vec<P<Diagnostic>>) -> Vec<P<Dia
 // program.go:2018
 pub fn get_diagnostics_of_any_program(
     ctx: &Context,
-    program: &'static Program,
+    program: &Program,
     files: Option<&[P<SourceFile>]>,
     skip_no_emit_check_for_dts_diagnostics: bool,
     get_bind_diagnostics: &mut dyn FnMut(&Context, Option<P<SourceFile>>) -> Vec<P<Diagnostic>>,
@@ -4453,24 +4492,24 @@ fn plain_js_errors() -> &'static FxHashSet<i32> {
     })
 }
 
-impl tsoptions::outputpaths::OutputPathsHost for Program {
+impl tsoptions::outputpaths::OutputPathsHost for ProgramCore {
     fn common_source_directory(&self) -> String {
-        Program::common_source_directory(self).to_string()
+        ProgramCore::common_source_directory(self).to_string()
     }
 
     fn content_mapper_extension_for_file_name(&self, file_name: &str) -> String {
-        Program::content_mapper_extension_for_file_name(self, file_name)
+        ProgramCore::content_mapper_extension_for_file_name(self, file_name)
     }
 
     fn content_mapper_extension_rewrites(&self) -> Vec<tspath::ExtensionRewrite> {
-        Program::content_mapper_extension_rewrites(self)
+        ProgramCore::content_mapper_extension_rewrites(self)
     }
 
     fn get_current_directory(&self) -> &str {
-        Program::get_current_directory(self)
+        ProgramCore::get_current_directory(self)
     }
 
     fn use_case_sensitive_file_names(&self) -> bool {
-        Program::use_case_sensitive_file_names(self)
+        ProgramCore::use_case_sensitive_file_names(self)
     }
 }

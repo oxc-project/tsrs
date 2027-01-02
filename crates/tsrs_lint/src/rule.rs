@@ -38,7 +38,7 @@ impl Listener {
 
 pub struct RuleContext<'a> {
     pub source_file: P<SourceFile>,
-    pub program: &'static Program,
+    pub program: &'a Program,
     pub checker: &'a mut Checker,
     pub rule_name: &'a str,
     pub options: Options,

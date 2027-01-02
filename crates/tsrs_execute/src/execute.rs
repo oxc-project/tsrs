@@ -543,7 +543,7 @@ fn perform_compilation(
         ctx,
         &EmitInput {
             sys,
-            program,
+            program: &program,
             config,
             report_diagnostic,
             format_diagnostic,
@@ -559,6 +559,7 @@ fn perform_compilation(
     if let Some(line) = tsrs_compiler::leaf_stats_report() {
         eprint!("{line}");
     }
+    leave_to_exit(program, testing);
 
     CommandLineResult { watcher: None, status: result.status }
 }
@@ -670,7 +671,7 @@ fn perform_incremental_compilation(
     let changes_compute_start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
     let incremental_program = tsrs_incremental::new_program(
         program,
-        old_program,
+        old_program.as_deref(),
         tsrs_incremental::create_host(host),
         Some(std::time::Instant::now),
         testing.is_some(),
@@ -689,7 +690,7 @@ fn perform_incremental_compilation(
             format_diagnostic,
             report_error_summary,
             compile_times,
-            incremental: Some(incremental_program),
+            incremental: Some(&incremental_program),
             writer: None,
             write_file: None,
             testing,
@@ -698,12 +699,22 @@ fn perform_incremental_compilation(
     );
 
     if let Some(testing) = testing {
-        testing.on_program(incremental_program);
+        testing.on_program(&incremental_program);
     }
     if let Some(line) = tsrs_compiler::leaf_stats_report() {
         eprint!("{line}");
     }
+    leave_to_exit(incremental_program, testing);
     CommandLineResult { watcher: None, status: result.status }
+}
+
+// tsrs-only: a one-shot compilation ends with the process, which gives its memory back faster than dropping a large
+// program and its checkers would. The test harness runs many compilations in one process, so there it is dropped.
+fn leave_to_exit<T>(program: Arc<T>, testing: Option<&'static dyn tsc::CommandLineTesting>) {
+    if testing.is_none() {
+        #[expect(clippy::mem_forget, reason = "the process exits next, which frees the program")]
+        std::mem::forget(program);
+    }
 }
 
 // tsrs-only (notes/mem-lazy-dts-members.md): no declaration file of this program is type-checked.

@@ -243,11 +243,7 @@ fn key_of(key: &str) -> Key {
 
 impl BuildInfoDiagnosticWithFileName {
     // snapshot.go:150
-    fn to_diagnostic(
-        &self,
-        p: &'static CompilerProgram,
-        file: Option<P<SourceFile>>,
-    ) -> P<Diagnostic> {
+    fn to_diagnostic(&self, p: &CompilerProgram, file: Option<P<SourceFile>>) -> P<Diagnostic> {
         let file_for_diagnostic = if !self.file.is_empty() {
             p.get_source_file_by_path(&self.file)
         } else if !self.no_file {
@@ -292,7 +288,7 @@ impl BuildInfoDiagnosticWithFileName {
     // snapshot.go:203
     fn to_diagnostic_without_repopulate(
         &self,
-        p: &'static CompilerProgram,
+        p: &CompilerProgram,
         file: Option<P<SourceFile>>,
     ) -> P<Diagnostic> {
         let message_chain: Vec<P<Diagnostic>> =
@@ -320,7 +316,7 @@ impl BuildInfoDiagnosticWithFileName {
 // snapshot.go:189
 pub(crate) fn repopulate_diagnostic_chain(
     b: &BuildInfoDiagnosticWithFileName,
-    p: &'static CompilerProgram,
+    p: &CompilerProgram,
     file: Option<P<SourceFile>>,
 ) -> P<Diagnostic> {
     let info = b.repopulate_info.as_ref().unwrap();
@@ -335,15 +331,14 @@ pub(crate) fn repopulate_diagnostic_chain(
 // snapshot.go:225
 fn repopulate_mode_mismatch_chain(
     b: &BuildInfoDiagnosticWithFileName,
-    p: &'static CompilerProgram,
+    p: &CompilerProgram,
     file: Option<P<SourceFile>>,
 ) -> P<Diagnostic> {
     let Some(file) = file else {
         return b.to_diagnostic_without_repopulate(p, file);
     };
 
-    let details =
-        tsrs_checker::create_mode_mismatch_details(p as &'static dyn tsrs_checker::Program, file);
+    let details = tsrs_checker::create_mode_mismatch_details(p.core().as_ref(), file);
 
     let next_chain: Vec<P<Diagnostic>> =
         b.message_chain.iter().map(|msg| msg.to_diagnostic(p, Some(file))).collect();
@@ -366,7 +361,7 @@ fn repopulate_mode_mismatch_chain(
 // snapshot.go:252
 fn repopulate_module_not_found_chain(
     b: &BuildInfoDiagnosticWithFileName,
-    p: &'static CompilerProgram,
+    p: &CompilerProgram,
     file: Option<P<SourceFile>>,
     info: &RepopulateDiagnosticInfo,
 ) -> P<Diagnostic> {
@@ -380,7 +375,7 @@ fn repopulate_module_not_found_chain(
     }
 
     let details = tsrs_checker::create_module_not_found_chain(
-        p as &'static dyn tsrs_checker::Program,
+        p.core().as_ref(),
         file,
         &info.module_reference,
         info.mode,
@@ -409,7 +404,7 @@ impl DiagnosticsOrBuildInfoDiagnosticsWithFileName {
     // snapshot.go:285
     pub(crate) fn get_diagnostics(
         &self,
-        p: &'static CompilerProgram,
+        p: &CompilerProgram,
         file: Option<P<SourceFile>>,
     ) -> Vec<P<Diagnostic>> {
         if let Some(diagnostics) = self.diagnostics.lock().unwrap().as_ref() {
@@ -506,7 +501,7 @@ impl Snapshot {
     // snapshot.go:365
     pub(crate) fn get_all_files_excluding_default_library_file(
         &self,
-        program: &'static CompilerProgram,
+        program: &CompilerProgram,
         first_source_file: Option<P<SourceFile>>,
     ) -> &[P<SourceFile>] {
         self.all_files_excluding_default_library_file.get_or_init(|| {

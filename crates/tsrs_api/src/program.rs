@@ -47,7 +47,7 @@ impl Session {
     fn program_of(
         &self,
         p: Params,
-    ) -> ApiResult<(std::sync::Arc<crate::session::SnapshotData>, &'static Program)> {
+    ) -> ApiResult<(std::sync::Arc<crate::session::SnapshotData>, std::sync::Arc<Program>)> {
         let sd = self.snapshot_data(p.u64("snapshot")?)?;
         let program = sd.get_program(ProjectHandle(p.u64("project")?))?;
         Ok((sd, program))
@@ -75,7 +75,7 @@ impl Session {
             all = (DocumentIdentifier::parse_list(p.array("files")?, "files")?)
                 .into_iter()
                 .try_fold(all, |mut all, file| {
-                    let source_file = resolve_source_file(program, &file)?;
+                    let source_file = resolve_source_file(&program, &file)?;
                     all.extend(get(Some(source_file)));
                     Ok::<_, ApiError>(all)
                 })?;
@@ -142,7 +142,7 @@ impl Session {
         let ctx = crate::session::request_context();
         let result = emit_program(
             &ctx,
-            program,
+            &program,
             &EmitOptions {
                 target_source_files: None,
                 emit_only,
@@ -172,7 +172,7 @@ impl Session {
     pub(crate) fn handle_emit_to_string(&self, p: Params) -> ApiResult<Value> {
         let (_sd, program) = self.program_of(p)?;
         let emit_only = Self::emit_only(p)?;
-        emit_to_output(program, None, emit_only, false)
+        emit_to_output(&program, None, emit_only, false)
     }
 
     pub(crate) fn handle_selected_files_emit(
@@ -188,19 +188,15 @@ impl Session {
         targets = (DocumentIdentifier::parse_list(p.array("files")?, "files")?)
             .into_iter()
             .try_fold(targets, |mut targets, file| {
-                targets.push(resolve_source_file(program, &file)?);
+                targets.push(resolve_source_file(&program, &file)?);
                 Ok::<_, ApiError>(targets)
             })?;
-        emit_to_output(program, Some(targets), emit_only, true)
+        emit_to_output(&program, Some(targets), emit_only, true)
     }
 }
 
 /// Go `emitProgram`: `Program::emit` gives no result only for a cancelled context.
-fn emit_program(
-    ctx: &Context,
-    program: &'static Program,
-    options: &EmitOptions,
-) -> ApiResult<EmitResult> {
+fn emit_program(ctx: &Context, program: &Program, options: &EmitOptions) -> ApiResult<EmitResult> {
     if let Some(result) = program.emit(ctx, options) {
         return Ok(result);
     }
@@ -212,7 +208,7 @@ fn emit_program(
 
 /// Go `emitToOutput`: captures outputs in memory, sorted by file name.
 fn emit_to_output(
-    program: &'static Program,
+    program: &Program,
     targets: Option<Vec<P<SourceFile>>>,
     emit_only: EmitOnly,
     force_emit: bool,

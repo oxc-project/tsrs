@@ -10,7 +10,7 @@ use tsrs_diagnostics::{self as diagnostics, Message};
 use tsrs_module::PackageId;
 use tsrs_tsoptions as tsoptions;
 
-use crate::program::Program;
+use crate::program::ProgramCore;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ReferenceKind {
@@ -162,7 +162,7 @@ pub fn is_referenced_file(r: Option<P<FileIncludeReason>>) -> bool {
 
 pub fn get_referenced_location(
     r: P<FileIncludeReason>,
-    program: &Program,
+    program: &ProgramCore,
 ) -> ReferenceFileLocation {
     let ref_ = r.as_referenced_file_data();
     let file = program.get_source_file_by_path_str(ref_.file).unwrap();
@@ -241,7 +241,7 @@ pub fn get_referenced_location(
 
 pub fn to_diagnostic(
     r: P<FileIncludeReason>,
-    program: &Program,
+    program: &ProgramCore,
     relative_file_name: bool,
 ) -> P<Diagnostic> {
     let key = (r, relative_file_name);
@@ -267,7 +267,7 @@ pub fn to_diagnostic(
 
 fn compute_diagnostic(
     r: P<FileIncludeReason>,
-    program: &Program,
+    program: &ProgramCore,
     to_file_name: &dyn Fn(&str) -> String,
 ) -> P<Diagnostic> {
     match r.kind {
@@ -356,7 +356,7 @@ fn compute_diagnostic(
 
 fn compute_reference_file_diagnostic(
     r: P<FileIncludeReason>,
-    program: &Program,
+    program: &ProgramCore,
     to_file_name: &dyn Fn(&str) -> String,
 ) -> P<Diagnostic> {
     let reference_location = program.include_processor.get_reference_location(r, program);
@@ -425,7 +425,7 @@ fn compute_reference_file_diagnostic(
     }
 }
 
-pub fn to_related_info(r: P<FileIncludeReason>, program: &Program) -> Option<P<Diagnostic>> {
+pub fn to_related_info(r: P<FileIncludeReason>, program: &ProgramCore) -> Option<P<Diagnostic>> {
     if r.is_referenced_file() {
         return compute_reference_file_related_info(r, program);
     }
@@ -530,7 +530,7 @@ pub fn to_related_info(r: P<FileIncludeReason>, program: &Program) -> Option<P<D
 
 fn compute_reference_file_related_info(
     r: P<FileIncludeReason>,
-    program: &Program,
+    program: &ProgramCore,
 ) -> Option<P<Diagnostic>> {
     let reference_location = program.include_processor.get_reference_location(r, program);
     if reference_location.is_synthetic {

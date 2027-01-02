@@ -9,7 +9,7 @@
 // position in the emit list, and `combine_emit_results` runs in input order, which is Go's observable order.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use rustc_hash::FxHashSet;
@@ -19,7 +19,7 @@ use tsrs_core::arena::Region;
 
 use crate::checkerpool::Context;
 use crate::emitter::{EmitOnly, Emitter};
-use crate::program::Program;
+use crate::program::{Program, ProgramCore};
 use crate::programlike::{ProgramLike, get_diagnostics_of_any_program_like};
 use tsrs_tsoptions::outputpaths::{self, ForceEmitPaths};
 
@@ -183,7 +183,7 @@ impl EmitTimes {
     }
 }
 
-impl Program {
+impl ProgramCore {
     /// Index bound names once before the emit workers start. Declaration inference and
     /// diagnostic counters can observe the property checks skipped by JavaScript-only emit.
     pub fn prepare_one_shot_js_emit(&self) {
@@ -227,15 +227,17 @@ impl Program {
             names
         });
     }
+}
 
+impl Program {
     // program.go:2059. None when ctx is cancelled.
-    pub fn emit(&'static self, ctx: &Context, options: &EmitOptions) -> Option<EmitResult> {
+    pub fn emit(&self, ctx: &Context, options: &EmitOptions) -> Option<EmitResult> {
         self.emit_with_map_data(ctx, options, true)
     }
 
     /// Set `collect_map_data` when the caller consumes the raw maps in `EmitResult::source_maps`.
     pub fn emit_with_map_data(
-        &'static self,
+        &self,
         ctx: &Context,
         options: &EmitOptions,
         collect_map_data: bool,
@@ -245,7 +247,7 @@ impl Program {
         }
         if !options.force_emit && options.emit_only != EmitOnly::EmitOnlyBuilderSignature {
             let result =
-                handle_no_emit_options(ctx, &self, options.target_source_files.as_deref(), None);
+                handle_no_emit_options(ctx, self, options.target_source_files.as_deref(), None);
             if let Some(result) = result {
                 return Some(result);
             }
@@ -268,11 +270,7 @@ impl Program {
     /// before it was reported. The answers here are two of Go's outcomes: if a semantic check reports it, no file is
     /// emitted (the calls that follow find it up front); if only a declaration transform does, every file is, since Go
     /// does not look at the globals again after that.
-    pub fn no_emit_on_error_allows_all(
-        &'static self,
-        ctx: &Context,
-        files: &[P<SourceFile>],
-    ) -> bool {
+    pub fn no_emit_on_error_allows_all(&self, ctx: &Context, files: &[P<SourceFile>]) -> bool {
         if self.single_threaded()
             || self.options().list_files_only.is_true()
             || !self.get_config_file_parsing_diagnostics().is_empty()
@@ -310,7 +308,7 @@ impl Program {
     /// checkers' threads, so one call over many files is the parallel equivalent of a call per file (the incremental
     /// emit). None when ctx is cancelled.
     pub fn emit_each_file(
-        &'static self,
+        &self,
         ctx: &Context,
         options: &EmitOptions,
     ) -> Option<Vec<(P<SourceFile>, EmitResult)>> {
@@ -318,7 +316,7 @@ impl Program {
     }
 
     fn emit_each_file_with_map_data(
-        &'static self,
+        &self,
         ctx: &Context,
         options: &EmitOptions,
         collect_map_data: bool,
@@ -356,7 +354,11 @@ impl Program {
                 let emit_context = tsrs_printer::new_scratch_emit_context();
                 let emit_resolver = c.new_emit_resolver(emit_context);
                 let checker_slot = P::new(tsrs_checker::CheckerSlot::default());
-                let host = crate::emithost::new_emit_host(self, emit_resolver, checker_slot);
+                let host = crate::emithost::new_emit_host(
+                    Arc::clone(self.core()),
+                    emit_resolver,
+                    checker_slot,
+                );
                 let paths = outputpaths::get_output_paths_for(
                     source_file,
                     &self.options(),

@@ -33,7 +33,7 @@ pub struct CodeFixContext<'a> {
     pub(crate) source_file: P<SourceFile>,
     pub(crate) span: TextRange,
     pub(crate) error_code: i32,
-    pub(crate) program: &'static Program,
+    pub(crate) program: &'a Program,
     pub(crate) ls: &'a LanguageService,
     pub(crate) diagnostic: Option<&'a lsproto::Diagnostic>,
 }
@@ -202,7 +202,7 @@ impl LanguageService {
     fn get_fix_all_quick_fixes(
         &self,
         ctx: &Context,
-        program: &'static Program,
+        program: &Program,
         file: P<SourceFile>,
         uri: &lsproto::DocumentUri,
         fix_id_seen: &OrderedMap<String, &'static CodeFixProvider>,
@@ -264,7 +264,7 @@ impl LanguageService {
     fn create_fix_all_action(
         &self,
         ctx: &Context,
-        program: &'static Program,
+        program: &Program,
         file: P<SourceFile>,
         uri: &lsproto::DocumentUri,
     ) -> Result<Option<lsproto::CommandOrCodeAction>, lsproto::Error> {
@@ -317,7 +317,7 @@ impl LanguageService {
     fn create_organize_imports_action(
         &self,
         ctx: &Context,
-        program: &'static Program,
+        program: &Program,
         file: P<SourceFile>,
         kind: lsproto::CodeActionKind,
     ) -> lsproto::CommandOrCodeAction {
@@ -366,7 +366,7 @@ impl LanguageService {
 // syntactic, suggestion, declaration) to match ProvideDiagnostics.
 fn has_multiple_fixable_diagnostics(
     ctx: &Context,
-    program: &'static Program,
+    program: &Program,
     file: P<SourceFile>,
     error_codes: &[i32],
 ) -> bool {

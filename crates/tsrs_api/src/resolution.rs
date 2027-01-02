@@ -49,8 +49,10 @@ impl Session {
     fn program_for(
         &self,
         p: Params,
-    ) -> ApiResult<(std::sync::Arc<crate::session::SnapshotData>, &'static tsrs_compiler::Program)>
-    {
+    ) -> ApiResult<(
+        std::sync::Arc<crate::session::SnapshotData>,
+        std::sync::Arc<tsrs_compiler::Program>,
+    )> {
         let sd = self.snapshot_data(p.u64("snapshot")?)?;
         let program = sd.get_program(ProjectHandle(p.u64("project")?))?;
         Ok((sd, program))
@@ -58,8 +60,8 @@ impl Session {
 
     pub(crate) fn handle_get_mode_for_usage_location(&self, p: Params) -> ApiResult<Value> {
         let (_sd, program) = self.program_for(p)?;
-        let file = resolve_source_file(program, &p.document("file")?)?;
-        let usage = self.resolve_node_handle(program, p.str("usage")?)?;
+        let file = resolve_source_file(&program, &p.document("file")?)?;
+        let usage = self.resolve_node_handle(&program, p.str("usage")?)?;
         if !tsrs_ast::is_string_literal_like(usage) {
             return Err(ApiError::client("usage must be a StringLiteralLike node"));
         }
@@ -68,7 +70,7 @@ impl Session {
 
     pub(crate) fn handle_get_mode_for_resolution_at_index(&self, p: Params) -> ApiResult<Value> {
         let (_sd, program) = self.program_for(p)?;
-        let file = resolve_source_file(program, &p.document("file")?)?;
+        let file = resolve_source_file(&program, &p.document("file")?)?;
         let index = match p.get("index") {
             Value::Number(n) if n.fract() == 0.0 => *n as i64,
             Value::Null => 0,
@@ -88,7 +90,7 @@ impl Session {
 
     pub(crate) fn handle_get_resolved_module(&self, p: Params) -> ApiResult<Value> {
         let (_sd, program) = self.program_for(p)?;
-        let file = resolve_source_file(program, &p.document("file")?)?;
+        let file = resolve_source_file(&program, &p.document("file")?)?;
         let mode = mode_param(p, "mode")?;
         Ok(program
             .get_resolved_module(file, p.str("moduleName")?, mode)
@@ -100,13 +102,13 @@ impl Session {
         p: Params,
     ) -> ApiResult<Value> {
         let (_sd, program) = self.program_for(p)?;
-        let node = self.resolve_node_handle(program, p.str("moduleSpecifier")?)?;
+        let node = self.resolve_node_handle(&program, p.str("moduleSpecifier")?)?;
         if !tsrs_ast::is_string_literal_like(node) {
             return Err(ApiError::client("moduleSpecifier must be a StringLiteralLike node"));
         }
         let mut file = tsrs_ast::get_source_file_of_node(node);
         if p.has("sourceFile") {
-            file = Some(resolve_source_file(program, &p.document("sourceFile")?)?);
+            file = Some(resolve_source_file(&program, &p.document("sourceFile")?)?);
         }
         let file = file.ok_or_else(|| {
             ApiError::client(
@@ -123,7 +125,7 @@ impl Session {
         p: Params,
     ) -> ApiResult<Value> {
         let (_sd, program) = self.program_for(p)?;
-        let file = resolve_source_file(program, &p.document("file")?)?;
+        let file = resolve_source_file(&program, &p.document("file")?)?;
         let mode = mode_param(p, "mode")?;
         Ok(type_ref_response(program.get_resolved_type_reference_directive(
             file,
@@ -137,7 +139,7 @@ impl Session {
         p: Params,
     ) -> ApiResult<Value> {
         let (_sd, program) = self.program_for(p)?;
-        let file = resolve_source_file(program, &p.document("sourceFile")?)?;
+        let file = resolve_source_file(&program, &p.document("sourceFile")?)?;
         let mut mode = mode_param(p, "resolutionMode")?;
         if mode == ModuleKind::NONE {
             mode = program.get_default_resolution_mode_for_file(file);

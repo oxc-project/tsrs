@@ -90,7 +90,7 @@ pub struct ModuleReference {
 // importTracker.go:74
 pub fn create_import_tracker<'a>(
     ctx: &Context,
-    program: &'static Program,
+    program: &Program,
     source_files: &'a [P<SourceFile>],
     source_files_set: &'a Set<String>,
     checker: &mut Checker,
@@ -132,7 +132,7 @@ impl ImportTracker<'_> {
 // importTracker.go:84
 pub fn get_direct_imports_map(
     ctx: &Context,
-    program: &'static Program,
+    program: &Program,
     source_files: &[P<SourceFile>],
     checker: &mut Checker,
 ) -> FxHashMap<P<Symbol>, Vec<P<Node>>> {
@@ -153,7 +153,7 @@ pub fn get_direct_imports_map(
 // Calls `action` for each import, re-export, or require() in a file
 // importTracker.go:100
 pub fn for_each_import(
-    program: &'static Program,
+    program: &Program,
     source_file: P<SourceFile>,
     action: &mut dyn FnMut(P<Node> /*importStatement*/, P<Node> /*imported*/),
 ) {
@@ -994,7 +994,7 @@ pub fn symbol_name_no_default(symbol: P<Symbol>) -> &'static str {
 // This includes import statements, <reference> directives, and implicit references (e.g., JSX runtime imports).
 // importTracker.go:716
 pub fn find_module_references(
-    program: &'static Program,
+    program: &Program,
     source_files: &[P<SourceFile>],
     search_module_symbol: P<Symbol>,
     checker: &mut Checker,

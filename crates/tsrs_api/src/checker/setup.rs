@@ -1,6 +1,8 @@
 // Go `checkerSetup` / `setupChecker` and the response constructors that need snapshot registries
 // (`newSymbolResponse`, `newTypeResponse`, `newSignatureResponse`, `newIndexInfoResponse`).
 
+use std::sync::Arc;
+
 use tsrs_ast::{Node, SourceFile, Symbol, SymbolFlags};
 use tsrs_checker::{Checker, IndexInfo, ObjectFlags, Signature, Type, TypeFlags};
 use tsrs_compiler::{CheckerHandle, Program};
@@ -117,45 +119,58 @@ impl<'h> SnapshotCtx<'h> {
     }
 
     /// Go `snapshotData.getProgram`.
-    pub(crate) fn program(&self) -> CheckerResult<&'static Program> {
+    pub(crate) fn program(&self) -> CheckerResult<Arc<Program>> {
         let project = self.get_project()?;
-        project.get_program().ok_or_else(|| CheckerError::client("project has no program"))
+        project.get_program().cloned().ok_or_else(|| CheckerError::client("project has no program"))
     }
 }
 
-/// Go `checkerSetup`. Field order matters: the checker handle is released before the snapshot scope.
-pub(crate) struct Setup<'h> {
-    checker: CheckerHandle<'h>,
-    // Dropped after `checker`: the gate is released only once the checker slot is free again.
-    _lease: super::lease::ApiCheckerLease,
-    pub(crate) checker_id: u32,
-    program: &'static Program,
-    pub(crate) sd: SnapshotCtx<'h>,
+/// The snapshot and program of a checker request, which its `Setup` borrows from. The program is released before the
+/// snapshot scope.
+pub(crate) struct Target<'h> {
+    program: Arc<Program>,
+    sd: SnapshotCtx<'h>,
 }
 
-impl<'h> Setup<'h> {
-    /// Go `setupChecker`: resolves snapshot and program and acquires the program's persistent API checker
-    /// (`core.CheckerLifetimeAPI`). The checker is exclusive and not reentrant: a handler must acquire it
-    /// once and never call back into anything that acquires the API checker again.
+impl<'h> Target<'h> {
     pub(crate) fn new(
         host: &'h dyn CheckerHost,
         snapshot: u64,
         project: Handle,
-    ) -> CheckerResult<Setup<'h>> {
+    ) -> CheckerResult<Target<'h>> {
         let sd = SnapshotCtx::new(host, snapshot, project)?;
-        let program = sd.program()?;
-        let lease = super::lease::acquire(program)?;
-        let ctx = with_checker_lifetime(&host.context(), CheckerLifetime::API);
-        let checker = program.get_type_checker(&ctx);
-        let checker_id = checker.id;
-        Ok(Setup { checker, _lease: lease, checker_id, program, sd })
+        Ok(Target { program: sd.program()?, sd })
     }
 
+    /// Go `setupChecker`: acquires the program's persistent API checker (`core.CheckerLifetimeAPI`). The checker is
+    /// exclusive and not reentrant: a handler must acquire it once and never call back into anything that acquires the
+    /// API checker again.
+    pub(crate) fn setup(&self) -> CheckerResult<Setup<'_>> {
+        let program = &*self.program;
+        let lease = super::lease::acquire(program)?;
+        let ctx = with_checker_lifetime(&self.sd.host.context(), CheckerLifetime::API);
+        let checker = program.get_type_checker(&ctx);
+        let checker_id = checker.id;
+        Ok(Setup { checker, _lease: lease, checker_id, program, sd: &self.sd })
+    }
+}
+
+/// Go `checkerSetup`.
+pub(crate) struct Setup<'a> {
+    checker: CheckerHandle<'a>,
+    // Dropped after `checker`: the gate is released only once the checker slot is free again.
+    _lease: super::lease::ApiCheckerLease,
+    pub(crate) checker_id: u32,
+    program: &'a Program,
+    pub(crate) sd: &'a SnapshotCtx<'a>,
+}
+
+impl<'a> Setup<'a> {
     pub(crate) fn c(&mut self) -> &mut Checker {
         &mut self.checker
     }
 
-    pub(crate) fn program(&self) -> &'static Program {
+    pub(crate) fn program(&self) -> &'a Program {
         self.program
     }
 
@@ -265,7 +280,7 @@ impl<'h> Setup<'h> {
 
     /// Go `checkerSetup.resolveSymbolHandle`.
     pub(crate) fn resolve_symbol(&self, r: &SymbolReference) -> CheckerResult<P<Symbol>> {
-        resolve_symbol_for_program(&self.sd, self.program, r)
+        resolve_symbol_for_program(self.sd, self.program, r)
     }
 
     pub(crate) fn source_file(&self, file: &DocumentIdentifier) -> CheckerResult<P<SourceFile>> {
@@ -536,7 +551,7 @@ const TYPE_RESPONSE_FIELD_ORDER: &[&str] = &[
 /// must name this snapshot; file-owned references must name a file of `program` with an identical descriptor.
 pub(crate) fn resolve_symbol_for_program(
     sd: &SnapshotCtx,
-    program: &'static Program,
+    program: &Program,
     r: &SymbolReference,
 ) -> CheckerResult<P<Symbol>> {
     match r.kind {

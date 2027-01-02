@@ -43,9 +43,9 @@ pub use host::{
     new_compiler_host,
 };
 pub use program::{
-    AssignCheckers, CreateCheckerPool, CreateModuleResolver, Program, ProgramConfig,
-    ProgramOptions, filter_no_emit_semantic_diagnostics, free_program,
-    get_diagnostics_of_any_program, new_program, sort_and_deduplicate_diagnostics, worker_pool,
+    AssignCheckers, CreateCheckerPool, CreateModuleResolver, Program, ProgramConfig, ProgramCore,
+    ProgramOptions, filter_no_emit_semantic_diagnostics, get_diagnostics_of_any_program,
+    new_program, sort_and_deduplicate_diagnostics, worker_pool,
 };
 pub use program_emit::{
     EmitOptions, EmitResult, SourceMapEmitResult, WriteFile, WriteFileData, combine_emit_results,

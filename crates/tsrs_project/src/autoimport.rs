@@ -112,18 +112,18 @@ impl ResolutionHost for AutoImportRegistryCloneHost {
 
 impl RegistryCloneHost for AutoImportRegistryCloneHost {
     // autoimport.go:99
-    fn get_default_project(&self, path: &Path) -> (Option<ProjectID>, Option<&'static Program>) {
+    fn get_default_project(&self, path: &Path) -> (Option<ProjectID>, Option<Arc<Program>>) {
         let Some(project) = self.project_collection.get_default_project(path) else {
             return (None, None);
         };
-        (Some(ProjectID(project.id().0)), project.get_program())
+        (Some(ProjectID(project.id().0)), project.get_program().cloned())
     }
 
     // autoimport.go:139
-    fn get_program_for_project(&self, project_id: &ProjectID) -> Option<&'static Program> {
+    fn get_program_for_project(&self, project_id: &ProjectID) -> Option<Arc<Program>> {
         let id = ID(project_id.0.clone());
         let project = self.project_collection.get_project(&id)?;
-        project.get_program()
+        project.get_program().cloned()
     }
 
     // autoimport.go:108

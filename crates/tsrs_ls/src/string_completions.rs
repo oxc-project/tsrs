@@ -809,7 +809,7 @@ impl LanguageService {
         &self,
         file: P<SourceFile>,
         node: P<Node>,
-        program: &'static Program,
+        program: &Program,
         checker: &mut Checker,
     ) -> Option<StringLiteralCompletions> {
         let replacement_span = self.path_completion_replacement_span(
@@ -943,7 +943,7 @@ impl LanguageService {
         &self,
         file: P<SourceFile>,
         node: P<Node>,
-        program: &'static Program,
+        program: &Program,
         checker: &mut Checker,
     ) -> Vec<ModuleCompletionNameAndKind> {
         let literal_value = tspath::normalize_slashes(node.text());
@@ -999,7 +999,7 @@ impl LanguageService {
         fragment: &str,
         script_path: &str,
         mode: ResolutionMode,
-        program: &'static Program,
+        program: &Program,
         type_checker: &mut Checker,
         extension_options: &ExtensionOptions,
     ) -> Vec<ModuleCompletionNameAndKind> {
@@ -1289,7 +1289,7 @@ impl LanguageService {
     // string_completions.go:931
     fn get_completion_entries_from_typings(
         &self,
-        program: &'static Program,
+        program: &Program,
         script_path: &str,
         fragment_directory: &str,
         extension_options: &ExtensionOptions,
@@ -1339,7 +1339,7 @@ impl LanguageService {
         options: &CompilerOptions,
         fragment_directory: &str,
         extension_options: &ExtensionOptions,
-        program: &'static Program,
+        program: &Program,
         seen: &mut FxHashMap<String, bool>,
         result: &mut ModuleCompletionNameAndKindSet,
     ) {
@@ -1517,7 +1517,7 @@ impl LanguageService {
         &self,
         literal_value: &str,
         script_directory: &str,
-        program: &'static Program,
+        program: &Program,
         script_path: &Path,
         extension_options: &ExtensionOptions,
     ) -> Vec<ModuleCompletionNameAndKind> {
@@ -1552,7 +1552,7 @@ impl LanguageService {
         root_dirs: &[String],
         fragment: &str,
         script_directory: &str,
-        program: &'static Program,
+        program: &Program,
         exclude: &str,
         extension_options: &ExtensionOptions,
     ) -> Vec<ModuleCompletionNameAndKind> {
@@ -1741,7 +1741,7 @@ impl LanguageService {
         fragment: &str,
         script_directory: &str,
         extension_options: &ExtensionOptions,
-        program: &'static Program,
+        program: &Program,
         module_specifier_is_relative: bool,
         exclude: &str,
         result: &mut ModuleCompletionNameAndKindSet,
@@ -1873,7 +1873,7 @@ impl LanguageService {
     fn add_completion_entries_from_paths(
         &self,
         result: &mut ModuleCompletionNameAndKindSet,
-        program: &'static Program,
+        program: &Program,
         fragment: &str,
         base_directory: &str,
         extension_options: &ExtensionOptions,
@@ -1908,7 +1908,7 @@ impl LanguageService {
     fn add_completion_entries_from_paths_or_exports_or_imports(
         &self,
         result: &mut ModuleCompletionNameAndKindSet,
-        program: &'static Program,
+        program: &Program,
         is_exports: bool,
         is_imports: bool,
         fragment: &str,
@@ -2005,7 +2005,7 @@ impl LanguageService {
         is_exports: bool,
         is_imports: bool,
         extension_options: &ExtensionOptions,
-        program: &'static Program,
+        program: &Program,
     ) -> Vec<ModuleCompletionNameAndKind> {
         let mut fragment_directory = get_fragment_directory(fragment);
         if !fragment_directory.is_empty() {
@@ -2142,7 +2142,7 @@ impl LanguageService {
         is_exports: bool,
         is_imports: bool,
         extension_options: &ExtensionOptions,
-        program: &'static Program,
+        program: &Program,
     ) -> Vec<ModuleCompletionNameAndKind> {
         let parsed = try_parse_pattern(pattern);
         let PatternKind::Wildcard(star_index) = parsed.kind else {
@@ -2411,7 +2411,7 @@ fn get_possible_original_input_path_without_changing_ext(
 // string_completions.go:1855
 fn get_filename_with_extension_option(
     name: &str,
-    program: &'static Program,
+    program: &Program,
     extension_options: &ExtensionOptions,
     is_exports_or_imports_wildcard: bool,
 ) -> (String, String) {
@@ -2430,7 +2430,7 @@ fn get_filename_with_extension_option(
             import_module_specifier_ending: extension_options.ending_preference,
             ..Default::default()
         },
-        program,
+        &**program,
         &program.options(),
         extension_options.importing_source_file,
         "", /*oldImportSpecifier*/
@@ -2792,7 +2792,7 @@ impl LanguageService {
         &self,
         file: P<SourceFile>,
         position: u32,
-        program: &'static Program,
+        program: &Program,
         _checker: &mut Checker,
     ) -> Option<PathCompletions> {
         let compiler_options = program.options();

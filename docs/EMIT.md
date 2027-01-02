@@ -224,7 +224,7 @@ builder counts 1, 4 and 8, dependency errors, cycles, `--stopBuildOnErrors`, `--
 
 Non-watch CLI builds free each completed program and its private arenas, with at most four outstanding frees.
 Diagnostics retain detached source text for later reporting, while shared declaration and JSON files remain
-owned by their cache generations. API builds also free finished programs' heap data with `free_program`
+owned by their cache generations. API builds also drop finished programs (`Arc<Program>`), which frees their heap data,
 and release their arenas with the orchestrator's task regions.
 
 ### Shape signatures

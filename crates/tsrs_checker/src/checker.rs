@@ -2,7 +2,7 @@
 //! function-valued `Checker` fields.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use crate::direct_bitflags as bitflags;
 
@@ -1118,7 +1118,7 @@ pub type SymbolTableID = u64;
 
 pub struct Checker {
     pub id: u32,
-    pub(crate) program: &'static dyn Program,
+    pub(crate) program: Arc<dyn Program>,
     pub(crate) compiler_options: P<CompilerOptions>,
     pub(crate) files: &'static [P<SourceFile>],
     pub(crate) file_index_map: FxHashMap<P<SourceFile>, usize>,
@@ -1713,8 +1713,9 @@ pub struct Checker {
 
 // checker.go:911
 /// Go `NewChecker(program, tracer)`. The tracer and the returned mutex are not ported.
-pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
+pub fn new_checker(program: Arc<dyn Program>) -> Box<Checker> {
     program.bind_source_files();
+    let wants_suggestions = program.wants_suggestions();
 
     // Placeholders for pointer fields Go leaves nil until they are assigned below.
     let compiler_options = program.options();
@@ -1734,7 +1735,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
     });
 
     let files = program.source_files();
-    let (shared_results, shared_track) = crate::sharedresults::join(program);
+    let (shared_results, shared_track) = crate::sharedresults::join(&*program);
     let mut c = Box::new(Checker {
         id: NEXT_CHECKER_ID.fetch_add(1, Ordering::Relaxed) + 1,
         program,
@@ -1779,15 +1780,15 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         emit_standard_class_fields: compiler_options.get_emit_standard_class_fields(),
         strict_null_checks: compiler_options
             .get_strict_option_value(compiler_options.strict_null_checks),
-        wants_suggestions: program.wants_suggestions(),
+        wants_suggestions,
         reports_unreachable_code: match compiler_options.allow_unreachable_code {
             Tristate::True => false,
             Tristate::False => true,
-            Tristate::Unknown => program.wants_suggestions(),
+            Tristate::Unknown => wants_suggestions,
         },
         reports_unused: compiler_options.no_unused_locals.is_true()
             || compiler_options.no_unused_parameters.is_true()
-            || program.wants_suggestions(),
+            || wants_suggestions,
         strict_function_types: compiler_options
             .get_strict_option_value(compiler_options.strict_function_types),
         strict_bind_call_apply: compiler_options
@@ -2317,11 +2318,11 @@ impl Checker {
     /// start empty, link stores read through to the base's and copy a record on first access, stacks start empty.
     pub fn fork(base: &'static Checker) -> Box<Checker> {
         base.assert_freezable();
-        let (shared_results, shared_track) = crate::sharedresults::join(base.program);
+        let (shared_results, shared_track) = crate::sharedresults::join(&*base.program);
         let mut c = Box::new(Checker {
             // Relaxed: the counter only hands out distinct ids (as in new_checker).
             id: NEXT_CHECKER_ID.fetch_add(1, Ordering::Relaxed) + 1,
-            program: base.program,
+            program: Arc::clone(&base.program),
             compiler_options: base.compiler_options,
             files: base.files,
             file_index_map: base.file_index_map.clone(),

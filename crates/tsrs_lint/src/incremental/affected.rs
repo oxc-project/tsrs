@@ -39,7 +39,7 @@ impl Affected {
 
 /// `circular` has the files with an error about a declaration that refers to itself.
 pub(super) fn affected_files(
-    program: &'static Program,
+    program: &Program,
     root: &str,
     old: &OldState,
     snapshot: &Snapshot,
@@ -53,7 +53,7 @@ pub(super) fn affected_files(
 
 /// [`Affected::files`]. Adds the shapes that it computes to `shapes`.
 fn reached_files(
-    program: &'static Program,
+    program: &Program,
     root: &str,
     old: &OldState,
     snapshot: &Snapshot,

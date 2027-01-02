@@ -34,7 +34,7 @@ static LINE_DELIMITER: LazyLock<Regex> = LazyLock::new(|| Regex::new("\r?\n").un
 // panic guard (Go's per-subtest RecoverAndFail); a panic is returned as `Err(message)`.
 pub(crate) fn do_type_and_symbol_baseline(
     header: &str,
-    program: &'static Program,
+    program: &Program,
     all_files: &[TestFile],
     has_error_baseline: bool,
 ) -> (Result<String, String>, Result<String, String>) {
@@ -59,7 +59,7 @@ fn catch(f: impl FnOnce() -> String) -> Result<String, String> {
 
 fn generate_baseline(
     all_files: &[TestFile],
-    full_walker: &mut TypeWriterWalker,
+    full_walker: &mut TypeWriterWalker<'_>,
     header: &str,
     is_symbol_baseline: bool,
 ) -> String {
@@ -76,7 +76,7 @@ fn generate_baseline(
 
 fn iterate_baseline(
     all_files: &[TestFile],
-    full_walker: &mut TypeWriterWalker,
+    full_walker: &mut TypeWriterWalker<'_>,
     is_symbol_baseline: bool,
 ) -> Vec<String> {
     let mut baselines = Vec::new();
@@ -158,7 +158,7 @@ fn file_baseline(
 // One file's section of the `.types` (or `.symbols`) baseline for a whole project (tsrs-test types-dump): the
 // walk of `source_file` under `unit_name`, without the `//// [header] ////` prefix.
 pub(crate) fn project_file_baseline(
-    walker: &mut TypeWriterWalker,
+    walker: &mut TypeWriterWalker<'_>,
     source_file: P<SourceFile>,
     unit_name: &str,
     is_symbol_baseline: bool,
@@ -168,8 +168,8 @@ pub(crate) fn project_file_baseline(
     file_baseline(unit_name, source_file.text(), &results, is_symbol_baseline).unwrap_or_default()
 }
 
-pub(crate) struct TypeWriterWalker {
-    program: &'static Program,
+pub(crate) struct TypeWriterWalker<'a> {
+    program: &'a Program,
     had_error_baseline: bool,
     current_source_file: Option<P<SourceFile>>,
     // Go's printer.GetEmitContext pool: one context, reset before each use.
@@ -184,8 +184,8 @@ struct TypeWriterResult {
     underline: String, // !!!
 }
 
-impl TypeWriterWalker {
-    pub(crate) fn new(program: &'static Program, had_error_baseline: bool) -> TypeWriterWalker {
+impl<'a> TypeWriterWalker<'a> {
+    pub(crate) fn new(program: &'a Program, had_error_baseline: bool) -> TypeWriterWalker<'a> {
         TypeWriterWalker {
             program,
             had_error_baseline,

@@ -11,7 +11,7 @@ use tsrs_vfs::{FS, vfstest};
 use tsrs_compiler::checkerpool::CheckerPoolImpl;
 use tsrs_compiler::{
     CheckerHandle, CheckerPool, CompilerHost, Context, CreateCheckerPool, PooledChecker, Program,
-    ProgramOptions, new_compiler_host, new_program,
+    ProgramCore, ProgramOptions, new_compiler_host, new_program,
 };
 
 struct ParseConfigHostImpl {
@@ -201,7 +201,7 @@ fn program_emit_returns_the_maps_written_for_javascript_and_declarations() {
 // A pool outside the built-in one: hands out checkers through `CheckerHandle::from_raw` and takes them back on
 // release, like the project system's pool.
 struct TestPool {
-    program: &'static Program,
+    program: Arc<ProgramCore>,
     idle: Arc<Mutex<Vec<PooledChecker>>>,
     acquired: Arc<AtomicUsize>,
     released: AtomicUsize,
@@ -214,12 +214,9 @@ impl CheckerPool for TestPool {
         _file: Option<P<tsrs_ast::SourceFile>>,
     ) -> CheckerHandle<'_> {
         self.acquired.fetch_add(1, Ordering::Relaxed);
-        let mut checker = self
-            .idle
-            .lock()
-            .unwrap()
-            .pop()
-            .unwrap_or_else(|| PooledChecker::new(tsrs_checker::new_checker(self.program)));
+        let mut checker = self.idle.lock().unwrap().pop().unwrap_or_else(|| {
+            PooledChecker::new(tsrs_checker::new_checker(Arc::<ProgramCore>::clone(&self.program)))
+        });
         let ptr = checker.as_non_null();
         // SAFETY: the checker is out of the idle list (held) until the release function puts it back.
         unsafe {
@@ -243,7 +240,7 @@ fn checker_handle_releases_once_on_drop_and_unwind() {
     )
     .unwrap();
     let pool = TestPool {
-        program,
+        program: Arc::clone(program.core()),
         idle: Arc::new(Mutex::new(Vec::new())),
         acquired: Arc::new(AtomicUsize::new(0)),
         released: AtomicUsize::new(0),
@@ -263,8 +260,6 @@ fn checker_handle_releases_once_on_drop_and_unwind() {
     assert_eq!(pool.released.load(Ordering::SeqCst), 2);
     assert_eq!(pool.idle.lock().unwrap().len(), 1);
     drop(pool);
-    // SAFETY: this standalone program was never shared; the only external pool and its acquisitions are gone.
-    unsafe { tsrs_compiler::free_program(program) };
 }
 
 #[test]
@@ -287,7 +282,7 @@ fn checker_handle_restores_routing_and_owned_pool_drops_its_region() {
         let mut options = ProgramOptions::new(config_for(&files), host_for(&files));
         options.checker_regions = true;
         let program = new_program(&Context::background(), options).unwrap();
-        let pool = CheckerPoolImpl::new(program, None);
+        let pool = CheckerPoolImpl::new(Arc::clone(program.core()), None);
         let outer = tsrs_core::arena::Region::new(4096);
         let scope = outer.enter();
         let drops = Arc::new(AtomicUsize::new(0));
@@ -312,8 +307,6 @@ fn checker_handle_restores_routing_and_owned_pool_drops_its_region() {
             "the owned checker array must release its regions"
         );
         drop(scope);
-        // SAFETY: this standalone program was never shared; its external pool and all acquisitions are gone.
-        unsafe { tsrs_compiler::free_program(program) };
     }
 }
 
@@ -335,7 +328,7 @@ fn program_hosts_and_factories() {
     let resolvers = Arc::new(AtomicUsize::new(0));
     let mut opts = ProgramOptions::new(config, host_for(&files));
     let pools_c = std::sync::Arc::clone(&pools);
-    opts.create_checker_pool = Some(Arc::new(move |p: &'static Program| -> Box<dyn CheckerPool> {
+    opts.create_checker_pool = Some(Arc::new(move |p: Arc<ProgramCore>| -> Box<dyn CheckerPool> {
         pools_c.fetch_add(1, Ordering::Relaxed);
         Box::new(CheckerPoolImpl::new(p, None))
     }));
@@ -372,7 +365,7 @@ fn program_hosts_and_factories() {
     let new_host = host_for(&new_files);
     let pools_c = std::sync::Arc::clone(&pools);
     let new_host_c = std::sync::Arc::clone(&new_host);
-    let create: CreateCheckerPool = Arc::new(move |p: &'static Program| -> Box<dyn CheckerPool> {
+    let create: CreateCheckerPool = Arc::new(move |p: Arc<ProgramCore>| -> Box<dyn CheckerPool> {
         pools_c.fetch_add(1, Ordering::Relaxed);
         assert!(Arc::ptr_eq(p.host(), &new_host_c));
         assert_eq!(p.get_source_file("/src/index.ts").unwrap().text(), format!("\n{index}"));
@@ -471,7 +464,7 @@ fn external_checker_pool_diagnostics() {
     let mut opts = ProgramOptions::new(config, host_for(&files));
     let (idle_c, acquired_c) = (std::sync::Arc::clone(&idle), std::sync::Arc::clone(&acquired));
     opts.create_checker_pool =
-        Some(Arc::new(move |program: &'static Program| -> Box<dyn CheckerPool> {
+        Some(Arc::new(move |program: Arc<ProgramCore>| -> Box<dyn CheckerPool> {
             Box::new(TestPool {
                 program,
                 idle: std::sync::Arc::clone(&idle_c),
@@ -483,7 +476,7 @@ fn external_checker_pool_diagnostics() {
     assert!(external.compiler_checker_pool().is_none());
 
     let ctx = Context::default();
-    let messages = |program: &'static Program| -> Vec<String> {
+    let messages = |program: &Program| -> Vec<String> {
         program
             .get_semantic_diagnostics(&ctx, None)
             .iter()
@@ -494,9 +487,9 @@ fn external_checker_pool_diagnostics() {
             })
             .collect()
     };
-    let expected = messages(builtin);
+    let expected = messages(&builtin);
     assert!(expected.len() >= 4, "{expected:?}");
-    assert_eq!(messages(external), expected);
+    assert_eq!(messages(&external), expected);
     let file = external.get_source_file("/src/b.ts").unwrap();
     let single: Vec<i32> =
         external.get_semantic_diagnostics(&ctx, Some(file)).iter().map(|d| d.code()).collect();
@@ -612,7 +605,7 @@ fn a_reused_program_computes_the_tsgo_slots_of_a_fresh_one() {
     let edited_a = format!("{comment}export const a = 1;");
     let edited =
         [files[0], ("/src/a.ts", edited_a.as_str()), files[2], files[3], files[4], files[5]];
-    let by_path = |program: &'static Program| -> Vec<(String, (u32, u32))> {
+    let by_path = |program: &Program| -> Vec<(String, (u32, u32))> {
         let mut slots: Vec<_> = tsrs_compiler::checkerpool::tsgo_default_check_slots(program)
             .into_iter()
             .map(|(file, slot)| (file.file_name().to_string(), slot))
@@ -626,7 +619,7 @@ fn a_reused_program_computes_the_tsgo_slots_of_a_fresh_one() {
         ProgramOptions::new(config_for(&files), host_for(&files)),
     )
     .unwrap();
-    let before = by_path(p);
+    let before = by_path(&p);
     let (reused_program, _, reused) =
         p.reuse_program(&Path::from("/src/a.ts"), host_for(&edited), None, None);
     assert!(reused);
@@ -636,14 +629,14 @@ fn a_reused_program_computes_the_tsgo_slots_of_a_fresh_one() {
         p.tsgo_import_adjacency.get().unwrap()
     ));
     let fresh = by_path(
-        new_program(
+        &new_program(
             &tsrs_compiler::Context::default(),
             ProgramOptions::new(config_for(&edited), host_for(&edited)),
         )
         .unwrap(),
     );
     assert_ne!(before, fresh, "the edit must move a slot");
-    assert_eq!(by_path(reused_program), fresh);
+    assert_eq!(by_path(&reused_program), fresh);
 }
 
 // A spread lowered for ES2015 under a type assertion: the return's expression is a partially emitted expression
@@ -817,7 +810,7 @@ fn a_declaration_piece_returns_its_cached_diagnostics() {
     let ctx = Context::default();
     let types = program.get_source_file("/src/types.d.ts").unwrap();
     let augment = program.get_source_file("/src/augment.d.ts").unwrap();
-    let mut worker = tsrs_checker::new_checker(program);
+    let mut worker = tsrs_checker::new_checker(Arc::<ProgramCore>::clone(program.core()));
     worker.get_diagnostics_exported(&ctx, augment);
     let (diagnostics, _) = worker.check_source_file_piece(&ctx, types, 1..3);
     let reports: Vec<_> = diagnostics.iter().map(|d| (d.file(), d.pos(), d.code())).collect();

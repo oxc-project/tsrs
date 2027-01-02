@@ -62,7 +62,7 @@ fn same_project(a: &Shared<Project>, b: &Shared<Project>) -> bool {
 
 fn same_program(a: &Project, b: &Project) -> bool {
     match (a.get_program(), b.get_program()) {
-        (Some(x), Some(y)) => std::ptr::eq(x, y),
+        (Some(x), Some(y)) => Arc::ptr_eq(x, y),
         (None, None) => true,
         _ => false,
     }
@@ -82,10 +82,8 @@ fn compute_snapshot_changes(prev: &Snapshot, next: &Snapshot) -> Value {
                     continue;
                 }
                 let empty = FxHashMap::default();
-                let old_files =
-                    old.get_program().map_or(&empty, tsrs_compiler::Program::files_by_path);
-                let new_files =
-                    new.get_program().map_or(&empty, tsrs_compiler::Program::files_by_path);
+                let old_files = old.get_program().map_or(&empty, |program| program.files_by_path());
+                let new_files = new.get_program().map_or(&empty, |program| program.files_by_path());
                 let mut changed_files: Vec<&Path> = Vec::new();
                 let mut deleted_files: Vec<&Path> = Vec::new();
                 #[expect(

@@ -31,8 +31,8 @@ The pieces watch mode already uses to free a program (notes/watch-memory.md), ap
 - The build host parses each cached declaration and JSON file (`host::get_source_file`) into a registered region of
   its own (watchmem.rs `FileRegions`), where it is bound (`bind_in_file_regions`) and where its lazily filled data goes
   (`arena::enter_owner`). These live for the build, as the cache does.
-- Once a task is built, the free thread (`Freer`) drops its incremental program and snapshot, frees its program and
-  checkers (`free_program`), and drops its program regions. A task that reported diagnostics keeps its
+- Once a task is built, the free thread (`Freer`) drops its incremental program and snapshot, drops its program and
+  checkers (the last `Arc<Program>`), and drops its program regions. A task that reported diagnostics keeps its
   program regions: the build's error summary reads the diagnostics' files, which are in them. The diagnostics
   themselves escape the checker regions when made (`escape_for_diagnostic`).
 - `arena::route_by_owner` (called by `bind_in_file_regions`): before the first registered region existed,

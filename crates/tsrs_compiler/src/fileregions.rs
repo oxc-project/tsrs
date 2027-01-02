@@ -32,7 +32,7 @@ use tsrs_ast::{self as ast, SourceFile, SourceFileParseOptions, SymbolFlags};
 use tsrs_core::arena::Region;
 use tsrs_core::{P, ScriptKind};
 
-use crate::program::Program;
+use crate::program::ProgramCore;
 use crate::programregions::ProgramRegions;
 
 /// What a program does with its file regions (`ProgramOptions::leaf_files`; `TSRS_FREE_LEAVES`).
@@ -163,7 +163,7 @@ static LAZY_DTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 ///
 /// Forcing a list early changes nothing observable (`lazylist`). `TSRS_LAZY_DTS_SHARED=0` forces only the
 /// merges.
-pub(crate) fn force_shared_lists(program: &crate::program::Program) {
+pub(crate) fn force_shared_lists(program: &crate::program::ProgramCore) {
     use rayon::prelude::*;
 
     // Relaxed: see `LAZY_DTS`.
@@ -221,7 +221,7 @@ pub(crate) fn force_shared_lists(program: &crate::program::Program) {
 }
 
 /// The declaration files of the global libraries (`force_shared_lists`), in program order.
-fn global_library_files(program: &crate::program::Program) -> Vec<P<SourceFile>> {
+fn global_library_files(program: &crate::program::ProgramCore) -> Vec<P<SourceFile>> {
     use crate::file_include::{FileIncludeKind as K, ReferenceKind};
     let reasons = &program.file_include_data.file_include_reasons;
     let mut global: FxHashSet<&str> = FxHashSet::default();
@@ -468,7 +468,7 @@ pub(crate) fn bind(file: P<SourceFile>, regions: Option<&ProgramRegions>) {
 
 /// Marks the leaves among `program`'s files before its type-check pass (`SourceFile::set_check_leaf`) when its
 /// `leaf_files` mode asks for it, and returns whether the pass frees them.
-pub fn classify(program: &Program) -> bool {
+pub fn classify(program: &ProgramCore) -> bool {
     let mode = program.leaf_files;
     if mode == LeafMode::Off {
         return false;
@@ -562,7 +562,7 @@ pub fn classify(program: &Program) -> bool {
 /// checker pool creates its checkers and assigns them files (checkerpool.rs `create_checkers`), so that it is not
 /// one more serial step between them and the pass (vscode: 4-5 ms on the 64-vCPU runner, about 1% of the check time
 /// at 32 checkers). Does nothing for a program that frees nothing.
-pub(crate) fn prepare(program: &Program) {
+pub(crate) fn prepare(program: &ProgramCore) {
     if program.leaf_files != LeafMode::Off {
         // Not under the lock: binding (`bind`) takes it, and creating a checker may bind.
         let with_region: FxHashSet<P<SourceFile>> =
@@ -575,7 +575,7 @@ pub(crate) fn prepare(program: &Program) {
 /// the leaves the prediction missed), computed once per program. The program's files, include reasons and resolutions
 /// do not change once it is loaded, and the regions are all made while it loads.
 fn leaf_referred(
-    program: &Program,
+    program: &ProgramCore,
     has_region: impl Fn(P<SourceFile>) -> bool + Sync,
 ) -> &FxHashSet<P<SourceFile>> {
     program
@@ -595,7 +595,7 @@ fn leaf_referred(
 /// (`get_source_file_for_resolved_module`) took 24 ms on one thread, and collecting every importer's names
 /// before that another 3-5 ms on one thread.
 fn referred_files(
-    program: &Program,
+    program: &ProgramCore,
     wanted: impl Fn(P<SourceFile>) -> bool + Sync,
 ) -> FxHashSet<P<SourceFile>> {
     let mut referred = FxHashSet::default();
@@ -666,7 +666,7 @@ fn referred_files(
 /// The program's files by name, for `referred_files`: only files that `files_by_path` maps their own path to, so that
 /// finding a resolved name here gives the file `get_source_file_for_resolved_module` would (it looks the normalized
 /// name up in `files_by_path`, and a file's path is its normalized name).
-fn files_by_name(program: &Program) -> FxHashMap<&str, P<SourceFile>> {
+fn files_by_name(program: &ProgramCore) -> FxHashMap<&str, P<SourceFile>> {
     program
         .files
         .iter()
@@ -684,7 +684,7 @@ fn files_by_name(program: &Program) -> FxHashMap<&str, P<SourceFile>> {
 /// }`, `export default <name>`): the checker's whole-program loops (`getAlternativeContainingModules`) ask
 /// every module whether it re-exports a symbol, and a module whose exports are its own declarations answers
 /// no for any symbol declared elsewhere, so they can skip it (`Checker::is_unreadable_check_leaf`).
-fn adds_nothing(program: &Program, file: P<SourceFile>) -> bool {
+fn adds_nothing(program: &ProgramCore, file: P<SourceFile>) -> bool {
     if program.skip_type_checking(file, false)
         || file.is_declaration_file.get()
         || !matches!(file.script_kind.get(), ScriptKind::TS | ScriptKind::TSX)
@@ -717,12 +717,12 @@ fn adds_nothing(program: &Program, file: P<SourceFile>) -> bool {
 /// One atomic load for any other file.
 /// Whether `file` was parsed into a region of its own: it may be freed once checked (the shared-graph seed must not
 /// check it, sharedgraph.rs).
-pub(crate) fn has_region(program: &Program, file: P<SourceFile>) -> bool {
+pub(crate) fn has_region(program: &ProgramCore, file: P<SourceFile>) -> bool {
     region_candidate(file.file_name(), file.script_kind.get())
         && registry(program.opts.regions.as_deref()).lock().unwrap().contains_key(&file)
 }
 
-pub(crate) fn assert_not_freed(program: &Program, file: P<SourceFile>) {
+pub(crate) fn assert_not_freed(program: &ProgramCore, file: P<SourceFile>) {
     assert!(
         !file.is_check_leaf()
             || registry(program.opts.regions.as_deref()).lock().unwrap().contains_key(&file),
@@ -738,7 +738,7 @@ pub fn pass_done() {
 
 /// Frees `file`'s region (a leaf of `program` whose diagnostics the pass has collected). Called on the checker
 /// thread that checked it; nothing reads the file's tree or binder output afterwards (`classify`).
-pub fn free(program: &Program, file: P<SourceFile>) {
+pub fn free(program: &ProgramCore, file: P<SourceFile>) {
     let Some(region) = registry(program.opts.regions.as_deref()).lock().unwrap().remove(&file)
     else {
         return;

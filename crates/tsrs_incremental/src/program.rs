@@ -1,6 +1,6 @@
 // Port of execute/incremental/program.go.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rustc_hash::FxHashMap;
@@ -36,7 +36,7 @@ struct NestedEmitState {
 
 pub struct Program {
     pub snapshot: P<Snapshot>,
-    pub program: Option<&'static CompilerProgram>,
+    pub program: Option<Arc<CompilerProgram>>,
     pub(crate) host: Option<Box<dyn Host + Send + Sync>>,
 
     // Testing data
@@ -48,13 +48,13 @@ pub struct Program {
 
 // program.go:46
 pub fn new_program(
-    program: &'static CompilerProgram,
-    old_program: Option<P<Program>>,
+    program: Arc<CompilerProgram>,
+    old_program: Option<&Program>,
     host: Box<dyn Host + Send + Sync>,
     nested_emit_now: Option<fn() -> Instant>,
     testing: bool,
-) -> P<Program> {
-    let snapshot = program_to_snapshot(program, old_program, testing);
+) -> Arc<Program> {
+    let snapshot = program_to_snapshot(&program, old_program, testing);
     let testing_data = if testing {
         let testing_data = TestingData {
             old_snapshot: old_program.map(|p| p.snapshot),
@@ -64,13 +64,13 @@ pub fn new_program(
     } else {
         None
     };
-    // Recycled: see `drop_replaced`.
-    P::new_recycled(Program {
+    let nested_emit_now = nested_emit_now.filter(|_| program.options().diagnostics_enabled());
+    Arc::new(Program {
         snapshot,
         program: Some(program),
         host: Some(host),
         testing_data,
-        nested_emit_now: nested_emit_now.filter(|_| program.options().diagnostics_enabled()),
+        nested_emit_now,
         nested_emit: Mutex::new(NestedEmitState::default()),
     })
 }
@@ -79,12 +79,12 @@ pub fn new_program(
 ///
 /// For callers (`tsrs_lint`) that track ambient-module files separately and invalidate the program when one changes.
 pub fn new_program_without_ambient_references(
-    program: &'static CompilerProgram,
-    old_program: Option<P<Program>>,
+    program: Arc<CompilerProgram>,
+    old_program: Option<&Program>,
     host: Box<dyn Host + Send + Sync>,
-) -> P<Program> {
-    let snapshot = program_to_snapshot_with_options(program, old_program, false, false);
-    P::new_recycled(Program {
+) -> Arc<Program> {
+    let snapshot = program_to_snapshot_with_options(&program, old_program, false, false);
+    Arc::new(Program {
         snapshot,
         program: Some(program),
         host: Some(host),
@@ -110,8 +110,8 @@ pub enum SemanticDiagnosticsState {
 }
 
 impl Program {
-    pub(crate) fn new_from_snapshot(snapshot: P<Snapshot>) -> P<Program> {
-        P::new(Program {
+    pub(crate) fn new_from_snapshot(snapshot: P<Snapshot>) -> Arc<Program> {
+        Arc::new(Program {
             snapshot,
             program: None,
             host: None,
@@ -186,8 +186,8 @@ impl Program {
 
     // program.go:119
     /// The compiler program, `None` for one read from a build info.
-    pub fn compiler_program(&self) -> Option<&'static CompilerProgram> {
-        self.program
+    pub fn compiler_program(&self) -> Option<&Arc<CompilerProgram>> {
+        self.program.as_ref()
     }
 
     /// tsrs-only: replaces the signatures that stand in for a file's declaration shape with the signature of its
@@ -266,33 +266,34 @@ impl Program {
         stored
     }
 
-    /// tsrs-only (watch mode, Go's GC): runs the destructors of a program nothing reads any more and of its
-    /// snapshot, giving back the heap they own (the snapshot's maps, the host and its file system caches, about 13 MB
-    /// per full build on a 9.4k-file project). Their arena blocks stay (`free_replaced` gives them back too).
+    /// tsrs-only (watch mode, Go's GC): drops a program nothing reads any more and runs the destructor of its snapshot,
+    /// giving back the heap they own (the snapshot's maps, the host and its file system caches, about 13 MB per full
+    /// build on a 9.4k-file project). The snapshot's arena block stays (`free_replaced` gives it back too).
     ///
     /// # Safety
-    /// Nothing reads `program` or its snapshot afterwards: the program made from it (if any) has been created, and it
-    /// was not created for the test harness (whose next program keeps the snapshot, `TestingData`).
-    pub unsafe fn drop_replaced(program: P<Program>) {
+    /// Nothing reads the snapshot afterwards: `program` is the last reference to its program, the program made from it
+    /// (if any) has been created, and it was not created for the test harness (whose next program keeps the snapshot,
+    /// `TestingData`).
+    pub unsafe fn drop_replaced(program: Arc<Program>) {
         let snapshot = program.snapshot;
-        // SAFETY: both are arena values the thread arenas never drop, and nothing uses them any more (this function's
-        // contract), so each is dropped once.
+        drop(program);
+        // SAFETY: an arena value the thread arenas never drop, and nothing uses it any more (this function's contract),
+        // so it is dropped once.
         unsafe {
-            std::ptr::drop_in_place(std::ptr::from_ref::<Program>(program.get()).cast_mut());
             std::ptr::drop_in_place(std::ptr::from_ref::<Snapshot>(snapshot.get()).cast_mut());
         }
     }
 
-    /// `drop_replaced`, and gives their arena blocks to the thread's free list, for the next ones (`new_program`).
+    /// `drop_replaced`, and gives the snapshot's arena block to the thread's free list, for the next one
+    /// (`new_program`).
     ///
     /// # Safety
-    /// As `drop_replaced`; both were allocated on this thread in its own arena.
-    pub unsafe fn free_replaced(program: P<Program>) {
+    /// As `drop_replaced`; the snapshot was allocated on this thread in its own arena.
+    pub unsafe fn free_replaced(program: Arc<Program>) {
         let snapshot = program.snapshot;
-        // SAFETY: this function's contract; the blocks are dead once dropped.
+        // SAFETY: this function's contract; the block is dead once dropped.
         unsafe {
             Program::drop_replaced(program);
-            tsrs_core::free!(program);
             tsrs_core::free!(snapshot);
         }
     }
@@ -352,9 +353,9 @@ impl Program {
         }
     }
 
-    pub fn get_program(&self) -> &'static CompilerProgram {
+    pub fn get_program(&self) -> &Arc<CompilerProgram> {
         self.panic_if_no_program("GetProgram");
-        self.program.unwrap()
+        self.program.as_ref().unwrap()
     }
 
     // program.go:120
@@ -372,7 +373,7 @@ impl Program {
                 let output = tsrs_tsoptions::outputpaths::get_output_paths_for(
                     source_file,
                     &options,
-                    program,
+                    &**program.core(),
                     tsrs_tsoptions::outputpaths::ForceEmitPaths::default(),
                 );
                 if !output.declaration_file_path().is_empty() {
@@ -388,8 +389,8 @@ impl Program {
         self.snapshot.has_changed_dts_file.get()
     }
 
-    pub(crate) fn p(&self) -> &'static CompilerProgram {
-        self.program.unwrap()
+    pub(crate) fn p(&self) -> &CompilerProgram {
+        self.program.as_ref().unwrap()
     }
 
     // program.go:160
@@ -621,7 +622,7 @@ impl Program {
     }
 
     // program.go:368
-    fn ensure_has_errors_for_state(&self, ctx: &Context, program: &'static CompilerProgram) {
+    fn ensure_has_errors_for_state(&self, ctx: &Context, program: &CompilerProgram) {
         let mut has_include_processing_diagnostics: Option<bool> = None;
         let mut has_emit_diagnostics = false;
         let snapshot = &self.snapshot;
@@ -773,8 +774,7 @@ fn normalize_package_jsons(mut package_jsons: Vec<String>) -> Vec<String> {
     package_jsons
 }
 
-// `&'static Program` (not `P<Program>`: the orphan rule forbids a foreign trait on the foreign `P`).
-impl ProgramLike for &'static Program {
+impl ProgramLike for Program {
     // Options implements compiler.AnyProgram interface.
     fn options(&self) -> P<CompilerOptions> {
         self.snapshot.options()
@@ -846,7 +846,7 @@ impl ProgramLike for &'static Program {
         self.panic_if_no_program("GetDeclarationDiagnostics");
         let result = emit_files(
             ctx,
-            P::from_static(*self),
+            self,
             &EmitOptions { target_source_files: file.map(|f| vec![f]), ..Default::default() },
             true,
         );
@@ -897,13 +897,13 @@ impl ProgramLike for &'static Program {
             }
             return Some(result);
         }
-        emit_files(ctx, P::from_static(*self), &options, false)
+        emit_files(ctx, self, &options, false)
     }
 
     // CommonSourceDirectory implements compiler.AnyProgram interface.
     fn common_source_directory(&self) -> String {
         self.panic_if_no_program("CommonSourceDirectory");
-        self.p().common_source_directory().to_string()
+        self.p().common_source_directory()
     }
 
     // IsSourceFileDefaultLibrary implements compiler.AnyProgram interface.
@@ -913,7 +913,7 @@ impl ProgramLike for &'static Program {
     }
 
     // Program implements compiler.AnyProgram interface.
-    fn program(&self) -> &'static CompilerProgram {
+    fn program(&self) -> &CompilerProgram {
         self.panic_if_no_program("Program");
         self.p()
     }

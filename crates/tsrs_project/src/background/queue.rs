@@ -35,25 +35,23 @@ struct WorkerPool {
     reason = "background worker threads serve the process-wide queue until process exit"
 )]
 fn worker_pool() -> &'static WorkerPool {
-    static POOL: OnceLock<&'static WorkerPool> = OnceLock::new();
-    POOL.get_or_init(|| {
-        let pool: &'static WorkerPool = Box::leak(Box::new(WorkerPool {
-            tasks: Mutex::new(VecDeque::new()),
-            available: Condvar::new(),
-        }));
+    static POOL: WorkerPool =
+        WorkerPool { tasks: Mutex::new(VecDeque::new()), available: Condvar::new() };
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
         for i in 0..WORKER_COUNT {
             std::thread::Builder::new()
                 .name(format!("project-background-{i}"))
                 .stack_size(WORKER_STACK_SIZE)
-                .spawn(move || {
+                .spawn(|| {
                     loop {
                         let task = {
-                            let mut tasks = pool.tasks.lock().unwrap();
+                            let mut tasks = POOL.tasks.lock().unwrap();
                             loop {
                                 if let Some(task) = tasks.pop_front() {
                                     break task;
                                 }
-                                tasks = pool.available.wait(tasks).unwrap();
+                                tasks = POOL.available.wait(tasks).unwrap();
                             }
                         };
                         // Go: a panicking task crashes the process. Here the panic hook reports it and the shared
@@ -63,8 +61,8 @@ fn worker_pool() -> &'static WorkerPool {
                 })
                 .expect("failed to spawn background worker thread");
         }
-        pool
-    })
+    });
+    &POOL
 }
 
 // Go `go f()` for work that is not tracked by a Queue (timer callbacks): runs `f` on the shared workers.

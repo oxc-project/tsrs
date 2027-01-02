@@ -23,7 +23,6 @@ pub struct Replacements {
     pub realpath: Replacement<dyn Fn(&str) -> String + Send + Sync>,
 }
 
-// wrapvfs.go:23
 /// A file system to keep, in a [`WrappedFS`] or a closure: a `'static` one, or one reached through its owner.
 pub trait FSRef: Send + Sync {
     fn get(&self) -> &dyn FS;
@@ -35,6 +34,7 @@ impl FSRef for &'static dyn FS {
     }
 }
 
+// wrapvfs.go:23
 pub fn wrap(fs: &'static dyn FS, replacements: Replacements) -> WrappedFS {
     WrappedFS { fs, replacements }
 }

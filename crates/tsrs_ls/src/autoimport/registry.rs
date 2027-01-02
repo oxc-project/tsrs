@@ -518,8 +518,8 @@ impl Registry {
     // them) is dropped before this returns.
     //
     // Memory regions (not in Go, where the GC collects an update's garbage): everything the update allocates in
-    // the arena (module and alias resolvers, the extraction checkers' types and symbols, resolution caches) goes
-    // to a scratch region freed before this returns; the finished registry holds no reference into it. The
+    // the arena (the extraction checkers' types and symbols, what the module and alias resolvers resolve) goes
+    // to a scratch region freed before this returns, after the resolvers, which are `Arc`s; the finished registry holds no reference into it. The
     // package.json entries the new version keeps in `directories` go to a region of their own (`regions`).
     pub fn clone_registry(
         &self,

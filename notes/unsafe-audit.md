@@ -110,7 +110,7 @@ are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
   `Type`, `TypeMapper`, `ValueSymbolLinks`, `FlowNode`), `repr(C)` payload casts, link-store index arithmetic
   measured in notes/lint-paydown-compiler.md, the checker's arena recycling of blocks the same call made (guarded
   by the reference-parameter lint and the `panic = "abort"` conformance gate, notes/fix-arena-recycle-uaf.md),
-  `copy_cells_bitwise` from the frozen seed, the printer's scoped writer borrow.
+  `copy_cells_bitwise` from the frozen seed.
 - **Ownership, process lifetime (17):** the CLI's hosts, `tsc`'s parse config host, the frozen seed checker and its
   region (`mem::forget`), the thread arenas, the test runner's, bench's and wasm one-shot's hosts, `ExtraSlot`'s
   `Box::into_raw` / `from_raw` pair.

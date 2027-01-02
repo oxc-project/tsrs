@@ -381,9 +381,6 @@ crates/tsrs_ls/src/format/rulecontext.rs	is_option_enabled	leak	ownership		keep	
 crates/tsrs_ls/src/format/rulecontext.rs	is_option_enabled_or_undefined	leak	ownership		keep	process-lifetime by design; part of the formatter rule table, built once per process
 crates/tsrs_ls/src/format/rulecontext.rs	option_equals	leak	ownership		keep	process-lifetime by design; part of the formatter rule table, built once per process
 crates/tsrs_lsproto/src/lsp.rs	intern	leak	ownership		keep	process-lifetime by design: one copy per distinct protocol string a client sends, so the types stay Copy; clients send a small fixed set
-crates/tsrs_printer/src/printer_3.rs	BorrowedWriter::r	block	logic	see `w`.	keep	self-referential writer borrow inside one call; scoped
-crates/tsrs_printer/src/printer_3.rs	BorrowedWriter::w	block	logic	`Printer::write` stores this adapter in `Printer::writer` only while it holds the `&mut` borrow the	keep	self-referential writer borrow inside one call; scoped
-crates/tsrs_printer/src/printer_3.rs	Printer::source_map_generator	block	logic	`source_map_generator` is only set by `write`, from a `&mut SourceMapGenerator` that outlives the	keep	self-referential writer borrow inside one call; scoped
 crates/tsrs_project/src/checkerpool.rs	CheckerPoolImpl::create_release	block	logic	checker `index` is marked held (`heldBy[index]`) until `release` runs, and held checkers are never	safe-api-possible	the handle borrows the pool; the held checker is enforced at run time, not by the type
 crates/tsrs_project/src/checkerpool.rs	CheckerPoolImpl::get_persistent_checker	block	logic	the persistent checker is held (`persistentHeld`, one semaphore slot) until `release` runs; the	safe-api-possible	the handle borrows the pool; the held checker is enforced at run time, not by the type
 crates/tsrs_testrunner/src/options.rs	new_option	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime

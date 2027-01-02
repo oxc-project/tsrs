@@ -523,10 +523,16 @@ impl<V: 'static> InlineIdStore<V> {
     /// The id's value in this store's own groups, without the parent's.
     #[inline]
     fn own(&self, id: u32) -> Option<&'static V> {
+        Some(&self.own_group(id)?[id as usize & (INLINE_GROUP - 1)])
+    }
+
+    /// The group of `id` in this store, without the parent's.
+    #[inline]
+    fn own_group(&self, id: u32) -> Option<&'static InlineGroup<V>> {
         let block = (*self.blocks.get((id >> INLINE_BLOCK_SHIFT) as usize)?)?;
         let group =
             block.get()[(id >> INLINE_GROUP_SHIFT) as usize & (INLINE_BLOCK_GROUPS - 1)].get()?;
-        Some(&group.get()[id as usize & (INLINE_GROUP - 1)])
+        Some(group.get())
     }
 
     #[inline]
@@ -565,16 +571,11 @@ impl<V: Default + LinkCopy + 'static> InlineIdStore<V> {
             *self.blocks[b].get_or_insert_with(|| P::new(std::array::from_fn(|_| Cell::new(None))));
         let cell = &block.get()[(id >> INLINE_GROUP_SHIFT) as usize & (INLINE_BLOCK_GROUPS - 1)];
         let group: P<InlineGroup<V>> = P::new(std::array::from_fn(|_| V::default()));
-        if let Some(p) = self.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN) {
-            let first = id & !(INLINE_GROUP as u32 - 1);
-            if let Some(frozen) = p.own(first) {
-                let frozen_group: &'static [V] = std::slice::from_ref(frozen);
-                // SAFETY: `frozen` is the first value of the parent's group array of INLINE_GROUP values.
-                let frozen_group =
-                    unsafe { std::slice::from_raw_parts(frozen_group.as_ptr(), INLINE_GROUP) };
-                for (dst, src) in group.get().iter().zip(frozen_group) {
-                    dst.copy_link_from(src);
-                }
+        if let Some(p) = self.parent.filter(|_| tsrs_core::sharedgraph::COMPILED_IN)
+            && let Some(frozen_group) = p.own_group(id)
+        {
+            for (dst, src) in group.get().iter().zip(frozen_group) {
+                dst.copy_link_from(src);
             }
         }
         cell.set(Some(group));

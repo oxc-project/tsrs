@@ -1188,8 +1188,8 @@ name = "tsrs_definitelytyped"
 version = "0.25.0"
 dependencies = [
  "base64",
- "libc",
  "rustc-hash",
+ "rustix",
  "serde",
  "serde_json",
  "tsrs_api_codec",
@@ -1222,6 +1222,7 @@ version = "7.1.2"
 dependencies = [
  "libc",
  "rustc-hash",
+ "rustix",
  "similar",
  "tsrs_ast",
  "tsrs_compiler",

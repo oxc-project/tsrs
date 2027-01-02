@@ -43,7 +43,6 @@ crates/tsrs_ast/src/symbol.rs	EntryVec::deref	block	logic	the first `len` entrie
 crates/tsrs_ast/src/symbol.rs	EntryVec::deref_mut	block	logic	as in `deref`, and `&mut self` is unique.	keep	hand-rolled Vec / Box for a compact symbol table; sound on its own
 crates/tsrs_ast/src/symbol.rs	EntryVec::drop	block	logic	allocated with the layout of `cap` entries.	keep	hand-rolled Vec / Box for a compact symbol table; sound on its own
 crates/tsrs_ast/src/symbol.rs	EntryVec::push	block	logic	`len` < `cap`.	keep	hand-rolled Vec / Box for a compact symbol table; sound on its own
-crates/tsrs_ast/src/symbol.rs	EntryVec::remove	block	logic	`i` < `len`; the entries are `Copy`.	keep	hand-rolled Vec / Box for a compact symbol table; sound on its own
 crates/tsrs_ast/src/symbol.rs	EntryVec::set_capacity	block	logic	`cap` > 0 entries of a non-zero-sized type.	keep	hand-rolled Vec / Box for a compact symbol table; sound on its own
 crates/tsrs_ast/src/symbol.rs	EntryVec::set_capacity	block	logic	`ptr` was allocated with the layout of `self.cap` entries.	keep	hand-rolled Vec / Box for a compact symbol table; sound on its own
 crates/tsrs_ast/src/symbol.rs	ExtraSlot::drop	block	ownership	an even word is the pointer `boxed` created, owned by this slot.	keep	Box::into_raw / from_raw pair owned by the slot
@@ -91,7 +90,6 @@ crates/tsrs_checker/src/checker_13.rs	Checker::add_member_for_key_type	block	log
 crates/tsrs_checker/src/checker_14.rs	Checker::substitute_indexed_mapped_type	block	logic	both made here for this one instantiation (the composite's children escape with it).	keep	arena recycling of a block this call made; the abort-build conformance gate and the ref-param lint guard it
 crates/tsrs_checker/src/inference.rs	Checker::get_inferred_type	block	logic	both made here for this one instantiation (the list of the backreference mapper	keep	arena recycling of a block this call made; the abort-build conformance gate and the ref-param lint guard it
 crates/tsrs_checker/src/links.rs	IdLinkStore::at	block	logic	every stored slot is below `len`; chunks hold `ID_LINK_CHUNK` values per started chunk.	keep	link-store index arithmetic; bounds measured (notes/lint-paydown-compiler.md); bitwise Cell copy from the frozen seed
-crates/tsrs_checker/src/links.rs	InlineIdStore::create	block	logic	`frozen` is the first value of the parent's group array of INLINE_GROUP values.	keep	link-store index arithmetic; bounds measured (notes/lint-paydown-compiler.md); bitwise Cell copy from the frozen seed
 crates/tsrs_checker/src/links.rs	LinkStore::at	block	logic	`chunk` is the first slot of a `LINK_CHUNK`-slot array, and the offset is below `LINK_CHUNK`.	keep	link-store index arithmetic; bounds measured (notes/lint-paydown-compiler.md); bitwise Cell copy from the frozen seed
 crates/tsrs_checker/src/links.rs	LinkStore::at	block	logic	every stored index is below `len`, and `chunks` holds `LINK_CHUNK` values per started chunk.	keep	link-store index arithmetic; bounds measured (notes/lint-paydown-compiler.md); bitwise Cell copy from the frozen seed
 crates/tsrs_checker/src/links.rs	copy_cells_bitwise	block	logic	the caller's contract: every byte of `V` is inside a `Cell`, so writing through `dst` is a `Cell` write;	keep	link-store index arithmetic; bounds measured (notes/lint-paydown-compiler.md); bitwise Cell copy from the frozen seed
@@ -367,8 +365,6 @@ crates/tsrs_execute/src/sys.rs	exit_on_broken_pipe	block	boundary	signal and rai
 crates/tsrs_execute/src/tsc/compile.rs	format_local_time_03_04_05_pm	block	boundary	`libc::tm` is C integers (and, on some platforms, a nullable `char *`), for which all zeros is valid.	keep	libc call with plain-data arguments
 crates/tsrs_execute/src/tsc/compile.rs	format_local_time_03_04_05_pm	block	boundary	both pointers are to live locals; localtime_r reads `secs` and writes only into `tm`.	keep	libc call with plain-data arguments
 crates/tsrs_execute/src/tsc/statistics.rs	memory_used_bytes	block	boundary	`info` is a writable proc_taskinfo of `size` bytes, as PROC_PIDTASKINFO requires.	keep	libc call with plain-data arguments
-crates/tsrs_execute/src/tsc/statistics.rs	memory_used_bytes	block	boundary	proc_taskinfo is plain integers, for which all zeroes is a valid value.	keep	libc call with plain-data arguments
-crates/tsrs_execute/src/tsc/statistics.rs	memory_used_bytes	block	boundary	sysconf has no preconditions.	keep	libc call with plain-data arguments
 crates/tsrs_execute/src/watcher.rs	Watcher::install_program	block	ownership	`new` was created from it, and nothing else holds it: the watcher's only reference was	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
 crates/tsrs_execute/src/watcher.rs	Watcher::install_program	block	ownership	every program since the previous full build shared this data, and each was freed when the	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
 crates/tsrs_execute/src/watcher.rs	Watcher::install_program	block	ownership	nothing refers to the old compiler program any more: the watcher's only reference was	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
@@ -448,4 +444,3 @@ crates/tsrs_wasm/src/host.rs	(file)	extern	boundary		keep	OS, FFI or allocator c
 crates/tsrs_wasm/src/host.rs	call	block	boundary	the host reads `arg.len()` bytes at `arg.as_ptr()` during the call and keeps no reference to them.	keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/host.rs	call	block	boundary	the host staged exactly `n` bytes for this call; `fs_take` copies them into `out`, which has `n` bytes.	keep	OS, FFI or allocator call
 crates/tsrs_wasm/src/lib.rs	run_with_output	leak	ownership		keep	test runner, bench or wasm one-shot; process lifetime
-tasks/definitelytyped/src/runner.rs	run_worker	block	boundary	the child was started as a new Unix process group. The negative	keep	kill of the child's process group

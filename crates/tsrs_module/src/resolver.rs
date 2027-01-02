@@ -24,7 +24,7 @@ use crate::packagejson::{
 use crate::scratch::{PathBuffer, with_path_buffer};
 use crate::types::{
     ContentMapperFileMatcher, Extensions, NodeResolutionFeatures, PackageId, ResolutionHost,
-    ResolvedModule, ResolvedModuleBuilder, ResolvedProjectReference,
+    ResolutionHostRef, ResolvedModule, ResolvedModuleBuilder, ResolvedProjectReference,
     ResolvedTypeReferenceDirective, Resolver,
 };
 use crate::util::{
@@ -394,11 +394,12 @@ pub fn get_compiler_options_with_redirect(
     compiler_options
 }
 
-// `'h`: the host is borrowed for the resolver's life. Program and language-service resolvers hold a `'static`
-// host; config parsing builds short-lived resolvers on a host that lives on the caller's stack (issue #646).
+// `'h`: how long a borrowed host lives. The file loader's resolver shares its host instead, and the language service's
+// resolvers hold a `'static` one; config parsing builds short-lived resolvers on a host that lives on the caller's
+// stack (issue #646).
 pub struct DefaultResolver<'h> {
     pub(crate) resolution_data: P<ResolutionData>,
-    host: &'h dyn ResolutionHost,
+    host: ResolutionHostRef<'h>,
     // reportDiagnostic: DiagnosticReporter
     pub module_resolution_cache: ModuleResolutionCache,
     resolved_paths: Option<Box<SyncSet<&'static str>>>,
@@ -422,7 +423,7 @@ pub struct MappedProjectSources {
 }
 
 pub struct ResolverOptions<'h> {
-    pub host: &'h dyn ResolutionHost,
+    pub host: ResolutionHostRef<'h>,
     pub compiler_options: P<CompilerOptions>,
     pub typings_location: String,
     pub project_name: String,
@@ -440,6 +441,13 @@ impl<'h> ResolverOptions<'h> {
         host: &'h dyn ResolutionHost,
         compiler_options: P<CompilerOptions>,
     ) -> ResolverOptions<'h> {
+        ResolverOptions::with_host(ResolutionHostRef::Borrowed(host), compiler_options)
+    }
+
+    pub fn with_host(
+        host: ResolutionHostRef<'h>,
+        compiler_options: P<CompilerOptions>,
+    ) -> ResolverOptions<'h> {
         ResolverOptions {
             host,
             compiler_options,
@@ -455,7 +463,7 @@ impl<'h> ResolverOptions<'h> {
 }
 
 pub fn new_resolver(opts: ResolverOptions<'_>) -> DefaultResolver<'_> {
-    let host = opts.host;
+    let host = opts.host.clone();
     let shared_module_resolution_cache = opts.shared_module_resolution_cache.clone();
     let mut resolver = DefaultResolver::new_from_resolution_data(new_resolution_data(opts), host);
     resolver.shared_module_resolution_cache = shared_module_resolution_cache;
@@ -474,7 +482,7 @@ impl<'h> DefaultResolver<'h> {
     // Go's `(*ResolutionData).NewResolver`.
     pub(crate) fn new_from_resolution_data(
         d: P<ResolutionData>,
-        host: &'h dyn ResolutionHost,
+        host: ResolutionHostRef<'h>,
     ) -> DefaultResolver<'h> {
         DefaultResolver {
             resolution_data: d,

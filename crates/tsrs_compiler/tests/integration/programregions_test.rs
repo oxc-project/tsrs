@@ -1,8 +1,6 @@
 use std::sync::Arc;
 
-use tsrs_compiler::{
-    ProgramOptions, ProgramRegions, free_unshared_program, new_compiler_host, new_program,
-};
+use tsrs_compiler::{ProgramOptions, ProgramRegions, free_program, new_compiler_host, new_program};
 use tsrs_core::{CompilerOptions, P, Tristate, tspath};
 use tsrs_tsoptions::new_parsed_command_line;
 use tsrs_vfs::vfstest;
@@ -41,7 +39,7 @@ fn deferred_binding_uses_program_regions() {
             region.chunks().iter().any(|&(start, size)| (start..start + size).contains(&locals))
         }));
         // SAFETY: this program has no shared versions or live checker handles; regions remain owned here.
-        unsafe { free_unshared_program(program) };
+        unsafe { free_program(program) };
     }
 }
 
@@ -129,5 +127,5 @@ fn automatic_type_directives_use_program_regions() {
         "the include reason of {types} is not in the program's regions"
     );
     // SAFETY: this program has no shared versions or live checker handles; regions remain owned here.
-    unsafe { free_unshared_program(program) };
+    unsafe { free_program(program) };
 }

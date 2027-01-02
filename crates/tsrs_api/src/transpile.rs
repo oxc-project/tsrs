@@ -244,7 +244,7 @@ fn transpile_in_current_region(
     // Go returns no output for a cancelled emit, and the session reports the context's error.
     let Some(result) = result else {
         // SAFETY: nothing derived from the program is used after this.
-        unsafe { tsrs_compiler::free_unshared_program(program) };
+        unsafe { tsrs_compiler::free_program(program) };
         if let Some(err) = ctx.err() {
             return Err(ApiError::internal(err.to_string()));
         }
@@ -255,7 +255,7 @@ fn transpile_in_current_region(
         all.iter().map(|&d| crate::diagnostics::diagnostic_response(d)).collect();
     drop(all);
     // SAFETY: nothing derived from the program (diagnostics are serialized above) is used after this.
-    unsafe { tsrs_compiler::free_unshared_program(program) };
+    unsafe { tsrs_compiler::free_program(program) };
     let unexpected = fs.unexpected.lock().unwrap().take();
     if let Some(err) = unexpected {
         return Err(ApiError::internal(format!("transpile: {err}")));

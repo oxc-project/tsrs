@@ -36,7 +36,7 @@ use crate::fileloader::{
 use crate::host::CompilerHost;
 use crate::includeprocessor::IncludeProcessor;
 use crate::processing_diagnostic::{IncludeExplainingDiagnostic, ProcessingDiagnostic};
-use crate::projectreferencefilemapper::ProjectReferenceFileMapper;
+use crate::projectreferencefilemapper::{CompilerResolutionHost, ProjectReferenceFileMapper};
 use tsrs_core::collections::Set;
 use tsrs_module::ResolutionHost;
 use tsrs_module::symlinks::{self, KnownSymlinks};
@@ -247,7 +247,9 @@ enum ProgramCheckerPool {
 pub struct Program {
     pub(crate) opts: ProgramConfig,
     host: Arc<dyn CompilerHost>,
-    resolution_host: &'static dyn ResolutionHost,
+    resolution_host: CompilerResolutionHost,
+    // The dts-faking host of `project_reference_file_mapper`, which resolvers use instead of `resolution_host`.
+    dts_faking_host: Option<Arc<dyn ResolutionHost>>,
     pub resolution_data: P<module::ResolutionData>,
     // Always set once the program is constructed (see `init_checker_pool`).
     checker_pool: OnceLock<ProgramCheckerPool>,
@@ -260,8 +262,8 @@ pub struct Program {
     // the rest is shared by the programs ReuseProgram derives from this one, as Go's shallow struct copy shares it.
     pub(crate) files: &'static [P<SourceFile>],
     pub(crate) files_by_path: FxHashMap<Path, P<SourceFile>>,
-    processed: &'static ProcessedFiles,
-    project_reference_file_mapper: &'static ProjectReferenceFileMapper,
+    processed: Arc<ProcessedFiles>,
+    project_reference_file_mapper: Arc<ProjectReferenceFileMapper>,
     processing_diagnostics: Mutex<Vec<ProcessingDiagnostic>>,
 
     // Go: sourceFilesByNodeIDOnce + sourceFilesByNodeID.
@@ -335,7 +337,7 @@ pub struct Program {
 impl std::ops::Deref for Program {
     type Target = ProcessedFiles;
     fn deref(&self) -> &ProcessedFiles {
-        self.processed
+        &self.processed
     }
 }
 
@@ -383,10 +385,10 @@ impl Program {
         }
     }
 
-    fn new_resolver(&self) -> module::DefaultResolver<'static> {
+    fn new_resolver(&self) -> module::DefaultResolver<'_> {
         self.resolution_data
             .get()
-            .new_resolver(self.project_reference_file_mapper.resolution_host(self.resolution_host))
+            .new_resolver(self.dts_faking_host.as_deref().unwrap_or(&self.resolution_host))
     }
 
     // GetRedirectTargets returns the list of file paths that redirect to the given path.
@@ -461,7 +463,7 @@ impl Program {
 
     /// tsrs-only: whether `config` is the program's own config or the one it resolved the reference at `path` to.
     pub fn uses_config(&self, path: &Path, config: P<ParsedCommandLine>) -> bool {
-        let mapper = self.project_reference_file_mapper;
+        let mapper = &self.project_reference_file_mapper;
         let same = |c: P<ParsedCommandLine>| c.addr() == config.addr();
         same(self.command_line())
             || same(mapper.config)
@@ -621,8 +623,8 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
             .is_true();
     let (mut processed, resolution_data, module_resolution_error) =
         process_all_program_files(ctx, &opts, single_threaded)?;
-    let project_reference_file_mapper: &'static ProjectReferenceFileMapper =
-        processed.project_reference_file_mapper.take().unwrap();
+    let project_reference_file_mapper = processed.project_reference_file_mapper.take().unwrap();
+    let dts_faking_host = processed.dts_faking_host.take();
     let processing_diagnostics =
         std::mem::take(&mut processed.file_include_data.processing_diagnostics);
     let files = std::mem::take(&mut processed.files);
@@ -636,7 +638,8 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
             use_case_sensitive_file_names: host.fs().use_case_sensitive_file_names(),
             current_directory: String::new(),
         },
-        resolution_host: crate::projectreferencefilemapper::resolution_host_for(Arc::clone(&host)),
+        resolution_host: CompilerResolutionHost(Arc::clone(&host)),
+        dts_faking_host,
         host,
         resolution_data,
         checker_pool: OnceLock::new(),
@@ -644,7 +647,7 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
         module_resolution_error,
         files,
         files_by_path,
-        processed: Box::leak(Box::new(processed)),
+        processed: Arc::new(processed),
         project_reference_file_mapper,
         processing_diagnostics: Mutex::new(processing_diagnostics),
         source_files_by_node_id: OnceLock::new(),
@@ -690,8 +693,8 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
     // one receives is never used, so the check comes first here, and a cancelled program is freed with the data it
     // made (its processed files and project reference mapper).
     if let Some(err) = ctx.err() {
-        // SAFETY: the program has not left this function, and it shares nothing with another version.
-        unsafe { free_unshared_program(p) };
+        // SAFETY: the program has not left this function.
+        unsafe { free_program(p) };
         return Err(err);
     }
     p.init_checker_pool(opts.create_checker_pool, opts.assign_checkers.as_ref(), None);
@@ -702,92 +705,14 @@ pub fn new_program(ctx: &Context, opts: ProgramOptions) -> Result<&'static Progr
 ///
 /// Frees a program made by `new_program` or `update_program` (language server; Go's GC). The caller
 /// guarantees that nothing uses it any more: no checker of its pool is held, and no snapshot or language
-/// service refers to it. What it shares with other versions (`processed`, the project reference file mapper)
-/// stays.
+/// service refers to it. What it shares with other versions (`processed`, the project reference file mapper and
+/// its resolution host) goes with the last of them.
 ///
 /// # Safety
 /// `program` came from `new_program` / `update_program` and is not used afterwards.
 pub unsafe fn free_program(program: &'static Program) {
-    let resolution_host: *const dyn ResolutionHost = program.resolution_host;
     // SAFETY: both functions leak the program from a `Box`, and nothing uses it afterwards (this function's contract).
     drop(unsafe { Box::from_raw(std::ptr::from_ref::<Program>(program).cast_mut()) });
-    // Per program (`resolution_host_for`); it keeps the compiler host alive.
-    // SAFETY: `resolution_host_for` leaked it from a `Box` for this program alone, which is gone.
-    drop(unsafe { Box::from_raw(resolution_host as *mut dyn ResolutionHost) });
-}
-
-/// Releases a program that never shared data with another version.
-///
-/// Frees a program from `new_program` that never shared data with another version (it was not the source or
-/// the result of `update_program`), including its processed-file data and project reference file mapper,
-/// which `free_program` keeps because language-server program versions share them. Used for one-shot programs
-/// (the native API's transpileModule / transpileDeclaration).
-///
-/// # Safety
-/// As `free_program`, and additionally: no other program refers to `program`'s processed files or mapper.
-pub unsafe fn free_unshared_program(program: &'static Program) {
-    let shared = shared_program_data(program);
-    // SAFETY: this function's contract includes `free_program`'s.
-    unsafe { free_program(program) };
-    // SAFETY: the only program that shared this data was just freed (this function's contract).
-    unsafe { shared.free() };
-}
-
-/// Keeps data shared between program versions alive together.
-///
-/// The data program versions share (`processed`, the project reference file mapper, the file loader's
-/// resolution host and the mapper's dts-faking host), as an address pair that can be moved into a region's
-/// `on_free` hook.
-pub struct SharedProgramData {
-    processed: usize,
-    mapper: usize,
-}
-
-/// See `SharedProgramData`.
-pub fn shared_program_data(program: &'static Program) -> SharedProgramData {
-    SharedProgramData {
-        processed: std::ptr::from_ref::<ProcessedFiles>(program.processed) as usize,
-        mapper: std::ptr::from_ref::<ProjectReferenceFileMapper>(
-            program.project_reference_file_mapper,
-        ) as usize,
-    }
-}
-
-impl SharedProgramData {
-    /// # Safety
-    /// Every program that shares this data has been freed, and nothing else refers to it.
-    pub unsafe fn free(self) {
-        // SAFETY: the file loader leaked the mapper from a `Box`, and nothing refers to it (this function's contract).
-        unsafe {
-            free_project_reference_file_mapper(self.mapper as *mut ProjectReferenceFileMapper);
-        };
-        // SAFETY: `new_program` leaked `processed` from a `Box`, and nothing refers to it (this function's contract).
-        drop(unsafe { Box::from_raw(self.processed as *mut ProcessedFiles) });
-    }
-}
-
-/// Frees a leaked project reference file mapper with its loader and dts-faking resolution hosts.
-///
-/// # Safety
-/// `mapper` came from `Box::leak` in the file loader, and nothing refers to it or its hosts any more.
-pub unsafe fn free_project_reference_file_mapper(mapper: *mut ProjectReferenceFileMapper) {
-    // SAFETY: `mapper` is a live leaked `Box` (this function's contract).
-    let (dts_faking_host, loader_host) =
-        unsafe { ((*mapper).dts_faking_host.get().copied(), (*mapper).loader_host) };
-    // SAFETY: it came from `Box::leak`, and nothing refers to it any more (this function's contract).
-    drop(unsafe { Box::from_raw(mapper) });
-    if let Some(h) = dts_faking_host {
-        // SAFETY: `new_project_reference_dts_faking_host` leaked it from a `Box` for this mapper, which is gone.
-        drop(unsafe {
-            Box::from_raw(std::ptr::from_ref::<dyn ResolutionHost>(h) as *mut dyn ResolutionHost)
-        });
-    }
-    if let Some(h) = loader_host {
-        // SAFETY: `resolution_host_for` leaked it from a `Box` for this mapper's loader, which is gone.
-        drop(unsafe {
-            Box::from_raw(std::ptr::from_ref::<dyn ResolutionHost>(h) as *mut dyn ResolutionHost)
-        });
-    }
 }
 
 impl Program {
@@ -918,9 +843,8 @@ impl Program {
         };
         let mut result = Program {
             opts: self.opts.clone(),
-            resolution_host: crate::projectreferencefilemapper::resolution_host_for(Arc::clone(
-                &new_host,
-            )),
+            resolution_host: CompilerResolutionHost(Arc::clone(&new_host)),
+            dts_faking_host: self.dts_faking_host.clone(),
             host: new_host,
             resolution_data,
             checker_pool: OnceLock::new(),
@@ -929,8 +853,8 @@ impl Program {
             compare_paths_options: self.compare_paths_options.clone(),
             files: self.files,
             files_by_path: FxHashMap::default(),
-            processed: self.processed,
-            project_reference_file_mapper: self.project_reference_file_mapper,
+            processed: Arc::clone(&self.processed),
+            project_reference_file_mapper: Arc::clone(&self.project_reference_file_mapper),
             processing_diagnostics: Mutex::new(self.processing_diagnostics().clone()),
             source_files_by_node_id: OnceLock::new(),
             uses_uri_style_node_core_modules: self.uses_uri_style_node_core_modules,
@@ -1124,7 +1048,7 @@ impl Program {
         new_supplemental_files: &[P<SourceFile>],
     ) {
         let factory = NodeFactory::default();
-        let processed = self.processed;
+        let processed = Arc::clone(&self.processed);
         for &file in std::iter::once(&new_file).chain(new_supplemental_files) {
             // In the file's memory: the nodes live as long as their parent.
             let _owner = tsrs_core::arena::enter_owner(file.addr());
@@ -1344,7 +1268,7 @@ impl Program {
 
     // program.go:598
     // Return the type checker associated with the program.
-    pub fn get_type_checker(&self, ctx: &Context) -> CheckerHandle {
+    pub fn get_type_checker(&self, ctx: &Context) -> CheckerHandle<'_> {
         if let Some(pool) = self.compiler_checker_pool() {
             return pool.get_checker_non_exclusive();
         }
@@ -1422,7 +1346,11 @@ impl Program {
     // method returns the checker that was tasked with checking the file. Note that it isn't possible to mix
     // types obtained from different checkers, so only non-type data (such as diagnostics or string
     // representations of types) should be obtained from checkers returned by this method.
-    pub fn get_type_checker_for_file(&self, ctx: &Context, file: P<SourceFile>) -> CheckerHandle {
+    pub fn get_type_checker_for_file(
+        &self,
+        ctx: &Context,
+        file: P<SourceFile>,
+    ) -> CheckerHandle<'_> {
         if let Some(pool) = self.compiler_checker_pool() {
             return pool.get_checker_for_file_non_exclusive(file);
         }
@@ -1436,7 +1364,7 @@ impl Program {
         &self,
         ctx: &Context,
         file: P<SourceFile>,
-    ) -> CheckerHandle {
+    ) -> CheckerHandle<'_> {
         if let Some(pool) = self.compiler_checker_pool() {
             return pool.get_checker_for_file_exclusive(file);
         }
@@ -3944,12 +3872,8 @@ impl Program {
             // `UpdateProgram` hands the cache to the next program version, so it must not go to a region of this
             // version. The versions share the full build's loader regions (`opts.regions`), which are freed after the
             // last of them.
-            let _region =
-                crate::programregions::enter(self.opts.regions.as_deref()).or_else(|| {
-                    tsrs_core::arena::enter_owner(std::ptr::from_ref::<ProcessedFiles>(
-                        self.processed,
-                    ) as usize)
-                });
+            let _region = crate::programregions::enter(self.opts.regions.as_deref())
+                .or_else(|| tsrs_core::arena::enter_owner(Arc::as_ptr(&self.processed) as usize));
             let resolver = self.new_resolver();
             let known_symlinks = symlinks::new_known_symlink(
                 self.get_current_directory(),

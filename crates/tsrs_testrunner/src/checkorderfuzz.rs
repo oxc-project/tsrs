@@ -528,7 +528,7 @@ impl Drop for FuzzProgram {
         // SAFETY: `create_program_with_checkers` made the program for this value alone, and it shares nothing with
         // another program. Everything taken from it (checker handles, the language service, node lists, queries) is
         // dropped before it: they are made after it, in the same scope.
-        unsafe { compiler::free_unshared_program(self.0.program()) };
+        unsafe { compiler::free_program(self.0.program()) };
     }
 }
 

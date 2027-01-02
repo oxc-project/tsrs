@@ -523,7 +523,7 @@ impl Drop for ProgramOwner {
         }
         // SAFETY: each program is created once here, is never shared with another version, and all checker handles have been dropped.
         unsafe {
-            tsrs_compiler::free_unshared_program(self.program);
+            tsrs_compiler::free_program(self.program);
         }
     }
 }
@@ -1174,7 +1174,7 @@ fn create_program(
     options.borrow_import_names = !free_on_drop;
     options.suggestions = false;
     options.leaf_files = leaf_files;
-    // The checkers' memory goes back with the program (`free_unshared_program`), before the next program's is built.
+    // The checkers' memory goes back with the program (`free_program`), before the next program's is built.
     options.checker_regions = free_on_drop;
     options.parallel_pool_drop = true;
     // A content mapper changes the files a resolution sees, so its program keeps its resolutions to itself.

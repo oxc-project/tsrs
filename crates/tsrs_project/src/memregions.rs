@@ -31,23 +31,12 @@ pub struct ProgramOwner {
 }
 
 impl ProgramOwner {
-    // `full_build`: the program does not share data with an older version; `base` is then its own region.
     pub(crate) fn new(
         program: &'static Program,
         checker_pool: Option<Arc<CheckerPoolImpl>>,
         region: Region,
         base: Region,
-        full_build: bool,
     ) -> ProgramOwner {
-        if full_build {
-            // The data shared by every version cloned from this build lives exactly as long as `base` (each
-            // version's owner holds `base`), so it is freed with it. Before this it was leaked per full build.
-            let shared = tsrs_compiler::shared_program_data(program);
-            base.on_free(Box::new(move || {
-                // SAFETY: `base` is freed after the last program owner holding it freed its program.
-                unsafe { shared.free() }
-            }));
-        }
         let files = Region::containing_all(program.source_files().iter().map(|f| f.addr()))
             .into_iter()
             .flatten()

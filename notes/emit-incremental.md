@@ -35,7 +35,7 @@ of all projects (1,119 MB for the graph vs 216 MB for its largest project) where
 1.1 GB at one builder is retained per-project data (about 60 MB per project above the shared baseline).
 
 Status (2026-10-10): still true for CLI builds. Only API builds free each finished program
-(`free_unshared_program` under `use_regions`, crates/tsrs_execute/src/build/orchestrator.rs, `enable_api_regions`).
+(`free_program` under `use_regions`, crates/tsrs_execute/src/build/orchestrator.rs, `enable_api_regions`).
 
 Public emitting graph `xsdts` (the same packages with `declaration` + `emitDeclarationOnly`, `outDir` and an explicit
 `rootDir`), output and trees identical to tsgo-ref at `--builders 1/4/8`. Peak RSS, cold (max of 3) / rebuild of

@@ -128,8 +128,6 @@ impl Drop for BuildCache {
 
 pub struct Watcher {
     sys: &'static dyn System,
-    // tsrs-only: what the programs since the last full build share (`install_program`).
-    shared_program_data: Option<tsrs_compiler::SharedProgramData>,
     // Frees what the last `install_program` replaced, once the cycle has reported (`free_replaced_program`).
     free_replaced: Option<Box<dyn FnOnce() + Send>>,
     // The background computation of the program's placeholder signatures (`start_signature_job`).
@@ -227,7 +225,6 @@ pub(crate) fn run_watcher(
     tsrs_compiler::bind_in_file_regions();
     let mut w = Box::new(Watcher {
         sys,
-        shared_program_data: None,
         free_replaced: None,
         signature_job: None,
         config_file_name: config
@@ -1005,15 +1002,14 @@ impl Watcher {
             // incremental programs are made on this thread (`install_program`).
             unsafe { tsrs_incremental::Program::free_replaced(old_incremental) };
         }
-        let (shared, old_regions, old_config_region) = if full_build {
+        let (old_regions, old_config_region) = if full_build {
             self.full_build_files = program.get_source_files().to_vec();
             (
-                self.shared_program_data.replace(tsrs_compiler::shared_program_data(program)),
                 std::mem::replace(&mut self.full_build_regions, full_build_regions),
                 std::mem::replace(&mut self.full_build_config_region, self.config_region.clone()),
             )
         } else {
-            (None, None, None)
+            (None, None)
         };
         let dead_files = self.file_regions.take_unreachable(&self.live_files(new));
         let free = move || {
@@ -1025,16 +1021,10 @@ impl Watcher {
             }
             // The snapshot that kept them is gone, and the new one keeps copies.
             drop(old_snapshot_diagnostics);
-            if let Some(shared) = shared {
-                // SAFETY: every program since the previous full build shared this data, and each was freed when the
-                // next one replaced it (above, for the last one, after the earlier ones: the frees run in order);
-                // the new full build has its own.
-                unsafe { shared.free() };
-            }
             // The programs that referred to these files are freed (above, or by earlier jobs), and nothing that is
             // read again does (`live_files`).
             drop(dead_files);
-            // Last: the programs and the shared data above point into them (the programs hold the set too).
+            // Last: the programs above point into them (the programs hold the set too).
             drop(old_regions);
             drop(old_config_region);
         };

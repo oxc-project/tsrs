@@ -273,7 +273,7 @@ impl LanguageService {
             program,
             resolve_from: resolve_from.to_string(),
             resolver: module::new_resolver(module::ResolverOptions {
-                host: resolution_host,
+                host: module::ResolutionHostRef::Borrowed(resolution_host),
                 compiler_options: P::new(no_dts_options),
                 typings_location: program.get_global_typings_cache_location().to_string(),
                 project_name: String::new(),

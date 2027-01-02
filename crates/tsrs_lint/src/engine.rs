@@ -19,6 +19,7 @@ use tsrs_core::{
     CompilerOptions, JsxEmit, Locale, ModuleKind, ModuleResolutionKind, P, ScriptTarget, Tristate,
 };
 use tsrs_module::Resolver;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_spanmap::{Kind as SegmentKind, Segment};
 use tsrs_tsoptions::{
     ExtendedConfigCache, ExtendedConfigCacheEntry, ParseConfigHost, ParsedCommandLine,
@@ -85,6 +86,8 @@ struct Shared {
     files_in_flight: Mutex<FxHashMap<SourceFileParseOptions, Arc<Mutex<()>>>>,
     extended_configs: tsrs_core::collections::SyncMap<tspath::Path, P<ExtendedConfigCacheEntry>>,
     package_json_cache: OnceLock<P<tsrs_module::packagejson::InfoCache>>,
+    /// The Yarn Plug'n'Play install of the request's files (`yarn_install`).
+    pnp_api: Option<Arc<PnpApi>>,
     // Module resolutions, one cache per set of resolution inputs (`Shared::module_resolution_cache`).
     module_resolutions:
         tsrs_core::collections::SyncMap<String, Arc<tsrs_module::SharedModuleResolutionCache>>,
@@ -188,6 +191,9 @@ struct Host {
 }
 
 impl CompilerHost for Host {
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.host.pnp_api()
+    }
     fn fs(&self) -> &dyn FS {
         self.host.fs()
     }
@@ -290,6 +296,9 @@ impl CompilerHost for Host {
 struct ReferenceConfigHost<'a>(&'a dyn CompilerHost);
 
 impl ParseConfigHost for ReferenceConfigHost<'_> {
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.0.pnp_api()
+    }
     fn fs(&self) -> &dyn FS {
         self.0.fs()
     }
@@ -314,6 +323,9 @@ impl ConfigHost {
 }
 
 impl ParseConfigHost for ConfigHost {
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.shared.pnp_api.as_deref()
+    }
     fn fs(&self) -> &dyn FS {
         &*self.fs
     }
@@ -419,21 +431,30 @@ fn run_with_mode(
     writer: &mut dyn Write,
     one_shot: bool,
 ) -> Result<(), String> {
+    let disk: Arc<dyn FS> = Arc::new(osvfs::fs());
+    // An override replaces a file on disk, so it is found as the disk finds names, also with the archives of Yarn.
     let overrides = Arc::new(SourceOverrides::new(
         &payload.source_overrides,
-        osvfs::fs().use_case_sensitive_file_names(),
+        disk.use_case_sensitive_file_names(),
     ));
+    // Before anything else is read: its archives are part of the file system, and its file names are case-sensitive.
+    let (disk, pnp_api) = match yarn_install(&disk, payload, cwd) {
+        Some((disk_and_archives, pnp_api)) => (disk_and_archives, Some(pnp_api)),
+        None => (disk, None),
+    };
     let read_overrides = Arc::clone(&overrides);
     let directory_overrides = Arc::clone(&overrides);
     let entries_overrides = Arc::clone(&overrides);
     let stat_overrides = Arc::clone(&overrides);
     let realpath_overrides = Arc::clone(&overrides);
     let read_cache = tsrs_core::collections::SyncMap::<String, Option<String>>::default();
-    let fs = wrapvfs::wrap(
-        osvfs::fs(),
+    let [exists_disk, read_disk, directory_disk, entries_disk, stat_disk, realpath_disk] =
+        std::array::from_fn(|_| Arc::clone(&disk));
+    let fs = wrapvfs::wrap_ref(
+        disk,
         wrapvfs::Replacements {
             file_exists: Some(Box::new(move |path| {
-                overrides.get(path).is_some() || osvfs::fs().file_exists(path)
+                overrides.get(path).is_some() || exists_disk.file_exists(path)
             })),
             read_file: Some(Box::new(move |path| {
                 if let Some(source) = read_overrides.get(path) {
@@ -441,21 +462,21 @@ fn run_with_mode(
                 }
                 // Source files are cached parsed and bound in `Shared::files`; keep raw reads only for configs/JSON.
                 if !tspath::file_extension_is(path, tspath::EXTENSION_JSON) {
-                    return osvfs::fs().read_file(path);
+                    return read_disk.read_file(path);
                 }
                 if let Some(source) = read_cache.load(path) {
                     return source;
                 }
-                let source = osvfs::fs().read_file(path);
+                let source = read_disk.read_file(path);
                 read_cache.store(path.to_owned(), source.clone());
                 source
             })),
             directory_exists: Some(Box::new(move |path| {
                 directory_overrides.below(path).next().is_some()
-                    || osvfs::fs().directory_exists(path)
+                    || directory_disk.directory_exists(path)
             })),
             get_accessible_entries: Some(Box::new(move |path| {
-                let mut entries = osvfs::fs().get_accessible_entries(path);
+                let mut entries = entries_disk.get_accessible_entries(path);
                 let mut added = false;
                 for relative in entries_overrides.below(path) {
                     let (names, name) = match relative.split_once('/') {
@@ -476,7 +497,7 @@ fn run_with_mode(
             })),
             stat: Some(Box::new(move |path| {
                 stat_overrides.get(path).map_or_else(
-                    || osvfs::fs().stat(path),
+                    || stat_disk.stat(path),
                     |source| {
                         Some(tsrs_vfs::FileInfo {
                             name: path.into(),
@@ -491,7 +512,7 @@ fn run_with_mode(
                 if realpath_overrides.get(path).is_some() {
                     path.into()
                 } else {
-                    osvfs::fs().realpath(path)
+                    realpath_disk.realpath(path)
                 }
             })),
             ..Default::default()
@@ -503,10 +524,38 @@ fn run_with_mode(
             .run_external_code
             .then(|| CompilerOptions { run_external_code: Tristate::True, ..Default::default() }),
         incremental,
+        shared: Arc::new(Shared { pnp_api, ..Shared::default() }),
         ..ConfigHost::new(Arc::clone(&fs), cwd.into())
     };
     let region = tsrs_core::arena::Region::new_scratch(1 << 20);
     run_in_region(payload, options, cwd, writer, &fs, &host, &region, one_shot)
+}
+
+/// The file system and the API of the request's Yarn Plug'n'Play install: the closest one above all of its files, or above
+/// `cwd` if some files are outside of it. There is one at most, as programs share their files and their resolutions.
+fn yarn_install(
+    disk: &Arc<dyn FS>,
+    payload: &Payload,
+    cwd: &str,
+) -> Option<(Arc<dyn FS>, Arc<PnpApi>)> {
+    let keep_directory =
+        |path: &mut String| path.truncate(path.rfind('/').map_or(0, |end| end + 1));
+    let mut files = payload
+        .configs
+        .iter()
+        .flat_map(|config| &config.file_paths)
+        .map(|file| tspath::get_normalized_absolute_path(file, cwd));
+    let mut directory = files.next()?;
+    keep_directory(&mut directory);
+    for file in files {
+        while !file.starts_with(&directory) {
+            directory.pop();
+            keep_directory(&mut directory);
+        }
+    }
+    let install = tsrs_pnp::pnp::manifest_directory(disk, &directory)
+        .or_else(|| tsrs_pnp::pnp::manifest_directory(disk, cwd))?;
+    tsrs_pnp::pnp::init_pnp_project(Arc::clone(disk), &install)
 }
 
 struct ProgramOwner {
@@ -1136,11 +1185,12 @@ fn create_program(
     let config = P::new(config);
     let package_json_cache = shared.package_json_cache(request_cwd, &*fs);
     // As in the CLI, `TSRS_LIB_PATH` overrides where the default libraries are read from.
-    let host = tsrs_compiler::new_compiler_host(
+    let host = tsrs_compiler::new_compiler_host_with_pnp_api(
         cwd,
         fs,
         &bundled::default_lib_path(),
         Some(Arc::clone(shared) as Arc<dyn ExtendedConfigCache + Send>),
+        shared.pnp_api.clone(),
         None,
         None,
     );
@@ -2234,9 +2284,14 @@ struct TypeDirectives {
 struct TypeDirectiveHost<'a> {
     fs: &'a dyn FS,
     directory: &'a str,
+    pnp_api: Option<&'a PnpApi>,
 }
 
 impl tsrs_module::ResolutionHost for TypeDirectiveHost<'_> {
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.pnp_api
+    }
+
     fn fs(&self) -> &dyn FS {
         self.fs
     }
@@ -2252,29 +2307,32 @@ fn resolve_type_directives(host: &ConfigHost, options: P<CompilerOptions>) -> Ty
     let directory = tspath::get_directory_path(&options.config_file_path);
     let containing_file =
         tspath::combine_paths(&directory, &[tsrs_module::INFERRED_TYPES_CONTAINING_FILE]);
-    let resolution_host = TypeDirectiveHost { fs: &*host.fs, directory: &directory };
+    let pnp_api = host.pnp_api();
+    let resolution_host = TypeDirectiveHost { fs: &*host.fs, directory: &directory, pnp_api };
     let mut resolver_options = tsrs_module::ResolverOptions::new(&resolution_host, options);
     resolver_options.package_json_cache =
         Some(host.shared.package_json_cache(&host.cwd, &*host.fs));
     let resolver = tsrs_module::new_resolver(resolver_options);
-    let files = tsrs_module::get_automatic_type_directive_names(&options, &directory, &*host.fs)
-        .into_iter()
-        .filter_map(|name| {
-            let (resolved, _) = resolver.resolve_type_reference_directive(
-                &name,
-                &containing_file,
-                ModuleKind::NONE,
-                None,
-            );
-            resolved.is_resolved().then(|| {
-                tspath::to_path(
-                    resolved.resolved_file_name,
-                    &directory,
-                    host.fs.use_case_sensitive_file_names(),
-                )
-            })
+    let files = tsrs_module::get_automatic_type_directive_names_with_pnp(
+        &options, &directory, &*host.fs, pnp_api,
+    )
+    .into_iter()
+    .filter_map(|name| {
+        let (resolved, _) = resolver.resolve_type_reference_directive(
+            &name,
+            &containing_file,
+            ModuleKind::NONE,
+            None,
+        );
+        resolved.is_resolved().then(|| {
+            tspath::to_path(
+                resolved.resolved_file_name,
+                &directory,
+                host.fs.use_case_sensitive_file_names(),
+            )
         })
-        .collect();
+    })
+    .collect();
     TypeDirectives { files, resolutions: resolver.type_ref_directive_resolution_cache }
 }
 

@@ -770,9 +770,17 @@ fn source_overrides_match_any_spelling_of_a_path() {
     if !osvfs::fs().use_case_sensitive_file_names() {
         spellings.push(format!("{base}/SRC/A.ts"));
     }
-    for key in spellings {
-        let output = lint_override("await-thenable", &file, key.clone(), "export {}; await 123;");
-        assert!(String::from_utf8_lossy(&output).contains("await"), "{key}");
+    // Also in a project that Yarn installed with Plug'n'Play, whose file system has case-sensitive names.
+    for yarn in [false, true] {
+        if yarn {
+            let manifest = r#"{"dependencyTreeRoots":[],"packageRegistryData":[]}"#;
+            std::fs::write(format!("{base}/.pnp.data.json"), manifest).unwrap();
+        }
+        for key in &spellings {
+            let output =
+                lint_override("await-thenable", &file, key.clone(), "export {}; await 123;");
+            assert!(String::from_utf8_lossy(&output).contains("await"), "{key}, {yarn}");
+        }
     }
     std::fs::remove_dir_all(&base).unwrap();
 }

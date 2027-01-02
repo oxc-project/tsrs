@@ -1386,11 +1386,13 @@ dependencies = [
  "tsrs_incremental",
  "tsrs_module",
  "tsrs_parser",
+ "tsrs_pnp",
  "tsrs_scanner",
  "tsrs_spanmap",
  "tsrs_tsoptions",
  "tsrs_vfs",
  "xxhash-rust",
+ "zip",
 ]
 
 [[package]]

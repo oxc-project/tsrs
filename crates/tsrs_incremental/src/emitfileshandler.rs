@@ -531,7 +531,8 @@ impl<'a> EmitFilesHandler<'a> {
                 {
                     snapshot
                         .latest_changed_dts_file
-                        .borrow_mut()
+                        .lock()
+                        .unwrap()
                         .clone_from(latest_changed_dts_file);
                     snapshot.build_info_emit_pending.set(true);
                     snapshot.has_changed_dts_file.set(true);

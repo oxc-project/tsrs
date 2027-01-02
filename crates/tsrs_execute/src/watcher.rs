@@ -997,14 +997,8 @@ impl Watcher {
             std::mem::replace(&mut self.snapshot_diagnostics, snapshot_diagnostics);
         let old_incremental = self.program.replace(new);
         let old = old_incremental.as_ref().and_then(|old| old.compiler_program().cloned());
-        if self.testing.is_none()
-            && let Some(old_incremental) = old_incremental
-        {
-            // SAFETY: `new` was created from it, and nothing else holds it: the watcher's only reference was
-            // `self.program`, and the signature job, which reads the current program, is stopped during a cycle. Both
-            // incremental programs are made on this thread (`install_program`).
-            unsafe { tsrs_incremental::Program::free_replaced(old_incremental) };
-        }
+        // The last reference: the signature job, which has one while it runs, is stopped during a cycle.
+        drop(old_incremental);
         let (old_regions, old_config_region) = if full_build {
             self.full_build_files = self.compiler_program().get_source_files().to_vec();
             (

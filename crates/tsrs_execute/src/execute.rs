@@ -705,6 +705,9 @@ fn perform_incremental_compilation(
         eprint!("{line}");
     }
     leave_to_exit(incremental_program, testing);
+    if let Some(old_program) = old_program {
+        leave_to_exit(old_program, testing);
+    }
     CommandLineResult { watcher: None, status: result.status }
 }
 

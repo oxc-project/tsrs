@@ -67,9 +67,13 @@ are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
   built-in pool owns its `Box<[CheckerSlot]>`: the slice's `Box::leak` and the `PoolState::drop` block and
   `Box::from_raw` that freed it are gone. Whether an external pool's checker is held is still enforced at run time
   (docs/LSP.md "Memory management"), not by the type.
-- **Allocations #638 covered** (`format/rule.rs`, `rulecontext.rs`, `lsproto::intern`, the background worker pool and
-  timer): #638 was closed without merging, so these leaks remain. The one in
-  `IncludeProcessor::get_reference_location` is gone: the processor shares each location as an `Arc`.
+- **Allocations #638 covered.** #638 was closed without merging, so each was decided on its own:
+  - Gone: the background worker pool and timer state are plain `static`s, and
+    `IncludeProcessor::get_reference_location` shares each location as an `Arc`.
+  - `keep`: the formatter's rules and option predicates (`format/rule.rs`, `rulecontext.rs`) are one table built once
+    per process. `lsproto::intern` keeps one copy per distinct protocol string, so a client that sent endless new
+    method or enum names would grow it; real clients send a small fixed set, and owned strings would make the
+    protocol types lose `Copy`.
 - **`new_ad_hoc_message`**: removed. It leaked one `Message` and its text per call; now `Message::ad_hoc` builds the
   value and `tsrs_ast::new_ad_hoc_message` allocates it and its text in the arena with the diagnostics that use it.
   Only tests and the test runner call it.

@@ -385,19 +385,17 @@ crates/tsrs_ls/src/autoimport/registry.rs	assume_static	block	ownership	every va
 crates/tsrs_ls/src/autoimport/registry.rs	assume_static	lifetime	ownership		defect-risk	lifetime transmute of the clone host; sound while every derived value dies in the update's scratch region
 crates/tsrs_ls/src/autoimport/registry.rs	assume_static	transmute	ownership	every value built from the host (resolvers, alias resolvers, checkers, extractors) lives in the	defect-risk	lifetime transmute of the clone host; sound while every derived value dies in the update's scratch region
 crates/tsrs_ls/src/autoimport/view.rs	View::checker	block	logic	the checker outlives the view (the caller's pool lease covers the request that built the view),	safe-api-possible	lifetime is a pool lease / held checker, enforced at run time, not by the type
-crates/tsrs_ls/src/format/rule.rs	rule	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
-crates/tsrs_ls/src/format/rulecontext.rs	is_option_disabled	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
-crates/tsrs_ls/src/format/rulecontext.rs	is_option_disabled_or_undefined	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
-crates/tsrs_ls/src/format/rulecontext.rs	is_option_disabled_or_undefined_or_tokens_on_same_line	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
-crates/tsrs_ls/src/format/rulecontext.rs	is_option_enabled	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
-crates/tsrs_ls/src/format/rulecontext.rs	is_option_enabled_or_undefined	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
-crates/tsrs_ls/src/format/rulecontext.rs	option_equals	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
-crates/tsrs_lsproto/src/lsp.rs	intern	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
+crates/tsrs_ls/src/format/rule.rs	rule	leak	ownership		keep	process-lifetime by design; part of the formatter rule table, built once per process
+crates/tsrs_ls/src/format/rulecontext.rs	is_option_disabled	leak	ownership		keep	process-lifetime by design; part of the formatter rule table, built once per process
+crates/tsrs_ls/src/format/rulecontext.rs	is_option_disabled_or_undefined	leak	ownership		keep	process-lifetime by design; part of the formatter rule table, built once per process
+crates/tsrs_ls/src/format/rulecontext.rs	is_option_disabled_or_undefined_or_tokens_on_same_line	leak	ownership		keep	process-lifetime by design; part of the formatter rule table, built once per process
+crates/tsrs_ls/src/format/rulecontext.rs	is_option_enabled	leak	ownership		keep	process-lifetime by design; part of the formatter rule table, built once per process
+crates/tsrs_ls/src/format/rulecontext.rs	is_option_enabled_or_undefined	leak	ownership		keep	process-lifetime by design; part of the formatter rule table, built once per process
+crates/tsrs_ls/src/format/rulecontext.rs	option_equals	leak	ownership		keep	process-lifetime by design; part of the formatter rule table, built once per process
+crates/tsrs_lsproto/src/lsp.rs	intern	leak	ownership		keep	process-lifetime by design: one copy per distinct protocol string a client sends, so the types stay Copy; clients send a small fixed set
 crates/tsrs_printer/src/printer_3.rs	BorrowedWriter::r	block	logic	see `w`.	keep	self-referential writer borrow inside one call; scoped
 crates/tsrs_printer/src/printer_3.rs	BorrowedWriter::w	block	logic	`Printer::write` stores this adapter in `Printer::writer` only while it holds the `&mut` borrow the	keep	self-referential writer borrow inside one call; scoped
 crates/tsrs_printer/src/printer_3.rs	Printer::source_map_generator	block	logic	`source_map_generator` is only set by `write`, from a `&mut SourceMapGenerator` that outlives the	keep	self-referential writer borrow inside one call; scoped
-crates/tsrs_project/src/background/queue.rs	worker_pool	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
-crates/tsrs_project/src/background/timer.rs	timer_thread	leak	ownership		safe-api-possible	owned by ordinary Rust ownership in Boshen's #638
 crates/tsrs_project/src/checkerpool.rs	CheckerPoolImpl::create_release	block	logic	checker `index` is marked held (`heldBy[index]`) until `release` runs, and held checkers are never	safe-api-possible	the handle borrows the pool; the held checker is enforced at run time, not by the type
 crates/tsrs_project/src/checkerpool.rs	CheckerPoolImpl::get_persistent_checker	block	logic	the persistent checker is held (`persistentHeld`, one semaphore slot) until `release` runs; the	safe-api-possible	the handle borrows the pool; the held checker is enforced at run time, not by the type
 crates/tsrs_project/src/memregions.rs	ProgramOwner::drop	block	ownership	the last project value referring to the program is being dropped: no snapshot, language service or	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free

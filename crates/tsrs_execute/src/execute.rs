@@ -519,6 +519,10 @@ fn perform_compilation(
     }
     let mut program_options = ProgramOptions::new(config, host);
     program_options.suggestions = false;
+    program_options.skip_bind_for_listing = testing.is_none()
+        && options.list_files_only.is_true()
+        && !options.diagnostics_enabled()
+        && options.generate_trace.is_empty();
     program_options.leaf_files = leaf_settings.mode;
     program_options.borrow_import_names = testing.is_none();
     // Retiring a checker under `--maxMemory` hands the rest of its queue to a fresh one, which changes what each

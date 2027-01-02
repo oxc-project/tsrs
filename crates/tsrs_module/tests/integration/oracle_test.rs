@@ -168,6 +168,14 @@ fn run(scenario: &Json) -> Vec<(String, String, String)> {
     let Some(Json::Array(requests)) = get(scenario, "requests") else {
         return mismatches;
     };
+    if requests.len() != expected_results.len() {
+        mismatches.push((
+            "requests".to_string(),
+            "count".to_string(),
+            format!("{} requests, {} expected results", requests.len(), expected_results.len()),
+        ));
+        return mismatches;
+    }
     for (request, expected) in requests.iter().zip(expected_results.iter()) {
         let kind = str_of(get(request, "kind"));
         let name = str_of(get(request, "name"));
@@ -299,18 +307,33 @@ fn run_oracle_dir(dir: &str) {
         std::fs::read_to_string(format!("{dir}/scenarios.jsonl")).expect("scenarios.jsonl");
     let expected =
         std::fs::read_to_string(format!("{dir}/expected.jsonl")).expect("expected.jsonl");
+    let scenarios: Vec<&str> = scenarios.lines().collect();
+    let expected: Vec<&str> = expected.lines().collect();
+    assert_eq!(
+        scenarios.len(),
+        expected.len(),
+        "scenarios.jsonl and expected.jsonl differ in length"
+    );
     let mut failed = 0;
     let mut total = 0;
-    for (scenario_line, expected_line) in scenarios.lines().zip(expected.lines()) {
+    for (scenario_line, expected_line) in scenarios.into_iter().zip(expected) {
         let expected = json::parse(expected_line).unwrap();
-        if get(&expected, "error").is_some() {
+        let Json::Object(mut members) = json::parse(scenario_line).unwrap() else { panic!() };
+        let name = str_of(members.iter().find(|(k, _)| k == "name").map(|(_, v)| v));
+        assert_eq!(
+            name,
+            str_of(get(&expected, "name")),
+            "expected.jsonl is out of step with scenarios.jsonl"
+        );
+        total += 1;
+        // A Go panic leaves nothing to compare against, so it fails the scenario instead of skipping it.
+        if let Some(error) = get(&expected, "error") {
+            failed += 1;
+            eprintln!("GO ERROR {name}: {}", str_of(Some(error)));
             continue;
         }
-        let Json::Object(mut members) = json::parse(scenario_line).unwrap() else { panic!() };
         members.push(("expected".to_string(), expected));
         let scenario = Json::Object(members);
-        total += 1;
-        let name = str_of(get(&scenario, "name"));
         let result = std::panic::catch_unwind(|| run(&scenario));
         match result {
             Ok(mismatches) if mismatches.is_empty() => {}

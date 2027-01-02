@@ -80,9 +80,19 @@ func main() {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
-		b, _ := json.Marshal(run(&s))
+		b, err := json.Marshal(run(&s))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 		out.Write(b)
 		out.WriteString("\n")
+	}
+	// A line over the buffer size or a read error ends the loop early, which must not pass for the end of input.
+	if err := scanner.Err(); err != nil {
+		out.Flush()
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
 	}
 }
 

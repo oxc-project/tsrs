@@ -94,7 +94,7 @@ func textRange(v reflect.Value) (int64, int64) {
 func (d *dumper) fields(n *ast.Node) {
 	typ, okT := kindType[n.Kind]
 	if !okT {
-		return
+		panic("no node type for kind " + kindName(n.Kind) + " in kinds_gen.go")
 	}
 	s := reflect.NewAt(typ, unsafe.Pointer(n)).Elem()
 	specs, ok := nodeFields[s.Type().Name()]
@@ -350,6 +350,17 @@ func split(outDir string, casePath string, w *bufio.Writer) {
 	}
 }
 
+func hashDump(path, flags string) (out string, panicked bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Fprintf(os.Stderr, "%s: panic: %v\n", path, r)
+			panicked = true
+		}
+	}()
+	out, err = dump(path, flags)
+	return out, false, err
+}
+
 func main() {
 	switch os.Args[1] {
 	case "dump":
@@ -370,7 +381,12 @@ func main() {
 		defer w.Flush()
 		for in.Scan() {
 			path, flags := splitLine(in.Text())
-			out, err := dump(path, flags)
+			out, panicked, err := hashDump(path, flags)
+			if panicked {
+				// Matches the Rust oracle and the printer oracle: one bad file must not hide the others.
+				fmt.Fprintf(w, "PANIC %s\n", path)
+				continue
+			}
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				continue

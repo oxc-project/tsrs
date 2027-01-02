@@ -268,6 +268,9 @@ unreachable part.
   To compare against the Go implementation you may write small oracle programs. Go `internal` packages can only be
   imported from inside that module, so put them in `ts-ref/tsc/cmd/tsrs-oracle-<name>/main.go` and keep a copy of the
   source in this repo under `tools/oracle/<name>/main.go`. Build outputs go to `$TSRS_WORK/bin/`.
+  An oracle that needs a package's unexported code runs as a test inside that package instead:
+  `tools/oracle/testrunner/run.mjs` adds its test file to `internal/testrunner` with `go test -overlay`, and
+  `tools/oracle/tsctests/dump.sh` patches `internal/execute/tsctests` and restores it afterwards.
 - Test corpus: `ts-ref/tsc/testdata/tests/cases/{compiler,conformance}` with reference baselines in
   `ts-ref/tsc/testdata/baselines/reference/` (`*.errors.txt`, `*.types`, `*.symbols`). Lib files:
   `ts-ref/tsc/internal/bundled/libs/*.d.ts`.

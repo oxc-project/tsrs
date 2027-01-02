@@ -163,7 +163,7 @@ main(async () => {
                 after = await hashAll(rs, lines, a.jobs);
             for (const line of lines) {
                 const [file, flags] = line.split("\t");
-                if (!before[file] || before[file] === "CRASH") continue;
+                if (!before[file] || before[file] === "CRASH" || before[file] === "PANIC") continue;
                 compared++;
                 if (before[file] === after[file]) continue;
                 findings++;

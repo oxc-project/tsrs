@@ -157,6 +157,7 @@ fn warm_incremental_run_frees_the_leaves_it_checks() {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_tsrs"));
         cmd.current_dir(&dir)
             .args(["-p", ".", "--pretty", "false", "--singleThreaded"])
+            .env("TSRS_STAT_CACHE_DIR", crate::test_stat_cache_dir())
             .env("TSRS_FREE_LEAVES", free_leaves);
         for var in ["TSRS_CHECKER_ASSIGNMENT", "TSRS_FILE_TIMES", "TSRS_FAST"] {
             cmd.env_remove(var);

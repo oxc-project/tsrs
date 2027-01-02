@@ -11,7 +11,7 @@ use super::parts::PartHashes;
 use crate::protocol::{self, MessageType};
 
 /// Changes with the format of the file. What the diagnostics in it mean is covered by the build info's `tsrsVersion`.
-const MAGIC: &[u8; 8] = b"tsrlint3";
+const MAGIC: &[u8; 8] = b"tsrlint4";
 
 /// A diagnostic frame without its file path, which depends on where the project is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,15 +138,22 @@ pub(super) struct Cache {
     pub(super) parts: Vec<(u32, PartHashes)>,
     /// By position in the build info.
     pub(super) entries: Vec<(u32, Entry)>,
+    /// Optional serialized [`tsrs_incremental::statcache::StatCache`] bound to the same build info.
+    pub(super) stat_cache: Vec<u8>,
 }
 
 impl Cache {
     pub(super) fn encode(&self, build_info: &str) -> Vec<u8> {
-        let mut out =
-            Writer(Vec::with_capacity(64 + self.outside.len() * 10 + self.entries.len() * 4));
+        self.encode_with_hash(xxh3_128(build_info.as_bytes()))
+    }
+
+    pub(super) fn encode_with_hash(&self, build_info_hash: u128) -> Vec<u8> {
+        let mut out = Writer(Vec::with_capacity(
+            64 + self.outside.len() * 10 + self.entries.len() * 4 + self.stat_cache.len(),
+        ));
         out.0.extend_from_slice(MAGIC);
         out.0.extend_from_slice(&[0; 8]);
-        out.0.extend_from_slice(&xxh3_128(build_info.as_bytes()).to_le_bytes());
+        out.0.extend_from_slice(&build_info_hash.to_le_bytes());
         out.0.extend_from_slice(&self.fingerprint.to_le_bytes());
         out.text(&self.root);
         out.number(self.outside.len());
@@ -203,6 +210,8 @@ impl Cache {
             }
             last = *file;
         }
+        out.number(self.stat_cache.len());
+        out.0.extend_from_slice(&self.stat_cache);
         let checksum = xxh3_64(&out.0[16..]);
         out.0[8..16].copy_from_slice(&checksum.to_le_bytes());
         out.0
@@ -267,6 +276,10 @@ impl Cache {
             }
             entries.push((last, Entry { rules, frames }));
         }
+        let stat_len = input.number()?;
+        let (stat_slice, rest) = input.0.split_at_checked(stat_len)?;
+        input.0 = rest;
+        let stat_cache = stat_slice.to_vec();
         input.0.is_empty().then_some(Cache {
             fingerprint,
             root,
@@ -275,6 +288,7 @@ impl Cache {
             ambient,
             parts,
             entries,
+            stat_cache,
         })
     }
 }

@@ -33,12 +33,14 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{self as ast, Kind, Node, SourceFile};
 use tsrs_compiler::Program;
-use tsrs_core::tspath::{self, Path};
+use tsrs_core::tspath::{self, ComparePathsOptions, Path};
 use tsrs_core::{CompilerOptions, P, Pattern, PatternKind, Tristate, json, json::Value};
 use tsrs_incremental::referencemap::ReferenceMap;
 use tsrs_incremental::snapshot::Snapshot;
+use tsrs_incremental::statcache::{SnapshotClock, StatCache, StatDiff, StatRecordingFS};
 use tsrs_incremental::{BuildInfo, BuildInfoReader};
 use tsrs_tsoptions::ParsedCommandLine;
+use tsrs_vfs::FS;
 use xxhash_rust::xxh3::{Xxh3, xxh3_64, xxh3_128};
 
 use crate::engine::Options;
@@ -79,9 +81,39 @@ pub(crate) enum Outcome {
     Rerun,
 }
 
+/// Maximum number of stat-dirty source files to content-hash before falling back to a full load.
+const MAX_HASH_CHECK_FILES: usize = 256;
+
+/// Outcome of the pre-program stat-first check in `engine::lint_program`.
+pub(crate) enum StatFastPath {
+    /// Zero files changed and every requested file was served from `.lintcache` without building a `Program`.
+    Done,
+    /// Fall back to full `create_program` + `Session::lint`, optionally carrying already-verified
+    /// non-racy entries from the previous `StatCache` so `StatRecordingFS` avoids re-probing them.
+    Fallback(Option<Arc<tsrs_incremental::VerifiedReuse>>),
+}
+
 struct Stored {
-    build_info: BuildInfo,
+    build_info_text: String,
+    build_info_hash: u128,
+    build_info: Option<BuildInfo>,
     cache: Cache,
+    stat_cache: Option<StatCache>,
+}
+
+impl Stored {
+    fn ensure_build_info(&mut self) -> Option<&BuildInfo> {
+        if self.build_info.is_none() {
+            let parsed =
+                BuildInfo::unmarshal_with_canonical_diagnostics(&self.build_info_text, true)
+                    .ok()?;
+            if !has_valid_ids(&parsed) {
+                return None;
+            }
+            self.build_info = Some(parsed);
+        }
+        self.build_info.as_ref()
+    }
 }
 
 enum Loaded {
@@ -98,7 +130,14 @@ pub(crate) struct Session {
     root: String,
     build_info_file: PathBuf,
     cache_file: PathBuf,
+    clock: SnapshotClock,
     stored: Option<JoinHandle<Loaded>>,
+    /// Already-joined result from `try_stat_fast_path`, reused by `lint`.
+    loaded: Option<Loaded>,
+    /// True when the loaded `.lintcache` lacked a valid `StatCache` or fell back due to a stale
+    /// stat/dir check, so `lint` should rewrite `.lintcache` with a fresh `StatCache` even if 0
+    /// files needed re-linting.
+    refresh_stat_cache: bool,
     /// What the client asked for besides rules, for `ProgramFacts::fingerprint`.
     request: String,
     /// `--fix` or `--fix-suggestions`: a report must come with its edits, which are not stored.
@@ -130,25 +169,46 @@ fn load_stored(cache_file: &FilePath, build_info_file: &FilePath) -> Loaded {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Loaded::Missing,
         Err(_) => return Loaded::Unusable,
     };
-    let Ok(build_info) = std::fs::read_to_string(build_info_file) else {
+    let Ok(build_info_text) = std::fs::read_to_string(build_info_file) else {
         return Loaded::Unusable;
     };
-    let Some(cache) = Cache::decode(&cache, &build_info) else {
+    let Some(mut cache) = Cache::decode(&cache, &build_info_text) else {
         return Loaded::Unusable;
     };
-    let Ok(build_info) = BuildInfo::unmarshal_with_canonical_diagnostics(&build_info, true) else {
-        // `Cache::decode` already verified magic, checksum, and the 128-bit hash of `build_info`,
-        // so valid JSON rejected here belongs to another diagnostic policy (e.g. `TSRS_FAST=0`).
-        return if json::unmarshal(&build_info).is_ok() {
-            Loaded::Incompatible
-        } else {
-            Loaded::Unusable
+    let build_info_hash = xxh3_128(build_info_text.as_bytes());
+    let stat_cache_bytes = std::mem::take(&mut cache.stat_cache);
+    let stat_cache = if stat_cache_bytes.is_empty() {
+        None
+    } else {
+        StatCache::decode(&stat_cache_bytes, &build_info_text)
+    };
+    // When a valid `StatCache` is embedded, defer unmarshaling the `.tsbuildinfo` JSON until needed
+    // so Case 0 (zero files changed) skips JSON parsing completely.
+    let build_info = if stat_cache.is_some() {
+        None
+    } else {
+        let Ok(parsed) = BuildInfo::unmarshal_with_canonical_diagnostics(&build_info_text, true)
+        else {
+            // `Cache::decode` already verified magic, checksum, and the 128-bit hash of `build_info`,
+            // so valid JSON rejected here belongs to another diagnostic policy (e.g. `TSRS_FAST=0`).
+            return if json::unmarshal(&build_info_text).is_ok() {
+                Loaded::Incompatible
+            } else {
+                Loaded::Unusable
+            };
         };
+        if !has_valid_ids(&parsed) {
+            return Loaded::Unusable;
+        }
+        Some(parsed)
     };
-    if !has_valid_ids(&build_info) {
-        return Loaded::Unusable;
-    }
-    Loaded::Valid(Box::new(Stored { build_info, cache }))
+    Loaded::Valid(Box::new(Stored {
+        build_info_text,
+        build_info_hash,
+        build_info,
+        cache,
+        stat_cache,
+    }))
 }
 
 impl Session {
@@ -161,6 +221,8 @@ impl Session {
         options: Options,
         cwd: &str,
         requested_count: usize,
+        clock: SnapshotClock,
+        recording: Option<&StatRecordingFS<Arc<dyn FS>>>,
     ) -> Option<Session> {
         let compiler_options = config.compiler_options()?;
         // A mapper's reports depend on more than the program's files. `composite` with `"incremental": false` is an
@@ -175,6 +237,9 @@ impl Session {
         let stem = file_stem(&config_name, cwd);
         let build_info_file = settings.directory.join(format!("{stem}.tsbuildinfo"));
         let cache_file = settings.directory.join(format!("{stem}.lintcache"));
+        if let Some(rec) = recording {
+            rec.snapshot_output_dirs(&[&build_info_file, &cache_file]);
+        }
         let root_file_count = config.file_names().len();
         let sparse = is_sparse_partial_request(requested_count, root_file_count);
         // An overlapping superset tsconfig (such as a monorepo root config) may own only a handful of requested
@@ -210,7 +275,10 @@ impl Session {
             root,
             build_info_file,
             cache_file,
+            clock,
             stored,
+            loaded: None,
+            refresh_stat_cache: false,
             request: format!(
                 "syntactic={} semantic={} program={} external={} fast={}",
                 payload.report_syntactic,
@@ -231,12 +299,243 @@ impl Session {
         })
     }
 
+    fn stat_options_hash(&self) -> u128 {
+        let mut h = Xxh3::new();
+        h.update(b"tsrs-lint-stat-v1\0");
+        h.update(self.request.as_bytes());
+        h.update(b"\0");
+        h.update(tsrs_incremental::TSRS_VERSION.as_bytes());
+        h.update(&[
+            u8::from(self.names_packages),
+            u8::from(tsrs_core::lazymembers::enabled()),
+            u8::from(tsrs_compiler::lazy_dts_allowed()),
+            u8::from(tsrs_core::compat::go_compatible_history()),
+            u8::from(tsrs_core::compat::fast_union_traversal()),
+        ]);
+        h.digest128()
+    }
+
+    fn take_loaded(&mut self) -> Loaded {
+        if let Some(loaded) = self.loaded.take() {
+            return loaded;
+        }
+        self.stored.take().and_then(|stored| stored.join().ok()).unwrap_or(Loaded::Missing)
+    }
+
+    /// Attempts to satisfy the lint request before building a full `Program` using the `StatCache`
+    /// embedded in `.lintcache`:
+    /// - Zero files changed (or all stat-dirty files hash-matched) and every requested file is
+    ///   reusable: serves cached frames directly and returns [`StatFastPath::Done`].
+    /// - Otherwise: returns [`StatFastPath::Fallback`] leaving `self.loaded` populated for
+    ///   [`Self::lint`], carrying any verified-clean entries for `StatRecordingFS` reuse.
+    pub(crate) fn try_stat_fast_path(
+        &mut self,
+        config: &ParsedCommandLine,
+        files: &[(String, bool)],
+        fs: &dyn FS,
+        default_lib_path: &str,
+        single_threaded: bool,
+        file_configs: &BTreeMap<String, &[ConfiguredRule]>,
+        writer: &mut dyn Write,
+        unmatched: &mut Vec<String>,
+    ) -> Result<StatFastPath, String> {
+        // Source overrides or project references / content mappers always use the full path.
+        if !self.saves
+            || !config.content_mappers().is_empty()
+            || !config.resolved_project_reference_paths().is_empty()
+        {
+            return Ok(StatFastPath::Fallback(None));
+        }
+        let loaded = self.take_loaded();
+        let Loaded::Valid(mut stored) = loaded else {
+            self.loaded = Some(loaded);
+            return Ok(StatFastPath::Fallback(None));
+        };
+        let Some(mut stat_cache) = stored.stat_cache.take() else {
+            self.refresh_stat_cache = true;
+            self.loaded = Some(Loaded::Valid(stored));
+            return Ok(StatFastPath::Fallback(None));
+        };
+        let case_sensitive = fs.use_case_sensitive_file_names();
+        let options_hash = self.stat_options_hash();
+        let diff = stat_cache.validate_and_diff(
+            config,
+            fs,
+            &self.root,
+            default_lib_path,
+            options_hash,
+            single_threaded,
+        );
+        let StatDiff::Valid { dirty } = diff else {
+            self.refresh_stat_cache = true;
+            self.loaded = Some(Loaded::Valid(stored));
+            return Ok(StatFastPath::Fallback(None));
+        };
+
+        // Verify the request + config + implicit-targets fingerprint matches `.lintcache`.
+        let implicit_paths: Vec<Path> = stat_cache
+            .implicit_targets
+            .iter()
+            .filter_map(|&idx| {
+                stat_cache
+                    .files
+                    .get(idx as usize)
+                    .map(|f| tspath::to_path(&f.file_name, &self.root, case_sensitive))
+            })
+            .collect();
+        let fingerprint = compute_fingerprint(
+            &self.request,
+            &self.root,
+            case_sensitive,
+            &implicit_paths,
+            config,
+            fs,
+        );
+        if fingerprint != stored.cache.fingerprint {
+            let reuse = Some(Arc::new(stat_cache.build_verified_reuse(&dirty)));
+            self.loaded = Some(Loaded::Valid(stored));
+            return Ok(StatFastPath::Fallback(reuse));
+        }
+
+        // Hash-check any stat-dirty source files to distinguish genuine edits from touches /
+        // racy-window files. Any genuine content change falls back immediately.
+        let mut verified_unchanged: Vec<usize> = Vec::new();
+        if !dirty.is_empty() {
+            if dirty.len() > MAX_HASH_CHECK_FILES {
+                let reuse = Some(Arc::new(stat_cache.build_verified_reuse(&dirty)));
+                self.loaded = Some(Loaded::Valid(stored));
+                return Ok(StatFastPath::Fallback(reuse));
+            }
+            for &idx in &dirty {
+                let Some(text) = fs.read_file(&stat_cache.files[idx].file_name) else {
+                    let reuse = Some(Arc::new(stat_cache.build_verified_reuse(&dirty)));
+                    self.loaded = Some(Loaded::Valid(stored));
+                    return Ok(StatFastPath::Fallback(reuse));
+                };
+                let matches = if let Some(m) = stat_cache.content_matches(idx, &text) {
+                    m
+                } else {
+                    let Some(build_info) = stored.ensure_build_info() else {
+                        self.loaded = Some(Loaded::Valid(stored));
+                        return Ok(StatFastPath::Fallback(None));
+                    };
+                    if stat_cache.files.len() != build_info.file_infos.len() {
+                        self.loaded = Some(Loaded::Valid(stored));
+                        return Ok(StatFastPath::Fallback(None));
+                    }
+                    let hash = tsrs_incremental::compute_hash(&text, false);
+                    let old_version = build_info.file_infos[idx].get_file_info().version;
+                    hash == old_version
+                };
+                if !matches {
+                    let reuse = Some(Arc::new(stat_cache.build_verified_reuse(&dirty)));
+                    self.loaded = Some(Loaded::Valid(stored));
+                    return Ok(StatFastPath::Fallback(reuse));
+                }
+                verified_unchanged.push(idx);
+            }
+        }
+
+        // Zero files changed: verify every requested file is reusable in `stored.cache.entries`.
+        let mut path_to_idx: FxHashMap<Path, u32> =
+            FxHashMap::with_capacity_and_hasher(stat_cache.files.len(), rustc_hash::FxBuildHasher);
+        for (i, entry) in stat_cache.files.iter().enumerate() {
+            path_to_idx
+                .insert(tspath::to_path(&entry.file_name, &self.root, case_sensitive), i as u32);
+        }
+        for (redir_name, target_idx) in &stat_cache.redirects {
+            path_to_idx
+                .insert(tspath::to_path(redir_name, &self.root, case_sensitive), *target_idx);
+        }
+        let entries_by_idx: FxHashMap<u32, &Entry> =
+            stored.cache.entries.iter().map(|(idx, entry)| (*idx, entry)).collect();
+        let has_moved = stored.cache.root != self.root;
+        let mut listed: FxHashSet<u32> = FxHashSet::default();
+        let mut rule_hashes: FxHashMap<*const ConfiguredRule, u128> = FxHashMap::default();
+        let mut dropped_candidates: Vec<String> = Vec::new();
+        let mut matched_indices: Vec<Option<u32>> = Vec::with_capacity(files.len());
+        let mut program_file_count = 0usize;
+
+        for (name, candidate) in files {
+            let path = tspath::to_path(name, &self.root, case_sensitive);
+            let Some(&idx) = path_to_idx.get(&path) else {
+                if *candidate {
+                    dropped_candidates.push(name.clone());
+                } else if tsrs_core::get_script_kind_from_file_name(name)
+                    != tsrs_core::ScriptKind::Unknown
+                {
+                    // Non-candidate script file absent from program: let full path report the error.
+                    let reuse = Some(Arc::new(stat_cache.build_verified_reuse(&dirty)));
+                    self.loaded = Some(Loaded::Valid(stored));
+                    return Ok(StatFastPath::Fallback(reuse));
+                } else {
+                    program_file_count += 1;
+                    matched_indices.push(None);
+                }
+                continue;
+            };
+            program_file_count += 1;
+            if !listed.insert(idx) {
+                // Listed twice under two names: let full path handle it.
+                let reuse = Some(Arc::new(stat_cache.build_verified_reuse(&dirty)));
+                self.loaded = Some(Loaded::Valid(stored));
+                return Ok(StatFastPath::Fallback(reuse));
+            }
+            let rules = file_configs.get(name).copied().unwrap_or_default();
+            let rules_hash = *rule_hashes
+                .entry(rules.as_ptr())
+                .or_insert_with(|| hash_rules_with_case(case_sensitive, &self.root, rules));
+            let reusable = entries_by_idx.get(&idx).is_some_and(|entry| {
+                entry.rules == rules_hash
+                    && !entry.frames.iter().any(|frame| {
+                        self.fixes && frame.is_rule_report()
+                            || has_moved && frame.has_absolute_path()
+                    })
+            });
+            if !reusable {
+                let reuse = Some(Arc::new(stat_cache.build_verified_reuse(&dirty)));
+                self.loaded = Some(Loaded::Valid(stored));
+                return Ok(StatFastPath::Fallback(reuse));
+            }
+            matched_indices.push(Some(idx));
+        }
+
+        // Everything verified clean and reusable! Write cached frames directly.
+        unmatched.extend(dropped_candidates);
+        if program_file_count > 0 {
+            let mut output = Vec::new();
+            for idx in matched_indices.into_iter().flatten() {
+                let entry = entries_by_idx[&idx];
+                if !entry.frames.is_empty() {
+                    let path = cache::json_path(&stat_cache.files[idx as usize].file_name);
+                    for frame in &entry.frames {
+                        frame.write(&path, &mut output);
+                    }
+                }
+            }
+            writer.write_all(&output).map_err(|error| error.to_string())?;
+            self.report_stats(program_file_count, 0);
+        }
+        if !verified_unchanged.is_empty()
+            && self.saves
+            && stat_cache.refresh_verified_clean(&verified_unchanged, self.clock)
+        {
+            stored.cache.stat_cache = stat_cache.encode();
+            let _ = write_file(
+                &self.cache_file,
+                &stored.cache.encode_with_hash(stored.build_info_hash),
+            );
+        }
+        Ok(StatFastPath::Done)
+    }
+
     /// Lints `files` of `program` and writes the output for all of them. `run` lints the files it is given.
     pub(crate) fn lint(
         mut self,
         program: &'static Program,
         files: &[String],
         file_configs: &BTreeMap<String, &[ConfiguredRule]>,
+        recording: Option<&StatRecordingFS<Arc<dyn FS>>>,
         writer: &mut dyn Write,
         run: &mut dyn FnMut(&[String], &mut dyn Write) -> Result<(), String>,
     ) -> Result<Outcome, String> {
@@ -247,9 +546,8 @@ impl Session {
         };
         let skip_new_cache =
             self.sparse || is_sparse_partial_request(files.len(), self.root_file_count);
-        let loaded =
-            self.stored.take().and_then(|stored| stored.join().ok()).unwrap_or(Loaded::Missing);
-        let stored = match loaded {
+        let loaded = self.take_loaded();
+        let mut stored = match loaded {
             Loaded::Valid(stored) => Some(*stored),
             Loaded::Unusable => {
                 // `Session::open` already removes unusable caches when `self.sparse`; only handle the case where
@@ -269,8 +567,12 @@ impl Session {
         }
         let facts = ProgramFacts::new(program, &self.root, &self.request, self.names_packages);
         let old = stored
+            .as_mut()
             .filter(|stored| stored.cache.fingerprint == facts.fingerprint)
-            .and_then(|stored| OldState::new(stored, program));
+            .and_then(|stored| {
+                stored.ensure_build_info()?;
+                OldState::from_stored(stored, program)
+            });
         let Some(mut old) = old else {
             let mut output = Vec::new();
             run(files, &mut output)?;
@@ -285,7 +587,7 @@ impl Session {
                 let mut entries = FxHashMap::default();
                 self.update_entries(&mut entries, requested.iter().flatten(), frames);
                 let parts = FxHashMap::default();
-                self.save(program, state, &facts, Affected::default(), parts, entries);
+                self.save(program, state, &facts, Affected::default(), parts, entries, recording);
             }
             return Ok(Outcome::Done);
         };
@@ -384,7 +686,7 @@ impl Session {
 
         let has_changes = affected.files.as_ref().is_none_or(|files| !files.is_empty())
             || state.snapshot.build_info_emit_pending.get();
-        if self.saves && (has_changes || linted_count > 0) {
+        if self.saves && (has_changes || linted_count > 0 || self.refresh_stat_cache) {
             old.entries.retain(|path, _| !affected.contains(path));
             let linted = requested.iter().zip(&is_reused).filter(|&(_, &is_reused)| !is_reused);
             self.update_entries(
@@ -392,7 +694,7 @@ impl Session {
                 linted.filter_map(|(file, _)| file.as_ref()),
                 std::mem::take(&mut frames),
             );
-            self.save(program, state, &facts, affected, old.parts, old.entries);
+            self.save(program, state, &facts, affected, old.parts, old.entries, recording);
         }
         Ok(Outcome::Done)
     }
@@ -417,7 +719,8 @@ impl Session {
         }
     }
 
-    /// Writes both files. The results stand without them, so a failure is only a warning.
+    /// Writes both `.tsbuildinfo` and `.lintcache` (with embedded `StatCache`). The results stand
+    /// without them, so a failure is only a warning.
     fn save(
         &self,
         program: &'static Program,
@@ -426,6 +729,7 @@ impl Session {
         affected: Affected,
         mut parts: FxHashMap<Path, PartHashes>,
         mut entries: FxHashMap<Path, Entry>,
+        recording: Option<&StatRecordingFS<Arc<dyn FS>>>,
     ) {
         let snapshot = state.snapshot;
         update_signatures(program, &self.root, &snapshot, facts, affected, &entries, &mut parts);
@@ -467,6 +771,19 @@ impl Session {
             if let Some(entry) = entries.remove(file.path()) {
                 cache.entries.push((index as u32, entry));
             }
+        }
+        if let Some(rec) = recording
+            && let Some(stat_cache) = StatCache::build_from_program(
+                program,
+                program.command_line().get(),
+                rec,
+                &build_info,
+                self.clock,
+                self.stat_options_hash(),
+                false,
+            )
+        {
+            cache.stat_cache = stat_cache.encode();
         }
         // The cache last: with an older one, or another run's, the hash in it does not match the build info.
         let write = |name: &FilePath, content: &[u8]| {
@@ -525,9 +842,13 @@ fn requested_files(
 
 /// In the order the client named them, which is that of two reports on one node.
 fn hash_rules(program: &Program, root: &str, rules: &[ConfiguredRule]) -> u128 {
+    hash_rules_with_case(program.use_case_sensitive_file_names(), root, rules)
+}
+
+fn hash_rules_with_case(case_sensitive: bool, root: &str, rules: &[ConfiguredRule]) -> u128 {
     let mut text = String::new();
     for rule in rules {
-        let options = with_relative_paths(program, root, &rule.options);
+        let options = with_relative_paths(case_sensitive, root, &rule.options);
         text.extend(["\0", &rule.name, "\0", &json::marshal(&options).unwrap_or_default()]);
     }
     xxh3_128(text.as_bytes())
@@ -535,10 +856,10 @@ fn hash_rules(program: &Program, root: &str, rules: &[ConfiguredRule]) -> u128 {
 
 /// `options` with the files that they name, as `{ from: "file", path }`, relative to the tsconfig's directory. An absolute
 /// path means another file of the project in another checkout.
-fn with_relative_paths(program: &Program, root: &str, options: &Value) -> Value {
+fn with_relative_paths(case_sensitive: bool, root: &str, options: &Value) -> Value {
     match options {
         Value::Array(values) => Value::Array(
-            values.iter().map(|value| with_relative_paths(program, root, value)).collect(),
+            values.iter().map(|value| with_relative_paths(case_sensitive, root, value)).collect(),
         ),
         Value::Object(object) => {
             let names_file =
@@ -548,9 +869,9 @@ fn with_relative_paths(program: &Program, root: &str, options: &Value) -> Value 
                 *value = match value {
                     Value::String(path) if names_file && key == "path" && !path.is_empty() => {
                         let path = tspath::get_normalized_absolute_path(path, root);
-                        Value::String(relative_name(program, root, &path))
+                        Value::String(relative_name_with_case(case_sensitive, root, &path))
                     }
-                    _ => with_relative_paths(program, root, value),
+                    _ => with_relative_paths(case_sensitive, root, value),
                 };
             }
             Value::Object(object)
@@ -790,6 +1111,47 @@ impl ProgramFacts {
     }
 }
 
+fn relative_name_with_case(case_sensitive: bool, root: &str, name: &str) -> String {
+    if name.starts_with("bundled:")
+        || tspath::path_is_absolute(root) != tspath::path_is_absolute(name)
+    {
+        return name.to_owned();
+    }
+    tspath::get_relative_path_from_directory(
+        root,
+        name,
+        &ComparePathsOptions {
+            current_directory: root.to_owned(),
+            use_case_sensitive_file_names: case_sensitive,
+        },
+    )
+}
+
+fn compute_fingerprint(
+    request: &str,
+    root: &str,
+    case_sensitive: bool,
+    implicit: &[Path],
+    config: &ParsedCommandLine,
+    fs: &dyn FS,
+) -> u128 {
+    let mut texts: Vec<String> =
+        implicit.iter().map(|path| relative_name_with_case(case_sensitive, root, path)).collect();
+    let names = std::iter::once(config.config_name().to_owned());
+    texts.extend(names.chain(config.extended_source_files()).map(|name| {
+        let text = fs.read_file(&name).unwrap_or_default();
+        format!("{}\0{text}", relative_name_with_case(case_sensitive, root, &name))
+    }));
+    texts.sort_unstable();
+    let mut hash = Xxh3::new();
+    hash.update(request.as_bytes());
+    for text in &texts {
+        hash.update(&(text.len() as u64).to_le_bytes());
+        hash.update(text.as_bytes());
+    }
+    hash.digest128()
+}
+
 /// Names from the `declare module "name"` statements in `file` that are not augmentations.
 fn ambient_module_names(file: P<SourceFile>) -> impl Iterator<Item = &'static str> {
     let statements =
@@ -977,14 +1339,15 @@ struct OldState {
 }
 
 impl OldState {
-    fn new(stored: Stored, program: &'static Program) -> Option<OldState> {
+    fn from_stored(stored: &mut Stored, program: &'static Program) -> Option<OldState> {
         struct Reader(std::cell::RefCell<Option<BuildInfo>>);
         impl BuildInfoReader for Reader {
             fn read_build_info(&self, _: &ParsedCommandLine) -> Option<BuildInfo> {
                 self.0.take()
             }
         }
-        let Stored { build_info, cache } = stored;
+        let build_info = stored.build_info.take()?;
+        let cache = &stored.cache;
         if !has_valid_ids(&build_info) {
             return None;
         }
@@ -996,29 +1359,29 @@ impl OldState {
         let path = |file: u32| old.snapshot.file_order.get(file as usize).cloned();
         Some(OldState {
             program: old,
-            root: cache.root,
+            root: cache.root.clone(),
             outside: cache
                 .outside
-                .into_iter()
-                .map(|(file, digest)| Some((path(file)?, digest)))
+                .iter()
+                .map(|&(file, digest)| Some((path(file)?, digest)))
                 .collect::<Option<_>>()?,
             reach: cache
                 .reach
-                .into_iter()
+                .iter()
                 .map(|(file, targets)| {
-                    Some((path(file)?, targets.into_iter().map(path).collect::<Option<_>>()?))
+                    Some((path(*file)?, targets.iter().map(|&t| path(t)).collect::<Option<_>>()?))
                 })
                 .collect::<Option<_>>()?,
-            ambient: cache.ambient.into_iter().map(path).collect::<Option<_>>()?,
+            ambient: cache.ambient.iter().map(|&f| path(f)).collect::<Option<_>>()?,
             parts: cache
                 .parts
-                .into_iter()
-                .map(|(file, parts)| Some((path(file)?, parts)))
+                .iter()
+                .map(|(file, parts)| Some((path(*file)?, parts.clone())))
                 .collect::<Option<_>>()?,
             entries: cache
                 .entries
-                .into_iter()
-                .map(|(file, entry)| Some((path(file)?, entry)))
+                .iter()
+                .map(|(file, entry)| Some((path(*file)?, entry.clone())))
                 .collect::<Option<_>>()?,
         })
     }

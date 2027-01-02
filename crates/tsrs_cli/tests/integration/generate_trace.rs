@@ -26,6 +26,7 @@ fn tsrs(dir: &Path, extra: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_tsrs"))
         .args(["-p", "tsconfig.json", "--pretty", "false"])
         .args(extra)
+        .env("TSRS_STAT_CACHE_DIR", crate::test_stat_cache_dir())
         .current_dir(dir)
         .output()
         .unwrap()

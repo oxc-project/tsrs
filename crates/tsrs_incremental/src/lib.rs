@@ -13,6 +13,7 @@ mod programtosnapshot;
 pub mod referencemap;
 pub mod snapshot;
 mod snapshottobuildinfo;
+pub mod statcache;
 
 pub use buildinfo::*;
 pub use host::{Host, create_host, get_m_time};
@@ -27,3 +28,9 @@ pub use program::{
 pub use programtosnapshot::global_file_order_changed;
 pub use snapshot::{FileEmitKind, FileInfo, compute_hash, get_file_emit_kind};
 pub use snapshottobuildinfo::snapshot_to_build_info;
+pub use statcache::{
+    CachedSourceEntry, DirListingSnapshot, EntryStat, FileStat, SnapshotClock, StatCache, StatDiff,
+    StatRecordingFS, VerifiedReuse, default_stat_cache_dir, hash_config_files, hash_root_files,
+    probe_entry_stat, prune_stat_cache_dir, read_stat_cache, resolve_default_stat_cache_dir,
+    stat_cache_path_for, write_stat_cache,
+};

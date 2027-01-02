@@ -10,3 +10,4 @@ mod isolated;
 mod lifecycle;
 mod protocol;
 mod shared_leaf_files;
+mod statcache_soundness;

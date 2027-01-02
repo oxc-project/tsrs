@@ -148,6 +148,31 @@ pub(crate) fn statistics_from_program(input: &EmitInput, times: &CompileTimes) -
     }
 }
 
+pub fn statistics_from_stat_cache(
+    files: usize,
+    lines: usize,
+    identifiers: usize,
+    symbols: usize,
+    times: CompileTimes,
+) -> Statistics {
+    Statistics {
+        is_aggregate: false,
+        projects: 0,
+        projects_built: 0,
+        timestamp_updates: 0,
+        files,
+        lines,
+        identifiers,
+        symbols,
+        types: 0,
+        instantiations: 0,
+        memory_used: memory_used_bytes(),
+        memory_allocs: 0,
+        compile_times: times,
+        lazy_member_stats: None,
+    }
+}
+
 impl Statistics {
     pub(crate) fn report(&self, w: &dyn Fn(&str), testing: Option<&dyn super::CommandLineTesting>) {
         if let Some(testing) = testing {

@@ -305,11 +305,21 @@ pub struct ConfigHost {
     existing_options: Option<CompilerOptions>,
     shared: Arc<Shared>,
     incremental: Option<incremental::Settings>,
+    scan_clock: tsrs_incremental::SnapshotClock,
+    recording_fs: Option<Arc<tsrs_incremental::StatRecordingFS<Arc<dyn FS>>>>,
 }
 
 impl ConfigHost {
     pub fn new(fs: Arc<dyn FS>, cwd: String) -> Self {
-        Self { fs, cwd, existing_options: None, shared: Arc::default(), incremental: None }
+        Self {
+            fs,
+            cwd,
+            existing_options: None,
+            shared: Arc::default(),
+            incremental: None,
+            scan_clock: tsrs_incremental::SnapshotClock::now(),
+            recording_fs: None,
+        }
     }
 }
 
@@ -419,6 +429,7 @@ fn run_with_mode(
     writer: &mut dyn Write,
     one_shot: bool,
 ) -> Result<(), String> {
+    let scan_clock = tsrs_incremental::SnapshotClock::now();
     let overrides = Arc::new(SourceOverrides::new(
         &payload.source_overrides,
         osvfs::fs().use_case_sensitive_file_names(),
@@ -497,16 +508,33 @@ fn run_with_mode(
             ..Default::default()
         },
     );
-    let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(cachedvfs::from(Arc::new(fs))));
+    let base_fs: Arc<dyn FS> = Arc::new(fs);
+    let recording_fs = (incremental.is_some() && payload.source_overrides.is_empty())
+        .then(|| Arc::new(tsrs_incremental::StatRecordingFS::new(Arc::clone(&base_fs), &[])));
+    let cached_inner: Arc<dyn FS> = match &recording_fs {
+        Some(rec) => Arc::clone(rec) as Arc<dyn FS>,
+        None => base_fs,
+    };
+    let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(cachedvfs::from(cached_inner)));
     let host = ConfigHost {
         existing_options: options
             .run_external_code
             .then(|| CompilerOptions { run_external_code: Tristate::True, ..Default::default() }),
         incremental,
+        scan_clock,
+        recording_fs,
         ..ConfigHost::new(Arc::clone(&fs), cwd.into())
     };
     let region = tsrs_core::arena::Region::new_scratch(1 << 20);
     run_in_region(payload, options, cwd, writer, &fs, &host, &region, one_shot)
+}
+
+struct VerifiedReuseGuard<'a>(&'a tsrs_incremental::StatRecordingFS<Arc<dyn FS>>);
+
+impl Drop for VerifiedReuseGuard<'_> {
+    fn drop(&mut self) {
+        self.0.set_verified_reuse(None);
+    }
 }
 
 struct ProgramOwner {
@@ -959,11 +987,97 @@ fn lint_program(
         }
         return Ok(());
     }
-    let session = incremental.and_then(|settings| {
-        incremental::Session::open(settings, &mut config, payload, options, &host.cwd, files.len())
+    let mut session = incremental.and_then(|settings| {
+        incremental::Session::open(
+            settings,
+            &mut config,
+            payload,
+            options,
+            &host.cwd,
+            files.len(),
+            host.scan_clock,
+            host.recording_fs.as_deref(),
+        )
     });
+    let mut reuse_guard: Option<VerifiedReuseGuard<'_>> = None;
+    if let Some(mut sess) = session.take() {
+        let (_, single_threaded) = concurrency.resolve(config.compiler_options().unwrap().checkers);
+        let is_single_threaded = single_threaded
+            .default_if_unknown(config.compiler_options().unwrap().single_threaded)
+            .is_true();
+        match sess.try_stat_fast_path(
+            &config,
+            files,
+            &**fs,
+            &bundled::default_lib_path(),
+            is_single_threaded,
+            file_configs,
+            writer,
+            unmatched,
+        )? {
+            incremental::StatFastPath::Done => return Ok(()),
+            incremental::StatFastPath::Fallback(reuse) => {
+                if let (Some(rec), Some(reuse)) = (host.recording_fs.as_deref(), reuse) {
+                    rec.set_verified_reuse(Some(reuse));
+                    reuse_guard = Some(VerifiedReuseGuard(rec));
+                }
+                session = Some(sess);
+            }
+        }
+    }
+    let (checkers, _) = concurrency.resolve(config.compiler_options().unwrap().checkers);
+    if let Some(checkers) = checkers {
+        config.parsed_config.compiler_options = Some(P::new(CompilerOptions {
+            checkers: Some(checkers),
+            ..(*config.compiler_options().unwrap()).clone()
+        }));
+    }
+    let config_p = P::new(config);
+    config_p.file_names_by_path();
+    let res = lint_program_with_config(
+        config_path,
+        config_p,
+        files,
+        payload,
+        options,
+        session,
+        incremental,
+        concurrency,
+        free_program,
+        writer,
+        fs,
+        host,
+        shared,
+        file_configs,
+        timings,
+        unmatched,
+        regions,
+    );
+    drop(reuse_guard);
+    res
+}
+
+fn lint_program_with_config(
+    config_path: &str,
+    config: P<ParsedCommandLine>,
+    files: &[(String, bool)],
+    payload: &Payload,
+    options: Options,
+    session: Option<incremental::Session>,
+    incremental: Option<&incremental::Settings>,
+    concurrency: ProgramConcurrency,
+    free_program: bool,
+    writer: &mut dyn Write,
+    fs: &Arc<dyn FS>,
+    host: &ConfigHost,
+    shared: &Arc<Shared>,
+    file_configs: &BTreeMap<String, &[ConfiguredRule]>,
+    timings: &mut BTreeMap<String, (u64, u64)>,
+    unmatched: &mut Vec<String>,
+    regions: Option<RequestRegions>,
+) -> Result<(), String> {
     let root_file_count = config.file_names().len();
-    let program = create_program(
+    let program = create_program_from_p(
         config,
         Arc::clone(fs),
         &tspath::get_directory_path(config_path),
@@ -1022,11 +1136,17 @@ fn lint_program(
         );
     };
     let mut run_timings = BTreeMap::new();
-    let outcome =
-        session.lint(program_ref, &program_files, file_configs, writer, &mut |files, writer| {
+    let outcome = session.lint(
+        program_ref,
+        &program_files,
+        file_configs,
+        host.recording_fs.as_deref(),
+        writer,
+        &mut |files, writer| {
             let timings = &mut run_timings;
             run_program(program_ref, files, payload, options, writer, file_configs, timings)
-        })?;
+        },
+    )?;
     if outcome == incremental::Outcome::Done {
         merge_timings(timings, run_timings);
         return Ok(());
@@ -1125,8 +1245,7 @@ fn create_program(
     shared: &Arc<Shared>,
     keep_non_root_ts_local: bool,
 ) -> ProgramOwner {
-    let (checkers, single_threaded) =
-        concurrency.resolve(config.compiler_options().unwrap().checkers);
+    let (checkers, _) = concurrency.resolve(config.compiler_options().unwrap().checkers);
     if let Some(checkers) = checkers {
         config.parsed_config.compiler_options = Some(P::new(CompilerOptions {
             checkers: Some(checkers),
@@ -1134,6 +1253,35 @@ fn create_program(
         }));
     }
     let config = P::new(config);
+    // Built here, not lazily inside a shared file's region.
+    config.file_names_by_path();
+    create_program_from_p(
+        config,
+        fs,
+        cwd,
+        request_cwd,
+        references,
+        concurrency,
+        leaf_files,
+        loader_regions,
+        shared,
+        keep_non_root_ts_local,
+    )
+}
+
+fn create_program_from_p(
+    config: P<ParsedCommandLine>,
+    fs: Arc<dyn FS>,
+    cwd: &str,
+    request_cwd: &str,
+    references: bool,
+    concurrency: ProgramConcurrency,
+    leaf_files: tsrs_compiler::LeafMode,
+    loader_regions: Option<Arc<tsrs_compiler::ProgramRegions>>,
+    shared: &Arc<Shared>,
+    keep_non_root_ts_local: bool,
+) -> ProgramOwner {
+    let (_, single_threaded) = concurrency.resolve(config.compiler_options().unwrap().checkers);
     let package_json_cache = shared.package_json_cache(request_cwd, &*fs);
     // As in the CLI, `TSRS_LIB_PATH` overrides where the default libraries are read from.
     let host = tsrs_compiler::new_compiler_host(
@@ -1144,8 +1292,6 @@ fn create_program(
         None,
         None,
     );
-    // Built here, not lazily inside a shared file's region.
-    config.file_names_by_path();
     let mut host = Host {
         host,
         shared: Arc::clone(shared),

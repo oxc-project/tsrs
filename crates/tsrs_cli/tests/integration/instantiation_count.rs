@@ -20,6 +20,7 @@ fn instantiations(case: &str, args: &[&str]) -> (String, String) {
             cmd.env_remove(name);
         }
     }
+    cmd.env("TSRS_STAT_CACHE_DIR", crate::test_stat_cache_dir());
     let out = cmd.output().unwrap();
     let stdout = String::from_utf8(out.stdout).unwrap();
     assert_eq!(out.status.code(), Some(0), "{case} {args:?}: {stdout}");

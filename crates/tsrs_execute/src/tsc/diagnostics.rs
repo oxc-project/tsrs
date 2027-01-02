@@ -10,7 +10,7 @@ use tsrs_core::{CompilerOptions, P};
 
 use super::System;
 
-fn get_format_opts_of_sys(sys: &dyn System) -> FormattingOptions {
+pub(crate) fn get_format_opts_of_sys(sys: &dyn System) -> FormattingOptions {
     FormattingOptions {
         new_line: "\n".to_string(),
         compare_paths_options: ComparePathsOptions {
@@ -200,7 +200,7 @@ fn default_is_pretty(sys: &dyn System) -> bool {
     sys.write_output_is_tty()
 }
 
-fn should_be_pretty(sys: &dyn System, options: Option<&CompilerOptions>) -> bool {
+pub(crate) fn should_be_pretty(sys: &dyn System, options: Option<&CompilerOptions>) -> bool {
     match options {
         Some(options) if !options.pretty.is_unknown() => options.pretty.is_true(),
         _ => default_is_pretty(sys),

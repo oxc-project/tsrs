@@ -35,6 +35,7 @@ fn tsrs(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
         .args(args)
         .args(["--pretty", "false", "--singleThreaded"])
         .current_dir(dir)
+        .env("TSRS_STAT_CACHE_DIR", crate::test_stat_cache_dir())
         .env_remove("TSRS_FAST")
         .output()
         .unwrap();

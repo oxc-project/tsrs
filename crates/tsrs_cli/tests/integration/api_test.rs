@@ -59,6 +59,7 @@ fn api_build_refreshes_cli_cached_interface_absence() {
     let cli = || {
         let output = std::process::Command::new(&exe)
             .args(["-p", ".", "--pretty", "false", "--fast"])
+            .env("TSRS_STAT_CACHE_DIR", crate::test_stat_cache_dir())
             .current_dir(&dir)
             .output()
             .unwrap();

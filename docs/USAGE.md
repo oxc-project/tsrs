@@ -187,6 +187,19 @@ time, and paths are relative to the tsconfig, so CI can save the directory and r
 
 `TSRS_LINT_INCREMENTAL_STATS=1` prints how many files of each tsconfig were linted.
 
+## Incremental stat cache
+
+Standalone `tsrs --noEmit --incremental` keeps a small stat-cache sidecar outside the project directory (leaving the
+project tree and `.tsbuildinfo` identical to `tsc`) so repeated unchanged runs skip opening and parsing source files
+once every source, config, watched directory, symlink, and negative resolution probe matches its recorded metadata and
+racy-clean window.
+
+- Default directory: `$XDG_CACHE_HOME/tsrs/statcache`, or `~/Library/Caches/tsrs/statcache` on macOS,
+  `~/.cache/tsrs/statcache` on Linux, and `%LOCALAPPDATA%\tsrs\statcache` on Windows. Writes to the default directory
+  opportunistically prune sidecars older than 14 days and keep at most the 512 most recently updated entries.
+- Override directory: set `TSRS_STAT_CACHE_DIR=/path/to/dir`.
+- Disable completely: set `TSRS_STAT_CACHE_DIR` to `""`, `0`, `off`, or `none`.
+
 ## Other ways to use tsrs
 
 - [Editor setup](LSP.md#editor-setup): run the language server with `tsrs --lsp -stdio`.

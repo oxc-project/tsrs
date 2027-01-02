@@ -180,7 +180,7 @@ fn get_symbol_of_call_hierarchy_declaration(c: &mut Checker, node: P<Node>) -> O
 
 // Gets the text and range for the name of a call hierarchy declaration.
 // callhierarchy.go:161
-fn get_call_hierarchy_item_name(program: &'static Program, node: P<Node>) -> (String, u32, u32) {
+fn get_call_hierarchy_item_name(program: &Program, node: P<Node>) -> (String, u32, u32) {
     if ast::is_source_file(node) {
         let source_file = node.as_source_file();
         return (tspath::get_base_file_name(source_file.original_file_name()), 0, 0);
@@ -274,7 +274,7 @@ fn get_call_hierarchy_item_name(program: &'static Program, node: P<Node>) -> (St
 
 // callhierarchy.go:221
 fn get_text_of_call_hierarchy_name(
-    program: &'static Program,
+    program: &Program,
     source_node: P<Node>,
     name: P<Node>,
     print_node: P<Node>,
@@ -318,7 +318,7 @@ fn get_text_of_call_hierarchy_name(
 }
 
 // callhierarchy.go:250
-fn get_call_hierarchy_item_container_name(program: &'static Program, node: P<Node>) -> String {
+fn get_call_hierarchy_item_container_name(program: &Program, node: P<Node>) -> String {
     if is_assigned_expression(Some(node)) {
         let parent = node.parent().unwrap();
         let parent_parent = parent.parent().unwrap();
@@ -512,7 +512,7 @@ fn find_implementation_or_all_initial_declarations(
 // Resolves the call hierarchy declaration for a node.
 // callhierarchy.go:410
 pub fn resolve_call_hierarchy_declaration(
-    program: &'static Program,
+    program: &Program,
     location: P<Node>,
 ) -> Option<CallHierarchyDeclarations> {
     // A call hierarchy item must refer to either a SourceFile, Module Declaration, Class Static Block, or something intrinsically callable that has a name:
@@ -616,7 +616,7 @@ impl LanguageService {
     // callhierarchy.go:501
     fn create_call_hierarchy_item(
         &self,
-        program: &'static Program,
+        program: &Program,
         node: P<Node>,
     ) -> Option<lsproto::CallHierarchyItem> {
         let source_file = ast::get_source_file_of_node(node).unwrap();
@@ -781,7 +781,7 @@ impl LanguageService {
     // callhierarchy.go:572
     fn convert_call_site_group_to_incoming_call(
         &self,
-        program: &'static Program,
+        program: &Program,
         entries: &[CallSite],
     ) -> Option<lsproto::CallHierarchyIncomingCall> {
         let mut from_ranges: Vec<lsproto::Range> = Vec::with_capacity(entries.len());
@@ -856,7 +856,7 @@ impl LanguageService {
     fn get_incoming_calls(
         &self,
         ctx: &Context,
-        _program: &'static Program,
+        _program: &Program,
         declaration: P<Node>,
         orchestrator: Option<&dyn CrossProjectOrchestrator>,
     ) -> Result<lsproto::CallHierarchyIncomingCallsResponse, lsproto::Error> {
@@ -965,12 +965,12 @@ impl LanguageService {
 }
 
 // callhierarchy.go:711
-struct CallSiteCollector {
-    program: &'static Program,
+struct CallSiteCollector<'a> {
+    program: &'a Program,
     call_sites: Vec<CallSite>,
 }
 
-impl CallSiteCollector {
+impl CallSiteCollector<'_> {
     // callhierarchy.go:716
     fn record_call_site(&mut self, node: P<Node>) {
         let target: Option<P<Node>> = if ast::is_tagged_template_expression(node) {
@@ -1128,7 +1128,7 @@ impl CallSiteCollector {
 }
 
 // callhierarchy.go:869
-fn collect_call_sites(program: &'static Program, c: &mut Checker, node: P<Node>) -> Vec<CallSite> {
+fn collect_call_sites(program: &Program, c: &mut Checker, node: P<Node>) -> Vec<CallSite> {
     let mut collector = CallSiteCollector { program, call_sites: Vec::new() };
 
     match node.kind() {
@@ -1216,7 +1216,7 @@ impl LanguageService {
     // callhierarchy.go:942
     fn convert_call_site_group_to_outgoing_call(
         &self,
-        program: &'static Program,
+        program: &Program,
         entries: &[CallSite],
     ) -> Option<lsproto::CallHierarchyOutgoingCall> {
         let mut from_ranges: Vec<lsproto::Range> = Vec::with_capacity(entries.len());
@@ -1245,7 +1245,7 @@ impl LanguageService {
     // callhierarchy.go:964
     fn get_outgoing_calls(
         &self,
-        program: &'static Program,
+        program: &Program,
         declaration: P<Node>,
     ) -> Vec<lsproto::CallHierarchyOutgoingCall> {
         if declaration.flags().intersects(NodeFlags::Ambient)
@@ -1418,7 +1418,7 @@ impl LanguageService {
         &self,
         file: P<SourceFile>,
         position: lsproto::Position,
-        program: &'static Program,
+        program: &Program,
         allow_source_file: bool,
     ) -> Vec<P<Node>> {
         let positions = self.converters.from_lsp_position_for_source_file(

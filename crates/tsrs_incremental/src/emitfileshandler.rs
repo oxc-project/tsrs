@@ -28,7 +28,7 @@ struct EmitUpdate {
 
 struct EmitFilesHandler<'a> {
     ctx: &'a Context,
-    program: P<Program>,
+    program: &'a Program,
     is_for_dts_errors: bool,
     signatures: Mutex<FxHashMap<Path, String>>,
     emit_signatures: Mutex<FxHashMap<Path, EmitSignature>>,
@@ -159,7 +159,7 @@ impl<'a> EmitFilesHandler<'a> {
     fn emit_files_incremental(&self, options: &EmitOptions) -> Vec<EmitResult> {
         let program = self.program.p();
         // Get all affected files
-        collect_all_affected_files(self.ctx, &self.program);
+        collect_all_affected_files(self.ctx, self.program);
         if self.ctx.err().is_some() {
             return Vec::new();
         }
@@ -425,6 +425,7 @@ impl<'a> EmitFilesHandler<'a> {
                 target_source_files: options.target_source_files.clone(),
                 emit_only: options.emit_only,
                 force_emit: options.force_emit,
+                shape_text: options.shape_text,
                 write_file: options.write_file,
             };
         }
@@ -432,6 +433,7 @@ impl<'a> EmitFilesHandler<'a> {
             target_source_files: options.target_source_files.clone(),
             emit_only: options.emit_only,
             force_emit: options.force_emit,
+            shape_text: options.shape_text,
             write_file,
         }
     }
@@ -569,7 +571,7 @@ impl<'a> EmitFilesHandler<'a> {
 // emitfileshandler.go:341
 pub fn emit_files(
     ctx: &Context,
-    program: P<Program>,
+    program: &Program,
     options: &EmitOptions,
     is_for_dts_errors: bool,
 ) -> Option<EmitResult> {

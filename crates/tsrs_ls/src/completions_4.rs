@@ -85,7 +85,7 @@ impl LanguageService {
     fn get_completion_item_details(
         &self,
         ctx: &Context,
-        program: &'static Program,
+        program: &Program,
         checker: &mut Checker,
         position: u32,
         file: P<SourceFile>,
@@ -1324,7 +1324,7 @@ impl LanguageService {
         case_block: P<Node>,
         file: P<SourceFile>,
         position: u32,
-        program: &'static Program,
+        program: &Program,
         c: &mut Checker,
     ) -> Result<Option<lsproto::CompletionItem>, lsproto::Error> {
         let clauses = case_block.as_case_block().clauses.nodes();

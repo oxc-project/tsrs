@@ -75,7 +75,7 @@ fn uri(s: &str) -> lsproto::DocumentUri {
 }
 
 fn same_program(a: &Project, b: &Project) -> bool {
-    std::ptr::eq(a.program.unwrap(), b.program.unwrap())
+    Arc::ptr_eq(a.program.as_ref().unwrap(), b.program.as_ref().unwrap())
 }
 
 // The body of the idle cache clean timer (session.go scheduleIdleCacheClean).
@@ -134,7 +134,7 @@ fn idle_cleanup_releases_unused_configured_projects() {
     let snapshot = session.snapshot();
     let project1 = snapshot.project_collection.configured_project(&p1_config).unwrap();
     let project2 = snapshot.project_collection.configured_project(&p2_config).unwrap();
-    let file1 = project1.program.unwrap().get_source_file("/p1/index.ts").unwrap();
+    let file1 = project1.program.as_ref().unwrap().get_source_file("/p1/index.ts").unwrap();
     let key1 = parse_cache_key_for_file(file1);
     assert!(session.snapshot_host().parse_cache.has(&key1));
 
@@ -253,7 +253,7 @@ fn rebuilt_project_host_does_not_keep_files_its_build_swept_from_the_cache() {
     let snapshot = session.snapshot();
     let project =
         snapshot.project_collection.configured_project(&Path::from("/b/tsconfig.json")).unwrap();
-    assert!(project.program.unwrap().get_source_file("/b/old.ts").is_none());
+    assert!(project.program.as_ref().unwrap().get_source_file("/b/old.ts").is_none());
     assert!(snapshot.fs.cache_files.get(&old_path).is_none(), "the rebuild sweeps old.ts");
     assert!(
         cached_old.upgrade().is_none(),

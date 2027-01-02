@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_core::collections::{Set, SyncMap};
 use tsrs_core::tspath::Path;
 
@@ -88,6 +88,11 @@ impl RefSet {
         self.len() == 0
     }
 
+    #[expect(
+        clippy::inline_always,
+        reason = "Asked for every file of the old snapshot: as a call, a leaf edit took 1.2% more instructions"
+    )]
+    #[inline(always)]
     pub fn has(&self, path: &Path) -> bool {
         match &self.0 {
             Repr::Computed { own, shared, skip } => {
@@ -109,6 +114,14 @@ impl RefSet {
                 Some((own, shared, skip.as_ref()))
             }
             _ => None,
+        }
+    }
+
+    // For a set read from a tsbuildinfo: its indices and the table they point into.
+    fn listed_parts(&self) -> Option<(&[u32], &Arc<PathTable>)> {
+        match &self.0 {
+            Repr::Listed { indices, table } => Some((indices, table)),
+            Repr::Computed { .. } => None,
         }
     }
 
@@ -139,25 +152,183 @@ impl PartialEq for RefSet {
     }
 }
 
+// Inverting a listed set only counts and stores its indices; testing one hashes the path and searches the list.
+const LISTED_ENTRIES_PER_TEST: usize = 8;
+
+// The files grouped by the reference set they share, and what inverting those sets costs.
+struct RefGroups {
+    groups: Vec<(Arc<RefSet>, Vec<Path>)>,
+    // What `ReferencedByIndex::new` costs for `groups`, in tests of one set for a path.
+    index_cost: usize,
+}
+
+impl RefGroups {
+    fn new(references: &SyncMap<Path, Arc<RefSet>>) -> RefGroups {
+        let mut group_of: FxHashMap<*const RefSet, usize> = FxHashMap::default();
+        let mut groups: Vec<(Arc<RefSet>, Vec<Path>)> = Vec::new();
+        references.range(|key, value| {
+            let i = *group_of.entry(Arc::as_ptr(value)).or_insert_with(|| {
+                groups.push((Arc::clone(value), Vec::new()));
+                groups.len() - 1
+            });
+            groups[i].1.push(key.clone());
+            true
+        });
+        let mut shared_parts: FxHashSet<*const Set<Path>> = FxHashSet::default();
+        let index_cost = groups
+            .iter()
+            .map(|(refs, _)| match refs.split_parts() {
+                Some((own, shared, _)) => {
+                    let new_part = shared_parts.insert(Arc::as_ptr(shared));
+                    own.len() + 1 + if new_part { shared.len() } else { 0 }
+                }
+                None if refs.listed_parts().is_some() => refs.len() / LISTED_ENTRIES_PER_TEST,
+                None => refs.len(),
+            })
+            .sum();
+        RefGroups { groups, index_cost }
+    }
+}
+
+// The inverted map of the groups' sets. A shared part (the files declaring a checker's ambient modules, in nearly
+// every file's set) is inverted once, not once per set.
+#[derive(Default)]
+struct ReferencedByIndex {
+    // Path -> the groups whose computed sets contain it outside a shared part.
+    own: FxHashMap<Path, Vec<u32>>,
+    // Path -> indices into `shared_parts` of the shared parts that contain it.
+    shared: FxHashMap<Path, Vec<u32>>,
+    // For each distinct shared part, the groups whose sets use it, each with the path it leaves out (`skip`).
+    shared_parts: Vec<Vec<(u32, Option<Path>)>>,
+    // One for each path table that listed sets point into.
+    listed: Vec<ListedIndex>,
+}
+
+// The inverted map of the listed sets of one table: the groups whose sets hold `table.paths[i]` are
+// `groups[starts[i]..starts[i + 1]]`.
+struct ListedIndex {
+    table: Arc<PathTable>,
+    starts: Vec<usize>,
+    groups: Vec<u32>,
+}
+
+impl ListedIndex {
+    fn new(table: &Arc<PathTable>, sets: &[(u32, &[u32])]) -> ListedIndex {
+        // Count each path's sets one slot late, so that filling moves `starts[i + 1]` from the start to the end of
+        // path `i`'s groups.
+        let mut starts = vec![0; table.paths.len() + 2];
+        for &(_, indices) in sets {
+            for &index in indices {
+                starts[index as usize + 2] += 1;
+            }
+        }
+        for i in 1..starts.len() {
+            starts[i] += starts[i - 1];
+        }
+        let mut groups = vec![0; starts[starts.len() - 1]];
+        for &(group, indices) in sets {
+            for &index in indices {
+                let next = &mut starts[index as usize + 1];
+                groups[*next] = group;
+                *next += 1;
+            }
+        }
+        ListedIndex { table: Arc::clone(table), starts, groups }
+    }
+
+    fn groups_referencing(&self, path: &Path) -> &[u32] {
+        self.table.index.get(path).map_or(&[], |&index| {
+            let index = index as usize;
+            &self.groups[self.starts[index]..self.starts[index + 1]]
+        })
+    }
+}
+
+impl ReferencedByIndex {
+    #[expect(
+        clippy::iter_over_hash_type,
+        reason = "each path of a set adds to its own entry, so the order does not change the index"
+    )]
+    fn new(groups: &[(Arc<RefSet>, Vec<Path>)]) -> ReferencedByIndex {
+        fn add(map: &mut FxHashMap<Path, Vec<u32>>, path: &Path, i: u32) {
+            match map.get_mut(path) {
+                Some(indices) => indices.push(i),
+                None => {
+                    map.insert(path.clone(), vec![i]);
+                }
+            }
+        }
+        let mut index = ReferencedByIndex::default();
+        let mut part_of: FxHashMap<*const Set<Path>, usize> = FxHashMap::default();
+        let mut listed: Vec<(&Arc<PathTable>, Vec<(u32, &[u32])>)> = Vec::new();
+        for (i, (refs, _)) in groups.iter().enumerate() {
+            let group = i as u32;
+            if let Some((indices, table)) = refs.listed_parts() {
+                match listed.iter_mut().find(|(other, _)| Arc::ptr_eq(other, table)) {
+                    Some((_, sets)) => sets.push((group, indices)),
+                    None => listed.push((table, vec![(group, indices)])),
+                }
+                continue;
+            }
+            let Some((own, shared, skip)) = refs.split_parts() else {
+                for path in refs.iter() {
+                    add(&mut index.own, path, group);
+                }
+                continue;
+            };
+            for path in own.keys() {
+                add(&mut index.own, path, group);
+            }
+            let part = *part_of.entry(Arc::as_ptr(shared)).or_insert_with(|| {
+                let part = index.shared_parts.len();
+                for path in shared.keys() {
+                    add(&mut index.shared, path, part as u32);
+                }
+                index.shared_parts.push(Vec::new());
+                part
+            });
+            index.shared_parts[part].push((group, skip.cloned()));
+        }
+        index.listed =
+            listed.into_iter().map(|(table, sets)| ListedIndex::new(table, &sets)).collect();
+        index
+    }
+
+    // The groups whose sets contain `path`, each once: a set's own paths are disjoint from what it takes from its
+    // shared part (`RefSet::split`).
+    fn groups_referencing(&self, path: &Path) -> impl Iterator<Item = usize> {
+        let own = self.own.get(path).into_iter().flatten().copied();
+        let shared = self
+            .shared
+            .get(path)
+            .into_iter()
+            .flatten()
+            .flat_map(|&part| &self.shared_parts[part as usize])
+            .filter(move |(_, skip)| skip.as_ref() != Some(path))
+            .map(|&(group, _)| group);
+        let listed = self.listed.iter().flat_map(|listed| listed.groups_referencing(path)).copied();
+        own.chain(shared).chain(listed).map(|group| group as usize)
+    }
+}
+
 #[derive(Default)]
 pub struct ReferenceMap {
     references: SyncMap<Path, Arc<RefSet>>,
     // Go builds `referencedBy` once (`sync.Once`), from the references stored at the first query. Here that
     // snapshot is `groups`: the files grouped by the reference set they share (files read from a tsbuildinfo
-    // share one set per id list). The first `SCAN_QUERIES` queries test each distinct set for the path; after
-    // that the inverted map is built from the same snapshot. Either way the answer is the one Go's map gives.
-    // A leaf edit asks once or twice, and inverting the ~15 M references of the 38k-file codebase costs ~1 s.
-    groups: OnceLock<Vec<(Arc<RefSet>, Vec<Path>)>>,
+    // share one set per id list). The first queries test each distinct set for the path. Once that has
+    // cost about as much as the inverted map would, the map is built from the same snapshot. Either way the answer is
+    // the one Go's map gives. A leaf edit asks once or twice, too few to invert the ~15 M references that the
+    // 38k-file codebase's tsbuildinfo lists; a change to a widely imported file's declarations asks thousands of
+    // times.
+    groups: OnceLock<RefGroups>,
     queries: AtomicUsize,
-    // Referenced path -> indices into `groups` of the sets that contain it.
-    referenced_by: OnceLock<FxHashMap<Path, Vec<u32>>>,
+    referenced_by: OnceLock<ReferencedByIndex>,
 }
-
-const SCAN_QUERIES: usize = 256;
 
 impl ReferenceMap {
     // referencemap.go:18, for a set that other entries share.
-    pub(crate) fn store_shared_references(&self, path: Path, refs: Arc<RefSet>) {
+    pub fn store_shared_references(&self, path: Path, refs: Arc<RefSet>) {
         self.references.store(path, refs);
     }
 
@@ -172,53 +343,24 @@ impl ReferenceMap {
     }
 
     // referencemap.go:31. Unordered, like Go's `maps.Keys`; every caller sorts it.
-    pub(crate) fn get_referenced_by(&self, path: &Path) -> Vec<Path> {
-        let groups = self.groups.get_or_init(|| {
-            let mut index: FxHashMap<*const RefSet, usize> = FxHashMap::default();
-            let mut groups: Vec<(Arc<RefSet>, Vec<Path>)> = Vec::new();
-            self.references.range(|key, value| {
-                let i = *index.entry(Arc::as_ptr(value)).or_insert_with(|| {
-                    groups.push((Arc::clone(value), Vec::new()));
-                    groups.len() - 1
-                });
-                groups[i].1.push(key.clone());
-                true
-            });
-            groups
-        });
-        let mut result = Vec::new();
-        if self.referenced_by.get().is_none()
-            && self.queries.fetch_add(1, Ordering::Relaxed) < SCAN_QUERIES
-        {
-            result.extend(
-                groups
+    pub fn get_referenced_by(&self, path: &Path) -> Vec<Path> {
+        let RefGroups { groups, index_cost } =
+            self.groups.get_or_init(|| RefGroups::new(&self.references));
+        if self.referenced_by.get().is_none() {
+            let sets_tested =
+                self.queries.fetch_add(1, Ordering::Relaxed).saturating_mul(groups.len());
+            if sets_tested < *index_cost {
+                return groups
                     .iter()
-                    .filter_map(
-                        |(refs, owners)| {
-                            if refs.has(path) { Some(owners.iter().cloned()) } else { None }
-                        },
-                    )
-                    .flatten(),
-            );
-            return result;
-        }
-        let referenced_by = self.referenced_by.get_or_init(|| {
-            let mut referenced_by: FxHashMap<Path, Vec<u32>> = FxHashMap::default();
-            for (i, (refs, _)) in groups.iter().enumerate() {
-                for r in refs.iter() {
-                    match referenced_by.get_mut(r) {
-                        Some(sets) => sets.push(i as u32),
-                        None => {
-                            referenced_by.insert(r.clone(), vec![i as u32]);
-                        }
-                    }
-                }
+                    .filter(|(refs, _)| refs.has(path))
+                    .flat_map(|(_, owners)| owners.iter().cloned())
+                    .collect();
             }
-            referenced_by
-        });
-        if let Some(sets) = referenced_by.get(path) {
-            result.extend(sets.iter().flat_map(|&i| groups[i as usize].1.iter().cloned()));
         }
-        result
+        self.referenced_by
+            .get_or_init(|| ReferencedByIndex::new(groups))
+            .groups_referencing(path)
+            .flat_map(|group| groups[group].1.iter().cloned())
+            .collect()
     }
 }

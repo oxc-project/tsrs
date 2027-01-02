@@ -20,7 +20,7 @@ use tsrs_projectutil::dirty::{self, Cloneable, Shared, SharedMap};
 use tsrs_projectutil::logging::LogTree;
 use tsrs_vfs::vfsmatch::SpecMatcher;
 
-use super::aliasresolver::{PathAndFileName, new_alias_resolver};
+use super::aliasresolver::{AliasResolver, PathAndFileName, new_alias_resolver};
 use super::export::Export;
 use super::extract::new_export_extractor;
 use super::index::Index;
@@ -647,9 +647,9 @@ fn regions_of_directories(directories: &SharedMap<Path, Directory>) -> Vec<Regio
 // The registry builder keeps the clone host for the duration of `clone_registry` only (see there).
 //
 // Still a lifetime extension (issue #646): the module resolver now borrows its host for any lifetime, but the alias
-// resolver built from this host is arena-allocated and handed to `new_checker(&'static dyn Program)`, and
-// `wrapvfs::wrap` and `get_package_realpath_funcs` take `&'static dyn FS`. Removing this is blocked on the
-// program/checker ownership item of #646; a lifetime here would have to reach the checker's stored program.
+// resolver built from this host is handed to `new_checker(Arc<dyn Program>)`, whose checker keeps it without a lifetime, and
+// `wrapvfs::wrap` and `get_package_realpath_funcs` take `&'static dyn FS`. A lifetime here would have to
+// reach the checker's stored program.
 fn assume_static(host: &dyn RegistryCloneHost) -> &'static dyn RegistryCloneHost {
     // SAFETY: every value built from the host (resolvers, alias resolvers, checkers, extractors) lives in the
     // update's scratch region or on the stack of `clone_registry`, which frees them before it returns, before the
@@ -693,8 +693,8 @@ pub struct RegistryChange {
 
 // registry.go:514 (Go embeds module.ResolutionHost and repeats its FS(); `ResolutionHost::fs` covers both)
 pub trait RegistryCloneHost: ResolutionHost {
-    fn get_default_project(&self, path: &Path) -> (Option<ProjectID>, Option<&'static Program>);
-    fn get_program_for_project(&self, project_id: &ProjectID) -> Option<&'static Program>;
+    fn get_default_project(&self, path: &Path) -> (Option<ProjectID>, Option<Arc<Program>>);
+    fn get_program_for_project(&self, project_id: &ProjectID) -> Option<Arc<Program>>;
     fn get_package_json(&self, file_name: &str) -> P<InfoCacheEntry>;
     fn get_source_file(&self, file_name: &str, path: &Path) -> Option<P<SourceFile>>;
     fn dispose(&self);
@@ -1130,8 +1130,8 @@ impl RegistryBuilder<'_> {
             let program = host.get_program_for_project(&entry.key());
             if let Some(program) = program {
                 all_resolved_package_names
-                    .insert(entry.key(), Some(get_resolved_package_names(ctx, program)));
-                add_project_reference_output_mappings(program, &mut project_reference_outputs);
+                    .insert(entry.key(), Some(get_resolved_package_names(ctx, &program)));
+                add_project_reference_output_mappings(&program, &mut project_reference_outputs);
                 // pure set inserts; Go ranges the set too
                 all_deep_import_packages.m.extend(
                     program.deep_import_package_names().keys().iter().map(std::clone::Clone::clone),
@@ -1389,7 +1389,7 @@ impl RegistryBuilder<'_> {
                 if !set_equals(
                     project_value.resolved_package_names.as_ref(),
                     resolved_package_names.as_ref(),
-                ) || has_new_non_node_modules_files(program, &project_value)
+                ) || has_new_non_node_modules_files(&program, &project_value)
                 {
                     should_rebuild = true;
                 } else {
@@ -1483,9 +1483,9 @@ impl RegistryBuilder<'_> {
                         // no-op
                     }),
                 );
-                let alias_resolver: &'static super::aliasresolver::AliasResolver =
-                    tsrs_core::alloc(alias_resolver);
-                let mut ch = tsrs_checker::new_checker(alias_resolver);
+                let alias_resolver = Arc::new(alias_resolver);
+                let mut ch =
+                    tsrs_checker::new_checker(Arc::<AliasResolver>::clone(&alias_resolver));
                 let sources = br.possible_failed_ambient_module_lookup_sources.to_map();
                 let bucket = br.bucket.as_mut().unwrap();
                 let mut index = bucket.index.as_ref().map_or_default(|i| (**i).clone());
@@ -1534,7 +1534,7 @@ impl RegistryBuilder<'_> {
 }
 
 // registry.go:1131
-fn has_new_non_node_modules_files(program: &'static Program, bucket: &RegistryBucket) -> bool {
+fn has_new_non_node_modules_files(program: &Program, bucket: &RegistryBucket) -> bool {
     if bucket.state.new_program_structure != NewProgramStructure::DifferentFileNames {
         return false;
     }
@@ -1553,7 +1553,7 @@ fn has_new_non_node_modules_files(program: &'static Program, bucket: &RegistryBu
 }
 
 // registry.go:1146
-fn is_ignored_file(program: &'static Program, file: P<SourceFile>) -> bool {
+fn is_ignored_file(program: &Program, file: P<SourceFile>) -> bool {
     program.is_source_file_default_library(file.path())
         || program.is_global_typings_file(file.file_name())
 }
@@ -1695,7 +1695,8 @@ impl RegistryBuilder<'_> {
         let program = self.host.get_program_for_project(project_id).unwrap();
         let project_root_path = (self.base.to_path)(program.get_current_directory());
         let symlink_cache = Some(program.get_symlink_cache());
-        let mut pool = create_checker_pool(program);
+        let mut pool =
+            create_checker_pool(Arc::<tsrs_compiler::ProgramCore>::clone(program.core()));
         // Go map (random iteration order).
         let mut exports: FxHashMap<Path, Vec<Arc<Export>>> = FxHashMap::default();
         let mut skipped_file_count = 0;
@@ -1703,7 +1704,7 @@ impl RegistryBuilder<'_> {
         let mut combined_used_checker = 0;
 
         for &file in program.get_source_files() {
-            if file.is_content_mapper_supplemental() || is_ignored_file(program, file) {
+            if file.is_content_mapper_supplemental() || is_ignored_file(&program, file) {
                 continue;
             }
             if file_exclude_patterns.as_ref().is_some_and(|p| p.match_string(file.file_name())) {
@@ -2117,10 +2118,9 @@ impl RegistryBuilder<'_> {
                 );
             }),
         );
-        let alias_resolver: &'static super::aliasresolver::AliasResolver =
-            tsrs_core::alloc(alias_resolver);
+        let alias_resolver = Arc::new(alias_resolver);
 
-        let mut ch = tsrs_checker::new_checker(alias_resolver);
+        let mut ch = tsrs_checker::new_checker(Arc::<AliasResolver>::clone(&alias_resolver));
         let mut extractor = new_export_extractor(
             package_name,
             &mut ch,

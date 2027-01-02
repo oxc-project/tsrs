@@ -6,7 +6,7 @@ use tsrs_ast::{SourceFile, get_node_id};
 use tsrs_compiler::Program;
 use tsrs_core::P;
 
-fn create_program(s: &Session, root: &str) -> (u64, &'static Program) {
+fn create_program(s: &Session, root: &str) -> (u64, std::sync::Arc<Program>) {
     let r = call(
         s,
         "createSnapshot",
@@ -49,7 +49,7 @@ fn node_handles_identify_exact_source_files() {
     });
     let table = tsrs_api_codec::build_node_index_table(file.get());
     let handle = format!("{}.#{}", table.get_index(node), source_file_node_id(file));
-    assert_eq!(s.resolve_node_handle(program, &handle).unwrap(), node);
+    assert_eq!(s.resolve_node_handle(&program, &handle).unwrap(), node);
 
     // Equal text and path do not make a separately parsed AST part of this program.
     let other = session(&dir.dir(), false);
@@ -57,12 +57,12 @@ fn node_handles_identify_exact_source_files() {
     let separate = other_program.get_source_files()[0];
     assert_ne!(source_file_node_id(separate), source_file_node_id(file));
     let err = s
-        .resolve_node_handle(program, &format!("1.#{}", source_file_node_id(separate)))
+        .resolve_node_handle(&program, &format!("1.#{}", source_file_node_id(separate)))
         .unwrap_err();
     assert!(err.to_string().contains("could not be resolved"), "{err}");
 
     assert_eq!(
-        s.resolve_node_handle(program, &format!("1.#{}", source_file_node_id(file))).unwrap(),
+        s.resolve_node_handle(&program, &format!("1.#{}", source_file_node_id(file))).unwrap(),
         file.as_node()
     );
     assert_eq!(
@@ -89,7 +89,7 @@ fn node_handles_identify_exact_source_files() {
         format!("4294967295.#{}", source_file_node_id(file)),
     ] {
         assert!(
-            s.resolve_node_handle(program, &handle).is_err(),
+            s.resolve_node_handle(&program, &handle).is_err(),
             "unexpectedly resolved {handle:?}"
         );
     }
@@ -115,6 +115,6 @@ fn node_handle_errors_quote_the_handle_like_go() {
         ),
         ("1\u{7f}", r#"api: client error: invalid node handle "1\x7f""#),
     ] {
-        assert_eq!(s.resolve_node_handle(program, handle).unwrap_err().to_string(), expected);
+        assert_eq!(s.resolve_node_handle(&program, handle).unwrap_err().to_string(), expected);
     }
 }

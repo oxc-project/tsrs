@@ -12,8 +12,8 @@ fn parses_values_in_order() {
     assert_eq!(
         members[0].1,
         Json::Array(vec![
-            Json::Number(1.0),
-            Json::Number(-2500.0),
+            Json::Number("1".to_string()),
+            Json::Number("-2.5e3".to_string()),
             Json::Bool(true),
             Json::Bool(false),
             Json::Null
@@ -40,7 +40,6 @@ fn rejects_invalid_json() {
         "\"\u{1}\"",
         "{a:1}",
         "\"\\ud800\"",
-        "1e999",
     ] {
         assert!(parse(text).is_err(), "{text:?}");
     }

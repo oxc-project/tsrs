@@ -9,6 +9,7 @@ use tsrs_core::{CompilerOptions, P, ResolutionMode};
 
 use crate::packagejson::{self, InfoCache, InfoCacheEntry};
 use crate::resolver::{DefaultResolver, ParsedPatterns, ResolverOptions, try_parse_patterns};
+use crate::types::ResolutionHostRef;
 use crate::types::{
     ContentMapperFileMatcher, ModeAwareCacheKey, PackageId, ResolutionHost, ResolvedModule,
     ResolvedModuleBuilder, ResolvedProjectReference, ResolvedTypeReferenceDirective,
@@ -369,7 +370,10 @@ impl ResolutionData {
     }
 
     pub fn new_resolver<'h>(&'static self, host: &'h dyn ResolutionHost) -> DefaultResolver<'h> {
-        DefaultResolver::new_from_resolution_data(P::from_static(self), host)
+        DefaultResolver::new_from_resolution_data(
+            P::from_static(self),
+            ResolutionHostRef::Borrowed(host),
+        )
     }
 }
 

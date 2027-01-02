@@ -83,7 +83,12 @@ impl Relater {
     }
 
     // relater.go:2621
-    fn is_related_to_simple(&self, c: &mut Checker, source: P<Type>, target: P<Type>) -> Ternary {
+    fn is_related_to_simple(
+        &'static self,
+        c: &mut Checker,
+        source: P<Type>,
+        target: P<Type>,
+    ) -> Ternary {
         self.is_related_to_ex(
             c,
             source,
@@ -97,7 +102,7 @@ impl Relater {
 
     // relater.go:2625
     pub(crate) fn is_related_to_worker(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -116,7 +121,7 @@ impl Relater {
 
     // relater.go:2629
     fn is_related_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -136,7 +141,7 @@ impl Relater {
 
     // relater.go:2633
     pub(crate) fn is_related_to_ex(
-        &self,
+        &'static self,
         c: &mut Checker,
         original_source: P<Type>,
         original_target: P<Type>,
@@ -390,7 +395,7 @@ impl Relater {
 
     // relater.go:2747
     fn has_excess_properties(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -633,7 +638,7 @@ impl Checker {
 impl Relater {
     // relater.go:2882
     fn union_or_intersection_related_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -772,7 +777,7 @@ impl Relater {
 
     // relater.go:2951
     fn some_type_related_to_type(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -806,7 +811,7 @@ impl Relater {
 
     // relater.go:2965
     fn each_type_related_to_type(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -912,7 +917,7 @@ impl Relater {
         )
     )]
     fn type_related_to_some_type(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -1015,7 +1020,7 @@ impl Relater {
         )
     )]
     fn type_related_to_some_type_worker(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -1192,7 +1197,7 @@ impl Relater {
 
     // relater.go:3063
     fn type_related_to_each_type(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -1225,7 +1230,7 @@ impl Relater {
 
     // relater.go:3076
     fn each_type_related_to_some_type(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -1259,7 +1264,7 @@ impl Relater {
     // and issue an error. Otherwise, actually compare the structure of the two types.
     // relater.go:3094
     fn recursive_type_related_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -1504,7 +1509,7 @@ impl Relater {
         )
     )]
     fn structured_type_related_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -1548,7 +1553,7 @@ impl Relater {
     }
 
     fn structured_type_related_to_body(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -1690,7 +1695,7 @@ impl Relater {
     // relateVariances relates type arguments according to the given variances. The boolean result
     // reports whether the returned Ternary is final; otherwise a structural comparison should follow.
     fn relate_variances(
-        &self,
+        &'static self,
         c: &mut Checker,
         source_type_arguments: &[P<Type>],
         target_type_arguments: &[P<Type>],
@@ -1759,7 +1764,7 @@ impl Relater {
 
     // relater.go:3293
     fn structured_type_related_to_worker(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -2329,11 +2334,10 @@ impl Relater {
                 // For example, `foo-${number}` is related to `foo-${string}` even though number isn't related to string.
                 c.instantiate_type(source, Some(c.report_unreliable_mapper));
             }
-            let r = self.as_p();
             if c.is_type_matched_by_template_literal_type(
                 source,
                 target.as_template_literal_type(),
-                r.worker_comparer(),
+                self.worker_comparer(),
             ) {
                 return Ternary::TRUE;
             }
@@ -2597,12 +2601,11 @@ impl Relater {
                 let mut mapper: Option<P<TypeMapper>> = None;
                 if !source_params.is_empty() {
                     // If the source has infer type parameters, we instantiate them in the context of the target
-                    let r = self.as_p();
                     let ctx = checker::Checker::new_inference_context(
                         source_params,
                         None, /*signature*/
                         InferenceFlags::None,
-                        Some(r.worker_comparer()),
+                        Some(self.worker_comparer()),
                     );
                     c.infer_types(
                         ctx.inferences.get(),
@@ -2934,7 +2937,7 @@ impl Relater {
 
     // relater.go:3935
     fn type_arguments_related_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         sources: &[P<Type>],
         targets: &[P<Type>],
@@ -3066,7 +3069,7 @@ impl Relater {
     // that S and T are contra-variant whereas X and Y are co-variant.
     // relater.go:4004
     fn mapped_type_related_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -3123,7 +3126,7 @@ impl Relater {
 
     // relater.go:4021
     fn type_related_to_discriminated_type(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -3283,7 +3286,7 @@ impl Relater {
 
     // relater.go:4132
     fn properties_related_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -3508,7 +3511,7 @@ impl Relater {
         reason = "The outer option records whether a result is available; the inner option records an absent value."
     )]
     fn properties_related_to_rest(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -3619,7 +3622,7 @@ impl Relater {
         reason = "The outer option records whether a result is available; the inner option records an absent value."
     )]
     fn picked_properties_related(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: &ResolvedPropertySource,
         target: P<Type>,
@@ -3665,7 +3668,7 @@ impl Relater {
         reason = "The outer option records whether a result is available; the inner option records an absent value."
     )]
     fn target_property_related(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         resolved_source: Option<&ResolvedPropertySource>,
@@ -3711,7 +3714,7 @@ impl Relater {
 
     // relater.go:4302
     fn property_related_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -3851,7 +3854,7 @@ impl Relater {
 
     // relater.go:4366
     fn is_property_symbol_type_related(
-        &self,
+        &'static self,
         c: &mut Checker,
         source_prop: P<Symbol>,
         target_prop: P<Symbol>,
@@ -4016,7 +4019,7 @@ impl Relater {
 
     // relater.go:4449
     fn properties_identical_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -4057,7 +4060,7 @@ impl Relater {
 
     // relater.go:4473
     fn signatures_related_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -4227,7 +4230,7 @@ impl Relater {
     // See signatureAssignableTo, compareSignaturesIdentical
     // relater.go:4575
     fn signature_related_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Signature>,
         target: P<Signature>,
@@ -4256,7 +4259,7 @@ impl Relater {
         let is_related_to_worker = if let Some(f) = cached {
             f
         } else {
-            let r = self.as_p();
+            let r = self;
             let f = type_comparer(move |c, source, target, report_errors| {
                 r.is_related_to_ex(
                     c,
@@ -4287,7 +4290,7 @@ impl Relater {
 
     // relater.go:4593
     fn signatures_identical_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -4318,7 +4321,7 @@ impl Relater {
 
     // relater.go:4610
     fn index_signatures_related_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,
@@ -4372,7 +4375,7 @@ impl Relater {
 
     // relater.go:4635
     fn type_related_to_index_info(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target_info: P<IndexInfo>,
@@ -4450,7 +4453,7 @@ impl Checker {
 impl Relater {
     // relater.go:4666
     fn members_related_to_index_info(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target_info: P<IndexInfo>,
@@ -4535,7 +4538,7 @@ impl Relater {
 
     // relater.go:4710
     fn index_info_related_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source_info: P<IndexInfo>,
         target_info: P<IndexInfo>,
@@ -4574,7 +4577,7 @@ impl Relater {
 
     // relater.go:4722
     fn index_signatures_identical_to(
-        &self,
+        &'static self,
         c: &mut Checker,
         source: P<Type>,
         target: P<Type>,

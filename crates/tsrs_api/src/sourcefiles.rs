@@ -228,11 +228,7 @@ impl Session {
     }
 
     /// Go `snapshotData.resolveNodeHandle`.
-    pub fn resolve_node_handle(
-        &self,
-        program: &'static Program,
-        handle: &str,
-    ) -> ApiResult<P<Node>> {
+    pub fn resolve_node_handle(&self, program: &Program, handle: &str) -> ApiResult<P<Node>> {
         let parsed = codec::parse_node_handle(handle).map_err(|e| match e {
             codec::NodeHandleError::Invalid => {
                 ApiError::client(format!("invalid node handle {}", go_quote(handle)))

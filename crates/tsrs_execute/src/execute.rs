@@ -492,6 +492,9 @@ fn perform_compilation(
     );
 
     let options = config.compiler_options().unwrap();
+    if testing.is_none() {
+        tsrs_core::allocator::enable_huge_heap_pages();
+    }
     let leaf_freeing_allowed = leaf_freeing_allowed(&options, testing);
     let leaf_settings = if leaf_freeing_allowed {
         tsrs_compiler::leaf_settings_from_env(tsrs_compiler::checker_count_upper_bound(
@@ -515,6 +518,7 @@ fn perform_compilation(
         tsrs_compiler::Checker::enable_shared_results_by_default();
     }
     let mut program_options = ProgramOptions::new(config, host);
+    program_options.suggestions = false;
     program_options.leaf_files = leaf_settings.mode;
     program_options.borrow_import_names = testing.is_none();
     // Retiring a checker under `--maxMemory` hands the rest of its queue to a fresh one, which changes what each
@@ -539,7 +543,7 @@ fn perform_compilation(
         ctx,
         &EmitInput {
             sys,
-            program,
+            program: &program,
             config,
             report_diagnostic,
             format_diagnostic,
@@ -555,6 +559,7 @@ fn perform_compilation(
     if let Some(line) = tsrs_compiler::leaf_stats_report() {
         eprint!("{line}");
     }
+    leave_to_exit(program, testing);
 
     CommandLineResult { watcher: None, status: result.status }
 }
@@ -587,6 +592,9 @@ fn perform_incremental_compilation(
         Some(get_trace_from_sys(sys, testing)),
         content_mapper_project,
     );
+    if testing.is_none() {
+        tsrs_core::allocator::enable_huge_heap_pages();
+    }
     // tsrs-only (notes/mem-lazy-dts-members.md): as in `perform_compilation`. The builder uses declaration files'
     // versions as their signatures; its tree readers force any member lists they visit through the usual accessors.
     if testing.is_none() && declaration_files_unchecked(config) && tsrs_compiler::lazy_dts_allowed()
@@ -629,6 +637,7 @@ fn perform_incremental_compilation(
     let build_program = || {
         let start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
         let mut program_options = ProgramOptions::new(config, Arc::clone(&host));
+        program_options.suggestions = false;
         if leaf_settings.mode != tsrs_compiler::LeafMode::Off {
             tsrs_compiler::enable_file_regions(leaf_settings, sys.get_current_directory());
             program_options.leaf_files = leaf_settings.mode;
@@ -662,7 +671,7 @@ fn perform_incremental_compilation(
     let changes_compute_start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
     let incremental_program = tsrs_incremental::new_program(
         program,
-        old_program,
+        old_program.as_deref(),
         tsrs_incremental::create_host(host),
         Some(std::time::Instant::now),
         testing.is_some(),
@@ -681,7 +690,7 @@ fn perform_incremental_compilation(
             format_diagnostic,
             report_error_summary,
             compile_times,
-            incremental: Some(incremental_program),
+            incremental: Some(&incremental_program),
             writer: None,
             write_file: None,
             testing,
@@ -690,12 +699,22 @@ fn perform_incremental_compilation(
     );
 
     if let Some(testing) = testing {
-        testing.on_program(incremental_program);
+        testing.on_program(&incremental_program);
     }
     if let Some(line) = tsrs_compiler::leaf_stats_report() {
         eprint!("{line}");
     }
+    leave_to_exit(incremental_program, testing);
     CommandLineResult { watcher: None, status: result.status }
+}
+
+// tsrs-only: a one-shot compilation ends with the process, which gives its memory back faster than dropping a large
+// program and its checkers would. The test harness runs many compilations in one process, so there it is dropped.
+fn leave_to_exit<T>(program: Arc<T>, testing: Option<&'static dyn tsc::CommandLineTesting>) {
+    if testing.is_none() {
+        #[expect(clippy::mem_forget, reason = "the process exits next, which frees the program")]
+        std::mem::forget(program);
+    }
 }
 
 // tsrs-only (notes/mem-lazy-dts-members.md): no declaration file of this program is type-checked.

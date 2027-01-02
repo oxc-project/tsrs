@@ -463,6 +463,274 @@ fn freeing_leaf_files_keeps_the_frames_of_every_program() {
         .unwrap();
 }
 
+#[test]
+fn freeing_leaf_files_with_mixed_rule_configs_keeps_frames() {
+    // Poisoned arenas + fast mode (work stealing): a double-free or read of a leaf freed after checking (when a file
+    // in the same program has no rules while another has rules) crashes or alters frames.
+    if !crate::isolated::in_child(
+        "lifecycle::freeing_leaf_files_with_mixed_rule_configs_keeps_frames",
+        &[("TSRS_ARENA_POISON", "1"), ("TSRS_FAST", "1")],
+    ) {
+        return;
+    }
+    std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(|| {
+            let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+            let base = format!("{cwd}/target/lint-leaf-mixed-rules");
+            let mut overrides = std::collections::BTreeMap::new();
+            overrides.insert(
+                format!("{base}/tsconfig.json"),
+                r#"{"compilerOptions":{"module":"esnext","moduleResolution":"bundler","types":[]}}"#.into(),
+            );
+            overrides.insert(
+                format!("{base}/shared.ts"),
+                "export const value: number = 1;\n".into(),
+            );
+            let mut with_rules = Vec::new();
+            let mut without_rules = Vec::new();
+            for i in 0..8 {
+                let path = format!("{base}/leaf{i}.test.ts");
+                overrides.insert(
+                    path.clone(),
+                    format!(
+                        "import {{ value }} from './shared';\nexport async function f{i}() {{ await value; }}\nconst bad{i}: string = {i};\n"
+                    ),
+                );
+                if i % 2 == 0 {
+                    with_rules.push(path);
+                } else {
+                    without_rules.push(path);
+                }
+            }
+            let payload = Payload {
+                configs: vec![
+                    Config {
+                        file_paths: with_rules,
+                        rules: vec![ConfiguredRule {
+                            name: "await-thenable".into(),
+                            ..Default::default()
+                        }],
+                    },
+                    Config { file_paths: without_rules, rules: Vec::new() },
+                ],
+                source_overrides: overrides.into_iter().collect(),
+                report_semantic: true,
+                report_syntactic: true,
+            };
+            let run_once = || {
+                let mut output = Vec::new();
+                engine::run(&payload, Options::default(), &cwd, &mut output).unwrap();
+                output
+            };
+            let kept = run_once();
+            let ids = diagnostic_ids(&kept, &base);
+            assert_eq!(ids.iter().filter(|(_, id)| id == "TS2322").count(), 8, "{ids:?}");
+            assert_eq!(ids.iter().filter(|(_, id)| id == "await").count(), 4, "{ids:?}");
+            tsrs_compiler::enable_file_regions(
+                tsrs_compiler::LeafSettings {
+                    mode: tsrs_compiler::LeafMode::Free,
+                    stats: true,
+                    every_file: false,
+                },
+                &cwd,
+            );
+            assert_eq!(run_once(), kept);
+            let report = tsrs_compiler::leaf_stats_report().unwrap();
+            assert!(report.contains("; freed 8 ("), "{report}");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn parallel_program_discovery_matches_nested_jsconfig_node_modules_and_references() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(|| {
+            let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+            let base = format!("{cwd}/target/lint-parallel-discovery");
+            let mut overrides = std::collections::BTreeMap::new();
+            // Root solution tsconfig referencing a composite subproject.
+            overrides.insert(
+                format!("{base}/tsconfig.json"),
+                r#"{"files":[],"references":[{"path":"./pkg-ref"}]}"#.into(),
+            );
+            overrides.insert(
+                format!("{base}/pkg-ref/tsconfig.json"),
+                r#"{"compilerOptions":{"composite":true,"strict":true,"types":[]},"include":["src/**/*.ts"]}"#.into(),
+            );
+            overrides.insert(
+                format!("{base}/pkg-ref/src/deep/ref.ts"),
+                "export const wrongRef: number = 'bad';\n".into(),
+            );
+            // Directory with both tsconfig.json (TS only) and jsconfig.json (JS fallback).
+            overrides.insert(
+                format!("{base}/mixed/tsconfig.json"),
+                r#"{"compilerOptions":{"strict":true,"types":[]},"include":["*.ts"]}"#.into(),
+            );
+            overrides.insert(
+                format!("{base}/mixed/jsconfig.json"),
+                r#"{"compilerOptions":{"checkJs":true,"strict":true,"types":[]},"include":["*.js"]}"#.into(),
+            );
+            overrides.insert(
+                format!("{base}/mixed/a.ts"),
+                "export const wrongTs: string = 1;\n".into(),
+            );
+            overrides.insert(
+                format!("{base}/mixed/b.js"),
+                "/** @type {number} */\nexport const wrongJs = 'nope';\n".into(),
+            );
+            // File under node_modules must not walk above node_modules to the enclosing tsconfig.
+            overrides.insert(
+                format!("{base}/nm-guard/tsconfig.json"),
+                r#"{"compilerOptions":{"noUnusedLocals":true,"types":[]},"include":["**/*.ts"]}"#
+                    .into(),
+            );
+            overrides.insert(
+                format!("{base}/nm-guard/outside.ts"),
+                "export function outside() { const unused = 1; return 0; }\n".into(),
+            );
+            overrides.insert(
+                format!("{base}/nm-guard/node_modules/dep/index.ts"),
+                "export function dep() { const unused = 1; return 0; }\nexport async function runDep() { await 1; }\n"
+                    .into(),
+            );
+            // Unmatched foreign file (ignored) and unmatched loose script.
+            overrides.insert(format!("{base}/loose.vue"), "<script>const x = 1;</script>\n".into());
+            overrides.insert(
+                format!("{base}/loose.ts"),
+                "export async function loose() { await 1; }\n".into(),
+            );
+
+            let payload = Payload {
+                configs: vec![Config {
+                    file_paths: vec![
+                        format!("{base}/pkg-ref/src/deep/ref.ts"),
+                        format!("{base}/mixed/a.ts"),
+                        format!("{base}/mixed/./a.ts"),
+                        format!("{base}/mixed/b.js"),
+                        format!("{base}/nm-guard/outside.ts"),
+                        format!("{base}/nm-guard/node_modules/dep/index.ts"),
+                        format!("{base}/loose.vue"),
+                        format!("{base}/loose.ts"),
+                    ],
+                    rules: vec![ConfiguredRule {
+                        name: "await-thenable".into(),
+                        ..Default::default()
+                    }],
+                }],
+                source_overrides: overrides.into_iter().collect(),
+                report_semantic: true,
+                report_syntactic: true,
+            };
+            let mut out = Vec::new();
+            engine::run(&payload, Options::default(), &cwd, &mut out).unwrap();
+            let ids = diagnostic_ids(&out, &base);
+            assert!(ids.contains(&("pkg-ref/src/deep/ref.ts".into(), "TS2322".into())), "{ids:?}");
+            assert!(ids.contains(&("mixed/a.ts".into(), "TS2322".into())), "{ids:?}");
+            assert!(ids.contains(&("mixed/b.js".into(), "TS2322".into())), "{ids:?}");
+            assert!(ids.contains(&("nm-guard/outside.ts".into(), "TS6133".into())), "{ids:?}");
+            assert!(
+                ids.contains(&("nm-guard/node_modules/dep/index.ts".into(), "await".into())),
+                "{ids:?}"
+            );
+            assert!(
+                !ids.contains(&("nm-guard/node_modules/dep/index.ts".into(), "TS6133".into())),
+                "node_modules file must not match enclosing tsconfig: {ids:?}"
+            );
+            assert!(ids.contains(&("loose.ts".into(), "await".into())), "{ids:?}");
+            assert!(!ids.iter().any(|(f, _)| f == "loose.vue"), "{ids:?}");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn single_pass_handles_nocheck_and_syntactic_only_requests() {
+    if !crate::isolated::in_child(
+        "lifecycle::single_pass_handles_nocheck_and_syntactic_only_requests",
+        &[("TSRS_FAST", "1")],
+    ) {
+        return;
+    }
+    std::thread::Builder::new()
+        .stack_size(512 * 1024 * 1024)
+        .spawn(|| {
+            let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+            let base = format!("{cwd}/target/lint-nocheck-syntactic");
+            let mut overrides = std::collections::BTreeMap::new();
+            overrides.insert(
+                format!("{base}/tsconfig.json"),
+                r#"{"compilerOptions":{"noCheck":true,"noEmit":true,"types":[]},"include":["*.ts"]}"#
+                    .into(),
+            );
+            let mut file_paths = Vec::new();
+            for i in 0..8 {
+                let path = format!("{base}/m{i}.ts");
+                let text = if i == 0 {
+                    "export const broken = ;\nexport async function f0() { await 1; }\n".into()
+                } else {
+                    format!(
+                        "export const bad{i}: string = {i};\nexport async function f{i}() {{ await {i}; }}\n"
+                    )
+                };
+                overrides.insert(path.clone(), text);
+                file_paths.push(path);
+            }
+            // `noCheck: true` with `report_semantic: true` and `report_syntactic: true` runs in single-pass mode,
+            // reporting syntax errors and lint rules while skipping semantic checking.
+            let payload_nocheck = Payload {
+                configs: vec![Config {
+                    file_paths: file_paths.clone(),
+                    rules: vec![ConfiguredRule {
+                        name: "await-thenable".into(),
+                        ..Default::default()
+                    }],
+                }],
+                source_overrides: overrides.clone().into_iter().collect(),
+                report_semantic: true,
+                report_syntactic: true,
+            };
+            let mut out = Vec::new();
+            engine::run(&payload_nocheck, Options::default(), &cwd, &mut out).unwrap();
+            let ids = diagnostic_ids(&out, &base);
+            assert!(ids.contains(&("m0.ts".into(), "TS1109".into())), "{ids:?}");
+            assert!(!ids.iter().any(|(_, id)| id == "TS2322"), "{ids:?}");
+            assert_eq!(ids.iter().filter(|(_, id)| id == "await").count(), 8, "{ids:?}");
+
+            // `report_syntactic: true` without `report_semantic` also stays in single-pass mode.
+            overrides.insert(
+                format!("{base}/tsconfig.json"),
+                r#"{"compilerOptions":{"strict":true,"noEmit":true,"types":[]},"include":["*.ts"]}"#
+                    .into(),
+            );
+            let payload_syntactic = Payload {
+                configs: vec![Config {
+                    file_paths,
+                    rules: vec![ConfiguredRule {
+                        name: "await-thenable".into(),
+                        ..Default::default()
+                    }],
+                }],
+                source_overrides: overrides.into_iter().collect(),
+                report_semantic: false,
+                report_syntactic: true,
+            };
+            let mut out_syn = Vec::new();
+            engine::run(&payload_syntactic, Options::default(), &cwd, &mut out_syn).unwrap();
+            let ids_syn = diagnostic_ids(&out_syn, &base);
+            assert!(ids_syn.contains(&("m0.ts".into(), "TS1109".into())), "{ids_syn:?}");
+            assert!(!ids_syn.iter().any(|(_, id)| id == "TS2322"), "{ids_syn:?}");
+            assert_eq!(ids_syn.iter().filter(|(_, id)| id == "await").count(), 8, "{ids_syn:?}");
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 /// Lints `file` with `rule`, with `text` as the source override `key`, and returns the output.
 fn lint_override(rule: &str, file: &str, key: String, text: &str) -> Vec<u8> {
     let payload = Payload {

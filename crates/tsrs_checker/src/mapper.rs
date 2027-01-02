@@ -327,6 +327,45 @@ impl TypeMapper {
         self.map_other(c, t)
     }
 
+    /// Whether `map_plain` can map: a mapper with lists or single types, or two such ones merged.
+    #[inline]
+    pub fn is_plain(&self) -> bool {
+        self.is_list()
+            || matches!(self.data(), TypeMapperData::Merged { m1, m2 } if m1.is_list() && m2.is_list())
+    }
+
+    #[inline]
+    fn is_list(&self) -> bool {
+        matches!(self.first & TAG_MASK, TAG_SIMPLE | TAG_ARRAY | TAG_ARRAY_TO_SINGLE)
+    }
+
+    /// `map` of a plain mapper (`is_plain`), which makes no type and calls nothing. Also the place of `t` among the
+    /// sources (of the first part, if merged), or `usize::MAX`.
+    #[inline]
+    pub fn map_plain(&self, t: P<Type>) -> (usize, P<Type>) {
+        if let TypeMapperData::Merged { m1, m2 } = self.data() {
+            let (place, t1) = m1.map_list(t);
+            return (place, m2.map_list(t1).1);
+        }
+        self.map_list(t)
+    }
+
+    /// `map_plain` of a mapper that is not merged.
+    #[inline]
+    fn map_list(&self, t: P<Type>) -> (usize, P<Type>) {
+        let place = match self.data() {
+            TypeMapperData::Simple { source, target } if source == t => return (0, target),
+            TypeMapperData::Array { sources, targets } => {
+                sources.iter().position(|&s| s == t).map(|i| (i, targets[i]))
+            }
+            TypeMapperData::ArrayToSingle { sources, target } => {
+                sources.iter().position(|&s| s == t).map(|i| (i, target))
+            }
+            _ => None,
+        };
+        place.unwrap_or((usize::MAX, t))
+    }
+
     #[inline(never)]
     fn map_other(&self, c: &mut Checker, t: P<Type>) -> P<Type> {
         let mut ordered = false;

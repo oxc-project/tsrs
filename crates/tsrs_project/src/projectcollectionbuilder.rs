@@ -577,7 +577,7 @@ impl ProjectCollectionBuilder {
         let mut module_resolution_error: Option<String> = None;
         self.for_each_project(|entry| {
             let project = self.value_of(entry).value().unwrap();
-            if let Some(program) = project.program {
+            if let Some(program) = &project.program {
                 module_resolution_error =
                     program.module_resolution_error().map(std::string::ToString::to_string);
             }
@@ -724,7 +724,7 @@ impl ProjectCollectionBuilder {
         let value = self.value_of(entry);
         let (program, content_mapper_watched_files) = {
             let project = value.value().unwrap();
-            (project.program, project.content_mapper_watched_files.clone())
+            (project.program.clone(), project.content_mapper_watched_files.clone())
         };
         let (Some(program), Some(content_mapper_watched_files)) =
             (program, content_mapper_watched_files)
@@ -1181,7 +1181,7 @@ impl ProjectCollectionBuilder {
             children
                 .into_iter()
                 .flatten()
-                .map(|child_config| ProjectTreeWork::Child(program, child_config)),
+                .map(|child_config| ProjectTreeWork::Child(Arc::clone(program), child_config)),
         );
     }
 
@@ -1953,7 +1953,7 @@ impl ProjectCollectionBuilder {
         if !logger.is_nil() {
             logger.log("Deleting inferred project");
         }
-        if let Some(program) = project.program {
+        if let Some(program) = &project.program {
             program.range_resolved_project_reference(|reference_path, _, _, _| {
                 self.config_file_registry_builder
                     .release_config_for_project(reference_path, &project.id());
@@ -2105,7 +2105,7 @@ impl ProjectCollectionBuilder {
             value.locked(&mut |entry: &dyn Value<Project>| {
                 entry.change(&mut |project: &mut Project| {
                     let old_host = project.host.clone();
-                    let old_program = project.program;
+                    let old_program = project.program.clone();
                     // Keeps the old program alive until `release_dropped_project_references` below has read it:
                     // replacing `program_owner` drops the last reference to a program built earlier in the same
                     // snapshot build, which frees it (and its shared data). Found with AddressSanitizer.
@@ -2159,7 +2159,7 @@ impl ProjectCollectionBuilder {
                         .map(|w| w.clone_with(watched_files.clone()));
                     project.content_mapper_watched_files =
                         Some(Arc::new(content_mapper_watched_files));
-                    project.program = Some(result.program);
+                    project.program = Some(Arc::clone(&result.program));
                     project.checker_pool.clone_from(&result.checker_pool);
                     project.program_owner = Some(Arc::clone(&result.owner));
                     project.program_update_kind = result.update_kind;
@@ -2179,8 +2179,8 @@ impl ProjectCollectionBuilder {
                     project.dirty = false;
                     project.dirty_file_path = Path::default();
                     self.release_dropped_project_references(
-                        old_program,
-                        Some(result.program),
+                        old_program.as_deref(),
+                        Some(&result.program),
                         &project.id(),
                     );
                     if let Some(old_checker_pool) = &old_checker_pool {
@@ -2280,7 +2280,7 @@ impl ProjectCollectionBuilder {
         if !logger.is_nil() {
             logger.logf(format_args!("Deleting {} project: {}", value.kind.string(), value.id()));
         }
-        if let Some(program) = value.program {
+        if let Some(program) = &value.program {
             program.range_resolved_project_reference(|reference_path, _, _, _| {
                 self.config_file_registry_builder
                     .release_config_for_project(reference_path, &project_id);
@@ -2301,8 +2301,8 @@ impl ProjectCollectionBuilder {
     // only the dropped references need to be released here.
     fn release_dropped_project_references(
         &self,
-        old_program: Option<&'static Program>,
-        new_program: Option<&'static Program>,
+        old_program: Option<&Program>,
+        new_program: Option<&Program>,
         project_id: &ID,
     ) {
         let Some(old_program) = old_program else {
@@ -2351,7 +2351,7 @@ fn log_change_file_result(result: &ChangeFileResult, logger: &LogTree) {
 // A function queued on `DidRequestProjectTrees`' work group.
 enum ProjectTreeWork {
     Project(ConfiguredProjectID),
-    Child(&'static Program, P<ParsedCommandLine>),
+    Child(Arc<Program>, P<ParsedCommandLine>),
 }
 
 #[derive(Clone)]

@@ -2069,9 +2069,10 @@ fn parse_json_config_file_content_worker(
                     "files",
                     |property| property.initializer(),
                 );
-                errors.push(create_diagnostic_for_node_in_source_file(
-                    source_file.source_file,
-                    node_value.unwrap(),
+                // A malformed root can yield a recovered files list without a property node.
+                errors.push(create_diagnostic_for_node_in_source_file_or_compiler_diagnostic(
+                    Some(source_file.source_file),
+                    node_value,
                     diagnostic_message,
                     &[&file_name],
                 ));
@@ -3642,9 +3643,64 @@ fn write_json(out: &mut String, value: &CompilerOptionsValue) {
     }
 }
 
+// Go `internal/language.Parse` checks the whole normalized input against x/text's grandfathered tag map
+// before running its scanner grammar. `maxAltTaglen` is `len("en-US-POSIX")`.
+const MAX_ALT_TAG_LEN: usize = "en-US-POSIX".len();
+
+fn grandfathered(locale_str: &str) -> bool {
+    if locale_str.len() > MAX_ALT_TAG_LEN {
+        return false;
+    }
+    let mut normalized = [0u8; MAX_ALT_TAG_LEN];
+    for (i, mut c) in locale_str.bytes().enumerate() {
+        if c.is_ascii_uppercase() {
+            c += b'a' - b'A';
+        } else if c == b'_' {
+            c = b'-';
+        }
+        normalized[i] = c;
+    }
+    matches!(
+        &normalized[..locale_str.len()],
+        b"art-lojban"
+            | b"i-ami"
+            | b"i-bnn"
+            | b"i-hak"
+            | b"i-klingon"
+            | b"i-lux"
+            | b"i-navajo"
+            | b"i-pwn"
+            | b"i-tao"
+            | b"i-tay"
+            | b"i-tsu"
+            | b"no-bok"
+            | b"no-nyn"
+            | b"sgn-be-fr"
+            | b"sgn-be-nl"
+            | b"sgn-ch-de"
+            | b"zh-guoyu"
+            | b"zh-hakka"
+            | b"zh-min-nan"
+            | b"zh-xiang"
+            | b"cel-gaulish"
+            | b"en-gb-oed"
+            | b"i-default"
+            | b"i-enochian"
+            | b"i-mingo"
+            | b"zh-min"
+            | b"root"
+            | b"en-us-posix"
+    )
+}
+
 // Go `locale.Parse` (golang.org/x/text/language.Parse) reports whether the string is a BCP 47 language
-// tag. This checks BCP 47 well-formedness (language, script, region, variants, extensions, private use).
+// tag. Go accepts grandfathered tags before scanning and otherwise validates known registry values; this
+// ports the grandfathered lookup and checks BCP 47 well-formedness (language, script, region, variants,
+// extensions, private use).
 fn locale_parse(locale_str: &str) -> bool {
+    if grandfathered(locale_str) {
+        return true;
+    }
     let subtags: Vec<&str> = locale_str.split(['-', '_']).collect();
     let is_alpha = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphabetic());
     let is_digit = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());

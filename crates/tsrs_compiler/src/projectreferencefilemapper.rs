@@ -1,4 +1,4 @@
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_core::collections::SyncMap;
@@ -23,22 +23,16 @@ pub struct ProjectReferenceFileMapper {
 
     // Store all the realpath from dts in node_modules to source file from project reference needed during parsing so it can be used later
     realpath_dts_to_source: SyncMap<Path, Option<P<SourceOutputAndProjectReference>>>,
-
-    // Go builds a new dts-faking host on every `resolutionHost` call; the mapper is immutable once built, so the
-    // host is built once (its caches only memoize file system queries).
-    pub(crate) dts_faking_host: OnceLock<&'static dyn ResolutionHost>,
-    // The leaked `resolution_host_for` host the file loader created for this mapper's program build
-    // (it keeps the compiler host, and with it the build's file system, alive). Freed with the mapper
-    // (`SharedProgramData::free`).
-    pub(crate) loader_host: Option<&'static dyn ResolutionHost>,
 }
 
 pub(crate) struct ProjectReferenceFileMapperBuilder {
-    pub(crate) mapper: &'static ProjectReferenceFileMapper,
-    pub(crate) host: &'static dyn ResolutionHost,
+    pub(crate) mapper: Arc<ProjectReferenceFileMapper>,
+    pub(crate) host: Arc<dyn ResolutionHost>,
+    // `host`, when it is the dts-faking one, for the program (`Program::dts_faking_host`).
+    pub(crate) dts_faking_host: Option<Arc<dyn ResolutionHost>>,
 }
 
-struct CompilerResolutionHost(Arc<dyn CompilerHost>);
+pub(crate) struct CompilerResolutionHost(pub(crate) Arc<dyn CompilerHost>);
 
 impl ResolutionHost for CompilerResolutionHost {
     fn fs(&self) -> &dyn FS {
@@ -50,8 +44,8 @@ impl ResolutionHost for CompilerResolutionHost {
     }
 }
 
-pub fn resolution_host_for(host: Arc<dyn CompilerHost>) -> &'static dyn ResolutionHost {
-    Box::leak(Box::new(CompilerResolutionHost(host)))
+pub fn resolution_host_for(host: Arc<dyn CompilerHost>) -> Arc<dyn ResolutionHost> {
+    Arc::new(CompilerResolutionHost(host))
 }
 
 pub(crate) fn as_resolved_project_reference(
@@ -74,23 +68,18 @@ impl ProjectReferenceFileMapper {
             source_to_project_reference: FxHashMap::default(),
             output_dts_to_project_reference: FxHashMap::default(),
             realpath_dts_to_source: SyncMap::default(),
-            dts_faking_host: OnceLock::new(),
-            loader_host: None,
         }
     }
 
     // projectreferencefilemapper.go:30
-    pub(crate) fn resolution_host(
-        &'static self,
-        host: &'static dyn ResolutionHost,
-    ) -> &'static dyn ResolutionHost {
-        if self.use_source_of_project_reference && !self.output_dts_to_project_reference.is_empty()
-        {
-            return *self
-                .dts_faking_host
-                .get_or_init(|| new_project_reference_dts_faking_host(host, self));
-        }
-        host
+    // Go builds a new dts-faking host on every call; the mapper is immutable once built, so the file loader builds the
+    // host once (its caches only memoize file system queries) and the program keeps it. None: the plain host is used.
+    pub(crate) fn dts_faking_host(
+        self: &Arc<Self>,
+        host: &Arc<dyn ResolutionHost>,
+    ) -> Option<Arc<dyn ResolutionHost>> {
+        (self.use_source_of_project_reference && !self.output_dts_to_project_reference.is_empty())
+            .then(|| new_project_reference_dts_faking_host(Arc::clone(host), Arc::clone(self)))
     }
 
     // projectreferencefilemapper.go:37
@@ -328,10 +317,6 @@ impl ProjectReferenceFileMapper {
 }
 
 impl ProjectReferenceFileMapperBuilder {
-    pub(crate) fn take_mapper(&self) -> &'static ProjectReferenceFileMapper {
-        self.mapper
-    }
-
     // projectreferencefilemapper.go:174
     pub(crate) fn get_parse_file_redirect(&self, file_name: &str, path: &Path) -> String {
         if self.has_no_references() {

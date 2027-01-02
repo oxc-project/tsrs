@@ -1,19 +1,15 @@
-use std::ops::DerefMut;
 use tsrs_ast::*;
 use tsrs_core::*;
 
 use crate::EmitTextWriter;
 
-pub struct TrailingSemicolonDeferringWriter<W = Box<dyn EmitTextWriter>> {
-    inner: W,
+pub(crate) struct TrailingSemicolonDeferringWriter<'a> {
+    inner: &'a mut dyn EmitTextWriter,
     has_pending_semicolon: bool,
 }
 
-impl<W: DerefMut> TrailingSemicolonDeferringWriter<W>
-where
-    W::Target: EmitTextWriter,
-{
-    pub(crate) fn new(inner: W) -> Self {
+impl<'a> TrailingSemicolonDeferringWriter<'a> {
+    pub(crate) fn new(inner: &'a mut dyn EmitTextWriter) -> Self {
         Self { inner, has_pending_semicolon: false }
     }
 
@@ -25,10 +21,7 @@ where
     }
 }
 
-impl<W: DerefMut> EmitTextWriter for TrailingSemicolonDeferringWriter<W>
-where
-    W::Target: EmitTextWriter,
-{
+impl EmitTextWriter for TrailingSemicolonDeferringWriter<'_> {
     fn write(&mut self, s: &str) {
         self.commit_semicolon();
         self.inner.write(s);

@@ -8,6 +8,7 @@ use tsrs_ls::lsconv::{self, LSPLineMap, Script};
 use tsrs_ls::sourcemap::{ECMALineInfo, create_ecma_line_info};
 use tsrs_ls::spanmap::{self, SpanMap};
 use tsrs_lsproto as lsproto;
+use tsrs_vfs::internal::decode_utf8;
 use tsrs_vfs::{Entries, FS, FileInfo, FileMode};
 
 use crate::filechange::{FileChange, FileChangeExpander, FileChangeKind, FileChangeSummary};
@@ -16,9 +17,9 @@ use crate::snapshotfs::FileHandleSource;
 // Go `xxh3.Uint128`; the zero value is 0.
 pub type Hash128 = u128;
 
-// Go `xxh3.HashString128`.
-pub(crate) fn hash_string_128(s: &str) -> Hash128 {
-    xxhash_rust::xxh3::xxh3_128(s.as_bytes())
+// Go `xxh3.HashString128`; a Go string holds a file's bytes even when they are not valid UTF-8.
+fn hash_bytes_128(s: &[u8]) -> Hash128 {
+    xxhash_rust::xxh3::xxh3_128(s)
 }
 
 pub type ToPath = Arc<dyn Fn(&str) -> Path + Send + Sync>;
@@ -28,6 +29,12 @@ pub type OverlayMap = Arc<FxHashMap<Path, Arc<Overlay>>>;
 
 pub trait FileContent {
     fn content(&self) -> &str;
+    /// The file's bytes when they are not valid UTF-8, where `content` has U+FFFD for each invalid sequence.
+    fn invalid_utf8(&self) -> Option<&Arc<[u8]>>;
+    /// The file's bytes, which are Go's `Content()`.
+    fn bytes(&self) -> &[u8] {
+        self.invalid_utf8().map_or_else(|| self.content().as_bytes(), |bytes| &**bytes)
+    }
     fn hash(&self) -> Hash128;
 }
 
@@ -46,6 +53,9 @@ pub trait FileHandle: FileContent + Send + Sync {
 pub struct FileBase {
     pub(crate) file_name: String,
     pub(crate) content: String,
+    /// `FileContent::invalid_utf8`.
+    pub(crate) invalid_utf8: Option<Arc<[u8]>>,
+    /// The hash of the file's bytes (of `invalid_utf8` if set), as in Go.
     pub(crate) hash: Hash128,
 
     line_map: OnceLock<Arc<LSPLineMap>>,
@@ -54,7 +64,24 @@ pub struct FileBase {
 
 impl FileBase {
     pub(crate) fn new(file_name: String, content: String, hash: Hash128) -> FileBase {
-        FileBase { file_name, content, hash, line_map: OnceLock::new(), line_info: OnceLock::new() }
+        FileBase {
+            file_name,
+            content,
+            invalid_utf8: None,
+            hash,
+            line_map: OnceLock::new(),
+            line_info: OnceLock::new(),
+        }
+    }
+
+    /// A file read as `bytes` (`FS::read_file_bytes`), which are kept only if they are not valid UTF-8.
+    pub(crate) fn from_bytes(file_name: String, bytes: Vec<u8>) -> FileBase {
+        let hash = hash_bytes_128(&bytes);
+        let (content, invalid_utf8) = decode_utf8(bytes);
+        FileBase {
+            invalid_utf8: invalid_utf8.map(Arc::from),
+            ..FileBase::new(file_name, content, hash)
+        }
     }
 
     // overlayfs.go:49
@@ -87,12 +114,26 @@ pub struct CachedFile {
 
 // overlayfs.go:82
 pub(crate) fn new_cached_file(file_name: String, content: String) -> CachedFile {
-    let hash = hash_string_128(&content);
+    let hash = hash_bytes_128(content.as_bytes());
     CachedFile {
         base: FileBase::new(file_name, content, hash),
         needs_reload: false,
         realpath_path: Path::default(),
     }
+}
+
+/// `new_cached_file` for a file read as bytes.
+pub(crate) fn new_cached_file_from_bytes(file_name: String, bytes: Vec<u8>) -> CachedFile {
+    CachedFile {
+        base: FileBase::from_bytes(file_name, bytes),
+        needs_reload: false,
+        realpath_path: Path::default(),
+    }
+}
+
+/// `new_cached_file_handle` for a file read as bytes.
+pub fn new_cached_file_handle_from_bytes(file_name: &str, bytes: Vec<u8>) -> Arc<dyn FileHandle> {
+    Arc::new(new_cached_file_from_bytes(file_name.to_string(), bytes))
 }
 
 // overlayfs.go:90
@@ -104,6 +145,10 @@ impl FileContent for CachedFile {
     // overlayfs.go:57
     fn content(&self) -> &str {
         &self.base.content
+    }
+
+    fn invalid_utf8(&self) -> Option<&Arc<[u8]>> {
+        self.base.invalid_utf8.as_ref()
     }
 
     // overlayfs.go:53
@@ -151,11 +196,14 @@ impl crate::dirty::Cloneable for CachedFile {
     fn clone_value(&self) -> CachedFile {
         CachedFile {
             realpath_path: self.realpath_path.clone(),
-            base: FileBase::new(
-                self.base.file_name.clone(),
-                self.base.content.clone(),
-                self.base.hash,
-            ),
+            base: FileBase {
+                invalid_utf8: self.base.invalid_utf8.clone(),
+                ..FileBase::new(
+                    self.base.file_name.clone(),
+                    self.base.content.clone(),
+                    self.base.hash,
+                )
+            },
             needs_reload: false,
         }
     }
@@ -170,7 +218,7 @@ pub struct Overlay {
 
 // overlayfs.go:130
 pub fn new_overlay(file_name: String, content: String, version: i32, kind: ScriptKind) -> Overlay {
-    let hash = hash_string_128(&content);
+    let hash = hash_bytes_128(content.as_bytes());
     Overlay {
         base: FileBase::new(file_name, content, hash),
         version,
@@ -213,16 +261,20 @@ impl Overlay {
         if tspath::is_dynamic_file_name(&self.base.file_name) {
             return (false, false);
         }
-        let Some(disk_content) = fs.read_file(&self.base.file_name) else {
+        let Some(disk_content) = fs.read_file_bytes(&self.base.file_name) else {
             return (false, false);
         };
-        (hash_string_128(&disk_content) == self.base.hash, true)
+        (hash_bytes_128(&disk_content) == self.base.hash, true)
     }
 }
 
 impl FileContent for Overlay {
     fn content(&self) -> &str {
         &self.base.content
+    }
+
+    fn invalid_utf8(&self) -> Option<&Arc<[u8]>> {
+        self.base.invalid_utf8.as_ref()
     }
 
     fn hash(&self) -> Hash128 {
@@ -444,8 +496,8 @@ impl FileHandleSource for OverlayFS {
         if let Some(source) = self.host.file_handle_source() {
             return source.get_file_by_path(file_name, path);
         }
-        let content = self.host.fs().read_file(file_name)?;
-        Some(Arc::new(new_cached_file(file_name.to_string(), content)))
+        let content = self.host.fs().read_file_bytes(file_name)?;
+        Some(Arc::new(new_cached_file_from_bytes(file_name.to_string(), content)))
     }
 }
 
@@ -468,6 +520,10 @@ impl FS for OverlayFS {
     // overlayfs.go:280
     fn read_file(&self, file_name: &str) -> Option<String> {
         self.get_file(file_name).map(|file| file.content().to_string())
+    }
+
+    fn read_file_bytes(&self, file_name: &str) -> Option<Vec<u8>> {
+        self.get_file(file_name).map(|file| file.bytes().to_vec())
     }
 
     // overlayfs.go:287

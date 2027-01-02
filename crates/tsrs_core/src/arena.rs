@@ -8,7 +8,8 @@
 //! - **Checkpoints** (`checkpoint`, `rewind`): a speculative parse records the bump position and, when it is rolled
 //!   back, moves it back, discarding everything allocated since. This only happens when nothing could have kept a
 //!   pointer to that memory: same chunk, and no free or `pin` on this thread in between (`pin` is called by code
-//!   that stores freshly allocated data in a structure that outlives the speculation, e.g. a scanner cache).
+//!   that stores freshly allocated data in a structure that outlives the speculation, e.g. a scanner cache). In a
+//!   region it also takes that no value on the drop list (below) was allocated since.
 //!
 //! `TSRS_ARENA_POISON=1` never reuses memory: freed blocks and rewound ranges are filled with `POISON`
 //! so later uses of stale pointers can be detected.
@@ -127,11 +128,6 @@ impl DropList {
 
     fn len(&self) -> (usize, usize) {
         (self.values.len(), self.slices.len())
-    }
-
-    fn truncate(&mut self, (values, slices): (usize, usize)) {
-        self.values.truncate(values);
-        self.slices.truncate(slices);
     }
 
     /// Takes the entry of the values at `addr` off the list, if it is among the last `DROP_SCAN` entries of its kind:
@@ -534,11 +530,15 @@ impl Arena {
         self.rewindable(cp).is_some()
     }
 
-    /// The range allocated since `cp` (lowest address, length) when it can be discarded: same chunk and no free or
-    /// pin since.
+    /// The range allocated since `cp` (lowest address, length) when it can be discarded: same chunk, no free or
+    /// pin since, and no destructor registered since. A region drops the values it tracks when it is freed;
+    /// discarding one would leak what it owns.
     #[inline]
     fn rewindable(&self, cp: &Checkpoint) -> Option<(*mut u8, usize)> {
-        if cp.start != self.start.get() || cp.epoch != self.epoch.get() {
+        if cp.start != self.start.get()
+            || cp.epoch != self.epoch.get()
+            || self.drops.borrow().len() != cp.drops
+        {
             return None;
         }
         let now = self.ptr.get();
@@ -815,11 +815,11 @@ pub(crate) unsafe fn free_block(
             arena.skipped_frees.set((n + 1, b + size));
             return;
         };
-        // Taking an entry off moves the later ones: a checkpoint taken before must not rewind (truncate) the list.
+        // Taking an entry off changes the list's length, which a checkpoint taken before compares: it must not rewind.
         arena.bump_epoch();
-        // SAFETY: the entry's values were allocated at `addr` and never dropped: every free and rewind takes its entries
-        // off the list, and the region drops only those that are still on it. Nothing uses them (this function's
-        // contract).
+        // SAFETY: the entry's values were allocated at `addr` and never dropped: every free takes its entries off the
+        // list, no rewind discards a listed value, and the region drops only those that are still on it. Nothing uses
+        // them (this function's contract).
         unsafe { drop(ptr, len) };
     } else {
         arena.bump_epoch();
@@ -844,8 +844,6 @@ pub(crate) fn rewind(arena: &Arena, cp: Checkpoint) {
     if len == 0 {
         return;
     }
-    // Values discarded by the rewind are not dropped (as in a thread arena); forget their drop entries.
-    arena.drops.borrow_mut().truncate(cp.drops);
     if poison_mode() {
         // SAFETY: `now .. now + len` is the range allocated since the checkpoint, in the current chunk.
         unsafe { std::ptr::write_bytes(now, POISON, len) };
@@ -940,8 +938,6 @@ pub(crate) struct RegionInner {
     arena: Box<Arena>,
     /// Held by the thread that has the region entered: a region's arena is used by one thread at a time.
     lock: OwnerLock,
-    /// Addresses of objects outside the region registered as owned by it (`adopt_owner`).
-    owners: Mutex<Vec<usize>>,
     /// Run when the region is freed, before anything else (`on_free`).
     on_free: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
     /// `retire_on_free`.
@@ -1013,7 +1009,6 @@ impl Region {
                 large_slabs,
             )),
             lock: OwnerLock { state: Mutex::new((None, 0, 0)), released: Condvar::new() },
-            owners: Mutex::new(Vec::new()),
             on_free: Mutex::new(Vec::new()),
             retire: AtomicBool::new(false),
             escaped: AtomicBool::new(false),
@@ -1070,16 +1065,6 @@ impl Region {
     /// outside the region that must forget pointers into it.
     pub fn on_free(&self, f: Box<dyn FnOnce() + Send>) {
         self.0.on_free.lock().unwrap().push(f);
-    }
-
-    /// Registers the object at `addr` (not in any region, e.g. a heap object shared by several region owners) as owned
-    /// by this region, so `enter_owner(addr)` routes to it while the region lives.
-    pub fn adopt_owner(&self, addr: usize) {
-        self.0.owners.lock().unwrap().push(addr);
-        REGISTRY
-            .write()
-            .unwrap()
-            .insert(reg_key(addr), (reg_key(addr + 1), Arc::downgrade(&self.0)));
     }
 
     /// Total size of the region's chunks.
@@ -1525,13 +1510,10 @@ impl Drop for RegionInner {
         }
         let arena = &*self.arena;
         let chunks = arena.chunks();
-        if arena.registered || !self.owners.get_mut().unwrap().is_empty() {
+        if arena.registered {
             let mut reg = REGISTRY.write().unwrap();
             for &(start, _) in &chunks {
                 reg.remove(&reg_key(start));
-            }
-            for addr in self.owners.get_mut().unwrap().drain(..) {
-                reg.remove(&reg_key(addr));
             }
         }
         let drops = std::mem::take(&mut *arena.drops.borrow_mut());

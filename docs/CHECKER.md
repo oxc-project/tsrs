@@ -31,7 +31,7 @@ range contains its first line.
 
 `pub struct Checker` (checker.rs) has every Go field (snake_case: `TypeCount` -> `type_count`,
 `ReverseMappedSymbolLinks` -> `reverse_mapped_symbol_links`), plain (non-`Cell`) types; all methods take `&mut self`.
-Go `c.foo(x)` -> `self.foo(x)`. `new_checker(program: &'static dyn Program) -> Box<Checker>` is Go `NewChecker`
+Go `c.foo(x)` -> `self.foo(x)`. `new_checker(program: Arc<dyn Program>) -> Box<Checker>` is Go `NewChecker`
 (tracer and mutex dropped). Before Go assigns them, pointer fields hold placeholder objects (never observable after
 `new_checker` returns).
 Where Go tests such a field against nil (`c.globalObjectType != nil`), compare with `self.unassigned_type` (the placeholder).
@@ -67,7 +67,7 @@ Where Go tests such a field against nil (`c.globalObjectType != nil`), compare w
 - **Deferred work**: `[]func()` fields are `Vec<Box<dyn FnOnce(&mut Checker)>>`.
 - **Program**: `pub trait Program: Send + Sync` (program.rs) with the Go `checker.Program` methods the checker uses plus
   the four host methods it calls (`use_case_sensitive_file_names`, `get_current_directory`,
-  `get_default_resolution_mode_for_file`, `get_mode_for_usage_location`). The checker holds `program: &'static dyn Program`.
+  `get_default_resolution_mode_for_file`, `get_mode_for_usage_location`). The checker holds `program: Arc<dyn Program>`.
   `ast.HasFileName` parameters are `P<SourceFile>`, `tspath.Path` parameters `&Path`. Project-reference results are
   the tsoptions types (`P<tsrs_tsoptions::SourceOutputAndProjectReference>`, `P<ParsedCommandLine>`), as in Go.
 - Arena objects never point back to the checker (Go's `Type.checker` field is dropped; Go `t.checker.foo()` becomes a

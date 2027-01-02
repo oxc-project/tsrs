@@ -6,11 +6,11 @@ use tsrs_core::P;
 use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_tsoptions::outputpaths;
 
-use crate::program::Program;
+use crate::program::ProgramCore;
 
 pub fn source_file_may_be_emitted(
     source_file: P<SourceFile>,
-    host: &Program,
+    host: &ProgramCore,
     force_dts_emit: bool,
     force_js_emit: bool,
 ) -> bool {
@@ -104,7 +104,7 @@ pub fn source_file_may_be_emitted(
 }
 
 pub fn get_source_files_to_emit(
-    host: &Program,
+    host: &ProgramCore,
     target_source_files: Option<&[P<SourceFile>]>,
     force_dts_emit: bool,
     force_js_emit: bool,
@@ -124,7 +124,7 @@ fn is_source_file_not_json(file: P<SourceFile>) -> bool {
 // emitter.go:566. Runs inside the caller's `CheckerSlot::lend` (the host's resolver borrows the checker from it).
 pub fn get_declaration_diagnostics(
     host: &'static crate::emithost::EmitHost,
-    program: &Program,
+    program: &ProgramCore,
     file: P<SourceFile>,
 ) -> Vec<P<tsrs_ast::Diagnostic>> {
     // TODO: use p.getSourceFilesToEmit cache
@@ -208,6 +208,8 @@ mod emit {
         // Go's Emit wraps WriteFile to fail once ctx is cancelled (program.go:2097).
         pub(crate) ctx: &'a Context,
         pub(crate) write_file: Option<WriteFile<'a>>,
+        // `EmitOptions::shape_text`.
+        pub(crate) shape_text: bool,
         pub(crate) times: &'a EmitTimes,
         pub(crate) pending_js: Option<PendingPrint>,
         pub(crate) pending_declaration: Option<PendingPrint>,
@@ -318,13 +320,23 @@ mod emit {
             let force_dts_emit = self.emit_only == EmitOnly::EmitOnlyBuilderSignature
                 || self.force_emit && self.emit_only == EmitOnly::EmitOnlyDts;
             let mut diags = Vec::new();
+            let mut options = self.host.options();
+            if self.shape_text && options.strip_internal.is_true() {
+                options = P::new(CompilerOptions {
+                    strip_internal: Tristate::False,
+                    ..(*options).clone()
+                });
+            }
             // getDeclarationTransformers (emitter.go:62)
             let declaration = tsrs_declarations::new_declaration_transformer(
                 self.host,
                 self.host.get_emit_resolver(),
-                self.host.options(),
+                options,
                 declaration_file_path,
             );
+            if self.shape_text {
+                declaration.emit_shape_text();
+            }
             let supplemental = tsrs_declarations::new_supplemental_references_transformer(
                 self.host,
                 source_file,
@@ -461,7 +473,7 @@ mod emit {
             }
 
             let printer_options = PrinterOptions {
-                remove_comments: options.remove_comments.is_true(),
+                remove_comments: options.remove_comments.is_true() && !self.shape_text,
                 new_line: options.new_line,
                 no_emit_helpers: true,
                 // Module: 			   options.Module, // NYI

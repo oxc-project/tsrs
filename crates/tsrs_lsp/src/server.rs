@@ -2876,7 +2876,7 @@ impl Server {
         let mut resp = lsproto::WorkspaceSymbolResponse::default();
         let mut ls_err: Option<Error> = None;
         let mut provide_symbols =
-            |snapshot: &Arc<project::Snapshot>, programs: Vec<&'static tsrs_compiler::Program>| {
+            |snapshot: &Arc<project::Snapshot>, programs: Vec<&tsrs_compiler::Program>| {
                 let _ = self.with_recover(req_msg, || {
                     match tsrs_ls::provide_workspace_symbols(
                         ctx,
@@ -2898,21 +2898,14 @@ impl Server {
             let uri = text_document.uri.clone();
             self.session().with_snapshot_for_document(ctx, &uri, |snapshot| {
                 // Go maps `ls.Project.GetProgram` (a nil program is dereferenced by ProvideWorkspaceSymbols).
-                let programs = snapshot
-                    .get_language_service_projects_containing_file(&uri)
-                    .iter()
-                    .map(|p| p.get_program().unwrap())
-                    .collect();
+                let projects = snapshot.get_language_service_projects_containing_file(&uri);
+                let programs = projects.iter().map(|p| p.get_program().unwrap()).collect();
                 provide_symbols(snapshot, programs);
             });
         } else {
             self.session().with_snapshot_loading_project_tree(ctx, None, |snapshot| {
-                let programs = snapshot
-                    .project_collection
-                    .language_service_projects()
-                    .iter()
-                    .map(|p| p.get_program().unwrap())
-                    .collect();
+                let projects = snapshot.project_collection.language_service_projects();
+                let programs = projects.iter().map(|p| &**p.get_program().unwrap()).collect();
                 provide_symbols(snapshot, programs);
             });
         }

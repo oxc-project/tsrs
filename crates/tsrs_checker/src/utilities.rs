@@ -2163,7 +2163,7 @@ impl Checker {
 // Mirrors createModuleNotFoundChain in the TypeScript compiler's utilities.ts.
 // utilities.go:1839
 pub fn create_module_not_found_chain(
-    program: &'static dyn Program,
+    program: &dyn Program,
     file: P<SourceFile>,
     module_reference: &str,
     mode: ModuleKind,
@@ -2210,7 +2210,7 @@ pub fn create_module_not_found_chain(
 // Mirrors createModeMismatchDetails in the TypeScript compiler's utilities.ts.
 // utilities.go:1875
 pub fn create_mode_mismatch_details(
-    program: &'static dyn Program,
+    program: &dyn Program,
     file: P<SourceFile>,
 ) -> DiagnosticDetails {
     let ext = tspath::try_get_extension_from_path(file.file_name());

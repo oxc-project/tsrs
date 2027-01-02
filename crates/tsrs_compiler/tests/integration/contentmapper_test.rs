@@ -83,7 +83,7 @@ fn new_content_mapper_program(
     content_mapper_project: Arc<dyn contentmapper::Project>,
     files: &[(&str, &str)],
     root_files: &[&str],
-) -> Option<&'static Program> {
+) -> Option<Arc<Program>> {
     new_content_mapper_program_with_options(
         content_mapper_project,
         files,
@@ -98,7 +98,7 @@ fn new_content_mapper_program_with_options(
     files: &[(&str, &str)],
     root_files: &[&str],
     options: CompilerOptions,
-) -> Option<&'static Program> {
+) -> Option<Arc<Program>> {
     new_content_mapper_program_with_output_extensions(
         content_mapper_project,
         files,
@@ -114,7 +114,7 @@ fn new_content_mapper_program_with_output_extensions(
     root_files: &[&str],
     options: CompilerOptions,
     output_extensions: &[(&str, &str)],
-) -> Option<&'static Program> {
+) -> Option<Arc<Program>> {
     if !bundled::EMBEDDED {
         return None;
     }
@@ -417,7 +417,7 @@ fn test_content_mapper_declaration_module_format() {
                             let paths = outputpaths::get_output_paths_for(
                                 file,
                                 &program.options(),
-                                program,
+                                &**program,
                                 outputpaths::ForceEmitPaths { dts: true, ..Default::default() },
                             );
                             assert_eq!(paths.declaration_file_path(), declaration_path, "{name}");
@@ -425,7 +425,7 @@ fn test_content_mapper_declaration_module_format() {
                                 outputpaths::get_output_declaration_file_name_worker(
                                     file.file_name(),
                                     &program.options(),
-                                    program,
+                                    &**program,
                                 ),
                                 declaration_path,
                                 "{name}"
@@ -473,7 +473,7 @@ fn test_content_mapper_declaration_module_format_skips_json() {
         let paths = outputpaths::get_output_paths_for(
             file,
             &program.options(),
-            program,
+            &**program,
             outputpaths::ForceEmitPaths::default(),
         );
         assert_eq!(paths.declaration_file_path(), "", "{package_type}");
@@ -632,7 +632,7 @@ fn test_content_mapper_declaration_module_format_uses_emit_root() {
             let paths = outputpaths::get_output_paths_for(
                 file,
                 &program.options(),
-                program,
+                &**program,
                 outputpaths::ForceEmitPaths { dts: true, ..Default::default() },
             );
             assert_eq!(paths.declaration_file_path(), "/dist/shared/Component.d.vue.ts", "{name}");
@@ -761,7 +761,7 @@ fn test_composite_project_content_mapper_supplemental_roots_listed_canonical_roo
         return;
     };
 
-    let program_diagnostics = collect_content_mapper_diagnostics(program);
+    let program_diagnostics = collect_content_mapper_diagnostics(&program);
     let has_unlisted_file_diagnostic =
         program_diagnostics.iter().copied().any(is_unlisted_file_diagnostic);
     assert!(
@@ -786,7 +786,7 @@ fn test_composite_project_content_mapper_supplemental_roots_imported_canonical_f
         return;
     };
 
-    let unlisted_file_diagnostic_count = collect_content_mapper_diagnostics(program)
+    let unlisted_file_diagnostic_count = collect_content_mapper_diagnostics(&program)
         .iter()
         .filter(|d| is_unlisted_file_diagnostic(**d))
         .count();
@@ -794,7 +794,7 @@ fn test_composite_project_content_mapper_supplemental_roots_imported_canonical_f
 }
 
 // contentmapper_test.go:200
-fn collect_content_mapper_diagnostics(program: &'static Program) -> Vec<P<Diagnostic>> {
+fn collect_content_mapper_diagnostics(program: &Program) -> Vec<P<Diagnostic>> {
     let ctx = Context::default();
     let mut all = program.get_syntactic_diagnostics(&ctx, None);
     all.extend(program.get_semantic_diagnostics(&ctx, None));
@@ -836,7 +836,7 @@ fn test_content_mapper_invalid_mappings() {
     ) else {
         return;
     };
-    let program_diagnostics = collect_content_mapper_diagnostics(program);
+    let program_diagnostics = collect_content_mapper_diagnostics(&program);
     let found = program_diagnostics.iter().any(|diagnostic| {
         diagnostic.code() == diagnostics::THE_CONTENT_MAPPER_0_PRODUCED_OVERLAPPING_OR_OUT_OF_ORDER_POSITION_MAPPINGS_NEAR_VIRTUAL_OFFSET_1.code()
     });
@@ -894,7 +894,7 @@ fn test_content_mapper_source_file_state_project_error_is_localized() {
     ) else {
         return;
     };
-    let program_diagnostics = collect_content_mapper_diagnostics(program);
+    let program_diagnostics = collect_content_mapper_diagnostics(&program);
     let found = program_diagnostics.iter().any(|diagnostic| {
         diagnostic
             .message_chain()
@@ -1037,7 +1037,7 @@ fn content_mapper_output_extension_unsafe_directory_rewrite_is_reported() {
         return;
     };
 
-    let diagnostics = collect_content_mapper_diagnostics(program);
+    let diagnostics = collect_content_mapper_diagnostics(&program);
     assert!(
         diagnostics.iter().any(|diagnostic| {
             diagnostic.code()
@@ -1084,7 +1084,7 @@ fn include_program(
     base_directory: &str,
     mappers: Vec<Mapper>,
     host: Option<Arc<dyn contentmapper::Project>>,
-) -> &'static Program {
+) -> Arc<Program> {
     let mut config = new_parsed_command_line(
         P::new(options),
         root_files.iter().map(ToString::to_string).collect(),
@@ -1107,7 +1107,7 @@ fn verbatim_host() -> Arc<dyn contentmapper::Project> {
     fake_host(|_, content| Ok(result(content, ".ts", tsrs_spanmap::new(&[]))))
 }
 
-fn emit_to_fs(program: &'static Program) {
+fn emit_to_fs(program: &Program) {
     program.emit(&Context::default(), &tsrs_compiler::EmitOptions::default());
 }
 
@@ -1471,7 +1471,7 @@ fn test_content_mapper_runtime_rewrites() {
                 mappers,
                 Some(verbatim_host()),
             );
-            emit_to_fs(program);
+            emit_to_fs(&program);
             let js = fs.read_file("/dist/main.js").expect(&name);
             assert!(js.contains(r#""./claimed.js""#), "{name}: {js}");
             assert!(
@@ -1526,7 +1526,7 @@ fn test_content_mapper_overlapping_extension_declaration_round_trip() {
         mappers(),
         Some(verbatim_host()),
     );
-    emit_to_fs(program);
+    emit_to_fs(&program);
     assert!(fs.file_exists("/dist/special/widget.d.part.toml.ts"));
     assert!(fs.file_exists("/dist/other/widget.part.d.toml.ts"));
 
@@ -1636,7 +1636,7 @@ fn test_content_mapper_excluded_resolution() {
         assert_eq!(diags.len(), 0, "{name}: {diags:?}");
         assert!(program.get_source_file(resolved.resolved_file_name).is_some(), "{name}");
         assert_eq!(program.get_syntactic_diagnostics(&Context::default(), None).len(), 0, "{name}");
-        emit_to_fs(program);
+        emit_to_fs(&program);
         assert!(!fs.file_exists("/dist/blob.js"), "{name}");
     }
 }
@@ -1791,7 +1791,7 @@ fn test_content_mapper_literal_rewrite_validation() {
                 } else {
                     assert_eq!(diags.len(), 0, "{case}: {diags:?}");
                 }
-                emit_to_fs(program);
+                emit_to_fs(&program);
                 let specifier = if rewrite { r#""./blob.js""# } else { r#""./blob.toml""# };
                 let mut outputs = vec!["/dist/src/main.js"];
                 if declaration.is_true() {

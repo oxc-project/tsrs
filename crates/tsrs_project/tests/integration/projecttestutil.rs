@@ -245,7 +245,7 @@ pub fn setup(files: &[(&str, &str)]) -> (Arc<Session>, SessionUtils) {
 
 // projecttestutil.go:265
 pub fn setup_with_options(
-    files: &[(&str, &str)],
+    files: &[(&str, impl AsRef<[u8]>)],
     options: Option<SessionOptions>,
 ) -> (Arc<Session>, SessionUtils) {
     let (init, session_utils) = get_session_init_options(files, options);
@@ -254,13 +254,13 @@ pub fn setup_with_options(
 
 // projecttestutil.go:285
 pub fn get_session_init_options(
-    files: &[(&str, &str)],
+    files: &[(&str, impl AsRef<[u8]>)],
     options: Option<SessionOptions>,
 ) -> (SessionInit, SessionUtils) {
     let fs_from_file_map = Arc::new(vfstest::from_map(
-        files.iter().map(|(k, v)| match v.strip_prefix("symlink:") {
-            Some(target) => (k.to_string(), vfstest::symlink(target)),
-            None => (k.to_string(), vfstest::MapFile::from(v.to_string())),
+        files.iter().map(|(k, v)| match v.as_ref().strip_prefix(b"symlink:") {
+            Some(target) => (k.to_string(), vfstest::symlink(std::str::from_utf8(target).unwrap())),
+            None => (k.to_string(), vfstest::MapFile::from(v.as_ref())),
         }),
         false, /*useCaseSensitiveFileNames*/
     ));

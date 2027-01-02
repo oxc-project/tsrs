@@ -270,6 +270,20 @@ impl FS for CallbackFs {
         self.base.read_file(path)
     }
 
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.panic_if_error(CALLBACK_READ_FILE);
+        if self.is_enabled(CALLBACK_READ_FILE) {
+            let response = self.call_path(CALLBACK_READ_FILE, path);
+            return match response.kind.as_str() {
+                "value" => Some(response.string_value(CALLBACK_READ_FILE).into_bytes()),
+                "missing" => None,
+                "useOS" => self.base.read_file_bytes(path),
+                _ => invalid_kind(CALLBACK_READ_FILE, &response),
+            };
+        }
+        self.base.read_file_bytes(path)
+    }
+
     fn file_exists(&self, path: &str) -> bool {
         self.panic_if_error(CALLBACK_FILE_EXISTS);
         if self.is_enabled(CALLBACK_FILE_EXISTS) {

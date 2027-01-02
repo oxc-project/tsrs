@@ -2,7 +2,7 @@
 //! function-valued `Checker` fields.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use crate::direct_bitflags as bitflags;
 
@@ -1118,7 +1118,7 @@ pub type SymbolTableID = u64;
 
 pub struct Checker {
     pub id: u32,
-    pub(crate) program: &'static dyn Program,
+    pub(crate) program: Arc<dyn Program>,
     pub(crate) compiler_options: P<CompilerOptions>,
     pub(crate) files: &'static [P<SourceFile>],
     pub(crate) file_index_map: FxHashMap<P<SourceFile>, usize>,
@@ -1187,6 +1187,12 @@ pub struct Checker {
     pub(crate) legacy_decorators: bool,
     pub(crate) emit_standard_class_fields: bool,
     pub(crate) strict_null_checks: bool,
+    /// tsrs-only: false in CLI commands that never print suggestion diagnostics.
+    pub(crate) wants_suggestions: bool,
+    /// tsrs-only: whether unreachable code is reported as an error or suggestion.
+    pub(crate) reports_unreachable_code: bool,
+    /// tsrs-only: whether unused names are reported as errors or suggestions.
+    pub(crate) reports_unused: bool,
     pub(crate) strict_function_types: bool,
     pub(crate) strict_bind_call_apply: bool,
     pub(crate) strict_property_initialization: bool,
@@ -1210,6 +1216,9 @@ pub struct Checker {
     pub(crate) indexed_access_types: crate::basedmap::Based<PackedMap<CacheHashKey, P<Type>>>,
     /// `is_undefined_assignable_to` (`checker_15.rs`).
     pub(crate) undefined_assignable_to_union: FxHashMap<P<Type>, bool>,
+    /// tsrs-only (`--fast`): `actual_type_variable_without_interning` answers for indexed access types
+    /// (`checker_14.rs`), whose object and index types are fixed when the type is created.
+    pub(crate) actual_type_variable_memo: FxHashMap<P<Type>, Option<P<Type>>>,
     /// `get_indexed_access_type_by_union_memoized` (`checker_13.rs`).
     pub(crate) indexed_access_union_memo: FxHashMap<(P<Type>, P<Type>, u32), Option<P<Type>>>,
     /// tsrs-only (`--fast`): cached `get_index_type` results for mapped and union types with steady-state instantiation cost.
@@ -1294,8 +1303,7 @@ pub struct Checker {
     pub(crate) jsx_element_links: LinkStore<Node, JsxElementLinks>,
     pub(crate) computed_name_links: LinkStore<Node, ComputedNameNodeLinks>,
     pub(crate) symbol_reference_links: SymbolReferenceLinkStore,
-    pub(crate) value_symbol_links: SymbolArenaLinkStore<ValueSymbolLinks>,
-    pub(crate) mapped_symbol_links: LinkStore<Symbol, MappedSymbolLinks>,
+    pub(crate) value_symbol_links: ValueLinkStore,
     pub(crate) deferred_symbol_links: LinkStore<Symbol, DeferredSymbolLinks>,
     pub(crate) alias_symbol_links: LinkStore<Symbol, AliasSymbolLinks>,
     pub(crate) module_symbol_links: LinkStore<Symbol, ModuleSymbolLinks>,
@@ -1653,7 +1661,7 @@ pub struct Checker {
     pub(crate) active_mappers: Vec<P<TypeMapper>>,
     /// One cache per depth of `active_mappers`; the ones past its length are cleared, kept for the next push (as Go
     /// keeps them in the slice capacity).
-    pub(crate) active_type_mappers_caches: Vec<PackedMap<CacheHashKey, P<Type>>>,
+    pub(crate) active_type_mappers_caches: Vec<crate::mappercache::MapperCache>,
     // Mappers and inference contexts `getConditionalType` made, recycled when it returns (notes/mem-recycle.md).
     pub(crate) scratch_mappers: Vec<P<TypeMapper>>,
     pub(crate) scratch_contexts: Vec<P<InferenceContext>>,
@@ -1705,8 +1713,9 @@ pub struct Checker {
 
 // checker.go:911
 /// Go `NewChecker(program, tracer)`. The tracer and the returned mutex are not ported.
-pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
+pub fn new_checker(program: Arc<dyn Program>) -> Box<Checker> {
     program.bind_source_files();
+    let wants_suggestions = program.wants_suggestions();
 
     // Placeholders for pointer fields Go leaves nil until they are assigned below.
     let compiler_options = program.options();
@@ -1726,7 +1735,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
     });
 
     let files = program.source_files();
-    let (shared_results, shared_track) = crate::sharedresults::join(program);
+    let (shared_results, shared_track) = crate::sharedresults::join(&*program);
     let mut c = Box::new(Checker {
         id: NEXT_CHECKER_ID.fetch_add(1, Ordering::Relaxed) + 1,
         program,
@@ -1771,6 +1780,15 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         emit_standard_class_fields: compiler_options.get_emit_standard_class_fields(),
         strict_null_checks: compiler_options
             .get_strict_option_value(compiler_options.strict_null_checks),
+        wants_suggestions,
+        reports_unreachable_code: match compiler_options.allow_unreachable_code {
+            Tristate::True => false,
+            Tristate::False => true,
+            Tristate::Unknown => wants_suggestions,
+        },
+        reports_unused: compiler_options.no_unused_locals.is_true()
+            || compiler_options.no_unused_parameters.is_true()
+            || wants_suggestions,
         strict_function_types: compiler_options
             .get_strict_option_value(compiler_options.strict_function_types),
         strict_bind_call_apply: compiler_options
@@ -1800,6 +1818,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         enum_nan_literal_types: FxHashMap::default(),
         indexed_access_types: crate::basedmap::Based::default(),
         undefined_assignable_to_union: FxHashMap::default(),
+        actual_type_variable_memo: FxHashMap::default(),
         indexed_access_union_memo: FxHashMap::default(),
         index_type_memo: FxHashMap::default(),
         generic_mapped_memo: FxHashMap::default(),
@@ -1864,8 +1883,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         jsx_element_links: LinkStore::default(),
         computed_name_links: LinkStore::default(),
         symbol_reference_links: SymbolReferenceLinkStore::default(),
-        value_symbol_links: SymbolArenaLinkStore::default(),
-        mapped_symbol_links: LinkStore::default(),
+        value_symbol_links: ValueLinkStore::default(),
         deferred_symbol_links: LinkStore::default(),
         alias_symbol_links: LinkStore::default(),
         module_symbol_links: LinkStore::default(),
@@ -2300,11 +2318,11 @@ impl Checker {
     /// start empty, link stores read through to the base's and copy a record on first access, stacks start empty.
     pub fn fork(base: &'static Checker) -> Box<Checker> {
         base.assert_freezable();
-        let (shared_results, shared_track) = crate::sharedresults::join(base.program);
+        let (shared_results, shared_track) = crate::sharedresults::join(&*base.program);
         let mut c = Box::new(Checker {
             // Relaxed: the counter only hands out distinct ids (as in new_checker).
             id: NEXT_CHECKER_ID.fetch_add(1, Ordering::Relaxed) + 1,
-            program: base.program,
+            program: Arc::clone(&base.program),
             compiler_options: base.compiler_options,
             files: base.files,
             file_index_map: base.file_index_map.clone(),
@@ -2346,6 +2364,9 @@ impl Checker {
             legacy_decorators: base.legacy_decorators,
             emit_standard_class_fields: base.emit_standard_class_fields,
             strict_null_checks: base.strict_null_checks,
+            wants_suggestions: base.wants_suggestions,
+            reports_unreachable_code: base.reports_unreachable_code,
+            reports_unused: base.reports_unused,
             strict_function_types: base.strict_function_types,
             strict_bind_call_apply: base.strict_bind_call_apply,
             strict_property_initialization: base.strict_property_initialization,
@@ -2370,6 +2391,7 @@ impl Checker {
             placed_symbols: Vec::new(),
             last_emit_module_format: None,
             undefined_assignable_to_union: FxHashMap::default(),
+            actual_type_variable_memo: FxHashMap::default(),
             indexed_access_union_memo: FxHashMap::default(),
             index_type_memo: FxHashMap::default(),
             generic_mapped_memo: FxHashMap::default(),
@@ -2435,7 +2457,6 @@ impl Checker {
             computed_name_links: base.computed_name_links.fork(),
             symbol_reference_links: base.symbol_reference_links.fork(),
             value_symbol_links: base.value_symbol_links.fork(),
-            mapped_symbol_links: base.mapped_symbol_links.fork(),
             deferred_symbol_links: base.deferred_symbol_links.fork(),
             alias_symbol_links: base.alias_symbol_links.fork(),
             module_symbol_links: base.module_symbol_links.fork(),

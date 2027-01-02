@@ -71,17 +71,17 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
         Vec::new(),
         tsrs_core::tspath::ComparePathsOptions::default(),
     ));
-    let create_with_policy =
-        |old: Option<P<Program>>, loaded: bool, canonical_diagnostics: bool| {
-            let host = new_compiler_host(
-                dir.to_str().unwrap(),
-                Arc::new(tsrs_vfs::osvfs::fs()),
-                "",
-                None,
-                None,
-                None,
-            );
-            let old = if loaded {
+    let create_with_policy = |old: Option<&Program>, loaded: bool, canonical_diagnostics: bool| {
+        let host = new_compiler_host(
+            dir.to_str().unwrap(),
+            Arc::new(tsrs_vfs::osvfs::fs()),
+            "",
+            None,
+            None,
+            None,
+        );
+        let read = loaded
+            .then(|| {
                 read_build_info_program(
                     config,
                     &*new_build_info_reader_with_canonical_diagnostics(
@@ -90,20 +90,19 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
                     ),
                     &*host,
                 )
-            } else {
-                old
-            };
-            let mut opts = ProgramOptions::new(config, Arc::clone(&host));
-            opts.canonical_diagnostics = canonical_diagnostics;
-            let compiler =
-                tsrs_compiler::new_program(&tsrs_compiler::Context::default(), opts).unwrap();
-            new_program(compiler, old, create_host(host), None, true)
-        };
-    let create = |old, loaded| create_with_policy(old, loaded, true);
-    let build = |old| create(old, false);
-    let sites = |program: P<Program>| {
+            })
+            .flatten();
+        let old = if loaded { read.as_deref() } else { old };
+        let mut opts = ProgramOptions::new(config, Arc::clone(&host));
+        opts.canonical_diagnostics = canonical_diagnostics;
+        let compiler =
+            tsrs_compiler::new_program(&tsrs_compiler::Context::default(), opts).unwrap();
+        new_program(compiler, old, create_host(host), None, true)
+    };
+    let create = |old: Option<&Program>, loaded| create_with_policy(old, loaded, true);
+    let build = |old: Option<&Program>| create(old, false);
+    let sites = |program: &Program| {
         program
-            .get()
             .get_semantic_diagnostics(&Context::default(), None)
             .into_iter()
             .map(|diag| {
@@ -117,13 +116,13 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
             })
             .collect::<Vec<_>>()
     };
-    let state = |program: P<Program>, file: &str| {
+    let state = |program: &Program, file: &str| {
         let file = program.get_program().get_source_file(dir.join(file).to_str().unwrap()).unwrap();
         program.testing_semantic_diagnostics_state(file.path())
     };
     package("a");
     let initial = build(None);
-    let expected = sites(initial);
+    let expected = sites(&initial);
     assert_eq!(
         expected.iter().filter(|diagnostic| diagnostic.0 == 2320).count(),
         1,
@@ -136,21 +135,21 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
         "{expected:#?}"
     );
     let same = new_program(
-        initial.get_program(),
-        Some(initial),
+        Arc::clone(initial.get_program()),
+        Some(&initial),
         create_host(Arc::clone(initial.get_program().host())),
         None,
         true,
     );
-    assert_eq!(sites(same), expected, "same compiler program fast path");
-    assert_eq!(state(same, "e.ts"), SemanticDiagnosticsState::Reused);
-    let unchanged = build(Some(same));
+    assert_eq!(sites(&same), expected, "same compiler program fast path");
+    assert_eq!(state(&same, "e.ts"), SemanticDiagnosticsState::Reused);
+    let unchanged = build(Some(&same));
     assert_eq!(
-        state(unchanged, "e.ts"),
+        state(&unchanged, "e.ts"),
         SemanticDiagnosticsState::Reused,
         "an unchanged new program must reuse cached absence"
     );
-    assert_eq!(sites(unchanged), expected);
+    assert_eq!(sites(&unchanged), expected);
     let writes = AtomicUsize::new(0);
     let writer = |path: &str, text: &str, data: &mut WriteFileData| {
         assert_eq!(
@@ -161,29 +160,29 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
         writes.fetch_add(1, Ordering::Relaxed);
         std::fs::write(path, text).map_err(|err| err.to_string())
     };
-    let emit = |program: P<Program>| {
-        program.get().emit(
+    let emit = |program: &Program| {
+        program.emit(
             &Context::default(),
             EmitOptions { write_file: Some(&writer), ..Default::default() },
         )
     };
-    emit(unchanged);
+    emit(&unchanged);
     let serialized = std::fs::read_to_string(&build_info_path).unwrap();
     let modified = std::fs::metadata(&build_info_path).unwrap().modified().unwrap();
     if !reuses_own_build_info() {
         // A build that names no tsrs commit loads no cache from disk; the rest of the test needs one.
-        assert_eq!(state(create(None, true), "e.ts"), SemanticDiagnosticsState::NotCached);
+        assert_eq!(state(&create(None, true), "e.ts"), SemanticDiagnosticsState::NotCached);
         return;
     }
     for _ in 0..2 {
         let loaded = create(None, true);
         assert_eq!(
-            state(loaded, "e.ts"),
+            state(&loaded, "e.ts"),
             SemanticDiagnosticsState::Reused,
             "loaded cache must reuse the interface diagnostic entry"
         );
-        assert_eq!(sites(loaded), expected);
-        emit(loaded);
+        assert_eq!(sites(&loaded), expected);
+        emit(&loaded);
     }
     assert_eq!(writes.load(Ordering::Relaxed), 1, "an unchanged loaded cache must not emit");
     assert_eq!(std::fs::read_to_string(&build_info_path).unwrap(), serialized);
@@ -194,18 +193,18 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
         std::fs::write(&build_info_path, legacy.marshal()).unwrap();
         let migrating = create(None, true);
         assert_eq!(
-            state(migrating, "e.ts"),
+            state(&migrating, "e.ts"),
             SemanticDiagnosticsState::NotCached,
             "legacy or invalid proof must refresh interfaces"
         );
         assert_eq!(
-            state(migrating, "f.ts"),
+            state(&migrating, "f.ts"),
             SemanticDiagnosticsState::Reused,
             "migration must preserve other caches"
         );
-        assert_eq!(sites(migrating), expected);
+        assert_eq!(sites(&migrating), expected);
         let before = writes.load(Ordering::Relaxed);
-        emit(migrating);
+        emit(&migrating);
         assert_eq!(
             writes.load(Ordering::Relaxed),
             before + 1,
@@ -217,24 +216,24 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
             "migration must upgrade once"
         );
         let upgraded = create(None, true);
-        assert_eq!(state(upgraded, "e.ts"), SemanticDiagnosticsState::Reused);
-        assert_eq!(sites(upgraded), expected);
-        emit(upgraded);
+        assert_eq!(state(&upgraded, "e.ts"), SemanticDiagnosticsState::Reused);
+        assert_eq!(sites(&upgraded), expected);
+        emit(&upgraded);
         assert_eq!(writes.load(Ordering::Relaxed), before + 1);
     }
     package("b");
-    let changed = build(Some(unchanged));
+    let changed = build(Some(&unchanged));
     assert_eq!(
-        state(changed, "e.ts"),
+        state(&changed, "e.ts"),
         SemanticDiagnosticsState::NotCached,
         "changed checker assignment must invalidate the interface cache"
     );
     assert_eq!(
-        state(changed, "f.ts"),
+        state(&changed, "f.ts"),
         SemanticDiagnosticsState::Reused,
         "non-interface diagnostics remain reusable"
     );
-    let fresh = sites(build(None));
+    let fresh = sites(&build(None));
     assert_eq!(fresh.iter().filter(|diagnostic| diagnostic.0 == 2320).count(), 1, "{fresh:#?}");
     assert!(
         fresh.iter().any(|diagnostic| {
@@ -242,54 +241,54 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
         }),
         "{fresh:#?}"
     );
-    assert_eq!(sites(changed), fresh);
+    assert_eq!(sites(&changed), fresh);
     package("a");
-    let reversed = build(Some(changed));
+    let reversed = build(Some(&changed));
     assert_eq!(
-        state(reversed, "e.ts"),
+        state(&reversed, "e.ts"),
         SemanticDiagnosticsState::NotCached,
         "restored checker assignment must invalidate the interface cache"
     );
-    assert_eq!(sites(reversed), sites(build(None)));
+    assert_eq!(sites(&reversed), sites(&build(None)));
 
-    let api_expected = sites(create_with_policy(None, false, false));
+    let api_expected = sites(&create_with_policy(None, false, false));
     assert_eq!(api_expected.iter().filter(|diagnostic| diagnostic.0 == 2320).count(), 1);
-    let api = create_with_policy(Some(unchanged), false, false);
+    let api = create_with_policy(Some(&unchanged), false, false);
     assert_eq!(
-        state(api, "e.ts"),
+        state(&api, "e.ts"),
         SemanticDiagnosticsState::NotCached,
         "API must invalidate canonical cached absence in memory"
     );
-    assert_eq!(state(api, "f.ts"), SemanticDiagnosticsState::Reused);
-    assert_eq!(sites(api), api_expected);
-    emit(api);
+    assert_eq!(state(&api, "f.ts"), SemanticDiagnosticsState::Reused);
+    assert_eq!(sites(&api), api_expected);
+    emit(&api);
     let api_serialized = std::fs::read_to_string(&build_info_path).unwrap();
     assert!(!api_serialized.contains("tsrsCanonicalCheckSignature"));
     let api_writes = writes.load(Ordering::Relaxed);
     for _ in 0..2 {
         let loaded = create_with_policy(None, true, false);
-        assert_eq!(state(loaded, "e.ts"), SemanticDiagnosticsState::Reused);
-        assert_eq!(sites(loaded), api_expected);
-        emit(loaded);
+        assert_eq!(state(&loaded, "e.ts"), SemanticDiagnosticsState::Reused);
+        assert_eq!(sites(&loaded), api_expected);
+        emit(&loaded);
     }
     assert_eq!(writes.load(Ordering::Relaxed), api_writes, "unchanged API caches must not emit");
-    let canonical = create_with_policy(Some(api), false, true);
+    let canonical = create_with_policy(Some(&api), false, true);
     assert_eq!(
-        state(canonical, "e.ts"),
+        state(&canonical, "e.ts"),
         SemanticDiagnosticsState::NotCached,
         "canonical policy must invalidate the API interface cache in memory"
     );
-    assert_eq!(state(canonical, "f.ts"), SemanticDiagnosticsState::Reused);
-    assert_eq!(sites(canonical), expected);
+    assert_eq!(state(&canonical, "f.ts"), SemanticDiagnosticsState::Reused);
+    assert_eq!(sites(&canonical), expected);
     let loaded = create(None, true);
     assert_eq!(
-        state(loaded, "e.ts"),
+        state(&loaded, "e.ts"),
         SemanticDiagnosticsState::NotCached,
         "CLI must refresh an API-shaped disk cache"
     );
-    assert_eq!(state(loaded, "f.ts"), SemanticDiagnosticsState::NotCached);
-    assert_eq!(sites(loaded), expected);
-    emit(loaded);
+    assert_eq!(state(&loaded, "f.ts"), SemanticDiagnosticsState::NotCached);
+    assert_eq!(sites(&loaded), expected);
+    emit(&loaded);
     assert_eq!(std::fs::read_to_string(&build_info_path).unwrap(), serialized);
 
     let key = "\"tsrsCanonicalCheckSignature\":";
@@ -313,20 +312,20 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
         .unwrap();
         let loaded = create_with_policy(None, true, false);
         assert_eq!(
-            state(loaded, "e.ts"),
+            state(&loaded, "e.ts"),
             SemanticDiagnosticsState::NotCached,
             "API must reject any present CLI tag: {value}"
         );
-        assert_eq!(state(loaded, "f.ts"), SemanticDiagnosticsState::NotCached);
-        assert_eq!(sites(loaded), api_expected);
+        assert_eq!(state(&loaded, "f.ts"), SemanticDiagnosticsState::NotCached);
+        assert_eq!(sites(&loaded), api_expected);
         let before = writes.load(Ordering::Relaxed);
-        emit(loaded);
+        emit(&loaded);
         assert_eq!(writes.load(Ordering::Relaxed), before + 1);
         assert_eq!(std::fs::read_to_string(&build_info_path).unwrap(), api_serialized);
         let warm = create_with_policy(None, true, false);
-        assert_eq!(state(warm, "e.ts"), SemanticDiagnosticsState::Reused);
-        assert_eq!(sites(warm), api_expected);
-        emit(warm);
+        assert_eq!(state(&warm, "e.ts"), SemanticDiagnosticsState::Reused);
+        assert_eq!(sites(&warm), api_expected);
+        emit(&warm);
         assert_eq!(writes.load(Ordering::Relaxed), before + 1);
     }
 
@@ -334,13 +333,13 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
     tsrs_core::compat::set_go_compatible_history(true);
     let go = create(None, true);
     assert_eq!(
-        state(go, "e.ts"),
+        state(&go, "e.ts"),
         SemanticDiagnosticsState::NotCached,
         "Go history must reject a tagged default cache"
     );
-    let go_expected = sites(build(None));
-    assert_eq!(sites(go), go_expected);
-    emit(go);
+    let go_expected = sites(&build(None));
+    assert_eq!(sites(&go), go_expected);
+    emit(&go);
     let go_serialized = std::fs::read_to_string(&build_info_path).unwrap();
     assert!(!go_serialized.contains("tsrsCanonicalCheckSignature"));
     let go_modified = std::fs::metadata(&build_info_path).unwrap().modified().unwrap();
@@ -348,13 +347,13 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
     for _ in 0..2 {
         let loaded = create(None, true);
         assert_eq!(
-            state(loaded, "e.ts"),
+            state(&loaded, "e.ts"),
             SemanticDiagnosticsState::Reused,
             "native Go interface caches must remain reusable"
         );
-        assert_eq!(state(loaded, "f.ts"), SemanticDiagnosticsState::Reused);
-        assert_eq!(sites(loaded), go_expected);
-        emit(loaded);
+        assert_eq!(state(&loaded, "f.ts"), SemanticDiagnosticsState::Reused);
+        assert_eq!(sites(&loaded), go_expected);
+        emit(&loaded);
     }
     assert_eq!(writes.load(Ordering::Relaxed), go_writes);
     assert_eq!(std::fs::read_to_string(&build_info_path).unwrap(), go_serialized);
@@ -362,22 +361,22 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
     tsrs_core::compat::set_go_compatible_history(false);
     let default = create(None, true);
     assert_eq!(
-        state(default, "e.ts"),
+        state(&default, "e.ts"),
         SemanticDiagnosticsState::NotCached,
         "default history must refresh an untagged Go cache"
     );
-    assert_eq!(state(default, "f.ts"), SemanticDiagnosticsState::NotCached);
-    assert_eq!(sites(default), expected);
-    emit(default);
+    assert_eq!(state(&default, "f.ts"), SemanticDiagnosticsState::NotCached);
+    assert_eq!(sites(&default), expected);
+    emit(&default);
     assert_eq!(std::fs::read_to_string(&build_info_path).unwrap(), serialized);
     let restored = create(None, true);
     assert_eq!(
-        state(restored, "e.ts"),
+        state(&restored, "e.ts"),
         SemanticDiagnosticsState::Reused,
         "restored default history must reuse the interface cache"
     );
-    assert_eq!(sites(restored), expected);
-    emit(restored);
+    assert_eq!(sites(&restored), expected);
+    emit(&restored);
     assert_eq!(writes.load(Ordering::Relaxed), go_writes + 1);
 
     // An in-memory edit (a watch cycle) refreshes interface caches only when the changed file declares an interface,
@@ -385,7 +384,7 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
     let f = dir.join("f.ts");
     let f_text = std::fs::read_to_string(&f).unwrap();
     let mut previous = build(None);
-    sites(previous);
+    sites(&previous);
     // The fixture's padding comment sets each file's size, which the virtual checker slots depend on: a comment
     // edit that keeps the size changes neither the slots nor any interface.
     let comment_edit = |from: &str| f_text.replacen("xx", from, 1);
@@ -400,14 +399,14 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
         (comment_edit("zz"), false, "another comment edit"),
     ] {
         std::fs::write(&f, &text).unwrap();
-        let edited = build(Some(previous));
+        let edited = build(Some(&previous));
         let expected_state = if refreshed {
             SemanticDiagnosticsState::NotCached
         } else {
             SemanticDiagnosticsState::Reused
         };
-        assert_eq!(state(edited, "e.ts"), expected_state, "{what}");
-        assert_eq!(sites(edited), sites(build(None)), "{what}");
+        assert_eq!(state(&edited, "e.ts"), expected_state, "{what}");
+        assert_eq!(sites(&edited), sites(&build(None)), "{what}");
         previous = edited;
     }
 
@@ -422,8 +421,8 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
         || BuildInfo::unmarshal(&std::fs::read_to_string(&build_info_path).unwrap()).unwrap();
     std::fs::write(&f, &f_text).unwrap();
     let initial = build(None);
-    sites(initial);
-    emit(initial);
+    sites(&initial);
+    emit(&initial);
     let slots = read_build_info().tsrs_canonical_check_signature;
     for (text, unlisted, refreshed, what) in [
         (comment_edit("yy"), false, false, "a comment edit in a file without interfaces"),
@@ -445,10 +444,10 @@ fn in_memory_interface_diagnostics_preserve_first_declaration_across_cache_polic
         } else {
             SemanticDiagnosticsState::Reused
         };
-        assert_eq!(state(edited, "e.ts"), expected_state, "{what} after loading build info");
-        assert_eq!(state(edited, "g.ts"), SemanticDiagnosticsState::Reused, "{what}");
-        assert_eq!(sites(edited), sites(build(None)), "{what} after loading build info");
-        emit(edited);
+        assert_eq!(state(&edited, "e.ts"), expected_state, "{what} after loading build info");
+        assert_eq!(state(&edited, "g.ts"), SemanticDiagnosticsState::Reused, "{what}");
+        assert_eq!(sites(&edited), sites(&build(None)), "{what} after loading build info");
+        emit(&edited);
         assert_eq!(read_build_info().tsrs_canonical_check_signature, slots, "{what}");
     }
     std::fs::write(&f, f_text).unwrap();

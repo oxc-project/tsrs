@@ -9,6 +9,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
+name = "adler32furious"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a7de6b57eacbfc41e2b56113b8ddc1e884ec7f65c10f8613d90923444f195bc"
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -165,9 +171,9 @@ dependencies = [
 
 [[package]]
 name = "crc32fast"
-version = "1.5.3"
+version = "1.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ba106e844045ddc02c20768ac4b0b7cb45f2cc2ecbd833ac9f5dacb183c2055"
+checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
 dependencies = [
  "cfg-if",
 ]
@@ -226,6 +232,12 @@ checksum = "ce6e4c961d6cd6c9a86db418387425e8bdeaf05b3c8bc1411e6dca4c252f1453"
 dependencies = [
  "hybrid-array",
 ]
+
+[[package]]
+name = "cty"
+version = "0.2.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b365fabc795046672053e29c954733ec3b05e4be654ab130fe8f1f94d7051f35"
 
 [[package]]
 name = "digest"
@@ -301,12 +313,13 @@ checksum = "1c66915cc5391097de7a2b0b972e8505aa33c0df401fd3a6811dbdb32881ba48"
 
 [[package]]
 name = "flate2"
-version = "1.1.11"
+version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "626d4928326b646e70f65ed36fc7cf9f206bdb68a0019ee7c6b4709da4e084c4"
+checksum = "975a0ab832310b6b56696e262b2e54af2f39ef6bdf51a5b82a2f559d5e3986c7"
 dependencies = [
  "crc32fast",
  "miniz_oxide",
+ "sirocco",
  "zlib-rs",
 ]
 
@@ -411,7 +424,7 @@ dependencies = [
  "icu_normalizer_data",
  "icu_properties",
  "icu_provider",
- "smallvec",
+ "smallvec 1.16.7",
  "zerovec",
 ]
 
@@ -497,6 +510,7 @@ checksum = "df1d5dba57e4c76026b5cb8aab885aeaf4f703986c62bb5db6c2c025944e5ed1"
 dependencies = [
  "cc",
  "cmake",
+ "cty",
  "libc",
 ]
 
@@ -708,9 +722,9 @@ checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
 name = "rustix"
-version = "1.1.6"
+version = "1.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa"
+checksum = "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51"
 dependencies = [
  "bitflags",
  "errno",
@@ -837,6 +851,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "sirocco"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe0bb60b4d32f2b470fe03345e9595395ea33f6ae1e41d2b2d83a8d7efe03fab"
+dependencies = [
+ "adler32furious",
+ "crc32fast",
+]
+
+[[package]]
 name = "smallbitvec"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -847,6 +871,12 @@ name = "smallvec"
 version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
+
+[[package]]
+name = "smallvec"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67e30a71d94fb456138fe66a47afec4a944113e0ae911e6f58237c089ed39915"
 
 [[package]]
 name = "stable_deref_trait"
@@ -921,7 +951,7 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tsrs_api"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "rustc-hash",
  "serde_json",
@@ -949,7 +979,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_api_codec"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "rustc-hash",
  "tsrs_ast",
@@ -963,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_api_transport"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "base64",
  "rustc-hash",
@@ -976,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_ast"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "bitflags",
  "memchr",
@@ -988,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_astnav"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "tsrs_ast",
  "tsrs_core",
@@ -1009,7 +1039,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_binder"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "bitflags",
  "rustc-hash",
@@ -1022,13 +1052,13 @@ dependencies = [
 
 [[package]]
 name = "tsrs_checker"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "bitflags",
  "hashbrown",
  "rustc-hash",
  "smallbitvec",
- "smallvec",
+ "smallvec 2.0.0",
  "tsrs_ast",
  "tsrs_astnav",
  "tsrs_binder",
@@ -1046,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_cli"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "libc",
  "mimalloc-safe",
@@ -1066,7 +1096,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_compiler"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "rayon",
  "rustc-hash",
@@ -1092,7 +1122,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_contentmapper"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "libc",
  "rustc-hash",
@@ -1120,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_core"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "dragonbox_ecma",
  "hashbrown",
@@ -1139,7 +1169,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_declarations"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "rustc-hash",
  "tsrs_ast",
@@ -1158,8 +1188,8 @@ name = "tsrs_definitelytyped"
 version = "0.25.0"
 dependencies = [
  "base64",
- "libc",
  "rustc-hash",
+ "rustix",
  "serde",
  "serde_json",
  "tsrs_api_codec",
@@ -1181,17 +1211,18 @@ dependencies = [
 
 [[package]]
 name = "tsrs_diagnostics"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "rustc-hash",
 ]
 
 [[package]]
 name = "tsrs_execute"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "libc",
  "rustc-hash",
+ "rustix",
  "similar",
  "tsrs_ast",
  "tsrs_compiler",
@@ -1220,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_fswatch"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "libc",
  "rustc-hash",
@@ -1244,7 +1275,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_incremental"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "bitflags",
  "rayon",
@@ -1265,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_ipc"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "rustc-hash",
  "tsrs_core",
@@ -1273,9 +1304,10 @@ dependencies = [
 
 [[package]]
 name = "tsrs_lint"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "mimalloc-safe",
+ "rayon",
  "regex",
  "regress",
  "rustc-hash",
@@ -1287,16 +1319,19 @@ dependencies = [
  "tsrs_contentmapper",
  "tsrs_core",
  "tsrs_diagnostics",
+ "tsrs_incremental",
  "tsrs_module",
+ "tsrs_parser",
  "tsrs_scanner",
  "tsrs_spanmap",
  "tsrs_tsoptions",
  "tsrs_vfs",
+ "xxhash-rust",
 ]
 
 [[package]]
 name = "tsrs_ls"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "bitflags",
  "indexmap",
@@ -1325,7 +1360,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_lsp"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "rustc-hash",
  "tsrs_api",
@@ -1346,7 +1381,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_lsproto"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "rustc-hash",
  "tsrs_core",
@@ -1355,7 +1390,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_module"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "bitflags",
  "hashbrown",
@@ -1368,7 +1403,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_modulespecifiers"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "regex",
  "rustc-hash",
@@ -1380,7 +1415,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_parser"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "bitflags",
  "mimalloc-safe",
@@ -1394,7 +1429,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_printer"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "bitflags",
  "rustc-hash",
@@ -1408,7 +1443,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_project"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "rustc-hash",
  "tsrs_ast",
@@ -1432,7 +1467,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_projectutil"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "rustc-hash",
  "tsrs_core",
@@ -1440,7 +1475,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_pseudochecker"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "tsrs_ast",
  "tsrs_core",
@@ -1448,7 +1483,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_scanner"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "bitflags",
  "memchr",
@@ -1460,7 +1495,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_sourcemap"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "rustc-hash",
  "tsrs_ast",
@@ -1470,7 +1505,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_spanmap"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "bitflags",
  "tsrs_core",
@@ -1514,7 +1549,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_transformers"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "bitflags",
  "rustc-hash",
@@ -1530,7 +1565,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_tsoptions"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "rustc-hash",
  "tsrs_ast",
@@ -1545,7 +1580,7 @@ dependencies = [
 
 [[package]]
 name = "tsrs_vfs"
-version = "7.1.0"
+version = "7.1.2"
 dependencies = [
  "bitflags",
  "rayon",
@@ -1605,9 +1640,9 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "ureq"
-version = "3.6.0"
+version = "3.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
+checksum = "b019e091c7f0b7d69ff216293c10bfaffc2073516b55ee4bb38e897fbed17559"
 dependencies = [
  "base64",
  "log",
@@ -1621,9 +1656,9 @@ dependencies = [
 
 [[package]]
 name = "ureq-proto"
-version = "0.7.2"
+version = "0.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cab9375d563e483ef4fa1268fbd7c0fefc0e39598920872e1e7eff4f05210b57"
+checksum = "c52bf72dd94070b2931265ffa590a5a6db92a6878e1795ce0c5591196edb0704"
 dependencies = [
  "base64",
  "http",

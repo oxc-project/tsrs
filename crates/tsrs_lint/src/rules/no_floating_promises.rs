@@ -241,13 +241,16 @@ impl NoFloatingPromises {
             return false;
         }
         let callee = node.as_call_expression().expression;
-        let t = context.checker.get_type_at_location(callee);
-        value_matches_some_specifier(
+        if value_matches_some_specifier(
             callee,
             &self.allow_for_known_safe_calls,
             context.program,
             context.checker,
-        ) || type_matches_some_specifier(t, &self.allow_for_known_safe_calls, context.program)
+        ) {
+            return true;
+        }
+        let t = context.checker.get_type_at_location(callee);
+        type_matches_some_specifier(t, &self.allow_for_known_safe_calls, context.program)
     }
 
     fn is_unhandled_promise(
@@ -342,12 +345,12 @@ impl NoFloatingPromises {
         is_root: bool,
     ) {
         let expression = ast::skip_parentheses(raw_expression);
-        if self.is_known_safe_promise_return(context, expression) {
-            return;
-        }
         let Some(result) = self.is_unhandled_promise(context, expression, is_root) else {
             return;
         };
+        if self.is_known_safe_promise_return(context, expression) {
+            return;
+        }
         let range = trim_node_range(context.source_file, result.node);
         let description = if result.promise_array {
             "This array contains Promises and"

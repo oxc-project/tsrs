@@ -11,8 +11,8 @@ use tsrs_core::json::{self, Value};
 use tsrs_core::tspath::{self, Path};
 use tsrs_core::{CompilerOptions, ModuleKind, P, ResolutionMode, alloc_str};
 use tsrs_module::{
-    DiagAndArgs, ResolutionData, ResolutionHost, ResolvedModule, ResolvedProjectReference,
-    ResolvedTypeReferenceDirective, Resolver, ResolverOptions,
+    DiagAndArgs, ResolutionData, ResolutionHost, ResolutionHostRef, ResolvedModule,
+    ResolvedProjectReference, ResolvedTypeReferenceDirective, Resolver, ResolverOptions,
 };
 use tsrs_project::ModuleResolverFactory;
 use tsrs_vfs::FS;
@@ -146,7 +146,7 @@ pub(crate) struct ProgramResolutionContext {
 /// The parts of `module.ResolverOptions` needed to build another resolver for the same program.
 #[derive(Clone)]
 struct ResolverOptionsTemplate {
-    host: &'static dyn ResolutionHost,
+    host: ResolutionHostRef<'static>,
     typings_location: String,
     project_name: String,
     extra_extensions: Vec<String>,
@@ -157,7 +157,7 @@ struct ResolverOptionsTemplate {
 impl ResolverOptionsTemplate {
     fn from(o: &ResolverOptions<'static>) -> Self {
         ResolverOptionsTemplate {
-            host: o.host,
+            host: o.host.clone(),
             typings_location: o.typings_location.clone(),
             project_name: o.project_name.clone(),
             extra_extensions: o.extra_extensions.clone(),
@@ -166,7 +166,7 @@ impl ResolverOptionsTemplate {
         }
     }
     fn with_options(&self, compiler_options: P<CompilerOptions>) -> ResolverOptions<'static> {
-        let mut o = ResolverOptions::new(self.host, compiler_options);
+        let mut o = ResolverOptions::with_host(self.host.clone(), compiler_options);
         o.typings_location.clone_from(&self.typings_location);
         o.project_name.clone_from(&self.project_name);
         o.extra_extensions.clone_from(&self.extra_extensions);
@@ -225,8 +225,8 @@ struct CallbackResolver<'a> {
 
 impl Drop for CallbackResolver<'_> {
     fn drop(&mut self) {
-        // A program build that unwinds (an unrooted path option reaching the VFS) drops this resolver and then frees
-        // the resolver host its context refers to (fileloader.rs `FreeMapperOnUnwind`), so the context goes first.
+        // A program build that unwinds (an unrooted path option reaching the VFS) drops this resolver: no program
+        // will release its context, which would keep the build's resolver host in the session.
         if std::thread::panicking()
             && let Some(release) = &self.release_on_unwind
         {

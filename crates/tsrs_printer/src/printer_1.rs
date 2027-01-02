@@ -335,6 +335,8 @@ fn is_file_level_unique_name_in_current_file_worker(
     }
 }
 
+/// One `Printer::write` call: the printer's state with the caller's writer and source map generator, which Go keeps in
+/// `Printer` fields. They are borrowed here instead, so they cannot outlive the call, even when printing panics.
 pub(crate) struct PrintJob<'a> {
     pub(crate) printer: &'a mut Printer,
     pub(crate) output: &'a mut dyn EmitTextWriter,
@@ -1887,6 +1889,7 @@ fn can_emit_simple_arrow_head(parent_node: P<Node>, parameters: P<NodeList>) -> 
     let parameter = parameter_node.as_parameter_declaration();
 
     parameter_node.pos() == parent_node.pos() // may not have parsed tokens between start of parent and parameter
+        && !parent_node.has_trailing_comma_marker() // Go's deep clone gives the last item of a trailing-comma list position -2
         && parent.type_parameters().is_none() // parent may not have type parameters
         && parent.type_().is_none() // parent may not have return type annotation
         && (parent_node.modifiers().is_none() || parent_node.modifiers().unwrap().nodes().is_empty()) // parent may not have modifiers

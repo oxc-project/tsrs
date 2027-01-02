@@ -36,7 +36,7 @@ impl NodeBuilder {
             max_truncation_length: Cell::new(max_truncation_length),
             enclosing_declaration: Cell::new(enclosing_declaration),
             enclosing_file: Cell::new(ast::get_source_file_of_node(enclosing_declaration)),
-            ..NodeBuilderContext::new(self.host)
+            ..NodeBuilderContext::new()
         });
         self.impl_.ctx.set(Some(ctx));
         let tracker = new_symbol_tracker_impl(ctx, tracker);
@@ -71,6 +71,19 @@ impl NodeBuilder {
         self.propagate_verbosity_out();
         self.exit_context_check();
         let encountered_error = self.impl_.ctx().encountered_error.get();
+        // tsrs-only: the caller prints `any` without a word for a missing result.
+        if encountered_error
+            && let Some(node) = result
+            && self.impl_.prints_shape_text()
+        {
+            self.pop_context();
+            return Some(self.impl_.e.add_synthetic_leading_comment(
+                node,
+                Kind::MultiLineCommentTrivia,
+                "elided",
+                false, /*hasTrailingNewLine*/
+            ));
+        }
         self.pop_context();
         if encountered_error {
             return None;
@@ -171,6 +184,7 @@ impl NodeBuilder {
         self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result =
             self.impl_.serialize_type_for_declaration(c, Some(declaration), None, symbol, true);
+        self.impl_.mark_constant(c, result, declaration);
         self.exit_context(Some(result))
     }
 
@@ -504,7 +518,6 @@ pub fn new_node_builder_with_symbol_map(
         NodeBuilder {
             impl_,
             ctx_stack: RefCell::new(Vec::with_capacity(1)),
-            host: ch.program.as_module_specifier_generation_host(),
             verbosity: Cell::new(None),
         },
     )

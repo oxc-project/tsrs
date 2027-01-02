@@ -114,9 +114,10 @@ and use `--fast false`. Match any explicit `--checkers` or `--singleThreaded` op
 
 Alongside the supported `tsc` flags, tsrs offers these controls:
 
-- `--checkers N` sets the number of checker threads (default 4). In fast mode, tsrs uses one per core up to 16 cores,
-  then the greater of 16 and half the cores, capped at 32; a program with fewer than 32 type-checked files per
-  checker gets fewer, down to 4, and never more checkers than files. `--build` defaults to 4 per project in both
+- `--checkers N` sets the number of checker threads (default 4). In fast mode, tsrs uses one per core up to 16 cores
+  (a container's CPU limit counts as cores, rounded up with Linux cgroup v2 and down with v1), then the greater of 16
+  and half the cores, capped at 32. Beyond 4 checkers, a program with fewer than 32 type-checked files per checker
+  gets fewer, down to 4. There are never more checkers than files. `--build` defaults to 4 per project in both
   modes. Go's default history can produce different diagnostics at different checker counts.
 - `--singleThreaded` uses one thread and avoids duplicating state across checkers.
 - `--fast --checkerCostCache <file>` remembers how long each file took to check and uses that to balance threads on the next
@@ -156,6 +157,36 @@ following TypeScript `7.1.0-beta` ([versioning](RELEASING_CRATES.md#versioning))
 records the exact TypeScript commit. Follow
 [the reference compiler workflow](../CONTRIBUTING.md#reference-compiler) when reproducing bugs or checking fixes.
 
+## Incremental linting
+
+`tsrs-lint headless --incremental` type-checks and lints the files that the changes since the last run can affect, and
+reports what the last run found in the others. The output is that of a full run. Oxlint passes no flags of its own, so
+the environment can turn it on:
+
+```sh
+TSRS_LINT_INCREMENTAL=1 TSRS_LINT_BUILD_INFO_DIR=.cache/tsrs-lint oxlint --type-aware --type-check
+```
+
+`--build-info-dir <directory>`, or `TSRS_LINT_BUILD_INFO_DIR`, is where the results are kept; without it, they go to
+`node_modules/.cache/tsrs-lint`. Each tsconfig has two files there. Changes are found by content, not by modification
+time, and paths are relative to the tsconfig, so CI can save the directory and restore it in another checkout.
+
+- A change is followed by name, to the files that import what it changes. An edit inside a function lints one file. An
+  edit of an exported type also lints the files that import that name, and those that see the type through other names.
+  A new export, or a deleted file, lints the files that import it.
+- A change of a global declaration or an ambient module (`declare module "name"`) lints every file, and so does one that
+  reaches more than a fifth of the project, which takes longer to follow than to lint.
+- A change of the rules, their order or their options lints the files that they apply to. A change of a tsconfig, or another build of
+  tsrs, lints every file.
+- With `--fix`, a file with a report is linted again, because the edits are not stored.
+- The first run takes longer than a run without the flag, because it computes the declarations of each module.
+- A partial request that asks for fewer than 1/64 of a large tsconfig's root files (512 or more) reuses an existing
+  cache, but skips creating a new one so overlapping superset tsconfigs do not write oversized caches for a handful of
+  files.
+- A project with `contentMappers`, or that references one, is always linted in full.
+
+`TSRS_LINT_INCREMENTAL_STATS=1` prints how many files of each tsconfig were linted.
+
 ## Other ways to use tsrs
 
 - [Editor setup](LSP.md#editor-setup): run the language server with `tsrs --lsp -stdio`.
@@ -163,7 +194,8 @@ records the exact TypeScript commit. Follow
   backend `oxlint --type-aware` runs (`OXLINT_TSGOLINT_PATH=node_modules/.bin/tsrs-lint`).
   `oxlint --type-aware --type-check` also reports TypeScript diagnostics for the files Oxlint selects and global
   diagnostics on each configured program's tsconfig
-  ([details](../tools/tsgolint/README.md#type-checking-in-the-lint-run)).
+  ([details](../tools/tsgolint/README.md#type-checking-in-the-lint-run)). It can also
+  [reuse the results of the last run](#incremental-linting).
 - [JavaScript API](NODE_API.md#javascript-api): TypeScript 7's synchronous and asynchronous APIs.
 - [WebAssembly](../npm/tsrs-wasm/README.md): single-threaded compilation in Node and browsers.
 - [Build from source](../CONTRIBUTING.md#build): native and WebAssembly builds and the development workflow.

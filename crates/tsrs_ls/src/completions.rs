@@ -105,7 +105,7 @@ impl LanguageService {
     fn filter_content_mapped_auto_imports(
         &self,
         ctx: &Context,
-        program: &'static tsrs_compiler::Program,
+        program: &tsrs_compiler::Program,
         file: P<SourceFile>,
         list: Option<&mut lsproto::CompletionList>,
     ) {

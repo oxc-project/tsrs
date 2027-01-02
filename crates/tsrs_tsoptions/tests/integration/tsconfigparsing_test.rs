@@ -1488,6 +1488,24 @@ fn line_and_character(diagnostic: P<Diagnostic>) -> (usize, usize) {
 }
 
 #[test]
+fn test_empty_files_list_diagnostic_location() {
+    for (config, location) in [
+        (r#"{"files":[]}"#, Some((0, 9))),
+        (r#"[{"files":[]}]"#, None),
+        (r#"{"files":[]},"#, None),
+        (r#"{"files":[]}}"#, None),
+    ] {
+        let parsed = get_parsed_command_line(config, &[("/a.ts", "export {};")], "/", true);
+        let diagnostic = parsed
+            .get_config_file_parsing_diagnostics()
+            .into_iter()
+            .find(|d| d.code() == diagnostics::THE_FILES_LIST_IN_CONFIG_FILE_0_IS_EMPTY.code())
+            .expect("expected TS18002");
+        assert_eq!(diagnostic.file().map(|_| line_and_character(diagnostic)), location, "{config}");
+    }
+}
+
+#[test]
 fn test_parse_json_source_file_config_file_content_does_not_duplicate_unquoted_key_diagnostics() {
     let parsed = get_parsed_command_line(
         "{

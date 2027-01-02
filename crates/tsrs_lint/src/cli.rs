@@ -3,7 +3,7 @@
 
 use std::io::{self, Read, Write};
 
-use crate::{engine, payload, protocol};
+use crate::{engine, incremental, payload, protocol};
 
 /// Runs [`run`] on stdin and stdout on a thread with a large stack (checking recurses deeply), as both binaries do.
 ///
@@ -25,10 +25,11 @@ pub fn main(args: Vec<String>) -> i32 {
         .name("tsrs-lint".into())
         .stack_size(512 * 1024 * 1024)
         .spawn(move || {
-            run(
+            run_with_mode(
                 args,
                 &mut io::stdin().lock(),
                 &mut io::BufWriter::new(tsrs_core::stdout::StdoutWriter::new()),
+                std::env::var_os("TSRS_ARENA_POISON").is_none_or(|value| value == "0"),
             )
         });
     match result {
@@ -50,7 +51,8 @@ pub fn main(args: Vec<String>) -> i32 {
     }
 }
 
-/// Parses `headless [--fix] [--fix-suggestions] [--runExternalCode] [--debug timings]`.
+/// Parses `headless [--fix] [--fix-suggestions] [--runExternalCode] [--incremental] [--build-info-dir <directory>]
+/// [--debug timings]`.
 ///
 /// Reads the payload from `input`, lints it from the current directory and writes the frames to `output`. Returns
 /// the exit status.
@@ -58,6 +60,15 @@ pub fn run(
     args: impl IntoIterator<Item = String>,
     input: &mut dyn Read,
     output: &mut dyn Write,
+) -> i32 {
+    run_with_mode(args, input, output, false)
+}
+
+fn run_with_mode(
+    args: impl IntoIterator<Item = String>,
+    input: &mut dyn Read,
+    output: &mut dyn Write,
+    one_shot: bool,
 ) -> i32 {
     let mut options = engine::Options {
         suppress_program_diagnostics: std::env::var(
@@ -70,6 +81,8 @@ pub fn run(
         ..Default::default()
     };
     let mut headless = false;
+    let mut incremental = false;
+    let mut build_info_directory = None;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -77,6 +90,14 @@ pub fn run(
             "-fix" | "--fix" => options.fix = true,
             "-fix-suggestions" | "--fix-suggestions" => options.fix_suggestions = true,
             "-runExternalCode" | "--runExternalCode" => options.run_external_code = true,
+            "-incremental" | "--incremental" => incremental = true,
+            "-build-info-dir" | "--build-info-dir" => {
+                build_info_directory = args.next();
+                if build_info_directory.is_none() {
+                    eprintln!("--build-info-dir requires a directory");
+                    return 1;
+                }
+            }
             "-debug" | "--debug" => {
                 if args.next().as_deref() == Some("timings") {
                     options.debug_timings = true;
@@ -87,7 +108,7 @@ pub fn run(
             }
             "--help" | "-h" => {
                 eprintln!(
-                    "Usage: tsrs-lint headless [--fix] [--fix-suggestions] [--runExternalCode] [--debug timings]"
+                    "Usage: tsrs-lint headless [--fix] [--fix-suggestions] [--runExternalCode] [--incremental] [--build-info-dir <directory>] [--debug timings]"
                 );
                 return 0;
             }
@@ -108,8 +129,14 @@ pub fn run(
             .map_err(|e| format!("error parsing config: {e}"))?;
         let cwd =
             std::env::current_dir().map_err(|e| format!("error getting current directory: {e}"))?;
-        engine::run(&payload, options, &cwd.to_string_lossy(), output)
-            .map_err(|e| format!("error running linter: {e}"))
+        let cwd = cwd.to_string_lossy();
+        let incremental = incremental::Settings::new(incremental, build_info_directory, &cwd);
+        if one_shot {
+            engine::run_one_shot(&payload, options, &cwd, incremental, output)
+        } else {
+            engine::run_incremental(&payload, options, &cwd, incremental, output)
+        }
+        .map_err(|e| format!("error running linter: {e}"))
     })();
     let code = match result {
         Ok(()) => 0,

@@ -770,7 +770,7 @@ struct DeclarationInfo {
 )]
 pub fn provide_workspace_symbols(
     ctx: &Context,
-    programs: &[&'static Program],
+    programs: &[&Program],
     converters: &Converters,
     preferences: &UserPreferences,
     query: &str,

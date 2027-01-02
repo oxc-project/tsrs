@@ -46,7 +46,10 @@ is type-checked, CI runs on pull requests, and the workspace is at 0.11.0. The i
 
 - **The 32 GiB reservation outside macOS and GitHub runners: verified.** main ran in a Linux x86-64 dev sandbox
   (gVisor-style microVM, `ulimit -v` unlimited, overcommit 1): check, emit and incremental all work. It still needs
-  a 47-bit address space (68-100 GiB on Linux arm64, #1134) and no `ulimit -v` below 32 GiB.
+  a 47-bit address space on Linux x86-64 and macOS (on Linux arm64 it uses 4-32 GiB = 28 GiB usable with
+  `BASE_ADDR = 0`, previously 68-100 GiB in #1134) and enough virtual address space under `ulimit -v` (on Linux arm64, real
+  builds need 2 to 4 GiB less than before, e.g. 35/37/45 GiB vs 39/41/48 GiB for 1/4/16 checkers; `tsrs --version`
+  runs at 29 GiB).
 - **x86-64 cost of compression: 0-1.5% wall, once both builds have huge pages** (notes/linux-x86-round.md). The
   earlier figures (`--release` +6.6% wall, `dist` +4.4% with four checkers and +2.3% with one, Intel Xeon 8259CL)
   compared a compressed build whose arena had silently lost its transparent huge pages (the 32 GiB reservation never
@@ -149,6 +152,12 @@ Read each rejection's reason before retrying it. Under the
 does not prevent a new trial. Correctness defects, regressions and stated prerequisites still need new evidence
 or a changed constraint before revisiting the approach.
 
+- **Declaration diagnostics during the type check** in fast mode (2026-12-30, notes/perf-small-projects.md): 11% faster
+  on date-fns and 3-4% on opencode-core, with wrong output. Writing declarations can raise global diagnostics that
+  TypeScript never prints; raised that early they were printed and kept the pass that reports the real declaration
+  errors from running. Every suite passed; the note has a program that shows it.
+- Links of a checker's own symbols, 2026-12-31 (`notes/perf-links-beside-symbols.md`): the literal type of a property's name in its
+  links, plain fields for mappers.
 - Collection redesign trials on `f9a7c8d6` (`notes/data-structure-redesigns.md`): papaya 0.2.5 and scc 3.8.8
   adapters do not preserve vacant-insertion Clone-panic/lock-poisoning behavior. Papaya also regresses the
   seven-project instruction/RSS screen. A poisoning-compatible parking_lot 0.12.5 adapter adds no consistent
@@ -298,12 +307,22 @@ or a changed constraint before revisiting the approach.
   -0.056% to +0.339% default RSS. Retained for maintenance at the user's request, with no
   qualifying performance gain or speedup claim.
 
-- Zero-based handles on Linux (reserve 4-32 GiB so a dereference needs no base; #62, notes/mem-pointer-compression.md
-  section 6 on that branch): removes 2.7 of the 7 points of extra x86 instructions, but wall and cycles move by 0.7-2%,
-  inside the host's drift, and it adds low-address-space failure modes. The rest of the cost is the 32-bit handle
-  itself. Re-measured once the compressed arena had huge pages again (notes/linux-x86-round.md part 2): -2.2%
-  instructions, wall -0.4% / -2.2% and cycles -0.4% / -3.2% with one / four checkers; still not worth the failure
-  modes.
+- Zero-based handles on Linux x86-64 (and macOS) (reserve 4-32 GiB so a dereference needs no base; #62,
+  notes/mem-pointer-compression.md section 6 on that branch): **rejection stands for Linux x86-64 and macOS.**
+  On x86-64, #62 removed 2.7 of the 7 points of extra instructions, with wall and cycles moving 0.7-2% inside the
+  host's drift, and re-measuring with huge pages (notes/linux-x86-round.md part 2) gave -2.2% instructions, wall
+  -0.4% / -2.2% and cycles -0.4% / -3.2% with one / four checkers; a later Zen 5 check across 7 catalog projects
+  showed -2.0% instructions and roughly flat overall wall (+0.08% at 16 cores, -0.74% at 1 core, lobehub +1.2-1.4%
+  slower) while raising dTLB misses +42-52% (+362-637% on lobehub). That does not pay for x86-64's low-address-space
+  failure modes (non-PIE executables and their brk heap, `MAP_32BIT` users, AddressSanitizer).
+  **Revisited and landed on Linux arm64 only** (4-32 GiB, 28 GiB usable, `BASE_ADDR = 0`): on Linux arm64
+  `MAP_32BIT` does not exist, static musl/non-PIE with unlimited stack, AddressSanitizer, 39/42-bit VA, and real
+  builds need 2 to 4 GiB less address space under `ulimit -v` (35/37/45 GiB vs 39/41/48 GiB for 1/4/16 checkers;
+  ASan failed at 68 GiB), with no measurable dTLB miss increase.
+  Removing `movz #0x1100000000` + `add ..., uxtw #3` shrinks BOLT hot `.text` by 128 KiB (-3.49%) and cuts PGO+BOLT
+  wall time across all 22 catalog projects on Graviton4 by -1.13% (`--fast`, 16 cores, 18/22 faster), -0.91%
+  (default, 16 cores, 20/22), and -1.23% (`--fast`, 1 core, 22/22), and -2.05% on 1 core with THP on a large
+  private monorepo (16-core `--fast` on that repo was within run-to-run noise), with ~0% peak RSS change.
 - `-C target-cpu=x86-64-v2` / `-v3` for the Linux x64 release (notes/linux-x86-round.md part 2): v3 retires 0.6% fewer
   instructions and takes 1-2% more cycles, v2 changes nothing. Nothing to ship.
 - mimalloc purge delay (never, 10 s) and eager arena commit on Linux (same note): page faults -54..-77% but no

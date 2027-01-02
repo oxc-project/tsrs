@@ -11,10 +11,10 @@ use tsrs_core::json::Value;
 use super::host::{CheckerError, CheckerHost, CheckerResponse, CheckerResult};
 use super::json::obj;
 use super::params::Params;
-use super::setup::Setup;
+use super::setup::Target;
 
-fn setup<'h>(host: &'h dyn CheckerHost, p: &Params) -> CheckerResult<Setup<'h>> {
-    Setup::new(host, p.u64("snapshot")?, p.project()?)
+fn target<'h>(host: &'h dyn CheckerHost, p: &Params) -> CheckerResult<Target<'h>> {
+    Target::new(host, p.u64("snapshot")?, p.project()?)
 }
 
 // checker_serialization.go:14
@@ -30,7 +30,8 @@ fn encode_checker_node(
 
 // checker_serialization.go:31
 pub fn type_predicate_to_string(host: &dyn CheckerHost, p: &Params) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let kind = match p.i32("kind")? {
         0 => TypePredicateKind::This,
         1 => TypePredicateKind::Identifier,
@@ -67,7 +68,8 @@ pub fn index_info_to_index_signature_declaration(
     host: &dyn CheckerHost,
     p: &Params,
 ) -> CheckerResult<CheckerResponse> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let key_type = s.resolve_type(p.u32("keyType")?)?;
     let value_type = s.resolve_type(p.u32("valueType")?)?;
     let declaration = s.resolve_location(p.string("declaration")?, None, None)?;
@@ -90,7 +92,8 @@ pub fn type_parameter_to_declaration(
     host: &dyn CheckerHost,
     p: &Params,
 ) -> CheckerResult<CheckerResponse> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let parameter = s.resolve_type(p.u32("type")?)?;
     if !parameter.flags().intersects(TypeFlags::TypeParameter) {
         return Err(CheckerError::client("expected a type parameter"));
@@ -103,7 +106,8 @@ pub fn type_parameter_to_declaration(
 
 // checker_serialization.go:120
 pub fn symbol_to_entity_name(host: &dyn CheckerHost, p: &Params) -> CheckerResult<CheckerResponse> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let location = s.resolve_location(p.string("location")?, None, None)?;
     let meaning = SymbolFlags::from_bits_retain(p.u32("meaning")?);
@@ -114,7 +118,8 @@ pub fn symbol_to_entity_name(host: &dyn CheckerHost, p: &Params) -> CheckerResul
 
 // checker_serialization.go:140
 pub fn symbol_to_expression(host: &dyn CheckerHost, p: &Params) -> CheckerResult<CheckerResponse> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let location = s.resolve_location(p.string("location")?, None, None)?;
     let meaning = SymbolFlags::from_bits_retain(p.u32("meaning")?);
@@ -128,7 +133,8 @@ pub fn symbol_to_parameter_declaration(
     host: &dyn CheckerHost,
     p: &Params,
 ) -> CheckerResult<CheckerResponse> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let location = s.resolve_location(p.string("location")?, None, None)?;
     let flags = NodeBuilderFlags::from_bits_retain(p.u32("flags")?);
@@ -141,7 +147,8 @@ pub fn symbol_to_type_parameter_declarations(
     host: &dyn CheckerHost,
     p: &Params,
 ) -> CheckerResult<Value> {
-    let mut s = setup(host, p)?;
+    let target = target(host, p)?;
+    let mut s = target.setup()?;
     let symbol = s.resolve_symbol(&p.symbol_ref("symbol")?)?;
     let location = s.resolve_location(p.string("location")?, None, None)?;
     let flags = NodeBuilderFlags::from_bits_retain(p.u32("flags")?);

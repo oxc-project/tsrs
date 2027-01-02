@@ -3,6 +3,9 @@
 #[global_allocator]
 static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
+#[cfg(not(any(feature = "system-alloc", miri)))]
+tsrs_core::install_mimalloc_heap_policy!();
+
 mod api_contentmapper;
 mod api_cwd_rooted;
 mod api_memory_test;
@@ -16,6 +19,7 @@ mod build_free_programs;
 mod build_info_caret_directory;
 mod build_mem_split;
 mod build_project_path_trailing_slash;
+mod build_shared_lib_ids;
 mod build_verbose_caret_directory;
 mod buildinfo_name_config_drive_stem;
 mod buildinfo_root_empty_array_omitted;
@@ -36,6 +40,7 @@ mod flow_limit;
 mod flow_memo;
 mod free_leaf_files;
 mod generate_trace;
+mod heap_thp;
 mod include_drive_like_directory;
 mod include_rooted_dot_segments;
 mod indexed_access_during_base_cycle;
@@ -50,6 +55,7 @@ mod jsx_numeric_entities;
 mod key_property_instantiation_budget;
 mod lazy_dts_build;
 mod lint_mode;
+mod locale_grandfathered;
 mod lone_surrogate_path_valid_utf8;
 mod ls_resolve_file_not_normalized;
 mod lsp_edit_resolutions;
@@ -88,5 +94,6 @@ mod unsupported_commands;
 mod watch_b_stale_reference_config;
 mod watch_linux;
 mod watch_macos;
+mod watch_mem_split;
 mod watch_windows;
 mod watched_file_ignored_path_raw_uri;

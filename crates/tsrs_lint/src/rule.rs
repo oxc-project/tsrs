@@ -18,9 +18,27 @@ pub enum Listener {
     ExpressionExit(Kind),
 }
 
+impl Listener {
+    const KIND_STRIDE: usize = Kind::Count as usize + 1;
+    pub(crate) const SLOT_COUNT: usize = 6 * Self::KIND_STRIDE;
+
+    #[inline]
+    pub(crate) const fn slot(self) -> usize {
+        let (phase, kind) = match self {
+            Self::Enter(kind) => (0, kind),
+            Self::Exit(kind) => (1, kind),
+            Self::PatternEnter(kind) => (2, kind),
+            Self::PatternExit(kind) => (3, kind),
+            Self::ExpressionEnter(kind) => (4, kind),
+            Self::ExpressionExit(kind) => (5, kind),
+        };
+        phase * Self::KIND_STRIDE + kind as usize
+    }
+}
+
 pub struct RuleContext<'a> {
     pub source_file: P<SourceFile>,
-    pub program: &'static Program,
+    pub program: &'a Program,
     pub checker: &'a mut Checker,
     pub rule_name: &'a str,
     pub options: Options,

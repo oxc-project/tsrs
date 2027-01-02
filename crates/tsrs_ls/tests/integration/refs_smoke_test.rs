@@ -8,7 +8,7 @@ use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
 
 use tsrs_compiler::{
-    CheckerHandle, CheckerPool, CompilerHost, PooledChecker, Program, ProgramOptions,
+    CheckerHandle, CheckerPool, CompilerHost, PooledChecker, ProgramCore, ProgramOptions,
     new_compiler_host, new_program,
 };
 use tsrs_core::P;
@@ -131,20 +131,29 @@ impl ParseConfigHost for ParseConfigHostImpl {
 // compiler pool, whose checkers are locked per acquisition here), a nested acquisition while a checker is held
 // gets another checker. Call hierarchy acquires checkers while holding one, as Go does.
 struct TestPoolState {
-    program: &'static Program,
+    program: Arc<ProgramCore>,
     slots: Mutex<Vec<(PooledChecker, bool)>>,
 }
 
 struct TestPool(&'static TestPoolState);
 
 impl CheckerPool for TestPool {
-    fn get_checker(&self, _ctx: &Context, _file: Option<P<tsrs_ast::SourceFile>>) -> CheckerHandle {
+    fn get_checker(
+        &self,
+        _ctx: &Context,
+        _file: Option<P<tsrs_ast::SourceFile>>,
+    ) -> CheckerHandle<'_> {
         let state = self.0;
         let mut slots = state.slots.lock().unwrap();
         let index = if let Some(index) = slots.iter().position(|(_, held)| !held) {
             index
         } else {
-            slots.push((PooledChecker::new(tsrs_checker::new_checker(state.program)), false));
+            slots.push((
+                PooledChecker::new(tsrs_checker::new_checker(Arc::<ProgramCore>::clone(
+                    &state.program,
+                ))),
+                false,
+            ));
             slots.len() - 1
         };
         slots[index].1 = true;
@@ -153,7 +162,7 @@ impl CheckerPool for TestPool {
         // SAFETY: the checker is boxed (stable address), never removed from `slots`, and marked held until the
         // release function runs, so nothing else hands it out meanwhile (single-threaded test).
         unsafe {
-            CheckerHandle::from_raw(checker, move || {
+            CheckerHandle::from_raw(self, checker, move || {
                 state.slots.lock().unwrap()[index].1 = false;
             })
         }
@@ -178,13 +187,12 @@ fn setup(d: &Dataset) -> (LanguageService, Arc<Converters>, Context) {
     let host: Arc<dyn CompilerHost> =
         new_compiler_host("/", std::sync::Arc::clone(&fs), &bundled::lib_path(), None, None, None);
     let mut options = ProgramOptions::new(P::new(config.unwrap()), host);
-    options.create_checker_pool = Some(Arc::new(|program: &'static Program| {
+    options.create_checker_pool = Some(Arc::new(|program: Arc<ProgramCore>| {
         let state: &'static TestPoolState =
             Box::leak(Box::new(TestPoolState { program, slots: Mutex::new(Vec::new()) }));
         Box::new(TestPool(state)) as Box<dyn CheckerPool>
     }));
-    let program: &'static Program =
-        new_program(&tsrs_compiler::Context::default(), options).unwrap();
+    let program = new_program(&tsrs_compiler::Context::default(), options).unwrap();
     program.bind_source_files();
     let fs_for_lines = std::sync::Arc::clone(&fs);
     // Cached like the project system's snapshot line maps (keyword references land thousands of times in the libs).
@@ -375,7 +383,7 @@ fn run(d: &Dataset) {
                 to_line(
                     &provide_workspace_symbols(
                         &ctx,
-                        &[ls.get_program()],
+                        &[&**ls.get_program()],
                         &converters,
                         &new_default_user_preferences(),
                         &p.query,

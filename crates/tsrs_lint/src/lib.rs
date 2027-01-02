@@ -2,6 +2,7 @@
 
 pub mod cli;
 mod go_quote;
+pub mod incremental;
 pub mod payload;
 pub mod protocol;
 pub mod registry;

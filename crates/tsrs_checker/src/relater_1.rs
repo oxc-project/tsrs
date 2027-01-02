@@ -1626,7 +1626,7 @@ impl Checker {
     // It is possible, though highly unlikely, for the deeply nested check to be true in a situation where a chain of
     // instantiations is not infinitely expanding. Effectively, we will generate a false positive when two types are
     // structurally equal to at least maxDepth levels, but unequal at some level beyond that.
-    pub(crate) fn is_deeply_nested_type(
+    pub fn is_deeply_nested_type(
         &mut self,
         t: P<Type>,
         stack: &[P<Type>],

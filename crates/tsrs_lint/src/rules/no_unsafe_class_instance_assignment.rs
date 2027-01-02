@@ -61,7 +61,14 @@ fn resolve_constraint(checker: &mut Checker, t: P<Type>) -> Option<P<Type>> {
     }
 }
 
-fn contains_class(checker: &mut Checker, t: P<Type>, seen: &mut FxHashSet<P<Type>>) -> bool {
+const MAX_CLASS_SEARCH_DEPTH: usize = 3;
+
+fn contains_class(
+    checker: &mut Checker,
+    t: P<Type>,
+    seen: &mut FxHashSet<P<Type>>,
+    stack: &mut Vec<P<Type>>,
+) -> bool {
     if !seen.insert(t) {
         return false;
     }
@@ -69,27 +76,31 @@ fn contains_class(checker: &mut Checker, t: P<Type>, seen: &mut FxHashSet<P<Type
         return false;
     };
     if resolved.flags().intersects(TypeFlags::UnionOrIntersection) {
-        return resolved.types().iter().any(|&part| contains_class(checker, part, seen));
+        return resolved.types().iter().any(|&part| contains_class(checker, part, seen, stack));
     }
     if get_nominal_class(checker, resolved).is_some() {
         return true;
     }
-    if is_type_reference(resolved)
+    // Each level of a recursive generic type is a new instantiation, so `seen` alone never ends the walk.
+    if checker.is_deeply_nested_type(resolved, stack, MAX_CLASS_SEARCH_DEPTH) {
+        return false;
+    }
+    stack.push(resolved);
+    let found = is_type_reference(resolved)
         && checker
             .get_type_arguments(resolved)
             .iter()
-            .any(|&type_argument| contains_class(checker, type_argument, seen))
-    {
-        return true;
-    }
-    checker
-        .get_index_infos_of_type(resolved)
-        .iter()
-        .any(|index_info| contains_class(checker, index_info.value_type(), seen))
+            .any(|&type_argument| contains_class(checker, type_argument, seen, stack))
+        || checker
+            .get_index_infos_of_type(resolved)
+            .iter()
+            .any(|index_info| contains_class(checker, index_info.value_type(), seen, stack));
+    stack.pop();
+    found
 }
 
 fn has_class(checker: &mut Checker, t: P<Type>) -> bool {
-    contains_class(checker, t, &mut FxHashSet::default())
+    contains_class(checker, t, &mut FxHashSet::default(), &mut Vec::new())
 }
 
 fn is_instance_of(checker: &mut Checker, source: P<Type>, class_type: P<Type>) -> bool {

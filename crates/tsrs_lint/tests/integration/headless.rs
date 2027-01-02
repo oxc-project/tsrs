@@ -3231,6 +3231,79 @@ fn no_unnecessary_condition_keeps_unicode_help_and_loop_option_fallbacks() {
     }
 }
 
+// The four cases are from oxc-project/tsgolint#1650. Without the depth limit, each of the first two takes seconds.
+#[test]
+fn no_unsafe_class_instance_assignment_stops_at_infinitely_expanding_types() {
+    let file = std::env::current_dir()
+        .unwrap()
+        .join("target/lint-class-instance-expanding/virtual.ts")
+        .to_string_lossy()
+        .into_owned();
+    // The source text of each report.
+    let reported = |source: &str| -> Vec<String> {
+        let payload = protocol::object([
+            ("version", Value::Integer(2)),
+            (
+                "configs",
+                Value::Array(vec![protocol::object([
+                    ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                    (
+                        "rules",
+                        Value::Array(vec![protocol::object([(
+                            "name",
+                            Value::String("no-unsafe-class-instance-assignment".into()),
+                        )])]),
+                    ),
+                ])]),
+            ),
+            (
+                "source_overrides",
+                Value::Object(
+                    std::iter::once((file.clone(), Value::String(source.into()))).collect(),
+                ),
+            ),
+        ]);
+        let (status, frames) = run(&payload, &[]);
+        assert_eq!(status, 0, "{source}: {frames:?}");
+        frames
+            .iter()
+            .map(|(_, frame)| {
+                let Value::Object(diagnostic) = frame else { panic!("{frame:?}") };
+                let Value::Object(message) = &diagnostic["message"] else { panic!("{frame:?}") };
+                assert_eq!(message["id"], Value::String("nonInstance".into()), "{frame:?}");
+                let Value::Object(range) = &diagnostic["range"] else { panic!("{frame:?}") };
+                let (Value::Number(pos), Value::Number(end)) = (&range["pos"], &range["end"])
+                else {
+                    panic!("{frame:?}")
+                };
+                source[*pos as usize..*end as usize].to_string()
+            })
+            .collect()
+    };
+
+    let values = "type Values = { [field: string]: any };\n";
+    for source in [
+        "type Errors<V> = { [K in keyof V]?: V[K] extends any[] ? V[K][number] extends object ? Errors<V[K][number]>[] | string | string[] : string | string[] : V[K] extends object ? Errors<V[K]> : string };\ndeclare function validate(): void | object | Promise<any>;\nfunction form<V extends Values>(): void | object | Promise<Errors<V>> { return validate(); }",
+        "class Point { x = 0; }\ntype Errors<V> = { [K in keyof V]?: V[K] extends any[] ? Errors<V[K][number]>[] | Point : V[K] extends object ? Errors<V[K]> : Point };\ndeclare function getErrors(): { [key: string]: { x: number } };\nfunction form<V extends Values>(): Errors<V> { return getErrors(); }",
+    ] {
+        assert_eq!(reported(&format!("{values}{source}\n")), Vec::<String>::new(), "{source}");
+    }
+    // Types written out in full are still searched to the end.
+    assert_eq!(
+        reported(
+            "class Point { x = 0; }\ndeclare const source: { x: number }[][][][][][];\nconst target: Point[][][][][][] = source;\ntype Box<T> = { [key: string]: T };\ndeclare const boxes: Box<Box<Box<Box<Box<{ x: number }>>>>>;\nconst boxed: Box<Box<Box<Box<Box<Point>>>>> = boxes;\n"
+        ),
+        ["source", "boxes"]
+    );
+    // This type expands forever, but a class in its first levels is found.
+    assert_eq!(
+        reported(
+            "class Point { x = 0; }\ntype Deep<T> = { [key: string]: Deep<T[]> | T };\ndeclare const source: Deep<{ x: number }>;\nconst target: Deep<Point> = source;\n"
+        ),
+        ["source"]
+    );
+}
+
 #[test]
 fn no_unnecessary_condition_matches_regression_records() {
     let Value::Array(cases) =

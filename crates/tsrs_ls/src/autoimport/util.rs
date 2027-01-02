@@ -10,7 +10,9 @@ use tsrs_core::context::Context;
 use tsrs_core::stringutil::{self, Rune};
 use tsrs_core::tspath::{self, Path};
 use tsrs_module::packagejson::PackageJson;
-use tsrs_module::{self as module, DefaultResolver, ResolutionHost, ResolverOptions};
+use tsrs_module::{
+    self as module, DefaultResolver, ResolutionHost, ResolutionHostRef, ResolverOptions,
+};
 use tsrs_vfs::{FS, wrapvfs};
 
 use super::export::ModuleID;
@@ -292,13 +294,16 @@ pub type PathFunc = Arc<dyn Fn(&str) -> String + Send + Sync>;
 // dependencies reached through node_modules symlinks), it resolves the file's directory realpath once,
 // finds the symlink boundary (the package root where the symlink lives), and caches that prefix mapping.
 // All subsequent files under the same symlinked package directory use prefix substitution with no syscalls.
-pub fn get_package_realpath_funcs(fs: &'static dyn FS, package_dir: &str) -> (PathFunc, PathFunc) {
+pub fn get_package_realpath_funcs(
+    fs: impl wrapvfs::FSRef + 'static,
+    package_dir: &str,
+) -> (PathFunc, PathFunc) {
     fn replace_prefix(file_name: &str, prefix: &str, replacement: &str) -> String {
         let relative = file_name.strip_prefix(prefix).unwrap_or(file_name);
         tspath::combine_paths(replacement, &[relative.trim_start_matches(['/', '\\'])])
     }
 
-    let real_package_dir = fs.realpath(package_dir);
+    let real_package_dir = fs.get().realpath(package_dir);
     let is_symlinked = real_package_dir != package_dir;
     // Cache of package-directory-level symlink→realpath prefix mappings for
     // external packages encountered via re-exports. Keyed by the node_modules
@@ -322,7 +327,7 @@ pub fn get_package_realpath_funcs(fs: &'static dyn FS, package_dir: &str) -> (Pa
             return file_name.to_string();
         }
         let directory_package = module::node_module_package_root_for_directory(file_name);
-        if directory_package != file_package_dir && fs.directory_exists(file_name) {
+        if directory_package != file_package_dir && fs.get().directory_exists(file_name) {
             file_package_dir = directory_package;
         }
         let cached = dir_cache.lock().unwrap().get(&file_package_dir).cloned();
@@ -332,7 +337,7 @@ pub fn get_package_realpath_funcs(fs: &'static dyn FS, package_dir: &str) -> (Pa
             }
             return replace_prefix(file_name, &file_package_dir, &real_dir);
         }
-        let real_dir = fs.realpath(&file_package_dir);
+        let real_dir = fs.get().realpath(&file_package_dir);
         dir_cache.lock().unwrap().insert(file_package_dir.clone(), real_dir.clone());
         if real_dir == file_package_dir {
             return file_name.to_string();
@@ -355,9 +360,18 @@ pub fn get_package_realpath_funcs(fs: &'static dyn FS, package_dir: &str) -> (Pa
     (to_realpath, to_symlink)
 }
 
+// The clone host's file system, for what outlives a borrow of the host.
+pub(crate) struct CloneHostFS(pub(crate) Arc<dyn RegistryCloneHost>);
+
+impl wrapvfs::FSRef for CloneHostFS {
+    fn get(&self) -> &dyn FS {
+        self.0.fs()
+    }
+}
+
 // util.go:318
 struct ResolutionHostImpl {
-    fs: wrapvfs::WrappedFS,
+    fs: wrapvfs::WrappedFS<CloneHostFS>,
     current_directory: String,
 }
 
@@ -374,15 +388,14 @@ impl ResolutionHost for ResolutionHostImpl {
 }
 
 // util.go:333
-// The resolver borrows its host for its whole life; the host lives in the
-// current arena, which is the registry update's scratch region (registry.go `Clone`), like the resolver.
+// The resolver shares its host, which keeps the clone host.
 pub(crate) fn get_module_resolver(
-    host: &'static dyn RegistryCloneHost,
+    host: &Arc<dyn RegistryCloneHost>,
     realpath: PathFunc,
 ) -> DefaultResolver<'static> {
-    let rh: &'static ResolutionHostImpl = tsrs_core::alloc(ResolutionHostImpl {
-        fs: wrapvfs::wrap(
-            host.fs(),
+    let rh = Arc::new(ResolutionHostImpl {
+        fs: wrapvfs::wrap_ref(
+            CloneHostFS(Arc::clone(host)),
             wrapvfs::Replacements {
                 realpath: Some(Box::new(move |s: &str| realpath(s))),
                 ..Default::default()
@@ -390,6 +403,9 @@ pub(crate) fn get_module_resolver(
         ),
         current_directory: host.get_current_directory().to_string(),
     });
-    let opts = ResolverOptions::new(rh, tsrs_core::empty_compiler_options());
+    let opts = ResolverOptions::with_host(
+        ResolutionHostRef::Shared(rh),
+        tsrs_core::empty_compiler_options(),
+    );
     module::new_resolver(opts)
 }

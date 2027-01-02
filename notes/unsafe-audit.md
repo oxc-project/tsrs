@@ -40,7 +40,7 @@ are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
 | `P::get` (`tsrs_core/src/ptr.rs`, both the pointer and the compressed form) | a safe fn returns `&'static T` for a handle whose region or recycled block can be freed; every other `'static` view of arena data derives from it | the root; stays until regions or handles carry an owner (after milestone 1) |
 | `new_program`, `Program::reuse_program` (`tsrs_compiler/src/program.rs`) | removed: both return `Arc<Program>`. The checkers hold `Arc<dyn tsrs_checker::Program>` on the part of the program without the checker pool (`ProgramCore`), so no cycle forms, and the signatures that took `&'static Program` borrow it or clone the `Arc` | done |
 | `assume_static` (`tsrs_project/src/extendedconfigcache.rs`) and its three call sites in `configfileregistrybuilder.rs` | removed: `tsrs_module::DefaultResolver<'h>` borrows its host and config parsing takes `&dyn ParseConfigHost`, so the project system passes its builder directly; the same change removed the per-call host leaks in `tsrs_compiler/src/host.rs`, `tsrs_api/src/session.rs` and the leak / `from_raw` pair in `tsrs_api/src/module_resolution.rs` | done |
-| `assume_static` (`tsrs_ls/src/autoimport/registry.rs`) and `clone_registry_in_scratch` | a lifetime transmute of the clone host; sound while every derived value dies in the update's scratch region | the alias resolver is an `Arc` now, but `new_checker` takes an `Arc<dyn Program>` that must be `'static`, and the resolver borrows the host; `wrapvfs::wrap` / `get_package_realpath_funcs` take `&'static dyn FS` |
+| `assume_static` (`tsrs_ls/src/autoimport/registry.rs`) and `clone_registry_in_scratch` | removed: the clone host is an `Arc<dyn RegistryCloneHost>`, which the registry builder, the alias resolvers and the module resolvers share; `wrapvfs::WrappedFS` keeps its file system through an owner (`FSRef`). A debug assertion in `Snapshot::clone_snapshot` checks that nothing keeps the host after the update | done |
 | `FrozenCell::borrow` / `borrow_mut` and its `Sync` (`tsrs_core/src/frozen.rs`) | a `RefCell` API without a borrow flag in release builds; the owner rule is checked only with `checked-cells`. Two of its three users moved to std locks (the `SourceFile` JSDoc caches: a `OnceLock` and an `RwLock`ed map; `TsConfigSourceFile`: two `Mutex`es) and `borrow_mut_locked` is gone; `SymbolTable` is the one user left | thread-sharing invariants (after milestone 1). The honest fix for `SymbolTable` is a borrow flag, and the flag is not free: `checked-cells` (the atomic counter always on) costs +5.3% single-threaded instructions on webpack (5/5 pairs), +2.5% on typeorm (3/5, noisy), +3.9% / +3.6% across all threads at default checkers, +0.5% peak RSS. Readers pay, so it wants an owner-based design (the binder holds the table until the file is bound, checkers write only tables they created), not a counter. Miri cannot see this, the checked build can |
 | `Send` / `Sync` for `P<T>`, `SP<T>`, `ThinSlice<T>`, `StaticSlicePtr<T>`, `SlicePair<A, B>` (`tsrs_core/src/ptr.rs`) | by decree: safe code can hand a checker-owned object to another thread | same |
 
@@ -67,12 +67,15 @@ are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
     for the same compiler program and, in the test harness, with the next program's `TestingData`. The fields that change
     after it is built are synchronized (`SyncCell`, `Mutex`), so the compiler checks that the signature job's thread may
     use it. `drop_replaced` and `free_replaced` are gone.
-- **Checker handles (`CheckerHandle::from_raw` and its derefs, `checkerPool::create_release`,
-  `get_persistent_checker`, `View::checker`, the API's `node_index_table` / `encode_source_file`).** A handle borrows
+- **Checker handles (the API's `node_index_table` / `encode_source_file`).** A handle borrows
   its pool (`CheckerHandle<'pool>`), so dropping an owned pool while a checker is held no longer compiles, and the
   built-in pool owns its `Box<[CheckerSlot]>`: the slice's `Box::leak` and the `PoolState::drop` block and
-  `Box::from_raw` that freed it are gone. Whether an external pool's checker is held is still enforced at run time
-  (docs/LSP.md "Memory management"), not by the type.
+  `Box::from_raw` that freed it are gone.
+  - **Done for external pools.** `CheckerHandle::from_pool` takes the `PooledChecker` itself and gives it back to the
+    pool's release function, so nothing else can reach a held checker. `from_raw` and its derefs are gone. The project
+    pool's slot says `Held` meanwhile, with the checker's address for its identity.
+  - **Done for `View::checker`.** The auto-import view kept the checker's address and handed out `&mut Checker` from
+    `&self`. Its methods and the import adder's take the caller's checker now.
 - **Allocations #638 covered.** #638 was closed without merging, so each was decided on its own:
   - Gone: the background worker pool and timer state are plain `static`s, and
     `IncludeProcessor::get_reference_location` shares each location as an `Arc`.

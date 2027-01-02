@@ -23,23 +23,39 @@ pub struct Replacements {
     pub realpath: Replacement<dyn Fn(&str) -> String + Send + Sync>,
 }
 
+/// A file system to keep, in a [`WrappedFS`] or a closure: a `'static` one, or one reached through its owner.
+pub trait FSRef: Send + Sync {
+    fn get(&self) -> &dyn FS;
+}
+
+impl FSRef for &'static dyn FS {
+    fn get(&self) -> &dyn FS {
+        *self
+    }
+}
+
 // wrapvfs.go:23
 pub fn wrap(fs: &'static dyn FS, replacements: Replacements) -> WrappedFS {
     WrappedFS { fs, replacements }
 }
 
-pub struct WrappedFS {
-    fs: &'static dyn FS,
+/// [`wrap`] for a file system that the wrapper reaches through its owner.
+pub fn wrap_ref<F: FSRef>(fs: F, replacements: Replacements) -> WrappedFS<F> {
+    WrappedFS { fs, replacements }
+}
+
+pub struct WrappedFS<F: FSRef = &'static dyn FS> {
+    fs: F,
     replacements: Replacements,
 }
 
-impl FS for WrappedFS {
+impl<F: FSRef> FS for WrappedFS<F> {
     // wrapvfs.go:36
     fn use_case_sensitive_file_names(&self) -> bool {
         if let Some(f) = &self.replacements.use_case_sensitive_file_names {
             return f();
         }
-        self.fs.use_case_sensitive_file_names()
+        self.fs.get().use_case_sensitive_file_names()
     }
 
     // wrapvfs.go:44
@@ -47,7 +63,7 @@ impl FS for WrappedFS {
         if let Some(f) = &self.replacements.file_exists {
             return f(path);
         }
-        self.fs.file_exists(path)
+        self.fs.get().file_exists(path)
     }
 
     // wrapvfs.go:52
@@ -55,14 +71,14 @@ impl FS for WrappedFS {
         if let Some(f) = &self.replacements.read_file {
             return f(path);
         }
-        self.fs.read_file(path)
+        self.fs.get().read_file(path)
     }
 
     fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
         if let Some(f) = &self.replacements.read_file {
             return f(path).map(String::into_bytes);
         }
-        self.fs.read_file_bytes(path)
+        self.fs.get().read_file_bytes(path)
     }
 
     // wrapvfs.go:60
@@ -70,7 +86,7 @@ impl FS for WrappedFS {
         if let Some(f) = &self.replacements.write_file {
             return f(path, data);
         }
-        self.fs.write_file(path, data)
+        self.fs.get().write_file(path, data)
     }
 
     // wrapvfs.go:68
@@ -78,7 +94,7 @@ impl FS for WrappedFS {
         if let Some(f) = &self.replacements.append_file {
             return f(path, data);
         }
-        self.fs.append_file(path, data)
+        self.fs.get().append_file(path, data)
     }
 
     // wrapvfs.go:76
@@ -86,7 +102,7 @@ impl FS for WrappedFS {
         if let Some(f) = &self.replacements.remove {
             return f(path);
         }
-        self.fs.remove(path)
+        self.fs.get().remove(path)
     }
 
     // wrapvfs.go:84
@@ -94,7 +110,7 @@ impl FS for WrappedFS {
         if let Some(f) = &self.replacements.chtimes {
             return f(path, a_time, m_time);
         }
-        self.fs.chtimes(path, a_time, m_time)
+        self.fs.get().chtimes(path, a_time, m_time)
     }
 
     // wrapvfs.go:92
@@ -102,7 +118,7 @@ impl FS for WrappedFS {
         if let Some(f) = &self.replacements.directory_exists {
             return f(path);
         }
-        self.fs.directory_exists(path)
+        self.fs.get().directory_exists(path)
     }
 
     // wrapvfs.go:100
@@ -110,7 +126,7 @@ impl FS for WrappedFS {
         if let Some(f) = &self.replacements.get_accessible_entries {
             return f(path);
         }
-        self.fs.get_accessible_entries(path)
+        self.fs.get().get_accessible_entries(path)
     }
 
     // wrapvfs.go:108
@@ -118,7 +134,7 @@ impl FS for WrappedFS {
         if let Some(f) = &self.replacements.stat {
             return f(path);
         }
-        self.fs.stat(path)
+        self.fs.get().stat(path)
     }
 
     // wrapvfs.go:116
@@ -126,6 +142,6 @@ impl FS for WrappedFS {
         if let Some(f) = &self.replacements.realpath {
             return f(path);
         }
-        self.fs.realpath(path)
+        self.fs.get().realpath(path)
     }
 }

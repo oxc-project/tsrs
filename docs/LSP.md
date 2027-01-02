@@ -208,7 +208,7 @@ for server data; see [the memory design](../notes/lsp-mem.md) and
 | a parsed file version (text, AST, symbols, flow nodes, and its lazily filled data) | until neither the parse cache nor a live program refers to it | **file region**: the parse cache's parse function runs parse + bind in a fresh region; the cache entry owns it until its final `Deref`, and so does every program owner whose program contains the file |
 | types, signatures, links, transient symbols, synthetic nodes of a program's checkers | until nothing refers to the checker or its data | **checker region** per pooled checker: the holder's allocation target while it is created and while it is held; a disposed checker (idle timeout, cancellation) is freed once the requests that held it are done, or with the pool when its data may outlive them (see below) |
 | `Program` (file lists, maps, resolution data; cloned per edit by `ReuseProgram`) | GC | **program owner** (`tsrs_project` memregions.rs), held by every `Project` value that refers to the program; what `CreateProgram` allocates is in the version's region, the full build's region is shared by its clones (they share its processed-file data); dropping the owner frees the checkers, then its `Arc<Program>` and the regions; a language service being dropped can hold the `Program` past the regions, which is safe because dropping it reads nothing in them |
-| auto-import registry update scratch (module and alias resolvers, extraction checkers, resolution caches) | GC | **scratch region** per `Registry::clone_registry`, freed before it returns; files the update acquired are released at the end of the snapshot clone as in Go (and freed when nothing else holds them) |
+| auto-import registry update scratch (extraction checkers, and what the module and alias resolvers allocate in the arena) | GC | **scratch region** per `Registry::clone_registry`, freed before it returns; the resolvers themselves are `Arc`s, dropped before it; files the update acquired are released at the end of the snapshot clone as in Go (and freed when nothing else holds them) |
 | auto-import registry versions (buckets, indexes, entrypoints: heap; directories' package.json entries: arena) | GC | heap values by Rust ownership; the package.json entries an update reads for `directories` go to a **package.json region** of that update, held by every registry version whose directories still refer into it (`Registry::regions`) |
 | package.json cache entries of a program's resolution data (copied to its clones) | GC | the original cache's region when added while that region is the allocation target (the full build); otherwise the thread arena (`arena::enter_table_owner`) |
 | symlinked directories and files the project-reference dts-faking host learns (the host is shared by every version cloned from a full build) | GC | the thread arena (`arena::enter_table_owner`; the host's table is on the heap): a module specifier lookup can add one while a checker or a later version's region is the target |
@@ -272,8 +272,9 @@ goroutines (discovery, extraction, bucket building; same results, the extraction
 `autoimport.ProjectID` (a Go `fmt.Stringer` interface) is a string newtype. Go shares one `*checker.Checker` between
 a request, its `autoimport.View` and the import adder built on the view; here the methods of the view and the import
 adder that need the checker take it from the caller, which keeps using it while the view is alive.
-The registry's clone host is only valid during `Registry::clone_registry`; the module resolvers, alias
-resolvers and checkers built from it live in the update's scratch region, freed before it returns. The
+The registry's clone host is an `Arc` that the module and alias resolvers of an update share; they are
+dropped before `Registry::clone_registry` returns, and so is the update's scratch region, which holds what they and
+the extraction checkers allocate in the arena. The
 extraction checker's `compareSymbols` is not a total order (files outside the alias resolver's root files map to
 index 0, as in Go), so `sort_symbols` uses Go's pdqsort port there (`checker::Program::source_files_complete`).
 

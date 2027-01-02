@@ -14,7 +14,8 @@ use tsrs_lsproto as lsproto;
 use tsrs_module::packagejson::InfoCacheEntry;
 use tsrs_module::symlinks::KnownSymlinks;
 use tsrs_module::{
-    self as module, DefaultResolver, ResolutionHost, ResolvedEntrypoint, ResolverOptions,
+    self as module, DefaultResolver, ResolutionHost, ResolutionHostRef, ResolvedEntrypoint,
+    ResolverOptions,
 };
 use tsrs_projectutil::dirty::{self, Cloneable, Shared, SharedMap};
 use tsrs_projectutil::logging::LogTree;
@@ -25,7 +26,7 @@ use super::export::Export;
 use super::extract::new_export_extractor;
 use super::index::Index;
 use super::util::{
-    PathFunc, add_package_json_dependencies, add_project_reference_output_mappings,
+    CloneHostFS, PathFunc, add_package_json_dependencies, add_project_reference_output_mappings,
     create_checker_pool, get_module_resolver, get_package_names_in_node_modules,
     get_package_realpath_funcs, get_resolved_package_names,
 };
@@ -513,17 +514,18 @@ impl Registry {
     }
 
     // registry.go:407
-    // Go's `Clone` (`clone` is taken by Rust). The host only lives for the duration of the call.
+    // Go's `Clone` (`clone` is taken by Rust). What keeps the host (resolvers, alias resolvers, the checkers made from
+    // them) is dropped before this returns.
     //
     // Memory regions (not in Go, where the GC collects an update's garbage): everything the update allocates in
-    // the arena (module and alias resolvers, the extraction checkers' types and symbols, resolution caches) goes
-    // to a scratch region freed before this returns; the finished registry holds no reference into it. The
+    // the arena (the extraction checkers' types and symbols, what the module and alias resolvers resolve) goes
+    // to a scratch region freed before this returns, after the resolvers, which are `Arc`s; the finished registry holds no reference into it. The
     // package.json entries the new version keeps in `directories` go to a region of their own (`regions`).
     pub fn clone_registry(
         &self,
         ctx: &Context,
         change: &RegistryChange,
-        host: &dyn RegistryCloneHost,
+        host: &Arc<dyn RegistryCloneHost>,
         logger: LogTree,
     ) -> Arc<Registry> {
         let scratch = Region::new(SCRATCH_REGION_FIRST_CHUNK);
@@ -538,7 +540,7 @@ impl Registry {
         &self,
         ctx: &Context,
         change: &RegistryChange,
-        host: &dyn RegistryCloneHost,
+        host: &Arc<dyn RegistryCloneHost>,
         logger: LogTree,
     ) -> Arc<Registry> {
         let start = Instant::now();
@@ -546,7 +548,7 @@ impl Registry {
         if !logger.is_nil() {
             logger = logger.fork("Building autoimport registry");
         }
-        let mut builder = new_registry_builder(self, assume_static(host));
+        let mut builder = new_registry_builder(self, Arc::clone(host));
         if let Some(user_preferences) = &change.user_preferences {
             builder.user_preferences = user_preferences.clone();
             if !tsrs_core::unordered_equal(
@@ -644,17 +646,13 @@ fn regions_of_directories(directories: &SharedMap<Path, Directory>) -> Vec<Regio
     regions
 }
 
-// The registry builder keeps the clone host for the duration of `clone_registry` only (see there).
-//
-// Still a lifetime extension (issue #646): the module resolver now borrows its host for any lifetime, but the alias
-// resolver built from this host is handed to `new_checker(Arc<dyn Program>)`, whose checker keeps it without a lifetime, and
-// `wrapvfs::wrap` and `get_package_realpath_funcs` take `&'static dyn FS`. A lifetime here would have to
-// reach the checker's stored program.
-fn assume_static(host: &dyn RegistryCloneHost) -> &'static dyn RegistryCloneHost {
-    // SAFETY: every value built from the host (resolvers, alias resolvers, checkers, extractors) lives in the
-    // update's scratch region or on the stack of `clone_registry`, which frees them before it returns, before the
-    // caller's host goes away; the finished registry holds no reference to any of them.
-    unsafe { std::mem::transmute::<&dyn RegistryCloneHost, &'static dyn RegistryCloneHost>(host) }
+// The module resolver over the clone host itself (`get_module_resolver` makes one for a package).
+fn new_host_module_resolver(host: &Arc<dyn RegistryCloneHost>) -> Arc<DefaultResolver<'static>> {
+    let host: Arc<dyn ResolutionHost> = Arc::<dyn RegistryCloneHost>::clone(host);
+    Arc::new(module::new_resolver(ResolverOptions::with_host(
+        ResolutionHostRef::Shared(host),
+        tsrs_core::empty_compiler_options(),
+    )))
 }
 
 // registry.go:433
@@ -706,7 +704,7 @@ type EntrypointsBuilder =
 
 // registry.go:524
 struct RegistryBuilder<'r> {
-    host: &'static dyn RegistryCloneHost,
+    host: Arc<dyn RegistryCloneHost>,
     base: &'r Registry,
 
     user_preferences: UserPreferences,
@@ -726,10 +724,10 @@ struct RegistryBuilder<'r> {
 }
 
 // registry.go:539
-fn new_registry_builder<'r>(
-    registry: &'r Registry,
-    host: &'static dyn RegistryCloneHost,
-) -> RegistryBuilder<'r> {
+fn new_registry_builder(
+    registry: &Registry,
+    host: Arc<dyn RegistryCloneHost>,
+) -> RegistryBuilder<'_> {
     RegistryBuilder {
         host,
         base: registry,
@@ -882,7 +880,7 @@ impl RegistryBuilder<'_> {
             }
         }
 
-        let host = self.host;
+        let host = Arc::clone(&self.host);
         let update_directory = |b: &mut RegistryBuilder,
                                 dir_path: &Path,
                                 dir_name: &str,
@@ -1125,7 +1123,7 @@ impl RegistryBuilder<'_> {
         // without exports). These packages need recursive directory search to discover
         // all auto-importable files, even when the preference is disabled.
         let mut all_deep_import_packages: Set<String> = Set::new();
-        let host = self.host;
+        let host = &self.host;
         self.projects.range(|entry| {
             let program = host.get_program_for_project(&entry.key());
             if let Some(program) = program {
@@ -1465,19 +1463,15 @@ impl RegistryBuilder<'_> {
                 }
             }
             if !root_files.is_empty() {
-                let module_resolver: &'static DefaultResolver =
-                    tsrs_core::alloc(module::new_resolver(ResolverOptions::new(
-                        self.host,
-                        tsrs_core::empty_compiler_options(),
-                    )));
+                let module_resolver = new_host_module_resolver(&self.host);
                 // Go collects `maps.Values(rootFiles)` (random order, nil files included; the checker skips nothing).
                 let files: Vec<P<SourceFile>> =
                     root_file_order.iter().filter_map(|f| root_files[f]).collect();
                 let alias_resolver = new_alias_resolver(
                     files,
                     FxHashMap::default(),
-                    self.host,
-                    module_resolver,
+                    Arc::clone(&self.host),
+                    Arc::clone(&module_resolver),
                     Arc::clone(&self.base.to_path),
                     Box::new(|_, _| {
                         // no-op
@@ -1500,12 +1494,12 @@ impl RegistryBuilder<'_> {
                     };
                     let source_file =
                         alias_resolver.get_source_file(&file_name).expect("nil source file");
-                    let fs = self.host.fs();
-                    let realpath: PathFunc = Arc::new(move |s: &str| fs.realpath(s));
+                    let host = Arc::clone(&self.host);
+                    let realpath: PathFunc = Arc::new(move |s: &str| host.fs().realpath(s));
                     let mut extractor = new_export_extractor(
                         &package_name,
                         &mut ch,
-                        module_resolver,
+                        &module_resolver,
                         Arc::clone(&self.base.to_path),
                         Some(realpath),
                     );
@@ -1689,9 +1683,7 @@ impl RegistryBuilder<'_> {
             self.host.fs().use_case_sensitive_file_names(),
         );
         result.bucket = Some(RegistryBucket::default());
-        let module_resolver: &'static DefaultResolver = tsrs_core::alloc(module::new_resolver(
-            ResolverOptions::new(self.host, tsrs_core::empty_compiler_options()),
-        ));
+        let module_resolver = new_host_module_resolver(&self.host);
         let program = self.host.get_program_for_project(project_id).unwrap();
         let project_root_path = (self.base.to_path)(program.get_current_directory());
         let symlink_cache = Some(program.get_symlink_cache());
@@ -1724,7 +1716,7 @@ impl RegistryBuilder<'_> {
                 let mut extractor = new_export_extractor(
                     "",
                     checker,
-                    module_resolver,
+                    &module_resolver,
                     Arc::clone(&self.base.to_path),
                     None,
                 );
@@ -1959,7 +1951,7 @@ impl RegistryBuilder<'_> {
         file_exclude_patterns: Option<&SpecMatcher>,
         extraction_cache: &mut FxHashMap<String, Arc<PerPackageExtractionResult>>,
     ) {
-        let (host, base) = (self.host, self.base);
+        let (host, base) = (&self.host, self.base);
         let regions: Mutex<Vec<Region>> = Mutex::new(Vec::new());
         let extracted = crate::concurrent::run_concurrently(
             extractions,
@@ -2001,7 +1993,7 @@ impl RegistryBuilder<'_> {
     // This runs once per unique realpath during the extraction phase.
     // Returns nil if the package has no extractable entrypoints.
     fn extract_package(
-        host: &'static dyn RegistryCloneHost,
+        host: &Arc<dyn RegistryCloneHost>,
         base: &Registry,
         ctx: &Context,
         package_json: impl Into<Option<P<InfoCacheEntry>>>,
@@ -2014,10 +2006,11 @@ impl RegistryBuilder<'_> {
         if !package_json.directory_exists {
             return None;
         }
-        let (to_realpath, to_symlink) =
-            get_package_realpath_funcs(host.fs(), package_json.package_directory);
-        let resolver: &'static DefaultResolver =
-            tsrs_core::alloc(get_module_resolver(host, Arc::clone(&to_realpath)));
+        let (to_realpath, to_symlink) = get_package_realpath_funcs(
+            CloneHostFS(Arc::clone(host)),
+            package_json.package_directory,
+        );
+        let resolver = Arc::new(get_module_resolver(host, Arc::clone(&to_realpath)));
         let mut package_entrypoints = resolver.get_entrypoints_from_package_json_info(
             package_json,
             package_name,
@@ -2103,8 +2096,8 @@ impl RegistryBuilder<'_> {
         let alias_resolver = new_alias_resolver(
             root_files,
             symlinks,
-            host,
-            resolver,
+            Arc::clone(host),
+            Arc::clone(&resolver),
             Arc::clone(&base.to_path),
             Box::new(move |source: P<SourceFile>, module_name: &str| {
                 on_failed_targets.lock().unwrap().add(module_name.to_string());
@@ -2124,7 +2117,7 @@ impl RegistryBuilder<'_> {
         let mut extractor = new_export_extractor(
             package_name,
             &mut ch,
-            resolver,
+            &resolver,
             Arc::clone(&base.to_path),
             Some(to_realpath),
         );

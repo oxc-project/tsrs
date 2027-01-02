@@ -527,7 +527,7 @@ impl Orchestrator {
             tsrs_core::memsplit::set_watch_session();
         }
         if self.frees_built_programs() {
-            // The declaration and JSON files every project shares go to regions of their own (`host::get_source_file`),
+            // The files projects share go to regions of their own (`host::get_source_file`),
             // bound there, so that freeing a project's program does not take their binder data with it.
             tsrs_compiler::bind_in_file_regions();
         }
@@ -771,6 +771,31 @@ impl Orchestrator {
                 };
             }
             order.pop();
+        }
+        // Keep only overlapping TypeScript roots in build-owned file regions. Retaining every
+        // project's private trees would defeat freeing each program after its build.
+        if self.frees_built_programs()
+            && tsrs_core::fast::enabled()
+            && order.len() > 1
+            && !self.opts.command.build_options.clean.is_true()
+            && !self.opts.command.build_options.dry.is_true()
+        {
+            let mut seen = FxHashSet::default();
+            let mut shared = FxHashSet::default();
+            for config in &order {
+                if let Some(resolved) = self.get_task(&self.to_path(config)).resolved_opt() {
+                    for name in resolved.get().file_names() {
+                        if !seen.insert(name.as_str())
+                            && tspath::has_implementation_ts_file_extension(name)
+                        {
+                            shared.insert(name.clone());
+                        }
+                    }
+                }
+            }
+            if !shared.is_empty() {
+                self.host().shared_ts_roots.set(shared).unwrap();
+            }
         }
         // tsrs-only (notes/mem-lazy-dts-members.md): cached declaration files are shared by all projects, so keep
         // their lists eager if any project checks them. Solution configs build no program. Forced members go to
@@ -2054,6 +2079,7 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
         cached_fs,
         extended_config_cache: Mutex::new(Arc::new(tsc::ExtendedConfigCache::default())),
         source_files: ParseCache::default(),
+        shared_ts_roots: OnceLock::new(),
         config_times: Mutex::new(FxHashMap::default()),
         resolved_references: ParseCache::default(),
         m_times: std::sync::RwLock::new(Arc::default()),

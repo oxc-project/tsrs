@@ -122,3 +122,34 @@ fn incremental_build_after_up_to_date_references() {
     assert!(text.contains("Building project 'c/tsconfig.json'"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// The first two projects can share a bound script after the first program is freed, but
+// strictness changes its diagnostics. The third needs a fresh tree with module scope.
+#[test]
+fn fast_build_keeps_shared_roots_alive_and_separates_module_detection() {
+    let dir = std::env::temp_dir().join(format!("tsrs-shared-roots-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("shared.ts"), "const value: number = null;").unwrap();
+    std::fs::write(dir.join("other.ts"), "const value = 1;").unwrap();
+    for (name, strict, detection) in
+        [("loose", false, "legacy"), ("strict", true, "legacy"), ("forced", true, "force")]
+    {
+        std::fs::write(
+            dir.join(format!("{name}.json")),
+            format!(
+                r#"{{"compilerOptions":{{"strict":{strict},"moduleDetection":"{detection}",
+                "noEmit":true,"types":[],"skipLibCheck":true}},"files":["shared.ts","other.ts"]}}"#
+            ),
+        )
+        .unwrap();
+    }
+    let out = build(
+        &dir,
+        &["loose.json", "strict.json", "forced.json", "--fast", "--force", "--pretty", "false"],
+    );
+    let text = stdout(&out);
+    assert_eq!(text.matches("error TS2451").count(), 4, "{text}");
+    assert_eq!(text.matches("error TS2322").count(), 2, "{text}");
+    assert_eq!(text.lines().count(), 6, "{text}");
+    std::fs::remove_dir_all(dir).unwrap();
+}

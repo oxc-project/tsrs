@@ -2,7 +2,6 @@ use std::sync::{Arc, Mutex};
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::SourceFile;
-use tsrs_checker::Checker;
 use tsrs_compiler::Program;
 use tsrs_core::P;
 use tsrs_core::tspath::{self, Path};
@@ -132,7 +131,6 @@ impl LanguageService {
     pub(crate) fn get_prepared_auto_import_view(
         &self,
         from_file: P<SourceFile>,
-        type_checker: &mut Checker,
     ) -> Result<autoimport::View, lsproto::Error> {
         let registry = self.host.auto_import_registry();
         let mut registry_file = from_file;
@@ -152,7 +150,6 @@ impl LanguageService {
             from_file,
             self.project_id.clone(),
             &self.program,
-            type_checker,
             self.user_preferences().module_specifier_preferences(),
         );
         Ok(view)
@@ -164,14 +161,12 @@ impl LanguageService {
     pub(crate) fn get_current_auto_import_view(
         &self,
         from_file: P<SourceFile>,
-        type_checker: &mut Checker,
     ) -> autoimport::View {
         autoimport::new_view(
             self.host.auto_import_registry(),
             from_file,
             self.project_id.clone(),
             &self.program,
-            type_checker,
             self.user_preferences().module_specifier_preferences(),
         )
     }

@@ -2,11 +2,13 @@
 // (tsrs_compiler checkerpool.rs `fast_build_builders`). --builders and --singleThreaded override either mode, and
 // --checkers alone turns the machine sizing off, so the builders stay at Go's 4.
 
+use std::sync::Arc;
+
 use tsrs_core::P;
 use tsrs_execute::build::orchestrator::{Options, Orchestrator, new_orchestrator};
 use tsrs_execute::tsc::System;
 
-fn orchestrator(args: &[&str]) -> &'static Orchestrator {
+fn orchestrator(args: &[&str]) -> Arc<Orchestrator> {
     let sys: &'static dyn System = Box::leak(Box::new(tsrs_execute::sys::new_system()));
     let host = tsrs_execute::execute::parse_config_host(sys);
     let args: Vec<String> = args.iter().map(|a| (*a).to_string()).collect();

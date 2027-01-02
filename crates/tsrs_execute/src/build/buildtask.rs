@@ -407,7 +407,7 @@ impl BuildTask {
     pub(crate) fn build_project(
         &'static self,
         ctx: &Context,
-        orchestrator: &'static Orchestrator,
+        orchestrator: &Orchestrator,
         path: &Path,
     ) {
         // Go defers unblockDownstream: a cancelled build releases its downstream tasks too.
@@ -418,7 +418,7 @@ impl BuildTask {
     fn build_project_worker(
         &'static self,
         ctx: &Context,
-        orchestrator: &'static Orchestrator,
+        orchestrator: &Orchestrator,
         path: &Path,
     ) {
         // Wait on upstream tasks to complete
@@ -854,12 +854,7 @@ impl BuildTask {
     }
 
     // buildtask.go:225
-    fn compile_and_emit(
-        &'static self,
-        ctx: &Context,
-        orchestrator: &'static Orchestrator,
-        path: &Path,
-    ) {
+    fn compile_and_emit(&'static self, ctx: &Context, orchestrator: &Orchestrator, path: &Path) {
         self.errors.lock().unwrap().clear();
         let build_options = &orchestrator.opts.command.build_options;
         if build_options.verbose.is_true() {
@@ -889,7 +884,7 @@ impl BuildTask {
         let builder = Arc::clone(&self.result.lock().unwrap().as_ref().unwrap().builder);
         let trace_builder = Arc::clone(&builder);
         let compiler_host: Arc<dyn tsrs_compiler::CompilerHost> = Arc::new(CompilerHostImpl {
-            host,
+            host: orchestrator.shared_host(),
             trace: tsc::get_trace_with_writer_from_sys(
                 Arc::new(move |t: &str| trace_builder.lock().unwrap().push_str(t)),
                 false,
@@ -989,7 +984,7 @@ impl BuildTask {
             tsrs_incremental::new_program(
                 Arc::clone(&program),
                 old_program.as_deref(),
-                Box::new(IncrementalHost(host)),
+                Box::new(IncrementalHost(orchestrator.shared_host())),
                 Some(std::time::Instant::now),
                 orchestrator.opts.testing.is_some(),
             )

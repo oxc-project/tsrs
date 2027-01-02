@@ -63,6 +63,10 @@ are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
     gone. A single CLI run still leaves its program to process exit (`mem::forget` of an `Arc`). This frees the
     program's heap data only: the handles into its regions are still `'static` (`P::get`), so a program kept past its
     regions must not be read.
+  - **Done for the build orchestrator.** `new_orchestrator` returns an `Arc<Orchestrator>` that owns its host and, for
+    an API build, its regions; the host refers back with a `Weak`. `free_api_orchestrator` is gone. As with
+    `Program`, results of an API build are `'static` handles into those regions and must not be read after the
+    orchestrator is dropped. A CLI build leaves the orchestrator to process exit.
   - **Done for the incremental snapshot.** `Program::snapshot` is an `Arc<Snapshot>`, shared with a program made from it
     for the same compiler program and, in the test harness, with the next program's `TestingData`. The fields that change
     after it is built are synchronized (`SyncCell`, `Mutex`), so the compiler checks that the signature job's thread may

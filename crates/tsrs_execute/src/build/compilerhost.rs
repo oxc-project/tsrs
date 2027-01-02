@@ -14,14 +14,14 @@ use tsrs_vfs::FS;
 use super::host::HostImpl;
 
 pub struct CompilerHostImpl {
-    pub(crate) host: &'static HostImpl,
+    pub(crate) host: Arc<HostImpl>,
     pub(crate) trace: Box<dyn Fn(&'static Message, &[&dyn std::fmt::Display]) + Send + Sync>,
     pub(crate) content_mapper_project: Option<Arc<dyn Project>>,
 }
 
 impl CompilerHost for CompilerHostImpl {
     fn fs(&self) -> &dyn FS {
-        CompilerHost::fs(self.host)
+        CompilerHost::fs(&*self.host)
     }
 
     fn default_library_path(&self) -> &str {
@@ -29,7 +29,7 @@ impl CompilerHost for CompilerHostImpl {
     }
 
     fn get_current_directory(&self) -> &str {
-        CompilerHost::get_current_directory(self.host)
+        CompilerHost::get_current_directory(&*self.host)
     }
 
     fn trace(&self, msg: &'static Message, args: &[&dyn std::fmt::Display]) {

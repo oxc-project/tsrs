@@ -85,6 +85,16 @@ func startSubprocessWorker() (*subprocessWorker, error) {
 	return w, nil
 }
 
+// exitStatus describes how the process ended by itself. Its stdout closes just before Wait returns.
+func (w *subprocessWorker) exitStatus() string {
+	select {
+	case <-w.finished:
+		return w.cmd.ProcessState.String()
+	case <-time.After(time.Second):
+		return "still running"
+	}
+}
+
 func (w *subprocessWorker) close(kill bool) error {
 	w.closeOnce.Do(func() {
 		if kill {

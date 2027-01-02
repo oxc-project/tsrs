@@ -31,6 +31,7 @@ jobs:
       run: ${{ steps.clef.outputs.run }}
       reason: ${{ steps.clef.outputs.reason }}
       projects: ${{ steps.plan.outputs.projects }}
+      groups: ${{ steps.plan.outputs.groups }}
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
@@ -47,7 +48,11 @@ jobs:
       - name: Plan benchmark shards
         if: steps.clef.outputs.run == 'true'
         id: plan
-        run: echo "projects=$(node bench/bench.mjs plan --projects all | jq -c .projects)" >> "$GITHUB_OUTPUT"
+        run: |
+          projects=$(node bench/bench.mjs plan --projects all | jq -c .projects)
+          groups=$(node bench/wallclock.mjs plan)
+          echo "projects=$projects" >> "$GITHUB_OUTPUT"
+          echo "groups=$groups" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build release benchmarks
@@ -310,22 +315,21 @@ jobs:
           key: ${{ steps.project-cache.outputs.cache-primary-key }}
 
   compare:
-    name: Compare PR (${{ matrix.project }}, ${{ matrix.mode }})
+    name: Compare PR (${{ matrix.group.name }})
     needs: [decide, build]
     if: github.event_name == 'pull_request' && needs.build.outputs.identical == 'false'
-    # Each project/mode pair has a dedicated runner.
+    # Expensive project/mode pairs have a dedicated runner. Short pairs share one, which measures them in turn: see
+    # planGroups in bench/wallclock.mjs.
     runs-on: nscloud-ubuntu-24.04-amd64-8x16
     timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        project: ${{ fromJSON(needs.decide.outputs.projects || '[]') }}
-        mode: [check, incremental]
+        group: ${{ fromJSON(needs.decide.outputs.groups || '[]') }}
     permissions:
       contents: read
     env:
-      PROJECT: ${{ matrix.project }}
-      MODE: ${{ matrix.mode }}
+      PAIRS: ${{ toJSON(matrix.group.pairs) }}
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
@@ -357,15 +361,15 @@ jobs:
 
       - name: Compare main and PR with Hyperfine
         run: |
-          node bench/wallclock.mjs measure --project "$PROJECT" --mode "$MODE" \
+          node bench/wallclock.mjs measure-group --pairs "$PAIRS" \
             --base "$RUNNER_TEMP/benchmark-binaries/base/tsrs" \
             --head "$RUNNER_TEMP/benchmark-binaries/head/tsrs" \
-            --out "$RUNNER_TEMP/wallclock-results/$PROJECT.$MODE.json" --runs 10
+            --out-dir "$RUNNER_TEMP/wallclock-results" --work-root bench/.work/pairs --runs 10
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: wallclock-results-${{ matrix.project }}-${{ matrix.mode }}
+          name: wallclock-results-${{ strategy.job-index }}
           path: ${{ runner.temp }}/wallclock-results
           if-no-files-found: ignore
           retention-days: 7
@@ -515,6 +519,13 @@ jobs:
             --decision "$DECISION" --identical "$IDENTICAL" --reason "$REASON" \
             --results "$RUNNER_TEMP/wallclock-joined.json" \
             --lint "$LINT" --lint-results "$RUNNER_TEMP/lint-results/lint.json"
+
+      # After the comment, which shows the results that did arrive.
+      - name: Check that every planned comparison has a result
+        if: needs.build.outputs.identical == 'false' && needs.compare.result != 'cancelled'
+        env:
+          PLAN: ${{ needs.decide.outputs.groups }}
+        run: node bench/wallclock.mjs verify --groups "$PLAN" --results "$RUNNER_TEMP/wallclock-joined.json"
 
   publish-measure:
     name: Measure compilers (${{ matrix.project }})

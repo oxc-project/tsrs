@@ -115,3 +115,13 @@ test('a comparison group continues after failures and reports them', async () =>
   assert.deepEqual(failures, ['throws, check', 'silent, check']);
   assert.deepEqual(Object.keys(durations), ['good.check']);
 });
+
+test('the benchmark workflow runs the planned groups and checks their results', async () => {
+  const workflow = await readFile(new URL('../.github/workflows/benchmark.yml', import.meta.url), 'utf8');
+  const job = name => workflow.match(new RegExp(`^  ${name}:\\n(?:(?:    .*)?\\n)+`, 'm'))[0];
+  assert.match(job('decide'), /groups=\$\(node bench\/wallclock\.mjs plan\)/);
+  assert.match(job('compare'), /^        group: \$\{\{ fromJSON\(needs\.decide\.outputs\.groups /m);
+  assert.doesNotMatch(job('compare'), /^        (?:project|mode):/m);
+  assert.match(job('compare'), /wallclock\.mjs measure-group --pairs "\$PAIRS"/);
+  assert.match(job('report'), /wallclock\.mjs verify --groups "\$PLAN"/);
+});

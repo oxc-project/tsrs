@@ -20,7 +20,7 @@ use super::parts::{
     Different, Name, Names, declared_names, is_in_order, name_of, stands_for_all_names, used_names,
 };
 use super::shape::{self, Shape, module_file};
-use super::{OldState, ProgramFacts, declares_ambient_module, has_shape};
+use super::{OldState, ProgramFacts, ambient_module_names, declares_ambient_module, has_shape};
 
 /// What a change since the old state affects.
 #[derive(Default)]
@@ -112,6 +112,12 @@ fn reached_files(
     if old_snapshot.file_order != snapshot.file_order {
         let deleted = old_snapshot.file_order.iter().filter(|path| source_file(path).is_none());
         next.extend(deleted.map(|path| (path.clone(), Names::All)));
+    }
+    let keeps_order = old_snapshot.file_order == snapshot.file_order
+        || is_in_order(&old_snapshot.file_order, &snapshot.file_order);
+    if !keeps_order {
+        let reordered = reordered_modules(program, facts, &old_snapshot.file_order)?;
+        next.extend(reordered.into_iter().map(|path| (path.clone(), Names::All)));
     }
 
     // The modules that a file adds to can change without a change of the file.
@@ -221,7 +227,7 @@ fn reached_files(
 
     // The types of a union without names are in the order of the files that they are declared in. A type error can be
     // about the first one, without the others.
-    if !is_in_order(&old_snapshot.file_order, &snapshot.file_order) {
+    if !keeps_order {
         let shows_order = |entry: &Entry| {
             entry.frames.iter().any(|frame| !frame.is_rule_report() || frame.shows_union())
         };
@@ -238,8 +244,12 @@ fn reached_files(
     if old_snapshot.file_order != snapshot.file_order
         || old_snapshot.canonical_check_signature.get() != snapshot.canonical_check_signature.get()
     {
-        let augmented: FxHashSet<&Path> =
-            facts.reach.iter().flat_map(|(path, targets)| targets.iter().chain([path])).collect();
+        let augmented: FxHashSet<&Path> = facts
+            .augmented
+            .iter()
+            .flat_map(|(path, to)| to.files.iter().chain([path]))
+            .chain(facts.reach.keys())
+            .collect();
         let shares_interface = |path: &Path| {
             snapshot.file_infos.load(path).is_some_and(|info| {
                 info.declares_interface != Some(false)
@@ -251,6 +261,55 @@ fn reached_files(
         affected.extend(snapshot.file_order.iter().filter(|path| shares_interface(path)).cloned());
     }
     Some(affected)
+}
+
+/// The modules that several files augment, if the relative order of those files changed. The overloads of the last file
+/// come first, and the references of the files that use the module stay the same. `None` stands for every file: the order
+/// changed for an ambient module.
+fn reordered_modules<'a>(
+    program: &Program,
+    facts: &'a ProgramFacts,
+    old_order: &[Path],
+) -> Option<Vec<&'a Path>> {
+    /// A target that declarations from several files are merged into.
+    #[derive(Clone, Copy, PartialEq, Eq, Hash)]
+    enum Merged<'a> {
+        Ambient(&'a str),
+        /// Any module: an ambient one can export from another, and an alias leads to one.
+        AugmentedAny,
+        Augmented(&'a Path),
+    }
+
+    let old_indexes: FxHashMap<&Path, usize> =
+        old_order.iter().enumerate().map(|(index, path)| (path, index)).collect();
+    // The highest old index of the files so far.
+    let mut last_indexes: FxHashMap<Merged<'_>, usize> = FxHashMap::default();
+    let mut reordered = Vec::new();
+    for &file in program.get_source_files() {
+        let Some(&index) = old_indexes.get(file.path()) else { continue };
+        let ambient = ambient_module_names(file)
+            .flat_map(|name| facts.ambient_modules.overlapping(name))
+            .map(Merged::Ambient);
+        let augmented = facts.augmented.get(file.path());
+        let merged = ambient
+            .chain(
+                augmented
+                    .filter(|to| to.has_ambient || facts.adds_alias)
+                    .map(|_| Merged::AugmentedAny),
+            )
+            .chain(augmented.iter().flat_map(|to| &to.files).map(Merged::Augmented));
+        for merged in merged {
+            let last = last_indexes.entry(merged).or_insert(index);
+            if *last <= index {
+                *last = index;
+            } else if let Merged::Augmented(path) = merged {
+                reordered.push(path);
+            } else {
+                return None;
+            }
+        }
+    }
+    Some(reordered)
 }
 
 fn sorted(mut files: Vec<P<SourceFile>>) -> Vec<P<SourceFile>> {

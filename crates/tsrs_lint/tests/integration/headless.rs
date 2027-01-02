@@ -2315,6 +2315,101 @@ fn no_deprecated_skips_primitive_intersections_in_object_literal_contexts() {
 }
 
 #[test]
+fn no_deprecated_ignores_an_object_literals_own_and_unrelated_contextual_types() {
+    let file = std::env::current_dir()
+        .unwrap()
+        .join("target/lint-deprecated-own-literal/virtual.ts")
+        .to_string_lossy()
+        .into_owned();
+    // Reported diagnostic descriptions.
+    let reported = |source: &str| -> Vec<String> {
+        let payload = protocol::object([
+            ("version", Value::Integer(2)),
+            (
+                "configs",
+                Value::Array(vec![protocol::object([
+                    ("file_paths", Value::Array(vec![Value::String(file.clone())])),
+                    (
+                        "rules",
+                        Value::Array(vec![protocol::object([(
+                            "name",
+                            Value::String("no-deprecated".into()),
+                        )])]),
+                    ),
+                ])]),
+            ),
+            (
+                "source_overrides",
+                Value::Object(
+                    std::iter::once((file.clone(), Value::String(source.into()))).collect(),
+                ),
+            ),
+        ]);
+        let (status, frames) = run(&payload, &[]);
+        assert_eq!(status, 0, "{source}: {frames:?}");
+        frames
+            .iter()
+            .map(|(_, frame)| {
+                let Value::Object(diagnostic) = frame else { panic!("{frame:?}") };
+                let Value::Object(message) = &diagnostic["message"] else { panic!("{frame:?}") };
+                let Value::String(description) = &message["description"] else {
+                    panic!("{frame:?}")
+                };
+                description.clone()
+            })
+            .collect()
+    };
+    let legacy = "interface Legacy {\n  /** @deprecated use status */\n  code: number;\n  name: string;\n}\ndeclare const legacy: Legacy;\ndeclare function each<T>(cases: readonly T[]): T;\n";
+    let code = "`code` is deprecated. use status";
+    let old = "`old` is deprecated. use fresh";
+
+    // The literal isn't a `Legacy`: inference only puts the two in one union.
+    for call in [
+        "each([legacy, { code: 500 }]);",
+        "each([legacy, { code: 500 }, { code: 501 }]);",
+        "declare function rows<T extends any[] | [any]>(cases: readonly T[]): T;\nrows([['a', legacy], ['b', { code: 500 }]]);",
+    ] {
+        assert_eq!(reported(&format!("{legacy}{call}\n")), Vec::<String>::new(), "{call}");
+    }
+    // These literals can be a `Legacy`, so they set the deprecated property.
+    for call in [
+        "each([legacy, { code: 500, name: 'x' }]);",
+        "const one: Legacy = { code: 500, name: 'x' };",
+        "const either: Legacy | { other: string } = { code: 500, name: 'x' };",
+        "const extra: Legacy | Record<string, unknown> = { code: 500, name: 'x', extra: 1 };",
+        "declare const base: { code?: number; name: string };\nconst spread: Legacy | { extra: boolean } = { code: 500, ...base, extra: true };",
+        "declare const base: { code?: number; name: string } | { name: string };\nconst spread: Legacy | { extra: boolean } = { code: 500, ...base, extra: true };",
+    ] {
+        assert_eq!(reported(&format!("{legacy}{call}\n")), [code], "{call}");
+    }
+
+    // These can match `Old`, so `code` is still reported as deprecated.
+    let kinds = "interface Old {\n  kind: 'old';\n  /** @deprecated use status */\n  code: number;\n}\ninterface New {\n  kind: 'new';\n  code: number;\n}\ntype Open = Old | New | Record<string, unknown>;\n";
+    for literal in [
+        "declare const kind: 'old' | 'new';\nconst x: Open = { kind, code: 1 };",
+        "declare const base: { kind: 'old' } | { kind: 'new' };\nconst x: Open = { ...base, code: 1 };",
+        "declare const base: { kind: 'old' } | { kind: 'new' };\nconst x: Open = { ...base, code: 1, extra: true };",
+        "const x: Open = { kind: 'old', code: 1 };",
+    ] {
+        assert_eq!(reported(&format!("{kinds}{literal}\n")), [code], "{literal}");
+    }
+    let source = format!("{kinds}const x: Open = {{ kind: 'new', code: 1 }};\n");
+    assert_eq!(reported(&source), Vec::<String>::new());
+
+    // A `@deprecated` tag inside the literal shouldn't flag the declaration itself; reading the
+    // property later still reports.
+    for parameter in ["P", "P | { props: P }", "Readonly<P>", "P & { extra?: number }"] {
+        let source = format!(
+            "declare function define<P extends object>(props: {parameter}): P;\nconst made = define({{\n  /** @deprecated use fresh */\n  old: 1,\n  fresh: 2,\n}});\nexport const read = made.old;\n"
+        );
+        assert_eq!(reported(&source), [old], "{parameter}");
+    }
+    // The same property is also deprecated where the parameter type declares it.
+    let source = "interface Options {\n  /** @deprecated use fresh */\n  old?: number;\n}\ndeclare function define<P extends object>(props: P & Options): void;\ndefine({ old: 1 });\n";
+    assert_eq!(reported(source), [old]);
+}
+
+#[test]
 fn no_duplicate_type_constituents_obeys_options_and_fix_flags_with_unicode() {
     let file = std::env::current_dir()
         .unwrap()

@@ -652,7 +652,7 @@ impl Checker {
     }
 
     // checker.go:28629
-    pub(crate) fn get_regular_type_of_object_literal(&mut self, t: P<Type>) -> P<Type> {
+    pub fn get_regular_type_of_object_literal(&mut self, t: P<Type>) -> P<Type> {
         if !(is_object_literal_type(t) && t.object_flags().intersects(ObjectFlags::FreshLiteral)) {
             return t;
         }

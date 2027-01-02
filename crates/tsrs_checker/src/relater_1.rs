@@ -169,7 +169,7 @@ impl Checker {
     }
 
     // relater.go:161
-    pub(crate) fn is_type_comparable_to(&mut self, source: P<Type>, target: P<Type>) -> bool {
+    pub fn is_type_comparable_to(&mut self, source: P<Type>, target: P<Type>) -> bool {
         let relation = self.comparable_relation;
         self.is_type_related_to(source, target, relation)
     }

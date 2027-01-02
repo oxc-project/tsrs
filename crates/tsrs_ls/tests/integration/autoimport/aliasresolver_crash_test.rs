@@ -6,7 +6,7 @@ use tsrs_core::context::Context;
 use tsrs_core::tspath::Path;
 use tsrs_core::{P, ScriptKind};
 use tsrs_module::packagejson::InfoCacheEntry;
-use tsrs_module::{ResolutionHost, ResolverOptions};
+use tsrs_module::{ResolutionHost, ResolutionHostRef, ResolverOptions};
 use tsrs_vfs::{FS, vfstest};
 
 use tsrs_ls::autoimport::aliasresolver::new_alias_resolver;
@@ -27,10 +27,10 @@ impl ResolutionHost for FakeCloneHost {
 }
 
 impl RegistryCloneHost for FakeCloneHost {
-    fn get_default_project(&self, _path: &Path) -> (Option<ProjectID>, Option<&'static Program>) {
+    fn get_default_project(&self, _path: &Path) -> (Option<ProjectID>, Option<Arc<Program>>) {
         (None, None)
     }
-    fn get_program_for_project(&self, _project_id: &ProjectID) -> Option<&'static Program> {
+    fn get_program_for_project(&self, _project_id: &ProjectID) -> Option<Arc<Program>> {
         None
     }
     fn get_package_json(&self, _file_name: &str) -> P<InfoCacheEntry> {
@@ -56,7 +56,7 @@ fn test_alias_resolver_get_diagnostics_does_not_panic() {
         "declare function f(arg: { a: string }): () => void;\nexport const x = f({ a: 1 });\n";
 
     let fs = vfstest::from_map([(file_name, text)], true /*useCaseSensitiveFileNames*/);
-    let host: &'static FakeCloneHost = Box::leak(Box::new(FakeCloneHost { fs: Box::new(fs) }));
+    let host = Arc::new(FakeCloneHost { fs: Box::new(fs) });
 
     let source_file = tsrs_parser::parse_source_file(
         SourceFileParseOptions {
@@ -69,10 +69,11 @@ fn test_alias_resolver_get_diagnostics_does_not_panic() {
     );
     tsrs_binder::bind_source_file(source_file);
 
-    let resolver = Box::leak(Box::new(tsrs_module::new_resolver(ResolverOptions::new(
-        host,
+    let resolution_host: Arc<dyn ResolutionHost> = Arc::<FakeCloneHost>::clone(&host);
+    let resolver = Arc::new(tsrs_module::new_resolver(ResolverOptions::with_host(
+        ResolutionHostRef::Shared(resolution_host),
         tsrs_core::empty_compiler_options(),
-    ))));
+    )));
     let r = new_alias_resolver(
         vec![source_file],
         rustc_hash::FxHashMap::default(),
@@ -81,9 +82,7 @@ fn test_alias_resolver_get_diagnostics_does_not_panic() {
         Arc::new(|f: &str| Path::from(f)),
         Box::new(|_, _| {}),
     );
-    let r = Box::leak(Box::new(r));
-
-    let mut ch = tsrs_checker::new_checker(r);
+    let mut ch = tsrs_checker::new_checker(Arc::new(r));
 
     // Type-checking this file's diagnostics must not panic.
     ch.get_diagnostics_exported(&Context::background(), source_file);

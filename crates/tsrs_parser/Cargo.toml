@@ -1,6 +1,6 @@
 [package]
 name = "tsrs_parser"
-version = "7.1.0"
+version = "7.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -26,6 +26,9 @@ bitflags.workspace = true
 [dev-dependencies]
 tsrs_vfs.workspace = true
 mimalloc-safe.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+libc.workspace = true
 
 # As in tsrs_lint: without this, a separate build crashes on ARMv8.0 CPUs (issue #1457).
 [target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dev-dependencies]

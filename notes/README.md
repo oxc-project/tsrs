@@ -63,7 +63,7 @@ starting another experiment.
 | Emit scratch lifetimes | [Per-file emit regions](mem-emit-regions.md) |
 | Shared checker graphs, an opt-in experiment | [Shared-graph design and measurements](spike-shared-graph.md) |
 | Persisting parse and bind results, a deferred design | [Persisted front end](../docs/PERSISTED_FRONTEND.md) |
-| Release build optimization | [PGO](perf-pgo.md), [build configuration](perf-build-level.md) and [the linux-arm64 PGO copy loop](perf-arm64-pgo-bolt.md) |
+| Release build optimization | [PGO](perf-pgo.md), [build configuration](perf-build-level.md), [the linux-arm64 PGO copy loop](perf-arm64-pgo-bolt.md) and [the musl binaries](perf-musl-pgo-bolt.md) |
 | Decimal number parsing | [Rust decimal parsing](rust-decimal-parsing.md) |
 
 ## Correctness and ownership
@@ -125,8 +125,10 @@ Every note is listed once below by subject. The links above are suggested starti
 - [perf-checker-inline-cold](perf-checker-inline-cold.md)
 - [perf-checker-single-base-flag](perf-checker-single-base-flag.md)
 - [perf-derived-variance](perf-derived-variance.md)
+- [perf-exact-keyof-memo](perf-exact-keyof-memo.md)
 - [perf-flow-union-inference](perf-flow-union-inference.md)
 - [perf-heavy-files-infer-memo](perf-heavy-files-infer-memo.md)
+- [perf-indexed-access-actual-type](perf-indexed-access-actual-type.md)
 - [perf-mapped-tuple-set](perf-mapped-tuple-set.md)
 - [perf-regress-catchup](perf-regress-catchup.md)
 - [perf-shared-tuple-elements](perf-shared-tuple-elements.md)
@@ -134,7 +136,9 @@ Every note is listed once below by subject. The links above are suggested starti
 - [perf-symbol-map-lookups](perf-symbol-map-lookups.md)
 - [perf-t3code-instantiation](perf-t3code-instantiation.md)
 - [perf-tsgo-can1357-speedups](perf-tsgo-can1357-speedups.md)
+- [perf-union-cache-default](perf-union-cache-default.md)
 - [perf-union-inference](perf-union-inference.md)
+- [perf-undefined-discriminants](perf-undefined-discriminants.md)
 - [perf-union-type-facts](perf-union-type-facts.md)
 
 ### Checker scheduling and parallelism
@@ -148,6 +152,7 @@ Every note is listed once below by subject. The links above are suggested starti
 - [perf-clustered-assignment](perf-clustered-assignment.md)
 - [perf-deep-files](perf-deep-files.md)
 - [perf-default-checkers-16](perf-default-checkers-16.md)
+- [perf-default-checkers-few-cores](perf-default-checkers-few-cores.md)
 - [perf-default-checkers-small-machines](perf-default-checkers-small-machines.md)
 - [perf-fast-audit-20261027](perf-fast-audit-20261027.md)
 - [perf-heavy-files](perf-heavy-files.md)
@@ -158,6 +163,7 @@ Every note is listed once below by subject. The links above are suggested starti
 
 - [perf-front-end-fixed-costs](perf-front-end-fixed-costs.md)
 - [perf-frontend-64](perf-frontend-64.md)
+- [perf-realpath-per-directory](perf-realpath-per-directory.md)
 - [perf-jsdoc-parser](perf-jsdoc-parser.md)
 - [perf-parse](perf-parse.md)
 - [perf-parse-heap-faults](perf-parse-heap-faults.md)
@@ -170,6 +176,7 @@ Every note is listed once below by subject. The links above are suggested starti
 - [perf-serial-collect](perf-serial-collect.md)
 - [perf-serial-load](perf-serial-load.md)
 - [perf-serial-steps](perf-serial-steps.md)
+- [perf-small-projects](perf-small-projects.md)
 - [perf-vfs-lightweight-metadata](perf-vfs-lightweight-metadata.md)
 - [perf-vfs-probes](perf-vfs-probes.md)
 - [speed-frontend](speed-frontend.md)
@@ -269,6 +276,7 @@ Every note is listed once below by subject. The links above are suggested starti
 - [perf-icount-hillclimb](perf-icount-hillclimb.md)
 - [perf-icount-round4](perf-icount-round4.md)
 - [perf-mimalloc-safe](perf-mimalloc-safe.md)
+- [perf-musl-pgo-bolt](perf-musl-pgo-bolt.md)
 - [perf-pgo](perf-pgo.md)
 - [perf-pgo-fast-training](perf-pgo-fast-training.md)
 - [perf-probes-2026-10-05](perf-probes-2026-10-05.md)

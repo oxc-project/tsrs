@@ -90,9 +90,9 @@ impl Drop for SnapshotData {
 
 impl SnapshotData {
     /// Go `snapshotData.getProgram`.
-    pub fn get_program(&self, project_handle: ProjectHandle) -> ApiResult<&'static Program> {
+    pub fn get_program(&self, project_handle: ProjectHandle) -> ApiResult<Arc<Program>> {
         let proj = self.get_project(project_handle)?;
-        proj.get_program().ok_or_else(|| ApiError::client("project has no program"))
+        proj.get_program().cloned().ok_or_else(|| ApiError::client("project has no program"))
     }
 
     /// Go `snapshotData.getProject`.
@@ -642,6 +642,19 @@ impl Session {
 }
 
 impl Handler for Session {
+    fn handle_nested_request(
+        &self,
+        method: &str,
+        params: &[u8],
+        depth: u32,
+    ) -> ApiResult<Response> {
+        // tsrs-only: a sync-mode request sent from a client callback runs on the thread of the request that made the
+        // callback, inside its arena region (`scratch`, a project's build). What this request stores in the session
+        // outlives that region.
+        let _outer = (depth > 0).then(tsrs_core::arena::enter_thread_arena);
+        self.handle_request(method, params)
+    }
+
     fn handle_request(&self, method: &str, params: &[u8]) -> ApiResult<Response> {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.dispatch(method, params)

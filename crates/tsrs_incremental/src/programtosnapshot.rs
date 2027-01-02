@@ -18,12 +18,21 @@ use crate::snapshot::{
 
 // programtosnapshot.go:16
 pub fn program_to_snapshot(
-    program: &'static CompilerProgram,
-    old_program: Option<P<Program>>,
+    program: &CompilerProgram,
+    old_program: Option<&Program>,
     hash_with_text: bool,
 ) -> P<Snapshot> {
+    program_to_snapshot_with_options(program, old_program, hash_with_text, true)
+}
+
+pub fn program_to_snapshot_with_options(
+    program: &CompilerProgram,
+    old_program: Option<&Program>,
+    hash_with_text: bool,
+    include_ambient_references: bool,
+) -> P<Snapshot> {
     if let Some(old_program) = old_program
-        && old_program.program.is_some_and(|p| std::ptr::eq(p, program))
+        && old_program.program.as_deref().is_some_and(|p| std::ptr::eq(p, program))
     {
         return old_program.snapshot;
     }
@@ -39,6 +48,7 @@ pub fn program_to_snapshot(
         program,
         old_program,
         snapshot,
+        include_ambient_references,
         global_file_removed: false,
         has_deleted_files: false,
         global_scope_lost: false,
@@ -68,10 +78,11 @@ struct FileChange {
     declares_interface_before_or_after: bool,
 }
 
-struct ToProgramSnapshot {
-    program: &'static CompilerProgram,
-    old_program: Option<P<Program>>,
+struct ToProgramSnapshot<'a> {
+    program: &'a CompilerProgram,
+    old_program: Option<&'a Program>,
     snapshot: P<Snapshot>,
+    include_ambient_references: bool,
     global_file_removed: bool,
     // Files of the old state that the new program does not have (compute_program_file_changes).
     has_deleted_files: bool,
@@ -124,7 +135,7 @@ pub fn global_file_order_changed(old_snapshot: &Snapshot, new_snapshot: &Snapsho
     false
 }
 
-impl ToProgramSnapshot {
+impl ToProgramSnapshot<'_> {
     // programtosnapshot.go:50
     fn reuse_from_old_program(&self) {
         if let Some(old_program) = self.old_program {
@@ -203,7 +214,7 @@ impl ToProgramSnapshot {
         // Files of the old state that the new program does not have.
         let mut deleted_files: rustc_hash::FxHashSet<Path> = rustc_hash::FxHashSet::default();
         if let Some(old) = old
-            && !self.old_program.and_then(|p| p.program).is_some_and(|old_program| {
+            && !self.old_program.and_then(|p| p.program.as_deref()).is_some_and(|old_program| {
                 same_file_paths(old_program, self.program, old.file_infos.size())
             })
         {
@@ -218,7 +229,7 @@ impl ToProgramSnapshot {
         self.has_deleted_files = !deleted_files.is_empty();
         // The file of each path in the old compiler program, to reuse the versions of the files the new program shares
         // with it (`reused_version`).
-        let old_compiler_program = self.old_program.and_then(|p| p.program);
+        let old_compiler_program = self.old_program.and_then(|p| p.program.as_deref());
         let shared_ambient_paths = SharedAmbientPaths::default();
         // tsrs-only: in a program `reuse_program` made from the old state's program, the files it did not reparse keep
         // their references. A file's references are the files declaring the module symbols of its imports and module
@@ -234,6 +245,14 @@ impl ToProgramSnapshot {
         };
         let new_options = self.snapshot.options();
         let canonical_diagnostics = self.program.uses_canonical_diagnostics();
+        let include_ambient_references = self.include_ambient_references;
+        let empty_ambient_module_files: AmbientModuleFiles =
+            Arc::new((Vec::new(), rustc_hash::FxHashSet::default(), Arc::new(Set::default())));
+        let needs_checker_references = |file: P<SourceFile>| {
+            include_ambient_references
+                || !file.imports().is_empty()
+                || !file.module_augmentations().is_empty()
+        };
         // programtosnapshot.go:91: Go queues the per-file work on a work group and lets each function store into the
         // snapshot's sync maps. Here the per-file work runs on the program's worker pool and only reads shared state;
         // its results are stored in file order afterwards, so the maps are filled in the same order as a sequential run.
@@ -268,9 +287,22 @@ impl ToProgramSnapshot {
                 old_references.clone()
             } else {
                 let checker_references = checker_references.unwrap_or_else(|| {
+                    if !needs_checker_references(file) {
+                        return CheckerReferences {
+                            import_files: Vec::new(),
+                            augmentation_files: Vec::new(),
+                            ambient_module_files: Arc::clone(&empty_ambient_module_files),
+                        };
+                    }
                     let mut checker =
                         self.program.get_type_checker_for_file_exclusive(&Context::default(), file);
-                    checker_references_of(file, &mut checker, &ambient_module_files_by_checker)
+                    checker_references_of(
+                        file,
+                        &mut checker,
+                        &ambient_module_files_by_checker,
+                        include_ambient_references,
+                        &empty_ambient_module_files,
+                    )
                 });
                 referenced_files_of(
                     self.program,
@@ -384,21 +416,28 @@ impl ToProgramSnapshot {
                 // work on the worker pool. Without a pool of its own the program locks per file.
                 let checker_references: Vec<std::sync::OnceLock<CheckerReferences>> =
                     files.iter().map(|_| std::sync::OnceLock::new()).collect();
-                let looked_up: Vec<usize> =
-                    (0..files.len()).filter(|&i| !keeps_references(files[i])).collect();
+                let looked_up: Vec<usize> = (0..files.len())
+                    .filter(|&i| !keeps_references(files[i]) && needs_checker_references(files[i]))
+                    .collect();
                 let looked_up_files: Vec<P<SourceFile>> =
                     looked_up.iter().map(|&i| files[i]).collect();
-                let batched = self.program.for_each_checker_group(
-                    &tsrs_compiler::Context::default(),
-                    &looked_up_files,
-                    |checker, j, file| {
-                        let _ = checker_references[looked_up[j]].set(checker_references_of(
-                            file,
-                            checker,
-                            &ambient_module_files_by_checker,
-                        ));
-                    },
-                );
+                let batched = if looked_up_files.is_empty() {
+                    true
+                } else {
+                    self.program.for_each_checker_group(
+                        &tsrs_compiler::Context::default(),
+                        &looked_up_files,
+                        |checker, j, file| {
+                            let _ = checker_references[looked_up[j]].set(checker_references_of(
+                                file,
+                                checker,
+                                &ambient_module_files_by_checker,
+                                include_ambient_references,
+                                &empty_ambient_module_files,
+                            ));
+                        },
+                    )
+                };
                 let checker_references: Vec<Option<CheckerReferences>> = checker_references
                     .into_iter()
                     .map(|r| if batched { r.into_inner() } else { None })
@@ -406,7 +445,7 @@ impl ToProgramSnapshot {
                 if !batched {
                     // Create the checker pool before the parallel loop: its lazy initialization runs on the worker pool, and a
                     // worker that steals another file's function while initializing would re-enter the pool's OnceLock.
-                    if let Some(&first) = files.first() {
+                    if let Some(&first) = looked_up_files.first() {
                         drop(
                             self.program
                                 .get_type_checker_for_file_exclusive(&Context::default(), first),
@@ -732,6 +771,8 @@ fn checker_references_of(
     file: P<SourceFile>,
     checker: &mut Checker,
     ambient_module_files_by_checker: &AmbientModuleFilesByChecker,
+    include_ambient_references: bool,
+    empty_ambient_module_files: &AmbientModuleFiles,
 ) -> CheckerReferences {
     let mut import_files: Vec<P<SourceFile>> = Vec::new();
     let mut augmentation_files: Vec<P<SourceFile>> = Vec::new();
@@ -750,29 +791,36 @@ fn checker_references_of(
             module_name,
         );
     }
-    // From ambient modules. A checker's ambient modules and their declarations are fixed once it is initialized,
-    // so their declaring files are collected once per checker and only filtered per file.
-    let key = std::ptr::from_ref::<Checker>(&*checker) as usize;
-    let declaring_files = ambient_module_files_by_checker.lock().unwrap().get(&key).cloned();
-    let ambient_module_files = declaring_files.unwrap_or_else(|| {
-        let mut declaring_files = Vec::new();
-        let mut seen: rustc_hash::FxHashSet<P<SourceFile>> = rustc_hash::FxHashSet::default();
-        declaring_files.extend(
-            checker
-                .get_ambient_modules()
-                .into_iter()
-                .flat_map(|ambient_module| ambient_module.declarations().iter().copied())
-                .filter_map(ast::get_source_file_of_node)
-                .filter(|&file| seen.insert(file)),
-        );
-        let mut paths = Set::default();
-        paths.m.reserve(declaring_files.len());
-        paths.m.extend(declaring_files.iter().map(|f| f.path().clone()));
-        let declaring_files =
-            std::sync::Arc::new((declaring_files, seen, std::sync::Arc::new(paths)));
-        ambient_module_files_by_checker.lock().unwrap().insert(key, Arc::clone(&declaring_files));
-        declaring_files
-    });
+    let ambient_module_files = if include_ambient_references {
+        // From ambient modules. A checker's ambient modules and their declarations are fixed once it is initialized,
+        // so their declaring files are collected once per checker and only filtered per file.
+        let key = std::ptr::from_ref::<Checker>(&*checker) as usize;
+        let declaring_files = ambient_module_files_by_checker.lock().unwrap().get(&key).cloned();
+        declaring_files.unwrap_or_else(|| {
+            let mut declaring_files = Vec::new();
+            let mut seen: rustc_hash::FxHashSet<P<SourceFile>> = rustc_hash::FxHashSet::default();
+            declaring_files.extend(
+                checker
+                    .get_ambient_modules()
+                    .into_iter()
+                    .flat_map(|ambient_module| ambient_module.declarations().iter().copied())
+                    .filter_map(ast::get_source_file_of_node)
+                    .filter(|&file| seen.insert(file)),
+            );
+            let mut paths = Set::default();
+            paths.m.reserve(declaring_files.len());
+            paths.m.extend(declaring_files.iter().map(|f| f.path().clone()));
+            let declaring_files =
+                std::sync::Arc::new((declaring_files, seen, std::sync::Arc::new(paths)));
+            ambient_module_files_by_checker
+                .lock()
+                .unwrap()
+                .insert(key, Arc::clone(&declaring_files));
+            declaring_files
+        })
+    } else {
+        Arc::clone(empty_ambient_module_files)
+    };
     CheckerReferences { import_files, augmentation_files, ambient_module_files }
 }
 
@@ -786,7 +834,7 @@ fn checker_references_of(
 // an unchanged file then allocates nothing (on the 38k-file codebase every file references the ~390 files declaring
 // ambient modules, ~15 M paths in all).
 fn referenced_files_of(
-    program: &'static CompilerProgram,
+    program: &CompilerProgram,
     file: P<SourceFile>,
     checker_references: CheckerReferences,
     old: Option<&std::sync::Arc<RefSet>>,
@@ -982,7 +1030,7 @@ fn references_equal(
 // programtosnapshot.go:339
 fn repopulate_diagnostics_of_file(
     diags: &DiagnosticsCache,
-    p: &'static CompilerProgram,
+    p: &CompilerProgram,
     file: P<SourceFile>,
 ) -> DiagnosticsCache {
     if let Some(diagnostics) = diags.diagnostics() {
@@ -1000,7 +1048,7 @@ fn repopulate_diagnostics_of_file(
 // programtosnapshot.go:353
 fn repopulate_diagnostics_list(
     diags: &[P<Diagnostic>],
-    p: &'static CompilerProgram,
+    p: &CompilerProgram,
     file: P<SourceFile>,
 ) -> Option<Vec<P<Diagnostic>>> {
     let mut changed = false;
@@ -1029,7 +1077,7 @@ fn repopulate_diagnostics_list(
 // programtosnapshot.go:375
 fn repopulate_diagnostic_message_chain(
     chain: &[P<Diagnostic>],
-    p: &'static CompilerProgram,
+    p: &CompilerProgram,
     file: P<SourceFile>,
 ) -> Option<Vec<P<Diagnostic>>> {
     if chain.is_empty() {

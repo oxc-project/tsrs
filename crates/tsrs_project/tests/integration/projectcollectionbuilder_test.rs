@@ -522,7 +522,7 @@ fn cached_source_redirect_does_not_prune_a_later_direct_match() {
         .expect("entry.ts should have a project");
     assert_eq!(first.config_file_name(), "/project/first.json");
     assert!(!first.is_dirty());
-    assert!(first.program.unwrap().get_source_file("/project/main.ts").is_some());
+    assert!(first.program.as_ref().unwrap().get_source_file("/project/main.ts").is_some());
     assert!(first.is_source_from_project_reference(&p("/project/main.ts")));
 
     let main_uri = "file:///project/main.ts";
@@ -1068,7 +1068,7 @@ fn inferred_project_root_files_are_in_stable_order() {
     assert_eq!(snapshot.project_collection.projects().len(), 1);
     let inferred_project = snapshot.project_collection.inferred_project().unwrap();
     assert_eq!(
-        inferred_project.program.unwrap().command_line().file_names(),
+        inferred_project.program.as_ref().unwrap().command_line().file_names(),
         &["/project/a.ts", "/project/b.ts", "/project/c.ts"]
     );
 }
@@ -1241,7 +1241,8 @@ fn should_update_project_on_package_json_change() {
     );
 
     // Verify initial state: #utils resolves to utils.ts, so utils.ts is in the program
-    let program = session.get_language_service(&ctx(), &index_uri).unwrap().get_program();
+    let service = session.get_language_service(&ctx(), &index_uri).unwrap();
+    let program = service.get_program();
     assert_eq!(
         program.get_semantic_diagnostics(&ctx(), None).len(),
         0,
@@ -1270,7 +1271,8 @@ fn should_update_project_on_package_json_change() {
         }],
     );
 
-    let updated_program = session.get_language_service(&ctx(), &index_uri).unwrap().get_program();
+    let updated_service = session.get_language_service(&ctx(), &index_uri).unwrap();
+    let updated_program = updated_service.get_program();
     assert_eq!(
         updated_program.get_semantic_diagnostics(&ctx(), None).len(),
         1,

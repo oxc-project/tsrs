@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use tsrs_core::tspath::{self, Path};
@@ -12,24 +13,24 @@ use crate::projectreferencefilemapper::ProjectReferenceFileMapper;
 struct ProjectReferenceDtsFakingHost {
     current_directory: String,
     fs: cachedvfs::FS<ProjectReferenceDtsFakingVfs>,
-    host: &'static dyn ResolutionHost,
+    host: Arc<dyn ResolutionHost>,
 }
 
 // projectreferencedtsfakinghost.go:22
 pub(crate) fn new_project_reference_dts_faking_host(
-    host: &'static dyn ResolutionHost,
-    references: &'static ProjectReferenceFileMapper,
-) -> &'static dyn ResolutionHost {
+    host: Arc<dyn ResolutionHost>,
+    references: Arc<ProjectReferenceFileMapper>,
+) -> Arc<dyn ResolutionHost> {
     // Create a new host that will fake the dts files
-    Box::leak(Box::new(ProjectReferenceDtsFakingHost {
+    Arc::new(ProjectReferenceDtsFakingHost {
         current_directory: host.get_current_directory().to_string(),
-        host,
+        host: Arc::clone(&host),
         fs: cachedvfs::from(ProjectReferenceDtsFakingVfs {
             host,
             project_reference_file_mapper: references,
             known_symlinks: KnownSymlinks::default(),
         }),
-    }))
+    })
 }
 
 impl ResolutionHost for ProjectReferenceDtsFakingHost {
@@ -50,8 +51,8 @@ impl ResolutionHost for ProjectReferenceDtsFakingHost {
 }
 
 pub struct ProjectReferenceDtsFakingVfs {
-    pub host: &'static dyn ResolutionHost,
-    pub project_reference_file_mapper: &'static ProjectReferenceFileMapper,
+    pub host: Arc<dyn ResolutionHost>,
+    pub project_reference_file_mapper: Arc<ProjectReferenceFileMapper>,
     pub known_symlinks: KnownSymlinks,
 }
 

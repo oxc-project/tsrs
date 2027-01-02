@@ -224,7 +224,7 @@ impl SplitFile {
 
     fn finish(&self, result: PieceResult) {
         let k = result.piece;
-        let mut results = self.results.lock().unwrap();
+        let mut results = self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         results.push(result);
         // Read under the same mutex by `wait_for_pieces`, which is what orders it after `results`.
         self.states[k].store(DONE, Ordering::Relaxed);
@@ -233,9 +233,26 @@ impl SplitFile {
 
     // A piece's queue item: runs the piece unless the owner already took it.
     pub(crate) fn run_queued_piece(&self, checker: &mut Checker, ctx: &Context, k: usize) {
+        struct PanicFinish<'a>(&'a SplitFile, usize, bool);
+
+        impl Drop for PanicFinish<'_> {
+            fn drop(&mut self) {
+                if !self.2 {
+                    self.0.finish(PieceResult {
+                        piece: self.1,
+                        by_other: true,
+                        diagnostics: Vec::new(),
+                        suggestions: Vec::new(),
+                    });
+                }
+            }
+        }
+
         if self.claim(k) {
+            let mut guard = PanicFinish(self, k, false);
             let (diagnostics, suggestions) =
                 checker.check_source_file_piece(ctx, self.file, self.pieces[k].clone());
+            guard.2 = true;
             self.finish(PieceResult { piece: k, by_other: true, diagnostics, suggestions });
         }
     }
@@ -367,10 +384,11 @@ impl SplitFile {
     }
 
     fn wait_for_pieces(&self) -> std::sync::MutexGuard<'_, Vec<PieceResult>> {
-        let mut results = self.results.lock().unwrap();
+        let mut results = self.results.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Written under this mutex by `finish`.
         while self.queued_pieces().any(|k| self.states[k].load(Ordering::Relaxed) != DONE) {
-            results = self.finished.wait(results).unwrap();
+            results =
+                self.finished.wait(results).unwrap_or_else(std::sync::PoisonError::into_inner);
         }
         results
     }

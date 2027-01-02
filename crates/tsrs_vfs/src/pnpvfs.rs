@@ -175,7 +175,10 @@ impl<F: FS> FS for PnpVfs<F> {
     fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
         let (path, _) = resolve_virtual(path);
         match self.zip_location(&path) {
-            Ok(Some(location)) => location.archive.read_file(&location.internal_path),
+            Ok(Some(location)) => location
+                .archive
+                .read_file(&location.internal_path)
+                .map(crate::internal::decode_file_bytes),
             Ok(None) => self.fs.read_file_bytes(&path),
             Err(()) => None,
         }

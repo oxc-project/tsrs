@@ -1,5 +1,3 @@
-use tsrs_lsproto::Position;
-use tsrs_lsproto::Range;
 use tsrs_lsproto::json::unmarshal;
 use tsrs_lsproto::lsp::*;
 use tsrs_lsproto::lsp_generated::*;

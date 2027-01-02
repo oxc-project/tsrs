@@ -281,7 +281,7 @@ fn test_converters_failed_content_mapper_position() {
 // decodes file contents), so the invalid-byte path of the conversions cannot be reached.
 
 // converters_test.go:220 (jsReferenceScript, verbatim)
-const JS_REFERENCE_SCRIPT: &str = r"
+const JS_REFERENCE_SCRIPT: &str = "
 const inChunks = [];
 process.stdin.on('data', c => inChunks.push(c));
 process.stdin.on('end', () => {

@@ -44,6 +44,12 @@ pub fn set_go_compatible_history(on: bool) {
     MODE.store(if on { GO } else { CANONICAL }, Ordering::Relaxed);
 }
 
+/// The traversal can change TS2589, so the checker and build-info cache must agree.
+#[inline]
+pub fn fast_union_traversal() -> bool {
+    crate::fast::enabled() && !go_compatible_history()
+}
+
 /// Selects the checker history required by tsgo reference baselines.
 ///
 /// For harnesses whose baselines are tsgo's output: Go's behaviour unless `TSRS_CHECKER_ASSIGNMENT` names

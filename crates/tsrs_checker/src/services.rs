@@ -464,7 +464,7 @@ impl Checker {
         if ancestor_node.is_some() {
             let mut cached_resolved_signatures: Vec<(P<SignatureLinks>, Option<P<Signature>>)> =
                 Vec::new();
-            let mut cached_types: Vec<(P<ValueSymbolLinks>, Option<P<Type>>)> = Vec::new();
+            let mut cached_types: Vec<(&'static ValueSymbolLinks, Option<P<Type>>)> = Vec::new();
             while let Some(an) = ancestor_node {
                 let signature_links = self.signature_links.get(an);
                 cached_resolved_signatures
@@ -538,11 +538,9 @@ impl Checker {
                     return vec![left_spread, right_spread.unwrap()];
                 }
             }
-            if self.mapped_symbol_links.has(symbol) {
-                let synthetic_origin = self.mapped_symbol_links.get(symbol).synthetic_origin.get();
-                if let Some(synthetic_origin) = synthetic_origin {
-                    return vec![synthetic_origin];
-                }
+            let mapped_links = self.value_symbol_links.try_mapped(symbol);
+            if let Some(origin) = mapped_links.and_then(|links| links.synthetic_origin.get()) {
+                return vec![origin];
             }
             let target = self.try_get_target(symbol);
             if let Some(target) = target {
@@ -1061,32 +1059,68 @@ impl Checker {
         self.get_contextual_type_for_jsx_attribute(attribute, ContextFlags::None)
     }
 
+    // A property lookup can only find a const enum member under its bound name. The symbol-only
+    // fallback can follow a renamed alias (`export import B = E.A`). If it finds a member, let
+    // the normal property check decide which symbol takes precedence.
+    fn needs_constant_value_check(&mut self, node: P<Node>) -> bool {
+        let Some(names) = self.program.js_emit_const_enum_names() else {
+            return true;
+        };
+        if names.is_empty() {
+            return false;
+        }
+        match node.kind() {
+            Kind::PropertyAccessExpression => {
+                names.contains(node.as_property_access_expression().name.text())
+                    || self
+                        .constant_value_fallback(node)
+                        .is_some_and(|s| s.flags().intersects(SymbolFlags::EnumMember))
+            }
+            Kind::ElementAccessExpression => {
+                let key = node.as_element_access_expression().argument_expression;
+                // The text of an old-style octal number above 2^53 is not rounded, its property name is.
+                !ast::is_string_or_numeric_literal_like(key)
+                    || key.kind() == Kind::NumericLiteral
+                        && key.as_numeric_literal().token_flags().intersects(TokenFlags::Octal)
+                    || names.contains(key.text())
+            }
+            _ => true,
+        }
+    }
+
+    fn constant_value_fallback(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+        if !ast::is_entity_name_expression(node) {
+            return None;
+        }
+        self.resolve_entity_name(
+            node,
+            SymbolFlags::Value,
+            true,  /*ignoreErrors*/
+            false, /*dontResolveAlias*/
+            None,  /*location*/
+        )
+    }
+
     // services.go:870
     pub fn get_constant_value(&mut self, node: P<Node>) -> Option<LiteralValue> {
         if node.kind() == Kind::EnumMember {
             return self.get_enum_member_value(node).value;
         }
 
-        if self
-            .symbol_node_links
-            .try_get_if_id_assigned(node)
-            .and_then(|links| links.resolved_symbol.get())
-            .is_none()
-        {
-            self.check_expression_cached(node); // ensure cached resolved symbol is set
-        }
         let mut symbol = self
             .symbol_node_links
             .try_get_if_id_assigned(node)
             .and_then(|links| links.resolved_symbol.get());
-        if symbol.is_none() && ast::is_entity_name_expression(node) {
-            symbol = self.resolve_entity_name(
-                node,
-                SymbolFlags::Value,
-                true,  /*ignoreErrors*/
-                false, /*dontResolveAlias*/
-                None,  /*location*/
-            );
+        if symbol.is_none() {
+            if !self.needs_constant_value_check(node) {
+                return None;
+            }
+            self.check_expression_cached(node);
+            symbol = self
+                .symbol_node_links
+                .try_get_if_id_assigned(node)
+                .and_then(|links| links.resolved_symbol.get())
+                .or_else(|| self.constant_value_fallback(node));
         }
         if let Some(symbol) = symbol
             && symbol.flags().intersects(SymbolFlags::EnumMember)

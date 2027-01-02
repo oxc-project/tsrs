@@ -7,7 +7,7 @@
 // to `visitInNewClassLexicalEnvironment`). Part 2 is classfields_2.rs.
 
 use super::*;
-use printer::{EmitFlags, PrivateIdentifierKind};
+use printer::PrivateIdentifierKind;
 use tsrs_core::TextPos;
 
 bitflags::bitflags! {
@@ -224,31 +224,32 @@ pub(crate) fn new_class_fields_transformer(opts: &TransformOptions) -> Option<P<
         Some(opts.context),
     );
     let ec = tx.emit_context();
-    let _ = tx.modifier_visitor.set(
-        ec.new_node_visitor(Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit_modifier(n))),
-    );
-    let _ = tx.discarded_value_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ =
+        tx.modifier_visitor.set(ec.get().new_node_visitor(Rc::new(
+            move |_: &mut NodeVisitor, n: P<Node>| tx.visit_modifier(n),
+        )));
+    let _ = tx.discarded_value_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_discarded_value(n),
     )));
-    let _ = tx.heritage_clause_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.heritage_clause_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_heritage_clause(n),
     )));
-    let _ = tx.assignment_target_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.assignment_target_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_assignment_target(n),
     )));
-    let _ = tx.class_element_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.class_element_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_class_element(n),
     )));
-    let _ = tx.accessor_field_result_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.accessor_field_result_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_accessor_field_result(n),
     )));
-    let _ = tx.array_assignment_element_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.array_assignment_element_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_array_assignment_element(n),
     )));
-    let _ = tx.object_assignment_element_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.object_assignment_element_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_object_assignment_element(n),
     )));
-    let _ = tx.substitution_visitor.set(ec.new_node_visitor(Rc::new(
+    let _ = tx.substitution_visitor.set(ec.get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_for_substitution(n),
     )));
 

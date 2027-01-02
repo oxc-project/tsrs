@@ -1,4 +1,5 @@
 use std::fmt;
+use std::sync::Arc;
 
 use bitflags::bitflags;
 use tsrs_ast::Diagnostic;
@@ -18,6 +19,23 @@ pub trait ResolutionHost: Send + Sync {
     /// through `node_modules`, which is what every host did before `PnP` existed.
     fn pnp_api(&self) -> Option<&PnpApi> {
         None
+    }
+}
+
+/// The host of a resolver: borrowed for the resolver's life, or shared with the program that owns it.
+#[derive(Clone)]
+pub enum ResolutionHostRef<'h> {
+    Borrowed(&'h dyn ResolutionHost),
+    Shared(Arc<dyn ResolutionHost>),
+}
+
+impl<'h> std::ops::Deref for ResolutionHostRef<'h> {
+    type Target = dyn ResolutionHost + 'h;
+    fn deref(&self) -> &Self::Target {
+        match self {
+            ResolutionHostRef::Borrowed(host) => *host,
+            ResolutionHostRef::Shared(host) => &**host,
+        }
     }
 }
 

@@ -16,6 +16,8 @@ use tsrs_ast::SourceFile;
 use tsrs_contentmapper::{self as contentmapper, SourceFiles};
 use tsrs_core::P;
 use tsrs_core::arena::Region;
+use tsrs_core::tspath::Path;
+use tsrs_tsoptions::ParsedCommandLine;
 
 /// The regions of the files a watch session parsed, by the address of the file.
 #[derive(Default)]
@@ -76,6 +78,57 @@ impl FileRegions {
             .map(|(_, region)| region)
             .collect()
     }
+}
+
+/// The regions of the configs a `-b --watch` session read, each with the path it is referenced by.
+#[derive(Default)]
+pub struct ConfigRegions(Mutex<Vec<(Path, P<ParsedCommandLine>, Region)>>);
+
+impl ConfigRegions {
+    pub(crate) fn insert(&self, path: Path, config: P<ParsedCommandLine>, region: Region) {
+        self.0.lock().unwrap().push((path, config, region));
+    }
+
+    /// Removes the regions of the configs that are not in `current` and that `in_use` denies, and returns them, to be
+    /// dropped as those of `FileRegions::take_unreachable`. `in_use` is asked only about replaced configs, so a cycle
+    /// that replaced none does not look through the programs.
+    pub(crate) fn take_unreachable(
+        &self,
+        current: &FxHashSet<usize>,
+        in_use: impl Fn(&Path, P<ParsedCommandLine>) -> bool,
+    ) -> Vec<Region> {
+        self.0
+            .lock()
+            .unwrap()
+            .extract_if(.., |(path, config, _)| {
+                !current.contains(&config.addr()) && !in_use(path, *config)
+            })
+            .map(|(_, _, region)| region)
+            .collect()
+    }
+}
+
+/// A config a session replaces, in a region of its own: each has the whole list of root files. What it points to (its
+/// options, syntax tree and errors) stays in the thread's arena, because configs reloaded from it share that.
+pub fn config_in_region(config: ParsedCommandLine) -> (P<ParsedCommandLine>, Region) {
+    let region = Region::new(4 << 10);
+    let config = {
+        let _scope = region.enter();
+        P::new(config)
+    };
+    (config, region)
+}
+
+/// `config_in_region` for a config just parsed. One with content mappers is kept for the session, in no region: the
+/// content mapper host refers to the mappers (`ProjectSpec::mappers`), which the configs reloaded from it share.
+pub fn parsed_config_in_region(
+    config: ParsedCommandLine,
+) -> (P<ParsedCommandLine>, Option<Region>) {
+    if !config.content_mappers().is_empty() {
+        return (P::new(config), None);
+    }
+    let (config, region) = config_in_region(config);
+    (config, Some(region))
 }
 
 // As tsrs_project parsecache.rs: text, AST and binder data take about 8 times the text.

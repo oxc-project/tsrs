@@ -15,7 +15,7 @@ use crate::spanmap::Fidelity;
 // diagnostics.go:18
 pub fn get_all_diagnostics(
     ctx: &Context,
-    program: &'static Program,
+    program: &Program,
     file: P<SourceFile>,
 ) -> Vec<P<Diagnostic>> {
     let mut diags: Vec<P<Diagnostic>> = Vec::new();

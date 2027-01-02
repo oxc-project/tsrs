@@ -8,7 +8,7 @@
 use std::fmt::Write as _;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_fswatch::{
     ERR_OVERFLOW, ERR_WATCH_TERMINATED, Error, Event, EventKind, IgnoreFunc, WatchCallback,
@@ -74,6 +74,8 @@ pub struct WatchState {
     backend: Option<Arc<dyn WatchBackend>>,
     watched_dirs: FxHashMap<String, WatchedDir>,
     next_id: u64,
+    // tsrs-only: ids of the closed watches whose directory was gone, for which `reconcile_watches` forced a rebuild.
+    rebuild_forced: FxHashSet<u64>,
 }
 
 #[derive(Default)]
@@ -106,6 +108,7 @@ impl WatchManager {
                 backend: None,
                 watched_dirs: FxHashMap::default(),
                 next_id: 0,
+                rebuild_forced: FxHashSet::default(),
             }),
             changed: Mutex::new(ChangedState::default()),
             do_cycle: Mutex::new(false),
@@ -231,6 +234,9 @@ impl WatchManager {
         self.debug(|| format!("[watch] watch terminated: {dir}\n"));
         let stale = {
             let mut state = self.lock();
+            if state.rebuild_forced.remove(&id) {
+                return;
+            }
             match state.watched_dirs.get(dir) {
                 Some(wd) if wd.id == id => state.watched_dirs.remove(dir).and_then(|wd| wd.closer),
                 _ => None,
@@ -336,8 +342,19 @@ impl WatchManager {
             state.watched_dirs.keys().filter(|d| !desired_dirs.contains_key(*d)).cloned().collect();
         for dir in stale {
             self.debug(|| format!("[watch] closing stale dir watch: {dir}\n"));
-            if let Some(closer) = state.watched_dirs.remove(&dir).and_then(|wd| wd.closer) {
+            let Some(wd) = state.watched_dirs.remove(&dir) else { continue };
+            if let Some(closer) = wd.closer {
                 let _ = closer.close();
+            }
+            // tsrs-only: the Windows backend reports a deleted directory through the debounce. A cycle that the
+            // deletion of its files started can be faster and close the watch here first, and the report, which forces
+            // a full rebuild (`handle_watch_terminated`), is lost: `-b --watch` then never reports TS18003. Go has the
+            // same race, but its slower cycles seldom win it.
+            if cfg!(windows) && !(self.dir_exists)(&dir) {
+                self.debug(|| format!("[watch] watched directory is gone: {dir}\n"));
+                state.rebuild_forced.insert(wd.id);
+                self.changed().overflow = true;
+                self.signal_do_cycle();
             }
         }
         let mut desired: Vec<(&String, &bool)> = desired_dirs.iter().collect();

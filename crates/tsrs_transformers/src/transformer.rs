@@ -23,7 +23,7 @@ impl Transformer {
         assert!(self.emit_context.get().is_none(), "Transformer already initialized");
         let emit_context = emit_context.unwrap_or_else(printer::new_emit_context);
         let _ = self.emit_context.set(emit_context);
-        let _ = self.visitor.set(emit_context.new_node_visitor(visit));
+        let _ = self.visitor.set(emit_context.get().new_node_visitor(visit));
         P::from_static(self)
     }
 

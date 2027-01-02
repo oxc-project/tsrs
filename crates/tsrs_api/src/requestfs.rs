@@ -1031,6 +1031,7 @@ impl FS for RequestFileSystem {
             _ => None,
         }
     }
+
     fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
         let l = self.lookup_path(path)?;
         if l.info.as_ref().is_some_and(|i| i.mode.is_dir()) {
@@ -1410,8 +1411,8 @@ impl FileHandleSource for RequestFileSystem {
             }
             return self
                 .base
-                .read_file(&l.path)
-                .map(|c| tsrs_project::new_cached_file_handle(file_name, &c));
+                .read_file_bytes(&l.path)
+                .map(|c| tsrs_project::new_cached_file_handle_from_bytes(file_name, c));
         }
         match l.entry.as_deref() {
             Some(Entry::File { content, .. }) => {

@@ -10,7 +10,9 @@ use tsrs_core::context::Context;
 use tsrs_core::stringutil::{self, Rune};
 use tsrs_core::tspath::{self, Path};
 use tsrs_module::packagejson::PackageJson;
-use tsrs_module::{self as module, DefaultResolver, ResolutionHost, ResolverOptions};
+use tsrs_module::{
+    self as module, DefaultResolver, ResolutionHost, ResolutionHostRef, ResolverOptions,
+};
 use tsrs_vfs::{FS, wrapvfs};
 
 use super::export::ModuleID;
@@ -164,7 +166,7 @@ pub(crate) fn get_default_like_export_name_from_declaration(symbol: P<Symbol>) -
 }
 
 // util.go:146
-pub(crate) fn get_resolved_package_names(ctx: &Context, program: &'static Program) -> Set<String> {
+pub(crate) fn get_resolved_package_names(ctx: &Context, program: &Program) -> Set<String> {
     let raw_names = program.resolved_package_names();
     let unresolved_package_names = program.unresolved_package_names();
 
@@ -218,7 +220,7 @@ pub(crate) fn get_resolved_package_names(ctx: &Context, program: &'static Progra
 // This is used during node_modules bucket building to redirect extraction
 // from output files to source files when the output is from a project reference.
 pub(crate) fn add_project_reference_output_mappings(
-    program: &'static Program,
+    program: &Program,
     result: &mut FxHashMap<Path, String>,
 ) {
     let refs = program.get_resolved_project_references();
@@ -244,19 +246,19 @@ pub(crate) fn add_project_reference_output_mappings(
 // Go's pool hands out up to GOMAXPROCS checkers to the extraction goroutines; extraction runs sequentially here,
 // so the pool holds the one checker the first request creates.
 pub(crate) struct CheckerPoolImpl {
-    program: &'static dyn checker::Program,
+    program: Arc<dyn checker::Program>,
     checker: Option<Box<Checker>>,
     created: usize,
 }
 
-pub(crate) fn create_checker_pool(program: &'static dyn checker::Program) -> CheckerPoolImpl {
+pub(crate) fn create_checker_pool(program: Arc<dyn checker::Program>) -> CheckerPoolImpl {
     CheckerPoolImpl { program, checker: None, created: 0 }
 }
 
 impl CheckerPoolImpl {
     pub(crate) fn get_checker(&mut self) -> &mut Checker {
         if self.checker.is_none() {
-            self.checker = Some(checker::new_checker(self.program));
+            self.checker = Some(checker::new_checker(Arc::clone(&self.program)));
             self.created += 1;
         }
         self.checker.as_mut().unwrap()
@@ -292,13 +294,16 @@ pub type PathFunc = Arc<dyn Fn(&str) -> String + Send + Sync>;
 // dependencies reached through node_modules symlinks), it resolves the file's directory realpath once,
 // finds the symlink boundary (the package root where the symlink lives), and caches that prefix mapping.
 // All subsequent files under the same symlinked package directory use prefix substitution with no syscalls.
-pub fn get_package_realpath_funcs(fs: &'static dyn FS, package_dir: &str) -> (PathFunc, PathFunc) {
+pub fn get_package_realpath_funcs(
+    fs: impl wrapvfs::FSRef + 'static,
+    package_dir: &str,
+) -> (PathFunc, PathFunc) {
     fn replace_prefix(file_name: &str, prefix: &str, replacement: &str) -> String {
         let relative = file_name.strip_prefix(prefix).unwrap_or(file_name);
         tspath::combine_paths(replacement, &[relative.trim_start_matches(['/', '\\'])])
     }
 
-    let real_package_dir = fs.realpath(package_dir);
+    let real_package_dir = fs.get().realpath(package_dir);
     let is_symlinked = real_package_dir != package_dir;
     // Cache of package-directory-level symlink→realpath prefix mappings for
     // external packages encountered via re-exports. Keyed by the node_modules
@@ -322,7 +327,7 @@ pub fn get_package_realpath_funcs(fs: &'static dyn FS, package_dir: &str) -> (Pa
             return file_name.to_string();
         }
         let directory_package = module::node_module_package_root_for_directory(file_name);
-        if directory_package != file_package_dir && fs.directory_exists(file_name) {
+        if directory_package != file_package_dir && fs.get().directory_exists(file_name) {
             file_package_dir = directory_package;
         }
         let cached = dir_cache.lock().unwrap().get(&file_package_dir).cloned();
@@ -332,7 +337,7 @@ pub fn get_package_realpath_funcs(fs: &'static dyn FS, package_dir: &str) -> (Pa
             }
             return replace_prefix(file_name, &file_package_dir, &real_dir);
         }
-        let real_dir = fs.realpath(&file_package_dir);
+        let real_dir = fs.get().realpath(&file_package_dir);
         dir_cache.lock().unwrap().insert(file_package_dir.clone(), real_dir.clone());
         if real_dir == file_package_dir {
             return file_name.to_string();
@@ -355,12 +360,21 @@ pub fn get_package_realpath_funcs(fs: &'static dyn FS, package_dir: &str) -> (Pa
     (to_realpath, to_symlink)
 }
 
+// The clone host's file system, for what outlives a borrow of the host.
+pub(crate) struct CloneHostFS(pub(crate) Arc<dyn RegistryCloneHost>);
+
+impl wrapvfs::FSRef for CloneHostFS {
+    fn get(&self) -> &dyn FS {
+        self.0.fs()
+    }
+}
+
 // util.go:318
 struct ResolutionHostImpl {
-    fs: wrapvfs::WrappedFS,
+    fs: wrapvfs::WrappedFS<CloneHostFS>,
     current_directory: String,
-    /// The manifest the auto-import resolver resolves through (Go `util.go:329`).
-    pnp_api: Option<&'static tsrs_pnp::pnpapi::PnpApi>,
+    /// Has the manifest the auto-import resolver resolves through (Go `util.go:329`).
+    host: Arc<dyn RegistryCloneHost>,
 }
 
 impl ResolutionHost for ResolutionHostImpl {
@@ -375,28 +389,30 @@ impl ResolutionHost for ResolutionHostImpl {
     }
 
     fn pnp_api(&self) -> Option<&tsrs_pnp::pnpapi::PnpApi> {
-        self.pnp_api
+        self.host.pnp_api()
     }
 }
 
 // util.go:333
-// The resolver borrows its host for its whole life; the host lives in the
-// current arena, which is the registry update's scratch region (registry.go `Clone`), like the resolver.
+// The resolver shares its host, which keeps the clone host.
 pub(crate) fn get_module_resolver(
-    host: &'static dyn RegistryCloneHost,
+    host: &Arc<dyn RegistryCloneHost>,
     realpath: PathFunc,
 ) -> DefaultResolver<'static> {
-    let rh: &'static ResolutionHostImpl = tsrs_core::alloc(ResolutionHostImpl {
-        fs: wrapvfs::wrap(
-            host.fs(),
+    let rh = Arc::new(ResolutionHostImpl {
+        fs: wrapvfs::wrap_ref(
+            CloneHostFS(Arc::clone(host)),
             wrapvfs::Replacements {
                 realpath: Some(Box::new(move |s: &str| realpath(s))),
                 ..Default::default()
             },
         ),
         current_directory: host.get_current_directory().to_string(),
-        pnp_api: host.pnp_api(),
+        host: Arc::clone(host),
     });
-    let opts = ResolverOptions::new(rh, tsrs_core::empty_compiler_options());
+    let opts = ResolverOptions::with_host(
+        ResolutionHostRef::Shared(rh),
+        tsrs_core::empty_compiler_options(),
+    );
     module::new_resolver(opts)
 }

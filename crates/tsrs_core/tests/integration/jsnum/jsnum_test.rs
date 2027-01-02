@@ -1,8 +1,4 @@
 use std::f64::consts::{E, PI};
-use tsrs_core::jsnum::jsnum::MIN_SAFE_INTEGER;
-use tsrs_core::jsnum::jsnum::NEGATIVE_ZERO;
-use tsrs_core::jsnum::jsnum::inf;
-use tsrs_core::jsnum::jsnum::nan;
 
 use tsrs_core::jsnum::*;
 

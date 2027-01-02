@@ -6794,7 +6794,7 @@ the same lists before and after it (230 of 230 single-threaded; 219, 11 skipped,
 The check order fuzzing made up to two programs per seed and per minimization step and kept them all: tsrs leaks a
 program's `Program` and its checkers unless they are freed. A trial program now puts its checkers in regions of their
 own (`ProgramOptions::checker_regions`, as watch mode and `tsc -b` do) and is freed once its results, owned strings,
-are copied out (`FuzzProgram`, `free_unshared_program`); the program whose nodes a seed's queries name lives until the
+are copied out (`FuzzProgram`, `free_program`); the program whose nodes a seed's queries name lives until the
 seed's last trial. The test files' trees are reparsed for each trial and stay (the library files come from the runner's
 cache, shared by every program, so the trees are not given regions). With `TS_CHECK_ORDER_FUZZ=100`,
 `bigintArbirtraryIdentifier(checkorder=default)` peaked at 529 MB before and 92 MB after (83 MB and 52 MB with 10),

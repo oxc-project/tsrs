@@ -3,7 +3,7 @@ use std::process::Command;
 use std::sync::Arc;
 
 use tsrs_compiler::{
-    CompilerHost, Context, Program, ProgramOptions, new_compiler_host, new_program, worker_pool,
+    CompilerHost, Context, ProgramOptions, new_compiler_host, new_program, worker_pool,
 };
 use tsrs_core::P;
 use tsrs_core::tspath::Path;
@@ -96,7 +96,7 @@ fn update_program_full_rebuild_uses_regions() {
     let initial_files = make_files(false);
     let mut opts = ProgramOptions::new(config_for(&initial_files), host_for(&initial_files));
     opts.regions = Some(Arc::default());
-    let program: &'static Program = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
+    let program = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
     let baseline = total_worker_arena_bytes();
 
     let mut current = program;

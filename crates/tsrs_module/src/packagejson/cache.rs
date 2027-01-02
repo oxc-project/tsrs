@@ -251,7 +251,7 @@ impl InfoCache {
     ) -> P<InfoCacheEntry> {
         let region = self
             .entries_region
-            .get_or_init(|| tsrs_core::arena::Region::new_in_large_slabs(4 << 10));
+            .get_or_init(|| tsrs_core::arena::Region::new_small_long_lived(4 << 10));
         let _scope = region.enter();
         // The file was read and parsed before taking the region lock. Another worker may have filled the cache;
         // discard that worker's losing parsed value before allocating it in the arena.

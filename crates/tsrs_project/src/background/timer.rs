@@ -7,7 +7,7 @@ use std::collections::BinaryHeap;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxBuildHasher, FxHashMap};
 
 use super::queue::go;
 
@@ -31,28 +31,28 @@ struct TimerThread {
     reason = "the process-wide timer thread waits for deadlines until process exit"
 )]
 fn timer_thread() -> &'static TimerThread {
-    static TIMERS: OnceLock<&'static TimerThread> = OnceLock::new();
-    TIMERS.get_or_init(|| {
-        let t: &'static TimerThread = Box::leak(Box::new(TimerThread {
-            st: Mutex::new(TimerState {
-                heap: BinaryHeap::new(),
-                pending: FxHashMap::default(),
-                next_id: 0,
-                next_generation: 0,
-            }),
-            wake: Condvar::new(),
-        }));
+    static TIMERS: TimerThread = TimerThread {
+        st: Mutex::new(TimerState {
+            heap: BinaryHeap::new(),
+            pending: FxHashMap::with_hasher(FxBuildHasher),
+            next_id: 0,
+            next_generation: 0,
+        }),
+        wake: Condvar::new(),
+    };
+    static STARTED: OnceLock<()> = OnceLock::new();
+    STARTED.get_or_init(|| {
         std::thread::Builder::new()
             .name("project-timers".to_string())
-            .spawn(move || {
-                let mut st = t.st.lock().unwrap();
+            .spawn(|| {
+                let mut st = TIMERS.st.lock().unwrap();
                 loop {
                     let now = Instant::now();
                     match st.heap.peek().copied() {
-                        None => st = t.wake.wait(st).unwrap(),
+                        None => st = TIMERS.wake.wait(st).unwrap(),
                         Some(Reverse((deadline, id, generation))) => {
                             if deadline > now {
-                                st = t.wake.wait_timeout(st, deadline - now).unwrap().0;
+                                st = TIMERS.wake.wait_timeout(st, deadline - now).unwrap().0;
                                 continue;
                             }
                             st.heap.pop();
@@ -69,8 +69,8 @@ fn timer_thread() -> &'static TimerThread {
                 }
             })
             .expect("failed to spawn timer thread");
-        t
-    })
+    });
+    &TIMERS
 }
 
 // Go `*time.Timer` created by `time.AfterFunc`.

@@ -169,8 +169,8 @@ uncommitted files, Git older than 2.31, and HEAD on a branch that is a symbolic 
 `--build --verbose` then says the project is out of date because its `tsrsVersion` names no commit, instead of TS6381,
 which would show that version as both the output's and the current one.
 
-Fast mode (`--fast` or `TSRS_FAST=1`) records its checker-history and
-lazy-member settings in `tsrsPerformance`; canonical CLI diagnostics also record `tsrsCanonicalCheckSignature`
+Fast mode (`--fast` or `TSRS_FAST=1`) records its checker history, lazy members and
+union traversal order in `tsrsPerformance`. Canonical CLI diagnostics also record `tsrsCanonicalCheckSignature`
 for safe warm reuse, and `tsrsInterfaceFiles`, the files that declare an interface: editing a file that declares
 none before or after keeps the other files' cached merged-interface diagnostics. The reader rejects caches with
 incompatible settings in either direction, including in non-incremental `--build` projects. Switching modes can
@@ -224,7 +224,7 @@ builder counts 1, 4 and 8, dependency errors, cycles, `--stopBuildOnErrors`, `--
 
 Non-watch CLI builds free each completed program and its private arenas, with at most four outstanding frees.
 Diagnostics retain detached source text for later reporting, while shared declaration and JSON files remain
-owned by their cache generations. API builds also free finished programs' heap data with `free_unshared_program`
+owned by their cache generations. API builds also drop finished programs (`Arc<Program>`), which frees their heap data,
 and release their arenas with the orchestrator's task regions.
 
 ### Shape signatures

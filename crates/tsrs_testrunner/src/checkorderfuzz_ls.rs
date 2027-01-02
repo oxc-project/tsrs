@@ -67,26 +67,28 @@ pub(crate) fn fuzz_is_ls_query(kind: FuzzQueryKind) -> bool {
 }
 
 // fuzzLanguageService returns a language service for program.
-pub(crate) fn fuzz_language_service(program: &'static Program) -> FuzzLSService {
+pub(crate) fn fuzz_language_service(program: &Arc<Program>) -> FuzzLSService {
     // Results in lib files are converted often, and computing their line
     // maps each time makes requests quadratic in their size.
     let line_maps: Mutex<FxHashMap<String, Option<Arc<LSPLineMap>>>> =
         Mutex::new(FxHashMap::default());
+    let files = Arc::clone(program);
     let converters =
         lsconv::new_converters(lsproto::PositionEncodingKind::UTF16, move |file_name| {
             let mut line_maps = line_maps.lock().unwrap();
             if let Some(line_map) = line_maps.get(file_name) {
                 return line_map.clone();
             }
-            let line_map = program
+            let line_map = files
                 .get_source_file(file_name)
                 .map(|file| lsconv::compute_lsp_line_starts(file.text()));
             line_maps.insert(file_name.to_string(), line_map.clone());
             line_map
         });
-    let host = Arc::new(FuzzLSHost { program, converters: Arc::clone(&converters) });
+    let host =
+        Arc::new(FuzzLSHost { program: Arc::clone(program), converters: Arc::clone(&converters) });
     FuzzLSService {
-        ls: new_language_service(ProjectID("fuzz".to_string()), program, host, ""),
+        ls: new_language_service(ProjectID("fuzz".to_string()), Arc::clone(program), host, ""),
         converters,
     }
 }
@@ -240,7 +242,7 @@ fn fuzz_sort_text(item: &lsproto::CompletionItem) -> &str {
 
 // fuzzLSHost is the language service host of a program alone.
 struct FuzzLSHost {
-    program: &'static Program,
+    program: Arc<Program>,
     converters: Arc<Converters>,
 }
 

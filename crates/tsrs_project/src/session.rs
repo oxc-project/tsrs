@@ -1083,7 +1083,7 @@ impl Session {
         };
         let language_service = Arc::new(new_language_service(
             ProjectID(project.id().0),
-            project.get_program().unwrap(),
+            Arc::clone(project.get_program().unwrap()),
             Arc::<Snapshot>::clone(&snapshot),
             &uri.file_name(),
         ));
@@ -1203,7 +1203,7 @@ impl Session {
 
             Some(Arc::new(new_language_service(
                 ProjectID(project.id().0),
-                program,
+                Arc::clone(program),
                 Arc::<Snapshot>::clone(&snapshot),
                 &active_file,
             )))
@@ -1231,7 +1231,7 @@ impl Session {
         }
         Some(Arc::new(new_language_service(
             ProjectID(project.id().0),
-            project.get_program().unwrap(),
+            Arc::clone(project.get_program().unwrap()),
             snapshot,
             &uri.file_name(),
         )))
@@ -1300,7 +1300,7 @@ impl Session {
         };
         Ok(Arc::new(new_language_service(
             ProjectID(project.id().0),
-            project.get_program().unwrap(),
+            Arc::clone(project.get_program().unwrap()),
             snapshot,
             &uri.file_name(),
         )))
@@ -1372,7 +1372,7 @@ impl Session {
 
         Ok(Arc::new(new_language_service(
             ProjectID(project.id().0),
-            project.get_program().unwrap(),
+            Arc::clone(project.get_program().unwrap()),
             new_snapshot,
             &uri.file_name(),
         )))

@@ -323,7 +323,10 @@ fn snapshot_file_system_layers_preserve_incremental_state() {
             let unrelated_file = lsp.snapshot(base).snapshot.get_file("/b/index.ts").unwrap();
             let assert_unrelated_reused = |snapshot: u64| {
                 assert!(
-                    std::ptr::eq(lsp.program(snapshot, "/b/tsconfig.json"), unrelated_program),
+                    std::sync::Arc::ptr_eq(
+                        &lsp.program(snapshot, "/b/tsconfig.json"),
+                        &unrelated_program
+                    ),
                     "{name}"
                 );
                 let file = lsp.snapshot(snapshot).snapshot.get_file("/b/index.ts").unwrap();
@@ -333,7 +336,7 @@ fn snapshot_file_system_layers_preserve_incremental_state() {
             let unchanged =
                 update(base, &format!(r#"{{"kind":"layer","files":{}}}"#, files_json(&[files[1]])));
             assert!(
-                std::ptr::eq(lsp.program(unchanged, "/a/tsconfig.json"), base_program),
+                std::sync::Arc::ptr_eq(&lsp.program(unchanged, "/a/tsconfig.json"), &base_program),
                 "{name}"
             );
             assert_unrelated_reused(unchanged);
@@ -344,7 +347,7 @@ fn snapshot_file_system_layers_preserve_incremental_state() {
             );
             let updated_project = lsp.project(updated, "/a/tsconfig.json");
             let updated_program = updated_project.get_program().unwrap();
-            assert!(!std::ptr::eq(updated_program, base_program), "{name}");
+            assert!(!std::sync::Arc::ptr_eq(updated_program, &base_program), "{name}");
             assert_eq!(updated_project.program_update_kind, ProgramUpdateKind::Cloned, "{name}");
             assert_eq!(
                 updated_program.get_source_file("/a/index.ts").unwrap().text(),

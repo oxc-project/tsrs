@@ -146,3 +146,45 @@ fn a_save_right_after_the_first_build_runs_one_cycle() {
         let _ = std::fs::remove_dir_all(dir.parent().unwrap());
     }
 }
+
+// After a cycle a thread computes the signatures of the files' declarations (`start_signature_job` in watcher.rs and
+// orchestrator.rs). When one checker has all of the files, that thread emits their declarations itself, and its 2 MB
+// stack overflowed on this file, which a one-shot compilation accepts. Nothing cancels the thread here: tsrs reports
+// what it stored, or dies.
+#[test]
+fn a_deep_declaration_fits_the_signature_threads_stack() {
+    for (mode, args) in
+        [("watch", &["--watch", "-p", "."][..]), ("build-watch", &["-b", ".", "--watch"])]
+    {
+        let name = format!("deep-{mode}");
+        let dir = project(&name, 0);
+        std::fs::write(
+            dir.join("tsconfig.json"),
+            r#"{ "compilerOptions": { "strict": true, "noEmit": true, "incremental": true, "types": [] }, "include": ["src"] }"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("src/a.ts"),
+            format!("export const deep = {}1;\n", "() => ".repeat(2000)),
+        )
+        .unwrap();
+        let mut watch = Watch::spawn(&dir, args);
+        let first = watch.next_cycle();
+        assert!(first.is_empty(), "{name}: {first:?}");
+        while !watch
+            .log
+            .last()
+            .is_some_and(|line| line.starts_with("[watch] stored 1 declaration signature(s)"))
+        {
+            let line = watch.lines.recv_timeout(Duration::from_secs(60)).unwrap_or_else(|error| {
+                panic!(
+                    "{name}: no signature stored ({error}); watch log:\n{}",
+                    watch.log.join("\n")
+                )
+            });
+            watch.log.push(line);
+        }
+        drop(watch);
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+    }
+}

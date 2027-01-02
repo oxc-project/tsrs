@@ -70,8 +70,8 @@ impl Lsp {
             .unwrap_or_else(|| panic!("no project {config_file_name}"))
     }
 
-    pub fn program(&self, snapshot: u64, config_file_name: &str) -> &'static Program {
-        self.project(snapshot, config_file_name).get_program().unwrap()
+    pub fn program(&self, snapshot: u64, config_file_name: &str) -> Arc<Program> {
+        Arc::clone(self.project(snapshot, config_file_name).get_program().unwrap())
     }
 
     pub fn did_open(&self, file_name: &str, text: &str) {

@@ -130,8 +130,10 @@ impl ExpectedValue for TypeScriptFields {
     }
 }
 
-pub fn parse(data: &str) -> Result<Fields, String> {
-    let value = json::parse(data)?;
+pub fn parse(data: &[u8]) -> Result<Fields, String> {
+    // Go's json.Unmarshal (v2 defaults) rejects invalid UTF-8; Go's vfs ReadFile preserves the raw bytes.
+    let text = std::str::from_utf8(data).map_err(|_| "jsontext: invalid UTF-8".to_string())?;
+    let value = json::parse(text)?;
     let mut parsed = Fields::default();
     let mut type_script: Expected<TypeScriptFields> = Expected::default();
     match &value {
@@ -148,9 +150,9 @@ pub fn parse(data: &str) -> Result<Fields, String> {
                     "main" => parsed.main.unmarshal_json(member),
                     "types" => parsed.types.unmarshal_json(member),
                     "typings" => parsed.typings.unmarshal_json(member),
-                    "typesVersions" => parsed.types_versions = JSONValue::from_json(member),
-                    "imports" => parsed.imports = ExportsOrImports::from_json(member),
-                    "exports" => parsed.exports = ExportsOrImports::from_json(member),
+                    "typesVersions" => parsed.types_versions = JSONValue::from_json(member)?,
+                    "imports" => parsed.imports = ExportsOrImports::from_json(member)?,
+                    "exports" => parsed.exports = ExportsOrImports::from_json(member)?,
                     "dependencies" => parsed.dependencies.unmarshal_json(member),
                     "devDependencies" => parsed.dev_dependencies.unmarshal_json(member),
                     "peerDependencies" => parsed.peer_dependencies.unmarshal_json(member),

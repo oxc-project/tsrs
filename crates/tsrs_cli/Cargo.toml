@@ -1,6 +1,6 @@
 [package]
 name = "tsrs_cli"
-version = "7.1.0"
+version = "7.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -36,7 +36,7 @@ zip.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 
-[target.'cfg(unix)'.dev-dependencies]
+[target.'cfg(unix)'.dependencies]
 rustix.workspace = true
 
 [features]

@@ -3,11 +3,6 @@
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tsrs_lsp::lspwatcher::WatcherBackend;
-use tsrs_lsp::lspwatcher::new;
-use tsrs_lsp::lspwatcher::new_with_backend;
-use tsrs_lsp::lspwatcher::root_from_glob_for_test;
-use tsrs_lsp::lspwatcher::watch_root_for_test;
 
 use rustc_hash::FxHashMap;
 use tsrs_core::tspath;

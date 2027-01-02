@@ -6,7 +6,7 @@ use tsrs_checker::{Checker, Type};
 use tsrs_compiler::Program;
 use tsrs_core::collections::OrderedMap;
 use tsrs_core::context::Context;
-use tsrs_core::{P, TextRange, Tristate, tspath};
+use tsrs_core::{P, TextRange, Tristate, stringutil, tspath};
 use tsrs_diagnostics::{self as diagnostics, Message};
 use tsrs_lsproto as lsproto;
 
@@ -303,7 +303,7 @@ impl LanguageService {
         new_name: &str,
         node: P<Node>,
         source_file: P<SourceFile>,
-        program: &'static Program,
+        program: &Program,
     ) -> Option<RenameInfo> {
         let mut ch = program.get_type_checker(ctx);
         let ch: &mut Checker = &mut ch;
@@ -385,7 +385,7 @@ impl LanguageService {
         node: P<Node>,
         symbol: P<Symbol>,
         ch: &mut Checker,
-        program: &'static Program,
+        program: &Program,
     ) -> Option<&'static Message> {
         if let Some(result) = symbol.declarations().iter().find_map(|&declaration| {
             if is_defined_in_library_file(program, declaration) {
@@ -417,7 +417,7 @@ impl LanguageService {
 
 // isDefinedInLibraryFile checks if a declaration is from a default library file (e.g., lib.d.ts).
 // rename.go:249
-fn is_defined_in_library_file(program: &'static Program, declaration: P<Node>) -> bool {
+fn is_defined_in_library_file(program: &Program, declaration: P<Node>) -> bool {
     let decl_source_file = ast::get_source_file_of_node(declaration).unwrap();
     program.is_source_file_default_library(decl_source_file.path())
         && tspath::is_declaration_file_name(decl_source_file.file_name())
@@ -814,7 +814,7 @@ fn get_rename_info_success(
     }
     RenameInfo {
         can_rename: true,
-        display_name: display_name.to_string(),
+        display_name: stringutil::js_string_for_json(display_name).into_owned(),
         trigger_span,
         ..Default::default()
     }

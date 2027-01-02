@@ -3,9 +3,8 @@
 
 use std::cell::RefCell;
 use std::io::Write;
-use std::os::fd::{AsRawFd, IntoRawFd};
+use std::os::fd::{AsRawFd, IntoRawFd, OwnedFd};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 use crate::testutil_test::{
     TestResult, TestT, expect_contains, fatalf, new_tmp_dir, subscribe_for, subscribe_for_opts,
@@ -15,7 +14,7 @@ use tsrs_fswatch::debounce::Debounce;
 use tsrs_fswatch::event::{Event, EventKind};
 use tsrs_fswatch::kqueue::{
     DirEntry, EntriesID, KQUEUE_VNODE_FFLAGS, KqueueBackend, KqueueIdentity, KqueueSubscription,
-    new_kqueue_backend,
+    WatchedFd, new_kqueue_backend,
 };
 use tsrs_fswatch::pathcompare::BytePathComparer;
 use tsrs_fswatch::watcher::{
@@ -23,8 +22,8 @@ use tsrs_fswatch::watcher::{
     WatcherImpl,
 };
 
-fn open_fd() -> i32 {
-    std::fs::File::open("/dev/null").unwrap().into_raw_fd()
+fn open_fd() -> OwnedFd {
+    std::fs::File::open("/dev/null").unwrap().into()
 }
 
 fn is_open(fd: i32) -> bool {
@@ -33,7 +32,8 @@ fn is_open(fd: i32) -> bool {
 }
 
 fn insert_watch(backend: &KqueueBackend, watch: &Arc<DirWatch>, map_id: EntriesID) -> i32 {
-    let fd = open_fd();
+    let owned = open_fd();
+    let fd = owned.as_raw_fd();
     let path = watch.dir.clone();
     let mut st = backend.mu.lock().unwrap();
     st.entry_maps.insert(
@@ -50,7 +50,7 @@ fn insert_watch(backend: &KqueueBackend, watch: &Arc<DirWatch>, map_id: EntriesI
         )]),
     );
     st.entries_by_watch.insert(DwKey(Arc::clone(watch)), map_id);
-    st.fd_to_entry.insert(fd, (map_id, path.clone()));
+    st.fd_to_entry.insert(fd, WatchedFd { fd: owned, entries: map_id, path: path.clone() });
     st.subs_by_path.entry(path.clone()).or_default().push(KqueueSubscription {
         dir_watch: Arc::clone(watch),
         path,
@@ -97,13 +97,18 @@ fn closing_watches_owns_only_current_entry_descriptors() {
         let backend = new_kqueue_backend();
         let old_fd = insert_watch(&backend, &watch, 1);
         backend.mu.lock().unwrap().close_entry_locked(1, &watch.dir);
-        let sentinel = open_fd();
+        // Not owned here, so that a wrong close fails the assertion below and not this test's own close.
+        let sentinel = open_fd().into_raw_fd();
         assert_eq!(sentinel, old_fd, "the unrelated file must reuse the closed descriptor");
-        let replacement = open_fd();
+        let replacement_fd = open_fd();
+        let replacement = replacement_fd.as_raw_fd();
         {
             let mut st = backend.mu.lock().unwrap();
             st.set_entry_state(1, &watch.dir, Some(replacement));
-            st.fd_to_entry.insert(replacement, (1, watch.dir.clone()));
+            st.fd_to_entry.insert(
+                replacement,
+                WatchedFd { fd: replacement_fd, entries: 1, path: watch.dir.clone() },
+            );
         }
         if shutdown {
             backend.close_subscriptions();
@@ -112,12 +117,6 @@ fn closing_watches_owns_only_current_entry_descriptors() {
         }
         let sentinel_open = is_open(sentinel);
         let replacement_open = is_open(replacement);
-        if sentinel_open {
-            tsrs_fswatch::kqueue::close_fd(sentinel);
-        }
-        if replacement_open {
-            tsrs_fswatch::kqueue::close_fd(replacement);
-        }
         ownership_results.push((shutdown, sentinel_open, replacement_open));
     }
 
@@ -137,12 +136,6 @@ fn closing_watches_owns_only_current_entry_descriptors() {
     let second_open = is_open(second);
     backend.close_watch(&overlapping).unwrap();
     let second_leaked = is_open(second);
-    if first_open {
-        tsrs_fswatch::kqueue::close_fd(first);
-    }
-    if second_leaked {
-        tsrs_fswatch::kqueue::close_fd(second);
-    }
     assert_eq!(
         ownership_results,
         [(false, true, false), (true, true, false)],
@@ -505,7 +498,7 @@ fn kqueue_replacement_watch_before_parent_dispatch() {
         // Pause kernel event delivery while the public API subscribes to the
         // replacement. On macOS, EV_DISABLE and EV_ENABLE also set the watch's
         // event mask, so both pass the backend's full mask.
-        let kq = impl_.kq.load(Ordering::SeqCst);
+        let kq = impl_.kq.lock().unwrap().as_ref().unwrap().as_raw_fd();
         let mut changes = [root_fd, child_fd].map(|fd| {
             let mut change = set_kevent(fd, libc::EVFILT_VNODE, libc::EV_DISABLE);
             change.fflags = KQUEUE_VNODE_FFLAGS;

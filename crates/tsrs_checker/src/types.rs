@@ -1,6 +1,7 @@
 use std::fmt;
 use std::hash::Hash;
 use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::direct_bitflags as bitflags;
 use tsrs_core::sharedgraph::{OvCell, OvExact, OvOptionThinSliceCell, RawWord};
@@ -282,8 +283,8 @@ pub struct SignatureId(pub u32);
 //
 // Go's `ValueSymbolLinks` holds four pointers inline (32 bytes on 64-bit): `resolvedType`, `target`, `mapper`,
 // and lazy `valueSymbolExtra` for `writeType`, `nameType`, `containingType`. Rust stores (`resolved_type`, `first`,
-// `second`) in 16 bytes with compressed pointers (two 4-byte handles and a usize), 24 with plain pointers on
-// 64-bit targets, 12 on 32-bit. The mode is in low two bits of `second` (every stored pointer is 8-aligned):
+// `second`) and a state, in 16 bytes with 4-byte pointers and 32 with 8-byte ones. The low two bits of the state are the
+// mode:
 //
 // - plain (the common case: instantiated symbols and most others): `target`, `mapper`;
 // - synthetic: `containing_type`, `name_type`, for records that set those but never `target` / `mapper` (union and
@@ -292,12 +293,20 @@ pub struct SignatureId(pub u32);
 //
 // A record starts plain and moves to synthetic or tail mode on the first write that its mode cannot hold; it never
 // moves back. Every getter returns what was last set (the zero value if never set), whatever the mode.
+//
+// The links of a symbol that the checker has made are in front of the symbol, those of other symbols in a table
+// (`ValueLinkStore`). In front of a symbol, the rest of the state tells whether the links were asked for (`MADE`) and which
+// checker made the symbol. The links begin there as an `ast::LinksRoom`, all zeros but for the checker's number, so zeros must
+// mean "never set".
 
+#[repr(C)]
 #[derive(Default)]
 pub struct ValueSymbolLinks {
     pub(crate) resolved_type: Cell<Option<P<Type>>>, // Type of value symbol
     first: Cell<Option<P<()>>>, // plain: target (P<Symbol>); synthetic: containing_type (P<Type>); tail: P<ValueSymbolLinksTail>
-    second: Cell<usize>, // `P::to_bits` of: plain: mapper (P<TypeMapper>); synthetic: name_type (P<Type>) | SYNTHETIC; tail: TAIL
+    second: Cell<Option<P<()>>>, // plain: mapper (P<TypeMapper>); synthetic: name_type (P<Type>)
+    // Atomic, as another checker that meets the symbol reads its owner here while the owner may set the other bits.
+    state: AtomicU32, // mode, `MADE`, and the owner from `OWNER_SHIFT` on
 }
 
 #[derive(Default)]
@@ -309,28 +318,37 @@ struct ValueSymbolLinksTail {
     containing_type: Cell<Option<P<Type>>>, // Mapped type for mapped type property, containing union or intersection type for synthetic property
 }
 
+const _: () = {
+    use std::mem::{needs_drop, offset_of};
+    assert!(size_of::<ValueSymbolLinks>() == size_of::<ast::LinksRoom>());
+    assert!(align_of::<ValueSymbolLinks>() <= align_of::<ast::LinksRoom>());
+    assert!(offset_of!(ValueSymbolLinks, state) == offset_of!(ast::LinksRoom, state));
+    assert!(!needs_drop::<ValueSymbolLinks>());
+};
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(
-    std::mem::size_of::<ValueSymbolLinks>() == if tsrs_core::COMPRESSED_PTRS { 16 } else { 24 }
+    std::mem::size_of::<ValueSymbolLinks>() == if tsrs_core::COMPRESSED_PTRS { 16 } else { 32 }
 );
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(
     std::mem::size_of::<ValueSymbolLinksTail>() == if tsrs_core::COMPRESSED_PTRS { 20 } else { 40 }
 );
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<ValueSymbolLinks>() == 12);
+const _: () = assert!(std::mem::size_of::<ValueSymbolLinks>() == 16);
 #[cfg(target_pointer_width = "32")]
 const _: () = assert!(std::mem::size_of::<ValueSymbolLinksTail>() == 20);
 
-const MODE_MASK: usize = 3;
-const SYNTHETIC: usize = 1;
-const TAIL: usize = 2;
+const MODE_MASK: u32 = 3;
+const MADE: u32 = 4; // the links were asked for, so Go has them
+const OWNER_SHIFT: u32 = 3;
+/// The greatest number of a checker. (The one after it, all ones, stands for the checkers that have none.)
+pub const LAST_OWNER: u32 = (u32::MAX >> OWNER_SHIFT) - 1;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LinksMode {
-    Plain,
-    Synthetic,
-    Tail,
+    Plain = 0,
+    Synthetic = 1,
+    Tail = 2,
 }
 
 /// A pointer stored in a link word whose type depends on the mode.
@@ -355,21 +373,53 @@ unsafe fn restore<T: 'static>(w: Option<P<()>>) -> Option<P<T>> {
     w.map(|w| unsafe { w.cast::<T>() })
 }
 
-/// # Safety `bits` is 0 or `P::to_bits` of a `P<T>` (mode bits cleared).
-#[inline]
-unsafe fn restore_bits<T: 'static>(bits: usize) -> Option<P<T>> {
-    // SAFETY: this function's contract: `bits` is 0 or the bits of a `P<T>`.
-    unsafe { P::from_bits_opt(bits) }
-}
-
 impl ValueSymbolLinks {
+    /// The state that the links of a new symbol begin with, if the checker with this number makes it.
+    #[inline]
+    pub(crate) fn state_of_new(owner: u32) -> u32 {
+        owner << OWNER_SHIFT
+    }
+
+    #[inline]
+    fn state(&self) -> u32 {
+        // Relaxed: another checker looks only at the owner, which never changes.
+        self.state.load(Ordering::Relaxed)
+    }
+
+    /// Only the checker that uses these links writes them.
+    #[inline]
+    fn set_state(&self, state: u32) {
+        // Relaxed: as in `state`.
+        self.state.store(state, Ordering::Relaxed);
+    }
+
+    #[inline]
+    pub(crate) fn owner(&self) -> u32 {
+        self.state() >> OWNER_SHIFT
+    }
+
+    #[inline]
+    pub(crate) fn made(&self) -> bool {
+        self.state() & MADE != 0
+    }
+
+    #[inline]
+    pub(crate) fn set_made(&self) {
+        self.set_state(self.state() | MADE);
+    }
+
     #[inline]
     fn mode(&self) -> LinksMode {
-        match self.second.get() & MODE_MASK {
+        match self.state() & MODE_MASK {
             0 => LinksMode::Plain,
-            SYNTHETIC => LinksMode::Synthetic,
+            1 => LinksMode::Synthetic,
             _ => LinksMode::Tail,
         }
+    }
+
+    #[inline]
+    fn set_mode(&self, mode: LinksMode) {
+        self.set_state(self.state() & !MODE_MASK | mode as u32);
     }
 
     #[inline]
@@ -391,15 +441,19 @@ impl ValueSymbolLinks {
         tail.containing_type.set(self.containing_type());
         tail.name_type.set(self.name_type());
         self.first.set(erase(Some(tail)));
-        self.second.set(TAIL);
+        self.second.set(None);
+        self.set_mode(LinksMode::Tail);
         tail
     }
 
     /// Moves a plain record without target and mapper to synthetic mode, if it is one.
     #[inline]
     fn enter_synthetic_mode(&self) -> bool {
-        if self.mode() == LinksMode::Plain && self.first.get().is_none() && self.second.get() == 0 {
-            self.second.set(SYNTHETIC);
+        if self.mode() == LinksMode::Plain
+            && self.first.get().is_none()
+            && self.second.get().is_none()
+        {
+            self.set_mode(LinksMode::Synthetic);
             return true;
         }
         self.mode() == LinksMode::Synthetic
@@ -425,8 +479,8 @@ impl ValueSymbolLinks {
     #[inline]
     pub fn mapper(&self) -> Option<P<TypeMapper>> {
         match self.mode() {
-            // SAFETY: in plain mode `second` is an erased `P<TypeMapper>` or nil (no mode bits).
-            LinksMode::Plain => unsafe { restore_bits(self.second.get()) },
+            // SAFETY: in plain mode `second` is an erased `P<TypeMapper>` or nil.
+            LinksMode::Plain => unsafe { restore(self.second.get()) },
             LinksMode::Synthetic => None,
             LinksMode::Tail => self.tail().mapper.get(),
         }
@@ -437,7 +491,7 @@ impl ValueSymbolLinks {
             escape_mapper(m); // a symbol link outlives the call that made the mapper
         }
         match self.mode() {
-            LinksMode::Plain => self.second.set(P::to_bits_opt(mapper)),
+            LinksMode::Plain => self.second.set(erase(mapper)),
             LinksMode::Synthetic if mapper.is_none() => {}
             _ => self.tail_for_write().mapper.set(mapper),
         }
@@ -466,8 +520,8 @@ impl ValueSymbolLinks {
     pub fn name_type(&self) -> Option<P<Type>> {
         match self.mode() {
             LinksMode::Plain => None,
-            // SAFETY: in synthetic mode `second` is an erased `P<Type>` or nil plus the mode bits.
-            LinksMode::Synthetic => unsafe { restore_bits(self.second.get() & !MODE_MASK) },
+            // SAFETY: in synthetic mode `second` is an erased `P<Type>` or nil.
+            LinksMode::Synthetic => unsafe { restore(self.second.get()) },
             LinksMode::Tail => self.tail().name_type.get(),
         }
     }
@@ -477,7 +531,7 @@ impl ValueSymbolLinks {
             return;
         }
         if self.enter_synthetic_mode() {
-            self.second.set(P::to_bits_opt(t) | SYNTHETIC);
+            self.second.set(erase(t));
         } else {
             self.tail_for_write().name_type.set(t);
         }
@@ -497,13 +551,20 @@ impl ValueSymbolLinks {
     }
 }
 
-// Additional links for mapped symbols
+// Additional links for mapped symbols (`ValueLinkStore::mapped`). In front of a symbol they begin as zeros, like
+// `ValueSymbolLinks`.
 
 #[derive(Default)]
 pub struct MappedSymbolLinks {
     pub(crate) key_type: Cell<Option<P<Type>>>, // Key type for mapped type member
-    pub(crate) synthetic_origin: Cell<Option<P<Symbol>>>, // For a property on a mapped or spread type, points back to the original property
+    pub synthetic_origin: Cell<Option<P<Symbol>>>, // For a property on a mapped or spread type, points back to the original property
 }
+
+const _: () = {
+    assert!(size_of::<MappedSymbolLinks>() == size_of::<ast::MappedLinksRoom>());
+    assert!(align_of::<MappedSymbolLinks>() <= align_of::<ast::MappedLinksRoom>());
+    assert!(!std::mem::needs_drop::<MappedSymbolLinks>());
+};
 
 // Additional links for deferred type symbols
 
@@ -2845,8 +2906,7 @@ impl UnionOrIntersectionType {
             std::ptr::from_ref::<UnionRare>(P::new(UnionRare::default()).get()).cast()
         };
         self.rare.0.set(RawWord::from_ptr(p.map_addr(|a| a | kind)));
-        // SAFETY: just allocated; `repr(C)` with the shared part first.
-        unsafe { &*p }
+        self.rare().expect("just set")
     }
     #[inline]
     pub(crate) fn resolved_properties(&self) -> Option<&'static [P<Symbol>]> {
@@ -3677,6 +3737,7 @@ impl crate::links::LinkCopy for ValueSymbolLinks {
         self.resolved_type.set(frozen.resolved_type.get());
         self.first.set(frozen.first.get());
         self.second.set(frozen.second.get());
+        self.set_mode(frozen.mode());
         if frozen.mode() == LinksMode::Tail {
             // The tail is a side object of the frozen record: this record gets its own.
             let src = frozen.tail();
@@ -3694,15 +3755,12 @@ impl crate::links::LinkCopy for ValueSymbolLinks {
 impl crate::links::LinkCopy for ContainingSymbolLinks {
     #[inline]
     fn copy_link_from(&self, frozen: &Self) {
-        // SAFETY: the frozen record is read-only; no borrow of it is live (frozen objects are never borrowed mutably).
-        unsafe {
-            self.extended_containers_by_file
-                .borrow_mut()
-                .clone_from(frozen.extended_containers_by_file.try_borrow_unguarded().unwrap());
-            self.accessible_chain_cache
-                .borrow_mut()
-                .clone_from(frozen.accessible_chain_cache.try_borrow_unguarded().unwrap());
-        }
+        tsrs_core::sharedgraph::with_ref(&frozen.extended_containers_by_file, |v| {
+            self.extended_containers_by_file.borrow_mut().clone_from(v);
+        });
+        tsrs_core::sharedgraph::with_ref(&frozen.accessible_chain_cache, |v| {
+            self.accessible_chain_cache.borrow_mut().clone_from(v);
+        });
         self.extended_containers.set(frozen.extended_containers.get());
     }
 }
@@ -3713,15 +3771,12 @@ impl crate::links::LinkCopy for SourceFileLinks {
         self.unused_checked.set(frozen.unused_checked.get());
         self.external_helpers_module.set(frozen.external_helpers_module.get());
         self.requested_external_emit_helpers.set(frozen.requested_external_emit_helpers.get());
-        // SAFETY: as for ContainingSymbolLinks.
-        unsafe {
-            self.deferred_nodes
-                .borrow_mut()
-                .clone_from(frozen.deferred_nodes.try_borrow_unguarded().unwrap());
-            self.identifier_check_nodes
-                .borrow_mut()
-                .clone_from(frozen.identifier_check_nodes.try_borrow_unguarded().unwrap());
-        }
+        tsrs_core::sharedgraph::with_ref(&frozen.deferred_nodes, |v| {
+            self.deferred_nodes.borrow_mut().clone_from(v);
+        });
+        tsrs_core::sharedgraph::with_ref(&frozen.identifier_check_nodes, |v| {
+            self.identifier_check_nodes.borrow_mut().clone_from(v);
+        });
         self.local_jsx_namespace.set(frozen.local_jsx_namespace.get());
         self.local_jsx_fragment_namespace.set(frozen.local_jsx_fragment_namespace.get());
         self.local_jsx_factory.set(frozen.local_jsx_factory.get());

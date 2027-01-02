@@ -8,7 +8,7 @@ use tsrs_lsproto as lsproto;
 use tsrs_scanner as scanner;
 
 use crate::astnav;
-use crate::findallreferences::{EntryKind, RefOptions, ReferenceEntry, ReferenceUse};
+use crate::findallreferences::{EntryKind, RefOptions, ReferenceEntry, ReferenceUse, SearchCache};
 use crate::languageservice::LanguageService;
 use crate::lsconv;
 use crate::lsutil;
@@ -105,7 +105,7 @@ impl LanguageService {
         ctx: &Context,
         document_uri: &lsproto::DocumentUri,
         position: u32,
-        program: &'static Program,
+        program: &Program,
         source_file: P<SourceFile>,
         files_to_search: &[lsproto::DocumentUri],
     ) -> lsproto::MultiDocumentHighlightsOrNull {
@@ -227,7 +227,7 @@ impl LanguageService {
         ctx: &Context,
         position: u32,
         node: P<Node>,
-        program: &'static Program,
+        program: &Program,
         source_files: &[P<SourceFile>],
     ) -> Vec<lsproto::MultiDocumentHighlight> {
         let options = RefOptions { use_: ReferenceUse::None, ..Default::default() };
@@ -238,6 +238,7 @@ impl LanguageService {
             program,
             source_files,
             options,
+            &SearchCache::default(),
         );
         if reference_entries.is_empty() {
             return Vec::new();

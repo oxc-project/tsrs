@@ -136,7 +136,13 @@ fn program_reads_through_client_callbacks() {
 
 #[test]
 fn unknown_callbacks_are_rejected() {
-    assert!(CallbackConfig::parse(&["nope"]).is_err());
+    CallbackConfig::parse(&["nope"]).unwrap_err();
+}
+
+#[track_caller]
+fn assert_unwinds<T>(read: impl FnOnce() -> T) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read));
+    assert!(result.is_err(), "the read returned instead of unwinding");
 }
 
 #[test]
@@ -161,18 +167,8 @@ fn unwired_and_failing_read_file_callbacks_surface_errors_without_reading_disk()
         &CallbackConfig::parse(&["readFile"]).unwrap(),
         Some(true),
     );
-    assert!(
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            unwired.read_file(&file_path)
-        }))
-        .is_err()
-    );
-    assert!(
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            unwired.read_file_bytes(&file_path)
-        }))
-        .is_err()
-    );
+    assert_unwinds(|| unwired.read_file(&file_path));
+    assert_unwinds(|| unwired.read_file_bytes(&file_path));
 
     // --callbacks=readFile:error must unwind on both read_file and read_file_bytes.
     let err_fs = CallbackFs::new(
@@ -180,16 +176,8 @@ fn unwired_and_failing_read_file_callbacks_surface_errors_without_reading_disk()
         &CallbackConfig::parse(&["readFile:error"]).unwrap(),
         Some(true),
     );
-    assert!(
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| { err_fs.read_file(&file_path) }))
-            .is_err()
-    );
-    assert!(
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            err_fs.read_file_bytes(&file_path)
-        }))
-        .is_err()
-    );
+    assert_unwinds(|| err_fs.read_file(&file_path));
+    assert_unwinds(|| err_fs.read_file_bytes(&file_path));
 
     // A transport error from the client must unwind rather than fall back to disk.
     let failing = CallbackFs::new(
@@ -198,16 +186,6 @@ fn unwired_and_failing_read_file_callbacks_surface_errors_without_reading_disk()
         Some(true),
     );
     failing.set_connection(Arc::new(FailingClient));
-    assert!(
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            failing.read_file(&file_path)
-        }))
-        .is_err()
-    );
-    assert!(
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            failing.read_file_bytes(&file_path)
-        }))
-        .is_err()
-    );
+    assert_unwinds(|| failing.read_file(&file_path));
+    assert_unwinds(|| failing.read_file_bytes(&file_path));
 }

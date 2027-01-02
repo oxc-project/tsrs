@@ -638,7 +638,7 @@ fn external_struct_decoding_matches_go_classes() {
     }
     // Project references: pinned Go crashes on these; tsrs answers a stable error (relative/null) or reports
     // the missing project as a program diagnostic, and stays up.
-    for refs in [r#"[{"path":"../q"}]"#, r"[null]", r#"[{"path":"x"}]"#] {
+    for refs in [r#"[{"path":"../q"}]"#, "[null]", r#"[{"path":"x"}]"#] {
         let e = call_err(
             &s,
             "createSnapshot",

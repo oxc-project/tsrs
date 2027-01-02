@@ -8,6 +8,9 @@ use tsrs_bench::PreparedProject;
 #[global_allocator]
 static ALLOCATOR: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
+#[cfg(not(feature = "system-alloc"))]
+tsrs_core::install_mimalloc_heap_policy!();
+
 fn compiler(criterion: &mut Criterion) {
     // Register just the requested project, so one process never captures and retains all four programs.
     let name = std::env::var("TSRS_BENCH_PROJECT")
@@ -31,8 +34,6 @@ fn main() {
         std::env::args().any(|arg| arg == "--test" || arg == "--list"),
         "run with --test (as Seabed does) or --list"
     );
-    #[cfg(all(target_os = "linux", not(any(feature = "system-alloc", miri))))]
-    tsrs_core::allocator::init_mimalloc();
     // Compiler profiling switches can write files directly, bypassing the FS interface.
     for (name, _) in std::env::vars_os() {
         assert!(

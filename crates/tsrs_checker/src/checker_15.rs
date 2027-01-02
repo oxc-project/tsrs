@@ -4,7 +4,6 @@ use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in checker.go:30510-end (hand-ported by checker-foundation):
 //   type ObjectLiteralDiscriminator (checker.go:31202)
@@ -835,7 +834,7 @@ impl Checker {
         if t.flags().intersects(TypeFlags::Intersection) {
             let mut types: Vec<P<Type>> = Vec::new();
             // tsrs: Go's nil slice is an empty `SmallVec`, which leaves up to four on the stack.
-            let mut index_info_candidates: smallvec::SmallVec<[P<Type>; 4]> =
+            let mut index_info_candidates: smallvec::SmallVec<P<Type>, 4> =
                 smallvec::SmallVec::new();
             let mut ignore_index_infos = false;
             for &constituent_type in t.types() {
@@ -1201,13 +1200,37 @@ impl ObjectLiteralDiscriminator {
                 prop_type = c.get_context_free_type_of_expression(prop.name().unwrap());
             }
         } else {
-            prop_type = c.undefined_type;
+            return c.is_undefined_assignable_to(t);
         }
         prop_type.distributed_iter().into_iter().any(|s| c.is_type_assignable_to(s, t))
     }
 }
 
 impl Checker {
+    /// `is_type_assignable_to(undefined, target)`. tsrs-only: the answer is kept for a union of object and primitive types.
+    /// Discriminating a contextual union asks it about every optional member that an object literal or JSX element
+    /// leaves out, and they share their contextual unions. For such a union the answer depends only on the kinds of its
+    /// constituents, and only the first comparison writes to the relation cache.
+    fn is_undefined_assignable_to(&mut self, target: P<Type>) -> bool {
+        const DECIDED_BY_KIND: TypeFlags = TypeFlags::Object
+            .union(TypeFlags::Primitive)
+            .union(TypeFlags::NonPrimitive)
+            .difference(TypeFlags::TemplateLiteral.union(TypeFlags::StringMapping));
+
+        let undefined = self.undefined_type;
+        if !target.flags().intersects(TypeFlags::Union) {
+            return self.is_type_assignable_to(undefined, target);
+        }
+        if let Some(&assignable) = self.undefined_assignable_to_union.get(&target) {
+            return assignable;
+        }
+        let assignable = self.is_type_assignable_to(undefined, target);
+        if target.types().iter().all(|t| DECIDED_BY_KIND.contains(t.flags())) {
+            self.undefined_assignable_to_union.insert(target, assignable);
+        }
+        assignable
+    }
+
     // checker.go:31244
     fn discriminate_contextual_type_by_object_members(
         &mut self,
@@ -1353,7 +1376,7 @@ impl Checker {
                     // types as well as arguments to the left in a function call.
                     let t = self.instantiate_instantiable_types(
                         contextual_type,
-                        inference_context.non_fixing_mapper().unwrap(),
+                        inference_context.get().non_fixing_mapper().unwrap(),
                     );
                     if !t.flags().intersects(TypeFlags::AnyOrUnknown) {
                         return Some(t);
@@ -3205,7 +3228,26 @@ impl Checker {
 
     // checker.go:32652
     pub fn get_type_at_location(&mut self, node: P<Node>) -> P<Type> {
-        self.get_type_of_node(ast::get_reparsed_node_for_node(node).unwrap())
+        let node = ast::get_reparsed_node_for_node(node).unwrap();
+        // The checker checks an expression again for each question (its other answers are cached already).
+        if self.types_at_locations.is_none() || !ast::is_expression_node(node) {
+            return self.get_type_of_node(node);
+        }
+        if let Some(&t) = self.types_at_locations.as_ref().and_then(|types| types.get(&node)) {
+            return t;
+        }
+        let t = self.get_type_of_node(node);
+        if let Some(types) = &mut self.types_at_locations {
+            types.insert(node, t);
+        }
+        t
+    }
+
+    /// tsrs-only: while `remember` is on, `get_type_at_location` keeps its answers for expressions. For a caller that
+    /// asks from outside the checker, about nodes that live as long as it remembers: the linter's rules ask about the
+    /// same expressions of a file one after the other. Either value starts afresh.
+    pub fn remember_types_at_locations(&mut self, remember: bool) {
+        self.types_at_locations = remember.then(FxHashMap::default);
     }
 
     // checker.go:32656

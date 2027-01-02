@@ -28,8 +28,8 @@ pub type OnFailedAmbientModuleLookup = Box<dyn Fn(P<SourceFile>, &str) + Send + 
 // aliasresolver.go:21
 pub struct AliasResolver {
     to_path: ToPathFunc,
-    host: &'static dyn RegistryCloneHost,
-    module_resolver: &'static DefaultResolver<'static>,
+    host: Arc<dyn RegistryCloneHost>,
+    module_resolver: Arc<DefaultResolver<'static>>,
 
     pub(crate) root_files: Vec<P<SourceFile>>,
     // symlinks maps from realpath to symlinked path and file name
@@ -48,8 +48,8 @@ pub struct AliasResolver {
 pub fn new_alias_resolver(
     root_files: Vec<P<SourceFile>>,
     symlinks: FxHashMap<Path, PathAndFileName>,
-    host: &'static dyn RegistryCloneHost,
-    module_resolver: &'static DefaultResolver<'static>,
+    host: Arc<dyn RegistryCloneHost>,
+    module_resolver: Arc<DefaultResolver<'static>>,
     to_path: ToPathFunc,
     on_failed_ambient_module_lookup: OnFailedAmbientModuleLookup,
 ) -> AliasResolver {

@@ -116,7 +116,29 @@ pub fn watcher_event_timeout(t: &TestT, w: &dyn Watcher) -> Duration {
 // it matches what backends report, and registers cleanup.
 pub fn new_tmp_dir(t: &mut TestT) -> String {
     let d = t.temp_dir();
-    std::fs::canonicalize(&d).unwrap().to_string_lossy().into_owned()
+    // On Windows without the `\\?\` prefix, which the watchers reject like a network path, and with forward slashes.
+    std::fs::canonicalize(&d)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .trim_start_matches(r"\\?\")
+        .replace('\\', "/")
+}
+
+// watcher_test.go:120
+pub fn make_dir_symlink(target: &str, link: &str) {
+    #[cfg(windows)]
+    {
+        // A junction: a symlink needs a privilege.
+        let (link, target) = (link.replace('/', "\\"), target.replace('/', "\\"));
+        let output = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J", &link, &target])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
 }
 
 static NAME_COUNTER: AtomicU64 = AtomicU64::new(0);

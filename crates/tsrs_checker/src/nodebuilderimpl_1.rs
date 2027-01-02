@@ -1,6 +1,6 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::rc::Rc;
+use std::sync::Arc;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
@@ -36,6 +36,7 @@ pub(crate) fn new_node_builder_impl(
             links: tsrs_core::LinkStore::new_scratch(scratch),
             symbol_links: tsrs_core::LinkStore::new_scratch(scratch),
             ctx: Cell::new(None),
+            shape_types: Cell::new(0),
             clone_binding_name_visitor: std::cell::OnceCell::new(),
             id_to_symbol,
             checker_slot: P::new_in(scratch, CheckerSlot::default()),
@@ -874,7 +875,9 @@ impl NodeBuilderImpl {
                 if import_mode_override == RESOLUTION_MODE_NONE {
                     // If ultimately we can only name the symbol with a reference that dives into a `node_modules` folder, we should error
                     // since declaration files with these kinds of references are liable to fail when published :(
-                    self.ctx().encountered_error.set(true);
+                    if !self.prints_shape_text() {
+                        self.ctx().encountered_error.set(true);
+                    }
                     self.tracker().report_likely_unsafe_import_required_error(
                         old_specifier_result.specifier,
                         symbol.name(),
@@ -890,6 +893,7 @@ impl NodeBuilderImpl {
             let lit = self
                 .f
                 .new_literal_type_node(self.new_string_literal(c, specifier_result.specifier));
+            self.mark_module(lit, chain[0], chain.get(1).copied());
             let ctx = self.ctx();
             ctx.approximate_length
                 .set(ctx.approximate_length.get() + specifier_result.specifier.len() + 10); // specifier + import("")
@@ -936,13 +940,18 @@ impl NodeBuilderImpl {
         let entity_name =
             self.create_access_from_symbol_chain(c, &chain, chain.len() - 1, 0, type_arguments);
         if is_indexed_access_type_node(entity_name) {
+            self.mark_module(entity_name, chain[0], None);
             return Some(entity_name); // Indexed accesses can never be `typeof`
         }
         assert!(is_entity_name(entity_name));
-        if is_type_of {
-            return Some(self.f.new_type_query_node(entity_name, type_arguments));
-        }
-        Some(self.f.new_type_reference_node(entity_name, type_arguments))
+        let node = if is_type_of {
+            self.f.new_type_query_node(entity_name, type_arguments)
+        } else {
+            self.f.new_type_reference_node(entity_name, type_arguments)
+        };
+        // Declared here, or imported, unless the name is one that this file cannot write.
+        self.mark_module(node, chain[0], None);
+        Some(node)
     }
 }
 
@@ -1797,7 +1806,7 @@ impl NodeBuilderImpl {
         // just like how the declaration emitter does for the ambient module declarations - we can easily accomplish this
         // using the `baseUrl` compiler option (which we would otherwise never use in declaration emit) and a non-relative
         // specifier preference
-        let host = self.ctx().host;
+        let program = Arc::clone(&c.program);
         let specifier_compiler_options = c.compiler_options;
         let specifier_pref = modulespecifiers::ImportModuleSpecifierPreference::ProjectRelative;
         let mut ending_pref = modulespecifiers::ImportModuleSpecifierEndingPreference::None;
@@ -1809,7 +1818,7 @@ impl NodeBuilderImpl {
             c,
             &specifier_compiler_options,
             context_file,
-            host,
+            program.as_module_specifier_generation_host(),
             &modulespecifiers::UserPreferences {
                 import_module_specifier_preference: specifier_pref,
                 import_module_specifier_ending: ending_pref,
@@ -1867,11 +1876,11 @@ impl NodeBuilderImpl {
         {
             return None;
         }
-        let all_rewrites = ctx.host.content_mapper_extension_rewrites();
-        let case_sensitive = ctx.host.use_case_sensitive_file_names();
+        let host = c.program.as_module_specifier_generation_host();
+        let all_rewrites = host.content_mapper_extension_rewrites();
+        let case_sensitive = host.use_case_sensitive_file_names();
         let mut rewrites: &[tspath::ExtensionRewrite] = &all_rewrites;
         if let Some(enclosing_file) = ctx.enclosing_file.get() {
-            let host = ctx.host;
             rewrites = tsrs_tsoptions::filematcher::rewrites_for_import(
                 rewrites,
                 enclosing_file.file_name(),

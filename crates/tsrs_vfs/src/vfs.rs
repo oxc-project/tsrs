@@ -18,12 +18,12 @@ pub trait FS: Send + Sync {
     // If the file fails to be read, the result is None.
     fn read_file(&self, path: &str) -> Option<String>;
 
-    /// Reads raw bytes from a file without decoding its contents as text.
-    ///
-    /// The default implementation delegates to `read_file` and is NOT binary-safe for
-    /// non-UTF-8 files such as zip archives (invalid UTF-8 sequences may be replaced with
-    /// U+FFFD or rejected). Any `FS` implementation wrapped by `PnpVfs` or forwarding to
-    /// an underlying `FS` MUST override this method to return exact bytes.
+    // ReadFileBytes reads the file specified by path and returns its decoded bytes without replacing invalid
+    // UTF-8, matching Go's `vfs/internal.decodeBytes`. It exists because Rust strings cannot hold the invalid
+    // bytes a Go string can; file systems that only have text use `read_file`.
+    //
+    // `pnpvfs` reads zip archives with it, whose first bytes are never a byte order mark. A file system under `PnpVfs` must
+    // not use this default: it replaces invalid UTF-8 if `read_file` does.
     fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
         self.read_file(path).map(String::into_bytes)
     }
@@ -51,6 +51,12 @@ pub trait FS: Send + Sync {
     // Realpath returns the "real path" of the specified path,
     // following symlinks and correcting filename casing.
     fn realpath(&self, path: &str) -> String;
+
+    // The real path of `name` in a directory whose real path `real_directory` returns, for cachedvfs (tsrs-only): None when
+    // only `realpath` of the whole path can tell, and from a file system for which that is as cheap.
+    fn realpath_in(&self, _real_directory: &dyn Fn() -> String, _name: &str) -> Option<String> {
+        None
+    }
 
     // Every entry of a directory, for listingvfs (tsrs-only): Unknown when there are more than `limit`, when the
     // directory cannot be read, and from a file system that does not support it.
@@ -101,6 +107,9 @@ macro_rules! forward_fs {
         }
         fn realpath(&self, path: &str) -> String {
             (**self).realpath(path)
+        }
+        fn realpath_in(&self, real_directory: &dyn Fn() -> String, name: &str) -> Option<String> {
+            (**self).realpath_in(real_directory, name)
         }
         fn list_directory(&self, path: &str, limit: usize) -> DirectoryListing {
             (**self).list_directory(path, limit)

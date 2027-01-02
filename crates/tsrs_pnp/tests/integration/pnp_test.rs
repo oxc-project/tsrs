@@ -414,7 +414,7 @@ fn inline_payload_decodes_one_layer_of_escapes() {
         [("/repo/.pnp.cjs", script), ("/bad/.pnp.cjs", "const RAW_RUNTIME_STATE = '{}")],
         true,
     );
-    assert!(extract_pnp_data_string_from_path(&fs, "/bad/.pnp.cjs").is_err());
+    extract_pnp_data_string_from_path(&fs, "/bad/.pnp.cjs").unwrap_err();
     let api = init_pnp_api(Arc::new(fs), "/repo").unwrap();
     assert!(api.is_path_ignored("/repo/ignored.dir/index.ts"));
     assert!(!api.is_path_ignored("/repo/ignored-dir/index.ts"));

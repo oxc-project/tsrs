@@ -65,6 +65,51 @@ const ALL: [&str; 5] =
     ["out/a.d.ts", "out/a.d.ts.map", "out/a.js", "out/a.js.map", "tsconfig.tsbuildinfo"];
 
 #[test]
+fn no_check_js_keeps_value_imports_and_inlines_only_const_enum_members() {
+    let dir = scratch("no-check-js");
+    std::fs::write(
+        dir.join("tsconfig.json"),
+        r#"{"compilerOptions":{"target":"esnext","module":"esnext","types":[],"rootDir":"src","outDir":"out","noCheck":true},"include":["src"]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/lib.ts"),
+        r#"export const enum Kind { A = 42, "B-C" = 17, Other = 19 }
+export const obj = { x: 1, y: 2 };
+export import Renamed = Kind.A;"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("src/mid.ts"), r#"export type { Renamed } from "./lib";"#).unwrap();
+    std::fs::write(
+        dir.join("src/ambient.d.ts"),
+        "declare namespace A.B { const enum Remote { Outside = 4 } }",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("src/a.ts"),
+        r#"import { Kind, obj } from "./lib";
+import * as ns from "./mid";
+declare const k: "Other";
+const local = { y: 3 };
+export const values = [obj.x, obj.y, local.y, Kind.A, Kind["B-C"], Kind[k], ns.Renamed, A.B.Remote.Outside];
+export const keys = [Kind[`B-C`], values[0], values[0x1], values[`length`]];"#,
+    )
+    .unwrap();
+
+    ok(&tsrs(&["-p", "."], &dir, None));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("out/a.js")).unwrap(),
+        r#"import { obj } from "./lib";
+import * as ns from "./mid";
+const local = { y: 3 };
+export const values = [obj.x, obj.y, local.y, 42 /* Kind.A */, 17 /* Kind["B-C"] */, Kind[k], 42 /* ns.Renamed */, 4 /* A.B.Remote.Outside */];
+export const keys = [17 /* Kind[`B-C`] */, values[0], values[0x1], values[`length`]];
+"#
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn unchanged_command_emits_and_old_env_var_is_ignored() {
     let mut contents = Vec::new();
     for (i, value) in [None, Some("0"), Some("1"), Some("")].into_iter().enumerate() {
@@ -195,4 +240,43 @@ fn help_and_version_do_not_depend_on_env() {
         assert!(text.contains("Version") && !text.contains("noEmit"), "{flag}: {text}");
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// With nothing to emit, single-threaded emit creates no checker, as in Go: this invalid declaration file makes one
+// fail an assertion. Expected output taken from tsgo.
+#[test]
+fn single_threaded_emit_without_files_does_not_check() {
+    let dir = scratch("nothing-to-emit");
+    std::fs::write(
+        dir.join("bar.d.ts"),
+        "import * as foo from './foo'\nexport as namespace foo\nexport = foo;\n\ndeclare global {\n    const foo: typeof foo;\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("foo.d.ts"),
+        "interface Root {\n    default: Root;\n}\n\ndeclare const function: Root;\nexport = root;\n",
+    )
+    .unwrap();
+    let out = tsrs(
+        &[
+            "bar.d.ts",
+            "foo.d.ts",
+            "--ignoreConfig",
+            "--singleThreaded",
+            "--pretty",
+            "false",
+            "--types",
+            "",
+            "--outDir",
+            "out",
+        ],
+        &dir,
+        None,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "foo.d.ts(5,15): error TS1389: 'function' is not allowed as a variable declaration name.\nfoo.d.ts(5,23): error TS1003: Identifier expected.\n"
+    );
+    assert_eq!(out.status.code(), Some(2));
 }

@@ -150,6 +150,21 @@ impl FS for OsFS {
         os_fs_realpath(path)
     }
 
+    // Where `realpath` is `walk_symlinks`, which asks the system about every component of the path.
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn realpath_in(&self, real_directory: &dyn Fn() -> String, name: &str) -> Option<String> {
+        let mut path = real_directory();
+        if !path.ends_with('/') {
+            path.push('/');
+        }
+        path.push_str(name);
+        if path.contains('\\') || tspath::is_network_path(&path) {
+            return None;
+        }
+        let is_link = fs::symlink_metadata(&path).ok()?.file_type().is_symlink();
+        (!is_link).then_some(path)
+    }
+
     fn write_file(&self, path: &str, content: &str) -> Result<(), String> {
         Self::write_file_ensuring_dir(path, content, false)
     }
@@ -665,15 +680,25 @@ fn remove_all(path: &str) -> io::Result<()> {
 impl OsFS {
     fn write_file_with_flag(path: &str, content: &str, append: bool) -> Result<(), String> {
         use std::io::Write;
-        let mut options = fs::File::options();
-        options.write(true).create(true);
-        if append {
-            options.append(true);
-        } else {
-            options.truncate(true);
+        // Go empties an existing file first. ext4 then starts writing the new data to disk when the file is closed, which
+        // makes a rebuild over old output wait for the disk. So overwrite the old contents and cut off what is left.
+        let mut file = fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .append(append)
+            .open(path)
+            .map_err(|err| path_error("open", path, &err))?;
+        // An empty write changes nothing by itself, but `--build` compares the modified time of outputs, so cut then too.
+        let cut = !append
+            && file.metadata().is_ok_and(|info| {
+                info.is_file() && (content.is_empty() || info.len() > content.len() as u64)
+            });
+        file.write_all(content.as_bytes()).map_err(|err| path_error("write", path, &err))?;
+        if cut {
+            file.set_len(content.len() as u64).map_err(|err| path_error("truncate", path, &err))?;
         }
-        let mut file = options.open(path).map_err(|err| path_error("open", path, &err))?;
-        file.write_all(content.as_bytes()).map_err(|err| path_error("write", path, &err))
+        Ok(())
     }
 
     // os.MkdirAll. `fs::create_dir_all` makes the same directories, but its error doesn't say which one failed.

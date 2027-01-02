@@ -1,12 +1,10 @@
 use std::collections::hash_map::Entry;
 use std::fmt::Display;
 
-use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 use crate::*;
 
@@ -171,7 +169,7 @@ impl Checker {
     }
 
     // relater.go:161
-    pub(crate) fn is_type_comparable_to(&mut self, source: P<Type>, target: P<Type>) -> bool {
+    pub fn is_type_comparable_to(&mut self, source: P<Type>, target: P<Type>) -> bool {
         let relation = self.comparable_relation;
         self.is_type_related_to(source, target, relation)
     }
@@ -717,7 +715,8 @@ impl Checker {
         diagnostic_output: Option<&mut Vec<P<Diagnostic>>>,
     ) -> bool {
         let mut error_node = error_node;
-        let r = self.get_relater();
+        let handle = self.get_relater();
+        let r = handle.get();
         r.relation.set(Some(relation));
         r.error_node.set(error_node);
         r.relation_count.set(
@@ -795,7 +794,7 @@ impl Checker {
             );
             self.report_diagnostic(diagnostic, diagnostic_output);
         }
-        self.put_relater(r);
+        self.put_relater(handle);
         result != Ternary::FALSE
     }
 }
@@ -1627,7 +1626,7 @@ impl Checker {
     // It is possible, though highly unlikely, for the deeply nested check to be true in a situation where a chain of
     // instantiations is not infinitely expanding. Effectively, we will generate a false positive when two types are
     // structurally equal to at least maxDepth levels, but unequal at some level beyond that.
-    pub(crate) fn is_deeply_nested_type(
+    pub fn is_deeply_nested_type(
         &mut self,
         t: P<Type>,
         stack: &[P<Type>],

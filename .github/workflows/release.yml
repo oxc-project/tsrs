@@ -1,7 +1,7 @@
 # Builds the tsrs binaries and the WebAssembly module, publishes the npm packages, then creates the GitHub release,
 # using docs/releases/<crate version>.md for its notes. Use cargo-release-oxc to bump Cargo and the private root package.json together;
 # Cargo and npm use the same TypeScript-aligned version. The conformance and fourslash gates run here on the BOLT-optimized
-# GNU binaries (.github/scripts/bolt.sh). The macOS and Windows binaries get the smoke tests below; Windows also
+# GNU binaries (.github/scripts/bolt.sh). The musl, macOS and Windows binaries get the smoke tests below; Windows also
 # trains on the conformance suite. The broader WebAssembly differential gate
 # (tools/wasm/gate.sh) remains available locally.
 #
@@ -132,6 +132,8 @@ jobs:
   # and two open-source bench projects), then the final build with the merged profile. Numbers: notes/perf-pgo.md.
   # On Linux the final build is then optimized with BOLT (.github/scripts/bolt.sh; notes/perf-build-level.md), and
   # the conformance and fourslash gates run on BOLT-optimized binaries before the binary is staged.
+  # The musl targets train their own profile: the glibc one names other symbols, since Cargo hashes the target into them.
+  # gcc links them, because `zig cc` rejects the --emit-relocs BOLT needs (notes/perf-musl-pgo-bolt.md).
   build:
     name: build ${{ matrix.target }}
     needs: version
@@ -155,6 +157,8 @@ jobs:
           # Built on 22.04 so the binary needs at most glibc 2.35.
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04, experimental: false, run: true }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm, experimental: false, run: true }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-22.04, experimental: false, run: true }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-22.04-arm, experimental: false, run: true }
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
@@ -187,6 +191,11 @@ jobs:
           components: llvm-tools
 
       - run: rustup target add ${{ matrix.target }}
+
+      # musl-gcc compiles mimalloc; rustc links its own musl.
+      - name: Install musl-gcc
+        if: contains(matrix.target, 'musl')
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends musl-tools
 
       # The instrumented build and training state live outside target/, so the final build cannot reuse them.
       # CFLAGS: cc passes -Cprofile-generate/-use on to clang (macOS) but not to gcc (Linux). Apple clang's profile
@@ -222,16 +231,23 @@ jobs:
           mv "$RUNNER_TEMP/pgo/merged.profdata" "$RUNNER_TEMP/pgo/$sum.profdata"
           echo "path=$RUNNER_TEMP/pgo/$sum.profdata" >> "$GITHUB_OUTPUT"
 
-      # Linux: --emit-relocs keeps the relocations BOLT needs to move code (the code itself is unchanged), and the
-      # test runners are built too so that the BOLT step can run the gates on BOLT-optimized binaries.
+      # Linux: --emit-relocs keeps the relocations BOLT needs to move code (the code itself is unchanged), and for
+      # glibc the test runners are built too so that the BOLT step can run the gates on BOLT-optimized binaries.
+      # Apple silicon: only --watch uses the two frameworks, so they are loaded at its first call instead of at every
+      # start. Not on Intel, where ld's helper does not save the xmm registers: FSEventStreamCreate takes a double. Safe
+      # only while tsrs calls functions of the frameworks and reads none of their constants.
+      # ld warns that it ignores this for our macOS 11 target, but sets it anyway.
       - name: cargo build
         shell: bash
         env:
-          RUSTFLAGS: -Cprofile-use=${{ steps.profile.outputs.path }}${{ runner.os == 'Linux' && ' -Clink-arg=-Wl,--emit-relocs' || '' }}
+          RUSTFLAGS: >-
+            -Cprofile-use=${{ steps.profile.outputs.path }}
+            ${{ runner.os == 'Linux' && '-Clink-arg=-Wl,--emit-relocs' || '' }}
+            ${{ matrix.target == 'aarch64-apple-darwin' && '-Clink-arg=-Wl,-delay_framework,CoreFoundation -Clink-arg=-Wl,-delay_framework,CoreServices' || '' }}
           CFLAGS: ${{ runner.os == 'macOS' && '-fno-profile-use' || '' }}
         run: |
           targets=(-p tsrs_cli)
-          [ "$RUNNER_OS" = Linux ] && targets+=(-p tsrs_testrunner -p tsrs_fourslash_server --bins)
+          [ "${{ endsWith(matrix.target, '-linux-gnu') }}" = true ] && targets+=(-p tsrs_testrunner -p tsrs_fourslash_server --bins)
           cargo build --release --locked "${targets[@]}" --features "$TSRS_CARGO_FEATURES" --target ${{ matrix.target }}
 
       # BOLT from the LLVM release that matches rustc's LLVM. The tarball's tools need glibc 2.34 (22.04 has 2.35).
@@ -283,6 +299,7 @@ jobs:
         shell: bash
         env:
           TSRS_LIB_PATH: ${{ github.workspace }}/crates/tsrs_vfs/libs
+          BOLT_TSRS_ONLY: ${{ contains(matrix.target, 'musl') && '1' || '' }}
         run: .github/scripts/bolt.sh "target/${{ matrix.target }}/release" "$RUNNER_TEMP/bolt" "$RUNNER_TEMP/pgo/bench"
 
       - name: Stage binary
@@ -304,7 +321,7 @@ jobs:
       # The runner's CPU has the LSE atomics that ARMv8.0 lacks, so the smoke test above cannot catch a binary that needs
       # them (issue #1457). QEMU's Cortex-A72 (Raspberry Pi 4) raises SIGILL on them.
       - name: Run on an emulated ARMv8.0 CPU
-        if: matrix.target == 'aarch64-unknown-linux-gnu'
+        if: startsWith(matrix.target, 'aarch64-unknown-linux-')
         shell: bash
         env:
           TSRS_LIB_PATH: ${{ github.workspace }}/crates/tsrs_vfs/libs
@@ -315,10 +332,19 @@ jobs:
           [ "$status" = 2 ] || { echo "::error::expected exit 2 for a type error on ARMv8.0, got $status"; exit 1; }
 
       - name: Installed-package smoke (CLI, SDK LSP and Node API)
+        if: ${{ !contains(matrix.target, 'musl') }}
         shell: bash
         run: |
           node npm/build.mjs --artifacts out --pack
           node npm/sdk/smoke-consumer.mjs --noembed
+
+      # The launcher picks the musl package only on a musl system.
+      - name: Installed-package smoke on Alpine
+        if: contains(matrix.target, 'musl')
+        run: |
+          node npm/build.mjs --artifacts out --pack
+          docker run --rm -v "$PWD:$PWD:ro" -w "$PWD" node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 \
+            sh -c "npm install -g $(node -p 'require("./package.json").packageManager') && node npm/sdk/smoke-consumer.mjs --noembed"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -478,20 +504,18 @@ jobs:
 
       - run: cargo check --locked
 
-  # Musl uses static dist builds without PGO/BOLT.
-  build-musl:
+  # What pgo-guard compares against: a plain release build, without PGO or BOLT. Never published: `publish` downloads bin-*.
+  build-reference:
     needs: version
     if: needs.version.outputs.release == 'true'
     env:
-      # TypeScript's version in the binary (Cargo.toml [workspace.metadata.typescript] matching npm package).
-      TSRS_TS_VERSION: ${{ needs.version.outputs.ts_nightly }}
       TSRS_CARGO_FEATURES: tsrs_cli/noembed
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-26.04-arm }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
@@ -499,46 +523,34 @@ jobs:
         with:
           restore-cache: false
 
-      - uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
-        with:
-          tool: cargo-zigbuild@0.24.0
-          fallback: none
-
-      - uses: goto-bus-stop/setup-zig@abea47f85e598557f500fa1fd2ab7464fcb39406 # v2.2.1
-        with:
-          version: 0.13.0
-
-      - name: Build and stage musl binary
-        env:
-          TSRS_LIB_PATH: ${{ github.workspace }}/crates/tsrs_vfs/libs
+      - name: Build and stage the reference binary
         run: |
-          rustup target add ${{ matrix.target }}
-          cargo zigbuild --release --locked -p tsrs_cli --features "$TSRS_CARGO_FEATURES" --target ${{ matrix.target }}
+          cargo build --release --locked -p tsrs_cli --features "$TSRS_CARGO_FEATURES" --target ${{ matrix.target }}
           mkdir -p "out/${{ matrix.target }}"
           cp "target/${{ matrix.target }}/release/tsrs" "out/${{ matrix.target }}/tsrs"
-          "out/${{ matrix.target }}/tsrs" --version | tee version.txt
-          grep -q "^Version $TSRS_TS_VERSION (" version.txt || { echo "::error::the binary is not stamped with TypeScript $TSRS_TS_VERSION"; exit 1; }
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: bin-${{ matrix.target }}
+          name: reference-${{ matrix.target }}
           path: out/
           if-no-files-found: error
 
-  # The PGO + BOLT GNU binaries against the musl build of the same commit (no profile) on a generated workload outside
-  # the training set (.github/scripts/pgo-guard.sh; notes/perf-arm64-pgo-bolt.md). Both binaries come from the jobs
-  # above, so this adds no build, only a short run before publishing.
+  # The PGO + BOLT Linux binaries against the reference build above (no profile) on a generated workload outside
+  # the training set (.github/scripts/pgo-guard.sh; notes/perf-arm64-pgo-bolt.md). glibc and musl run this workload
+  # equally fast without a profile, so both are compared with the glibc reference.
   pgo-guard:
     name: pgo-guard ${{ matrix.target }}
-    needs: [version, build, build-musl]
+    needs: [version, build, build-reference]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-gnu, reference: x86_64-unknown-linux-musl, os: ubuntu-22.04 }
-          - { target: aarch64-unknown-linux-gnu, reference: aarch64-unknown-linux-musl, os: ubuntu-22.04-arm }
+          - { target: x86_64-unknown-linux-gnu, reference: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-gnu, reference: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
+          - { target: x86_64-unknown-linux-musl, reference: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-musl, reference: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
@@ -553,16 +565,16 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: bin-${{ matrix.reference }}
-          path: artifacts
+          name: reference-${{ matrix.reference }}
+          path: reference
 
       - name: PGO binary against the build without a profile
         shell: bash
         env:
           TSRS_LIB_PATH: ${{ github.workspace }}/crates/tsrs_vfs/libs
         run: |
-          chmod +x "artifacts/${{ matrix.target }}/tsrs" "artifacts/${{ matrix.reference }}/tsrs"
-          .github/scripts/pgo-guard.sh "artifacts/${{ matrix.target }}/tsrs" "artifacts/${{ matrix.reference }}/tsrs" \
+          chmod +x "artifacts/${{ matrix.target }}/tsrs" "reference/${{ matrix.reference }}/tsrs"
+          .github/scripts/pgo-guard.sh "artifacts/${{ matrix.target }}/tsrs" "reference/${{ matrix.reference }}/tsrs" \
             "$RUNNER_TEMP/pgo-guard"
 
   # `@tsrs/wasm` (npm/tsrs-wasm, notes/wasm-build.md): the module, the
@@ -632,7 +644,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: [version, check, build, build-windows, build-musl, pgo-guard, wasm]
+    needs: [version, check, build, build-windows, pgo-guard, wasm]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:

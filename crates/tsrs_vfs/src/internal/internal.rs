@@ -150,18 +150,20 @@ impl<R: RootFor> Common<R> {
             .unwrap_or_default()
     }
 
-    pub(crate) fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
-        self.with_root_and_path(path, |fsys, rest| fsys.read_file(rest).ok()).flatten()
+    pub fn read_file(&self, path: &str) -> Option<String> {
+        self.read_file_bytes(path).map(decode_utf8_lossy)
     }
 
-    pub fn read_file(&self, path: &str) -> Option<String> {
-        let b = self.read_file_bytes(path)?;
+    // Go's Common.ReadFile hands the decoded bytes to the caller as a string, which may hold invalid UTF-8.
+    // Rust strings cannot, so callers that need the raw bytes (package.json parsing) use this method.
+    pub fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        let b = self.with_root_and_path(path, |fsys, rest| fsys.read_file(rest).ok()).flatten()?;
 
         if b.is_empty() {
-            return Some(String::new());
+            return Some(Vec::new());
         }
 
-        Some(decode_bytes(b))
+        Some(decode_file_bytes(b))
     }
 }
 
@@ -228,25 +230,40 @@ pub fn accessible_entries(
     result
 }
 
-pub fn decode_bytes(mut s: Vec<u8>) -> String {
+// Go's vfs/internal.decodeBytes: UTF-16 with BOM is decoded, a UTF-8 BOM is dropped, and any other bytes
+// are returned unchanged (they may be invalid UTF-8).
+pub fn decode_file_bytes(mut s: Vec<u8>) -> Vec<u8> {
     if s.len() >= 2 {
         match [s[0], s[1]] {
-            [0xFF, 0xFE] => return decode_utf16(&s[2..], false),
-            [0xFE, 0xFF] => return decode_utf16(&s[2..], true),
+            [0xFF, 0xFE] => return decode_utf16(&s[2..], false).into_bytes(),
+            [0xFE, 0xFF] => return decode_utf16(&s[2..], true).into_bytes(),
             _ => {}
         }
     }
     if s.len() >= 3 && s[0] == 0xEF && s[1] == 0xBB && s[2] == 0xBF {
         s.drain(..3);
     }
+    s
+}
 
+pub fn decode_bytes(s: Vec<u8>) -> String {
+    decode_utf8_lossy(decode_file_bytes(s))
+}
+
+fn decode_utf8_lossy(s: Vec<u8>) -> String {
+    decode_utf8(s).0
+}
+
+/// The text of `s`, and `s` itself if it is not valid UTF-8.
+pub fn decode_utf8(s: Vec<u8>) -> (String, Option<Vec<u8>>) {
     // Go strings may hold arbitrary bytes; Rust strings must be UTF-8, so
     // invalid sequences are replaced with U+FFFD.
-    if tsrs_core::utf8::basic::from_utf8(&s).is_ok() {
-        // SAFETY: simdutf8 validated every byte, and s has not been modified since validation.
-        unsafe { String::from_utf8_unchecked(s) }
-    } else {
-        String::from_utf8_lossy(&s).into_owned()
+    match tsrs_core::utf8::into_string(s) {
+        Ok(text) => (text, None),
+        Err(err) => {
+            let bytes = err.into_bytes();
+            (String::from_utf8_lossy(&bytes).into_owned(), Some(bytes))
+        }
     }
 }
 

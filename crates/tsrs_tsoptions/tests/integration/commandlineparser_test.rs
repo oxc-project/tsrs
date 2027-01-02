@@ -369,6 +369,13 @@ fn test_response_file_parsing() {
     assert!(parsed.compiler_options().unwrap().strict.is_true());
     assert_eq!(parsed.compiler_options().unwrap().out_dir, "/project/dist");
 
+    // The message has the argument as typed.
+    let host = new_vfs_parse_config_host(&[("/project/args.txt", "\"abc")], "/project", true);
+    let parsed = parse_command_line(&args(&["@args.txt"]), host);
+    assert_eq!(parsed.errors.len(), 1);
+    assert_eq!(parsed.errors[0].code(), 6045);
+    assert_eq!(parsed.errors[0].message_args(), ["args.txt"]);
+
     // Rooted path options in response files must not retain network paths.
     let host = new_vfs_parse_config_host(
         &[("/project/args.txt", r"--pprofDir \\server\share --outDir dist")],

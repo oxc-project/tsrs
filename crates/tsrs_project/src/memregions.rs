@@ -5,13 +5,19 @@
 // - its own region: what `CreateProgram` allocated (the cloned file list and resolution data of a reused program,
 //   or everything a full build allocated on the calling thread);
 // - the base region: the full build's region, shared by every version cloned from it (`UpdateProgram` hands the
-//   shared processed-file data and the symlink cache to the next version);
+//   shared processed-file data to the next version);
+// - a share of the full build's loader regions (`tsrs_compiler::ProgramRegions`), which also hold the symlink cache;
 // - the regions of its source files (each parsed file version has one, see parsecache.rs);
 // - through its checker pool, the checkers' regions.
 //
 // `programOwner` is held by every `Project` value that refers to the program (projects are cloned per snapshot and
-// live as long as a snapshot or a language service refers to them), so it is dropped exactly when nothing can reach
-// the program any more. Dropping it frees the checkers and their regions, the `Program` itself, then the regions.
+// live as long as a snapshot or a language service refers to them), so it is dropped once no project value refers to
+// the program any more. Dropping it frees the checkers and their regions, then its `Arc<Program>`, then the regions.
+//
+// The `Program` usually goes with that `Arc`, but another holder can outlive the regions: a `LanguageService` drops
+// its `host` (the snapshot, which may hold the last owner) before its `program`. That is safe because dropping a
+// `Program` without checkers reads nothing in the regions; such a holder must only drop it, not read its files or
+// other arena data.
 
 use std::sync::Arc;
 
@@ -21,34 +27,23 @@ use tsrs_core::arena::Region;
 use crate::checkerpool::CheckerPoolImpl;
 
 pub struct ProgramOwner {
-    program: &'static Program,
+    program: Arc<Program>,
     checker_pool: Option<Arc<CheckerPoolImpl>>,
-    // Dropped in this order after `drop` freed the checkers and the program.
+    // Dropped in this order, after `drop` freed the checkers and the program's reference (above) went. No project value
+    // or held checker refers to the program then; whoever still has an `Arc<Program>` may only drop it (see the file
+    // comment).
     region: Region,
     pub(crate) base: Region,
     files: Vec<Region>,
 }
 
 impl ProgramOwner {
-    // `full_build`: the program does not share data with an older version; `base` is then its own region, which
-    // also becomes the owner of the shared processed-file data (`Program::get_symlink_cache` routes there).
     pub(crate) fn new(
-        program: &'static Program,
+        program: Arc<Program>,
         checker_pool: Option<Arc<CheckerPoolImpl>>,
         region: Region,
         base: Region,
-        full_build: bool,
     ) -> ProgramOwner {
-        if full_build {
-            base.adopt_owner(processed_files_addr(program));
-            // The data shared by every version cloned from this build lives exactly as long as `base` (each
-            // version's owner holds `base`), so it is freed with it. Before this it was leaked per full build.
-            let shared = tsrs_compiler::shared_program_data(program);
-            base.on_free(Box::new(move || {
-                // SAFETY: `base` is freed after the last program owner holding it freed its program.
-                unsafe { shared.free() }
-            }));
-        }
         let files = Region::containing_all(program.source_files().iter().map(|f| f.addr()))
             .into_iter()
             .flatten()
@@ -65,11 +60,6 @@ impl ProgramOwner {
     }
 }
 
-// The address `Program::get_symlink_cache` routes by (`Program` derefs to its shared `processedFiles`).
-fn processed_files_addr(program: &'static Program) -> usize {
-    std::ptr::from_ref(&**program).cast::<()>() as usize
-}
-
 impl Drop for ProgramOwner {
     fn drop(&mut self) {
         log_region(|| {
@@ -83,9 +73,6 @@ impl Drop for ProgramOwner {
         if let Some(pool) = &self.checker_pool {
             pool.free_checkers();
         }
-        // SAFETY: the last project value referring to the program is being dropped: no snapshot, language service or
-        // held checker can reach it (see the file comment).
-        unsafe { tsrs_compiler::free_program(self.program) };
     }
 }
 

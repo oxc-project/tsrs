@@ -105,7 +105,7 @@ impl LanguageService {
     fn filter_content_mapped_auto_imports(
         &self,
         ctx: &Context,
-        program: &'static tsrs_compiler::Program,
+        program: &tsrs_compiler::Program,
         file: P<SourceFile>,
         list: Option<&mut lsproto::CompletionList>,
     ) {
@@ -1914,10 +1914,11 @@ impl GetCompletionDataState {
             }
         }
 
-        let view = l.get_prepared_auto_import_view(self.file, type_checker)?;
+        let view = l.get_prepared_auto_import_view(self.file)?;
         // Go checks the view for nil; a prepared view is never nil.
 
         self.auto_imports = view.get_completions(
+            type_checker,
             &lower_case_token_text,
             usage_position,
             self.is_right_of_open_tag,

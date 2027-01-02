@@ -105,7 +105,7 @@ fn compiler_host(files: &[(&'static str, String)]) -> Arc<dyn CompilerHost> {
     new_compiler_host("/", fs, "", None, None, None)
 }
 
-fn compiler_program(files: &[(&'static str, String)]) -> &'static CompilerProgram {
+fn compiler_program(files: &[(&'static str, String)]) -> Arc<CompilerProgram> {
     let fs: Arc<dyn FS> =
         Arc::new(vfstest::from_map(files.iter().map(|(k, v)| (*k, v.as_str())), true));
     let config_host: &'static ConfigHost = Box::leak(Box::new(ConfigHost { fs }));
@@ -142,10 +142,10 @@ fn describe(diagnostics: &[P<Diagnostic>]) -> Vec<String> {
 }
 
 // What the watch reports for an incremental program: tsc's diagnostics passes, then the emit.
-fn incremental_diagnostics(ctx: &Context, program: &'static Program) -> Vec<String> {
+fn incremental_diagnostics(ctx: &Context, program: &Program) -> Vec<String> {
     let mut diagnostics = tsrs_incremental::emit::get_diagnostics_of_any_program(
         ctx,
-        &program,
+        program,
         None,
         false,
         &mut |ctx, file| program.get_bind_diagnostics(ctx, file),
@@ -160,7 +160,7 @@ fn incremental_diagnostics(ctx: &Context, program: &'static Program) -> Vec<Stri
     describe(&diagnostics)
 }
 
-fn fresh_diagnostics(ctx: &Context, program: &'static CompilerProgram) -> Vec<String> {
+fn fresh_diagnostics(ctx: &Context, program: &CompilerProgram) -> Vec<String> {
     let mut diagnostics = tsrs_compiler::get_diagnostics_of_any_program(
         ctx,
         program,
@@ -200,17 +200,16 @@ fn run(config: &str, seed: u64, steps: usize) -> (usize, usize) {
         VARIANTS.iter().map(|&(name, variants)| (name, variants[0].to_string())).collect();
     let mut files = files_of(config, &texts);
     let mut compiler = compiler_program(&files);
-    let mut program: &'static Program = Box::leak(Box::new(tsrs_incremental::new_program(
-        compiler,
+    let mut program = tsrs_incremental::new_program(
+        Arc::clone(&compiler),
         None,
         tsrs_incremental::create_host(compiler_host(&files)),
         None,
         false,
-    )))
-    .get();
+    );
     assert_eq!(
-        incremental_diagnostics(&ctx, program),
-        fresh_diagnostics(&ctx, compiler_program(&files))
+        incremental_diagnostics(&ctx, &program),
+        fresh_diagnostics(&ctx, &compiler_program(&files))
     );
     let mut stored = program.compute_placeholder_signatures(&ctx, 2);
     let mut type_errors = 0;
@@ -228,18 +227,17 @@ fn run(config: &str, seed: u64, steps: usize) -> (usize, usize) {
             (Some(reused), _, true) => reused,
             _ => compiler_program(&files),
         };
-        program = Box::leak(Box::new(tsrs_incremental::new_program(
-            compiler,
-            Some(P::from_static(program)),
+        program = tsrs_incremental::new_program(
+            Arc::clone(&compiler),
+            Some(&program),
             tsrs_incremental::create_host(host),
             None,
             false,
-        )))
-        .get();
-        let fresh = fresh_diagnostics(&ctx, compiler_program(&files));
+        );
+        let fresh = fresh_diagnostics(&ctx, &compiler_program(&files));
         type_errors += usize::from(fresh.iter().any(|d| d.contains(" TS2322 ")));
         assert_eq!(
-            incremental_diagnostics(&ctx, program),
+            incremental_diagnostics(&ctx, &program),
             fresh,
             "{config}\nseed {seed}, step {step}: {name}\n{texts:#?}"
         );
@@ -274,14 +272,13 @@ fn computed_signatures_replace_only_stand_ins() {
     let texts: BTreeMap<&'static str, String> =
         VARIANTS.iter().map(|&(name, variants)| (name, variants[0].to_string())).collect();
     let files = files_of(CONFIGS[0], &texts);
-    let program: &'static Program = Box::leak(Box::new(tsrs_incremental::new_program(
+    let program = tsrs_incremental::new_program(
         compiler_program(&files),
         None,
         tsrs_incremental::create_host(compiler_host(&files)),
         None,
         false,
-    )))
-    .get();
+    );
     let a = Path::from("/src/a.ts");
     let info = program.snapshot.file_infos.load(&a).unwrap();
     assert_eq!(info.signature, info.version, "the initial build stores the version");
@@ -299,20 +296,19 @@ fn signatures_wait_for_pending_changes() {
     let texts: BTreeMap<&'static str, String> =
         VARIANTS.iter().map(|&(name, variants)| (name, variants[0].to_string())).collect();
     let files = files_of(CONFIGS[0], &texts);
-    let old: &'static Program = Box::leak(Box::new(tsrs_incremental::new_program(
+    let old = tsrs_incremental::new_program(
         compiler_program(&files),
         None,
         tsrs_incremental::create_host(compiler_host(&files)),
         None,
         false,
-    )))
-    .get();
+    );
     let mut edited = texts.clone();
     edited.insert("/src/a.ts", VARIANTS[0].1[1].to_string());
     let edited = files_of(CONFIGS[0], &edited);
     let new = tsrs_incremental::new_program(
         compiler_program(&edited),
-        Some(P::from_static(old)),
+        Some(&old),
         tsrs_incremental::create_host(compiler_host(&edited)),
         None,
         false,

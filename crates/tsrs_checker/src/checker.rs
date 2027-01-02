@@ -2,7 +2,7 @@
 //! function-valued `Checker` fields.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 use crate::direct_bitflags as bitflags;
 
@@ -321,7 +321,7 @@ bitflags! {
 // 1.43M contexts on the private monorepo single, so the four fields that fewer than 4% of them set (return mappers, inferred type
 // parameters, intra-expression sites) live in a tail allocated on the first non-default write (`InferenceContextRare`,
 // read through accessors that return the zero value when it is absent), and `inferences` packs with `flags`:
-// 64 bytes instead of 128 (48 with compressed pointers, where `inferences` is a one-word `ThinSliceCell`).
+// 72 bytes with plain 64-bit pointers, 48 with compressed ones, where `inferences` is a one-word `ThinSliceCell`.
 
 #[derive(Default)]
 pub struct InferenceContext {
@@ -333,19 +333,20 @@ pub struct InferenceContext {
     // `non_fixing_mapper()`), see notes/mem-round3.md.
     mapper: Cell<Option<P<TypeMapper>>>,
     non_fixing_mapper: Cell<Option<P<TypeMapper>>>,
-    // The `InferenceContextRare`'s `P::to_bits` with the escaped bit (`RARE_ESCAPED`) in bit 0: set
-    // when one of the context's inference mappers escapes (notes/mem-recycle.md), after which it is never recycled.
-    rare: Cell<usize>,
+    rare: Cell<Option<P<InferenceContextRare>>>,
+    // Set when one of the context's inference mappers escapes (notes/mem-recycle.md), after which it is never
+    // recycled.
+    escaped: Cell<bool>,
 }
 
-const RARE_ESCAPED: usize = 1;
-
+// With compressed pointers the tail handle and the flag fit where the packed word was; plain 64-bit and 32-bit builds
+// grow by one alignment unit.
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(
-    std::mem::size_of::<InferenceContext>() == if tsrs_core::COMPRESSED_PTRS { 48 } else { 64 }
+    std::mem::size_of::<InferenceContext>() == if tsrs_core::COMPRESSED_PTRS { 48 } else { 72 }
 );
 #[cfg(target_pointer_width = "32")]
-const _: () = assert!(std::mem::size_of::<InferenceContext>() == 36);
+const _: () = assert!(std::mem::size_of::<InferenceContext>() == 40);
 
 #[derive(Default)]
 pub(crate) struct InferenceContextRare {
@@ -371,20 +372,19 @@ impl InferenceContext {
         }
     }
 
-    /// The arena handle of this context (contexts are only created in the arena and never moved).
-    fn as_p(&self) -> P<InferenceContext> {
-        // SAFETY: see above.
-        unsafe { P::from_arena(&*std::ptr::from_ref::<InferenceContext>(self)) }
+    /// The arena handle of this context (contexts are only created in the arena; checked by `P::from_static` in
+    /// compressed mode).
+    fn as_p(&'static self) -> P<InferenceContext> {
+        P::from_static(self)
     }
 
     fn rare(&self) -> Option<P<InferenceContextRare>> {
-        // SAFETY: nonzero bits were stored from a live `P<InferenceContextRare>` (`rare_for_write`).
-        unsafe { P::from_bits_opt(self.rare.get() & !RARE_ESCAPED) }
+        self.rare.get()
     }
 
     /// Whether one of the context's inference mappers escaped (it may be used after its creator is done).
     pub fn escaped(&self) -> bool {
-        self.rare.get() & RARE_ESCAPED != 0
+        self.escaped.get()
     }
 
     /// Marks the context escaped, with every mapper it holds (an escaped context's mappers may be used through it).
@@ -393,7 +393,7 @@ impl InferenceContext {
         if self.escaped() || tsrs_core::sharedgraph::frozen(self) {
             return;
         }
-        self.rare.set(self.rare.get() | RARE_ESCAPED);
+        self.escaped.set(true);
         for m in [
             self.mapper.get(),
             self.non_fixing_mapper.get(),
@@ -414,7 +414,7 @@ impl InferenceContext {
 
     /// Go `context.mapper`, the mapper that fixes inferences. Go creates it with the context; here it may be created
     /// on the first call (candidate B2), once, so every caller gets the same mapper.
-    pub fn mapper(&self) -> Option<P<TypeMapper>> {
+    pub fn mapper(&'static self) -> Option<P<TypeMapper>> {
         if self.mapper.get().is_none() {
             let m = new_inference_type_mapper(self.as_p(), true /*fixing*/);
             if self.escaped() {
@@ -426,7 +426,7 @@ impl InferenceContext {
     }
 
     /// Go `context.nonFixingMapper` (created like `mapper()`).
-    pub fn non_fixing_mapper(&self) -> Option<P<TypeMapper>> {
+    pub fn non_fixing_mapper(&'static self) -> Option<P<TypeMapper>> {
         if self.non_fixing_mapper.get().is_none() {
             let m = new_inference_type_mapper(self.as_p(), false /*fixing*/);
             if self.escaped() {
@@ -449,7 +449,7 @@ impl InferenceContext {
             rare
         } else {
             let rare = P::new_recycled(InferenceContextRare::default());
-            self.rare.set(rare.to_bits() | (self.rare.get() & RARE_ESCAPED));
+            self.rare.set(Some(rare));
             rare
         }
     }
@@ -1118,7 +1118,7 @@ pub type SymbolTableID = u64;
 
 pub struct Checker {
     pub id: u32,
-    pub(crate) program: &'static dyn Program,
+    pub(crate) program: Arc<dyn Program>,
     pub(crate) compiler_options: P<CompilerOptions>,
     pub(crate) files: &'static [P<SourceFile>],
     pub(crate) file_index_map: FxHashMap<P<SourceFile>, usize>,
@@ -1133,10 +1133,12 @@ pub struct Checker {
     pub(crate) instantiation_count: u32,
     /// `TSRS_WORK_CENSUS` (workcensus.rs); None unless the variable is set.
     pub(crate) census: Option<Box<crate::workcensus::Census>>,
-    /// `TSRS_UNION_CACHE` (unioncache.rs; on by default, off under Go-compatible history).
+    /// `TSRS_UNION_CACHE` (unioncache.rs; on by default in every mode).
     pub(crate) union_front_cache: crate::unioncache::UnionFrontCache,
     /// `TSRS_INFER_MEMO` (infermemo.rs; on by default in every mode).
     pub(crate) infer_memo: crate::infermemo::InferMemo,
+    /// `keyof` results under Go-compatible history (`keyofmemo.rs`).
+    pub(crate) keyof_memo: crate::keyofmemo::KeyofMemo,
     /// `TSRS_DEAD_RETURN_INFERENCE` (deadreturn.rs; a step budget in fast mode, `None` under Go-compatible history).
     pub(crate) dead_return_budget: Option<u32>,
     /// `TSRS_SHARED_RESULTS` (sharedresults.rs; off by default, a research prototype).
@@ -1185,6 +1187,12 @@ pub struct Checker {
     pub(crate) legacy_decorators: bool,
     pub(crate) emit_standard_class_fields: bool,
     pub(crate) strict_null_checks: bool,
+    /// tsrs-only: false in CLI commands that never print suggestion diagnostics.
+    pub(crate) wants_suggestions: bool,
+    /// tsrs-only: whether unreachable code is reported as an error or suggestion.
+    pub(crate) reports_unreachable_code: bool,
+    /// tsrs-only: whether unused names are reported as errors or suggestions.
+    pub(crate) reports_unused: bool,
     pub(crate) strict_function_types: bool,
     pub(crate) strict_bind_call_apply: bool,
     pub(crate) strict_property_initialization: bool,
@@ -1206,6 +1214,11 @@ pub struct Checker {
     pub(crate) enum_literal_types: FxHashMap<EnumLiteralKey, P<Type>>,
     pub(crate) enum_nan_literal_types: FxHashMap<P<Symbol>, P<Type>>,
     pub(crate) indexed_access_types: crate::basedmap::Based<PackedMap<CacheHashKey, P<Type>>>,
+    /// `is_undefined_assignable_to` (`checker_15.rs`).
+    pub(crate) undefined_assignable_to_union: FxHashMap<P<Type>, bool>,
+    /// tsrs-only (`--fast`): `actual_type_variable_without_interning` answers for indexed access types
+    /// (`checker_14.rs`), whose object and index types are fixed when the type is created.
+    pub(crate) actual_type_variable_memo: FxHashMap<P<Type>, Option<P<Type>>>,
     /// `get_indexed_access_type_by_union_memoized` (`checker_13.rs`).
     pub(crate) indexed_access_union_memo: FxHashMap<(P<Type>, P<Type>, u32), Option<P<Type>>>,
     /// tsrs-only (`--fast`): cached `get_index_type` results for mapped and union types with steady-state instantiation cost.
@@ -1290,8 +1303,7 @@ pub struct Checker {
     pub(crate) jsx_element_links: LinkStore<Node, JsxElementLinks>,
     pub(crate) computed_name_links: LinkStore<Node, ComputedNameNodeLinks>,
     pub(crate) symbol_reference_links: SymbolReferenceLinkStore,
-    pub(crate) value_symbol_links: SymbolArenaLinkStore<ValueSymbolLinks>,
-    pub(crate) mapped_symbol_links: LinkStore<Symbol, MappedSymbolLinks>,
+    pub(crate) value_symbol_links: ValueLinkStore,
     pub(crate) deferred_symbol_links: LinkStore<Symbol, DeferredSymbolLinks>,
     pub(crate) alias_symbol_links: LinkStore<Symbol, AliasSymbolLinks>,
     pub(crate) module_symbol_links: LinkStore<Symbol, ModuleSymbolLinks>,
@@ -1470,6 +1482,9 @@ pub struct Checker {
     pub(crate) resolving_signature: P<Signature>,
     pub(crate) silent_never_signature: P<Signature>,
     pub(crate) cached_arguments_referenced: FxHashMap<P<Node>, bool>,
+    // tsrs-only: `get_type_at_location`'s answers for expressions while a caller remembers them
+    // (`remember_types_at_locations`).
+    pub(crate) types_at_locations: Option<FxHashMap<P<Node>, P<Type>>>,
     pub(crate) enum_number_index_info: P<IndexInfo>,
     pub(crate) any_base_type_index_info: P<IndexInfo>,
     pub(crate) pattern_ambient_modules: Vec<P<ast::PatternAmbientModule>>,
@@ -1646,7 +1661,7 @@ pub struct Checker {
     pub(crate) active_mappers: Vec<P<TypeMapper>>,
     /// One cache per depth of `active_mappers`; the ones past its length are cleared, kept for the next push (as Go
     /// keeps them in the slice capacity).
-    pub(crate) active_type_mappers_caches: Vec<PackedMap<CacheHashKey, P<Type>>>,
+    pub(crate) active_type_mappers_caches: Vec<crate::mappercache::MapperCache>,
     // Mappers and inference contexts `getConditionalType` made, recycled when it returns (notes/mem-recycle.md).
     pub(crate) scratch_mappers: Vec<P<TypeMapper>>,
     pub(crate) scratch_contexts: Vec<P<InferenceContext>>,
@@ -1698,8 +1713,9 @@ pub struct Checker {
 
 // checker.go:911
 /// Go `NewChecker(program, tracer)`. The tracer and the returned mutex are not ported.
-pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
+pub fn new_checker(program: Arc<dyn Program>) -> Box<Checker> {
     program.bind_source_files();
+    let wants_suggestions = program.wants_suggestions();
 
     // Placeholders for pointer fields Go leaves nil until they are assigned below.
     let compiler_options = program.options();
@@ -1719,7 +1735,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
     });
 
     let files = program.source_files();
-    let (shared_results, shared_track) = crate::sharedresults::join(program);
+    let (shared_results, shared_track) = crate::sharedresults::join(&*program);
     let mut c = Box::new(Checker {
         id: NEXT_CHECKER_ID.fetch_add(1, Ordering::Relaxed) + 1,
         program,
@@ -1736,6 +1752,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         census: crate::workcensus::census_path().map(|_| crate::workcensus::Census::new()),
         union_front_cache: crate::unioncache::UnionFrontCache::new(),
         infer_memo: crate::infermemo::InferMemo::new(),
+        keyof_memo: crate::keyofmemo::KeyofMemo::default(),
         dead_return_budget: crate::deadreturn::dead_return_budget(),
         shared_results,
         shared_track,
@@ -1763,6 +1780,15 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         emit_standard_class_fields: compiler_options.get_emit_standard_class_fields(),
         strict_null_checks: compiler_options
             .get_strict_option_value(compiler_options.strict_null_checks),
+        wants_suggestions,
+        reports_unreachable_code: match compiler_options.allow_unreachable_code {
+            Tristate::True => false,
+            Tristate::False => true,
+            Tristate::Unknown => wants_suggestions,
+        },
+        reports_unused: compiler_options.no_unused_locals.is_true()
+            || compiler_options.no_unused_parameters.is_true()
+            || wants_suggestions,
         strict_function_types: compiler_options
             .get_strict_option_value(compiler_options.strict_function_types),
         strict_bind_call_apply: compiler_options
@@ -1791,6 +1817,8 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         enum_literal_types: FxHashMap::default(),
         enum_nan_literal_types: FxHashMap::default(),
         indexed_access_types: crate::basedmap::Based::default(),
+        undefined_assignable_to_union: FxHashMap::default(),
+        actual_type_variable_memo: FxHashMap::default(),
         indexed_access_union_memo: FxHashMap::default(),
         index_type_memo: FxHashMap::default(),
         generic_mapped_memo: FxHashMap::default(),
@@ -1855,8 +1883,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         jsx_element_links: LinkStore::default(),
         computed_name_links: LinkStore::default(),
         symbol_reference_links: SymbolReferenceLinkStore::default(),
-        value_symbol_links: SymbolArenaLinkStore::default(),
-        mapped_symbol_links: LinkStore::default(),
+        value_symbol_links: ValueLinkStore::default(),
         deferred_symbol_links: LinkStore::default(),
         alias_symbol_links: LinkStore::default(),
         module_symbol_links: LinkStore::default(),
@@ -1974,6 +2001,7 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
         resolving_signature: dummy_signature,
         silent_never_signature: dummy_signature,
         cached_arguments_referenced: FxHashMap::default(),
+        types_at_locations: None,
         enum_number_index_info: dummy_index_info,
         any_base_type_index_info: dummy_index_info,
         pattern_ambient_modules: Vec::new(),
@@ -2290,11 +2318,11 @@ impl Checker {
     /// start empty, link stores read through to the base's and copy a record on first access, stacks start empty.
     pub fn fork(base: &'static Checker) -> Box<Checker> {
         base.assert_freezable();
-        let (shared_results, shared_track) = crate::sharedresults::join(base.program);
+        let (shared_results, shared_track) = crate::sharedresults::join(&*base.program);
         let mut c = Box::new(Checker {
             // Relaxed: the counter only hands out distinct ids (as in new_checker).
             id: NEXT_CHECKER_ID.fetch_add(1, Ordering::Relaxed) + 1,
-            program: base.program,
+            program: Arc::clone(&base.program),
             compiler_options: base.compiler_options,
             files: base.files,
             file_index_map: base.file_index_map.clone(),
@@ -2306,6 +2334,7 @@ impl Checker {
             census: crate::workcensus::census_path().map(|_| crate::workcensus::Census::new()),
             union_front_cache: crate::unioncache::UnionFrontCache::new(),
             infer_memo: crate::infermemo::InferMemo::new(),
+            keyof_memo: crate::keyofmemo::KeyofMemo::default(),
             dead_return_budget: crate::deadreturn::dead_return_budget(),
             shared_results,
             shared_track,
@@ -2335,6 +2364,9 @@ impl Checker {
             legacy_decorators: base.legacy_decorators,
             emit_standard_class_fields: base.emit_standard_class_fields,
             strict_null_checks: base.strict_null_checks,
+            wants_suggestions: base.wants_suggestions,
+            reports_unreachable_code: base.reports_unreachable_code,
+            reports_unused: base.reports_unused,
             strict_function_types: base.strict_function_types,
             strict_bind_call_apply: base.strict_bind_call_apply,
             strict_property_initialization: base.strict_property_initialization,
@@ -2358,6 +2390,8 @@ impl Checker {
             node_file_cache: Vec::new(),
             placed_symbols: Vec::new(),
             last_emit_module_format: None,
+            undefined_assignable_to_union: FxHashMap::default(),
+            actual_type_variable_memo: FxHashMap::default(),
             indexed_access_union_memo: FxHashMap::default(),
             index_type_memo: FxHashMap::default(),
             generic_mapped_memo: FxHashMap::default(),
@@ -2423,7 +2457,6 @@ impl Checker {
             computed_name_links: base.computed_name_links.fork(),
             symbol_reference_links: base.symbol_reference_links.fork(),
             value_symbol_links: base.value_symbol_links.fork(),
-            mapped_symbol_links: base.mapped_symbol_links.fork(),
             deferred_symbol_links: base.deferred_symbol_links.fork(),
             alias_symbol_links: base.alias_symbol_links.fork(),
             module_symbol_links: base.module_symbol_links.fork(),
@@ -2545,6 +2578,7 @@ impl Checker {
             resolving_signature: base.resolving_signature,
             silent_never_signature: base.silent_never_signature,
             cached_arguments_referenced: base.cached_arguments_referenced.clone(),
+            types_at_locations: None,
             enum_number_index_info: base.enum_number_index_info,
             any_base_type_index_info: base.any_base_type_index_info,
             pattern_ambient_modules: base.pattern_ambient_modules.clone(),

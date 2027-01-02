@@ -1193,7 +1193,7 @@ impl LanguageService {
             return Ok(None);
         };
 
-        let mut import_adder = self.create_import_adder(ctx, type_checker, file)?;
+        let mut import_adder = self.create_import_adder(ctx, file)?;
 
         let change_tracker = change::new_tracker(
             ctx,
@@ -1485,18 +1485,16 @@ impl LanguageService {
     fn create_import_adder(
         &self,
         ctx: &Context,
-        type_checker: &mut Checker,
         file: P<SourceFile>,
     ) -> Result<Option<Box<dyn ImportAdder>>, lsproto::Error> {
         if tspath::is_dynamic_file_name(file.file_name()) {
             return Ok(None);
         }
-        let view = self.get_prepared_auto_import_view(file, type_checker)?;
+        let view = self.get_prepared_auto_import_view(file)?;
         // Go checks the view for nil; a prepared view is never nil.
         Ok(Some(autoimport::new_import_adder(
             ctx,
             self.get_program(),
-            type_checker,
             file,
             view,
             self.format_options(),

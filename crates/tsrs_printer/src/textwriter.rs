@@ -1,5 +1,4 @@
 use tsrs_ast::*;
-use tsrs_core::stringutil;
 use tsrs_core::*;
 
 use crate::EmitTextWriter;

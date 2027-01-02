@@ -3,7 +3,6 @@ use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in checker.go:28300-30509 (hand-ported by checker-foundation):
 //   const (checker.go:29618): maxTemplateLiteralTypeLength, maxTemplateLiteralTypeSpans
@@ -357,7 +356,7 @@ impl Checker {
         if let (Some(true_type), Some(false_type)) = (resolved_true, resolved_false) {
             return Some((true_type, false_type));
         }
-        let Some(actual_check) = Self::actual_type_variable_without_interning(check_type) else {
+        let Some(actual_check) = self.actual_type_variable_without_interning(check_type) else {
             let true_type = self.get_true_type_from_conditional_type(t);
             return Some((true_type, self.get_false_type_from_conditional_type(t)));
         };
@@ -391,7 +390,7 @@ impl Checker {
         }
         let false_type = self.get_false_type_from_conditional_type(t);
         if !false_type.flags().intersects(TypeFlags::Never)
-            && let Some(actual_false) = Self::actual_type_variable_without_interning(false_type)
+            && let Some(actual_false) = self.actual_type_variable_without_interning(false_type)
             && actual_false != actual_check
         {
             return None;
@@ -419,21 +418,32 @@ impl Checker {
 
     /// `get_actual_type_variable` when it cannot allocate: `None` where it would intern an indexed access over
     /// substitution types, so a caller that wants to evaluate it earlier than Go does can fall back to Go's order.
-    fn actual_type_variable_without_interning(t: P<Type>) -> Option<P<Type>> {
+    /// Indexed access answers are memoized per checker: the object and index types never change after creation, and
+    /// the answer is either `None` or the indexed access itself, so an indexed-access chain is walked once instead of
+    /// once per conditional simplification (`notes/perf-indexed-access-actual-type.md`).
+    fn actual_type_variable_without_interning(&mut self, t: P<Type>) -> Option<P<Type>> {
         if t.flags().intersects(TypeFlags::Substitution) {
-            return Self::actual_type_variable_without_interning(
+            return self.actual_type_variable_without_interning(
                 t.as_substitution_type().base_type.get().unwrap(),
             );
         }
         if t.flags().intersects(TypeFlags::IndexedAccess) {
+            if let Some(&cached) = self.actual_type_variable_memo.get(&t) {
+                return cached;
+            }
             let indexed_access = t.as_indexed_access_type();
             let object_type = indexed_access.object_type.get().unwrap();
             let index_type = indexed_access.index_type.get().unwrap();
-            if Self::actual_type_variable_without_interning(object_type) != Some(object_type)
-                || Self::actual_type_variable_without_interning(index_type) != Some(index_type)
+            let result = if self.actual_type_variable_without_interning(object_type)
+                != Some(object_type)
+                || self.actual_type_variable_without_interning(index_type) != Some(index_type)
             {
-                return None;
-            }
+                None
+            } else {
+                get_non_distributed_type_parameter(t)
+            };
+            self.actual_type_variable_memo.insert(t, result);
+            return result;
         }
         get_non_distributed_type_parameter(t)
     }
@@ -642,7 +652,7 @@ impl Checker {
     }
 
     // checker.go:28629
-    pub(crate) fn get_regular_type_of_object_literal(&mut self, t: P<Type>) -> P<Type> {
+    pub fn get_regular_type_of_object_literal(&mut self, t: P<Type>) -> P<Type> {
         if !(is_object_literal_type(t) && t.object_flags().intersects(ObjectFlags::FreshLiteral)) {
             return t;
         }
@@ -732,6 +742,9 @@ impl Checker {
                     return; // builtin JSX tag names aren't real type refs by most metrics, but are expressions, so must be filtered
                 }
                 if is_identifier(location) {
+                    if self.identifier_marks_no_alias(location) {
+                        return;
+                    }
                     // A shorthand property with an object-assignment-initializer (e.g. `{ s = 5 }`) is only valid inside a
                     // destructuring assignment target. When it appears in an ordinary object literal expression, the checker
                     // checks the initializer and never resolves the property name, so resolving it here would report a spurious
@@ -869,6 +882,20 @@ impl Checker {
                     }
                 }
                 if is_property_access_or_qualified_name(location) {
+                    // tsrs-only: `mark_property_alias_referenced` would mark nothing here: it leaves a left side that
+                    // is no identifier alone, and `mark_alias_referenced` a settled one. Go still looks up the property
+                    // on the type of a settled left side first, to decide whether to mark; that lookup is dropped on
+                    // purpose. One-shot `--noCheck` JavaScript emit already drops it (`js_emit_const_enum_names`). Types
+                    // and symbols that only this lookup would create are then missing, so `--extendedDiagnostics` can
+                    // count a few less; no emitted file was found to differ.
+                    let left = if is_property_access_expression(location) {
+                        location.expression().unwrap()
+                    } else {
+                        location.as_qualified_name().left
+                    };
+                    if !is_identifier(left) || self.resolves_to_settled_symbol(left) {
+                        return;
+                    }
                     let mut top_prop = location;
                     while is_property_access_or_qualified_name(top_prop) {
                         // Names in an import type's qualifier (`ns.y` in `typeof import("./b").ns.y`)
@@ -979,6 +1006,33 @@ pub(crate) fn is_internal_module_import_equals_declaration(node: P<Node>) -> boo
 }
 
 impl Checker {
+    // tsrs-only: whether the emit walk (`ReferenceHint::Unspecified`) would do nothing for this identifier, known
+    // without the walk's ancestor searches. After a check that is nearly every identifier of a file
+    // (the walk was a third of the JavaScript transform's time on vscode).
+    fn identifier_marks_no_alias(&self, location: P<Node>) -> bool {
+        let parent = location.parent().unwrap();
+        // The name is a property lookup, and the left side is marked with the property access.
+        if is_property_access_expression(parent) {
+            return true;
+        }
+        // Only these reach `mark_identifier_alias_referenced`.
+        self.resolves_to_settled_symbol(location)
+            || !(is_expression_node(location) || is_shorthand_property_assignment(parent))
+            || !should_mark_identifier_alias_referenced(location)
+    }
+
+    // tsrs-only: whether an identifier is resolved already, to a symbol that `mark_alias_referenced` leaves alone: one
+    // that is no alias, or an alias marked before.
+    fn resolves_to_settled_symbol(&self, identifier: P<Node>) -> bool {
+        self.symbol_node_links
+            .try_get_if_id_assigned(identifier)
+            .and_then(|links| links.resolved_symbol.get())
+            .is_some_and(|symbol| {
+                !is_non_local_alias(symbol, SymbolFlags::Value /*excludes*/)
+                    || self.is_alias_already_marked_referenced(symbol)
+            })
+    }
+
     // checker.go:28867
     fn mark_identifier_alias_referenced(&mut self, location: P<Node>) {
         if is_this_in_type_query(location) {
@@ -1031,6 +1085,14 @@ impl Checker {
         }
         let parent_symbol = self.get_resolved_symbol(left);
         if parent_symbol == self.unknown_symbol {
+            return;
+        }
+        // The emit walk only needs the type of the left side if marking its alias could keep an import.
+        if parent_type.is_none()
+            && self.program.js_emit_const_enum_names().is_some()
+            && (!is_non_local_alias(parent_symbol, SymbolFlags::Value)
+                || self.is_alias_already_marked_referenced(parent_symbol))
+        {
             return;
         }
         // In `Foo.Bar.Baz`, 'Foo' is not referenced if 'Bar' is a const enum or a module containing only const enums.
@@ -3373,7 +3435,7 @@ impl Checker {
                 // Read-only: no links slot for the 0.96M object literal members on the private monorepo that never get any (the
                 // symbol's id is assigned the same way).
                 let name_type =
-                    self.value_symbol_links.try_get(symbol).and_then(|links| links.name_type());
+                    self.value_symbol_links.try_get(symbol).and_then(ValueSymbolLinks::name_type);
                 return self.get_type_of_property_of_contextual_type_ex(
                     t,
                     symbol.name(),

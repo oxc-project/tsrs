@@ -1427,7 +1427,7 @@ impl Checker {
                 );
                 self.scratch_contexts.push(context);
                 if let Some(mapper) = mapper {
-                    let own = context.non_fixing_mapper().unwrap();
+                    let own = context.get().non_fixing_mapper().unwrap();
                     let non_fixing_mapper = Self::combine_type_mappers(Some(own), mapper);
                     context.set_non_fixing_mapper(non_fixing_mapper);
                     // The context no longer holds its own non-fixing mapper, so it is recycled from here.
@@ -1450,11 +1450,11 @@ impl Checker {
                 // those type parameters are used in type references (see getInferredTypeParameterConstraint). For
                 // that reason we need context.mapper to be first in the combined mapper. See #42636 for examples.
                 if let Some(mapper) = mapper {
-                    let combined = Self::combine_type_mappers(context.mapper(), mapper);
+                    let combined = Self::combine_type_mappers(context.get().mapper(), mapper);
                     self.scratch_mappers.push(combined);
                     combined_mapper = Some(combined);
                 } else {
-                    combined_mapper = context.mapper();
+                    combined_mapper = context.get().mapper();
                 }
             }
             // Instantiate the extends type including inferences for 'infer T' type parameters
@@ -3039,6 +3039,16 @@ pub(crate) fn may_widen_in_mutable_location(t: P<Type>) -> bool {
     false
 }
 
+/// Whether `is_literal_of_contextual_type` would compute a base constraint for `contextual_type`: it does for an
+/// instantiable non-primitive type, also as a member of a union or intersection.
+fn reads_base_constraint(contextual_type: P<Type>) -> bool {
+    let flags = contextual_type.flags();
+    if flags.intersects(TypeFlags::UnionOrIntersection) {
+        return contextual_type.types().iter().any(|&t| reads_base_constraint(t));
+    }
+    flags.intersects(TypeFlags::InstantiableNonPrimitive)
+}
+
 impl Checker {
     // checker.go:25775
     pub(crate) fn get_string_literal_type(&mut self, value: &str) -> P<Type> {
@@ -3345,7 +3355,12 @@ impl Checker {
         t: P<Type>,
         contextual_type: Option<P<Type>>,
     ) -> P<Type> {
-        if !may_widen_in_mutable_location(t) {
+        // tsrs: a type that cannot widen comes back unchanged. Go still asks `isLiteralOfContextualType`, which
+        // computes the base constraint of an instantiable contextual type: that counts instantiations, resolves
+        // members and can be where a circular constraint is found (TS2313's related location), so skip only when
+        // it would just read flags.
+        if !may_widen_in_mutable_location(t) && !contextual_type.is_some_and(reads_base_constraint)
+        {
             return t;
         }
         let mut t = t;

@@ -35,7 +35,7 @@ fn snapshot_value(snapshot: &Snapshot, open_files: &[String], case_sensitive: bo
                     })
                     .collect();
                 object([
-                    ("Handle", Value::String(format!("{program:p}"))),
+                    ("Handle", Value::String(format!("{:p}", std::sync::Arc::as_ptr(program)))),
                     ("Files", Value::Array(files)),
                 ])
             });

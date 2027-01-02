@@ -11,12 +11,32 @@
 //    vs literal instantiations.
 // 4. Instantiation-budget (TS2589) preservation: a repeated `keyof` over a large Cartesian union that crosses the
 //    5,000,000 instantiation limit still reports TS2589 in `--fast` at the same site as default mode.
+// 5. The `keyof` memo of default mode (`keyofmemo.rs`) prints what `TSRS_KEYOF_MEMO=0` prints on all of these, and its
+//    shadow mode confirms every hit, of which each has at least one.
 
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
 
 fn run_tsrs(dir: &Path, args: &[&str]) -> (i32, String) {
+    let (code, stdout, _) = run_tsrs_with_keyof_memo(dir, args, "1");
+    (code, stdout)
+}
+
+fn assert_keyof_memo_is_exact(dir: &Path, expected: &(i32, String)) {
+    let (code, stdout, _) = run_tsrs_with_keyof_memo(dir, &["--singleThreaded"], "0");
+    assert_eq!(&(code, stdout), expected, "TSRS_KEYOF_MEMO=0");
+    let (code, stdout, stderr) = run_tsrs_with_keyof_memo(dir, &["--singleThreaded"], "shadow");
+    assert_eq!(&(code, stdout), expected, "TSRS_KEYOF_MEMO=shadow");
+    let hits: u64 = stderr
+        .lines()
+        .find_map(|l| l.strip_prefix("tsrs: keyof memo shadow: ")?.split(' ').next()?.parse().ok())
+        .unwrap_or_else(|| panic!("no shadow mode total: {stderr}"));
+    assert!(hits > 0, "the keyof memo had no hit");
+}
+
+/// The exit code, stdout and stderr.
+fn run_tsrs_with_keyof_memo(dir: &Path, args: &[&str], memo: &str) -> (i32, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_tsrs"))
         .current_dir(dir)
         .args(["-p", ".", "--noEmit", "--incremental", "false", "--pretty", "false"])
@@ -24,16 +44,13 @@ fn run_tsrs(dir: &Path, args: &[&str]) -> (i32, String) {
         .env_remove("TSRS_FAST")
         .env_remove("TSRS_CHECKER_ASSIGNMENT")
         .env_remove("TSRS_HISTORY")
+        .env("TSRS_KEYOF_MEMO", memo)
         .output()
         .expect("run tsrs");
     let code = out.status.code().unwrap_or(-1);
-    assert!(
-        matches!(code, 0 | 2),
-        "{} {args:?}: exit {code}\nstderr: {}",
-        dir.display(),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    (code, String::from_utf8(out.stdout).unwrap())
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert!(matches!(code, 0 | 2), "{} {args:?}: exit {code}\nstderr: {stderr}", dir.display());
+    (code, String::from_utf8(out.stdout).unwrap(), stderr)
 }
 
 fn write_tsconfig(dir: &Path, files: &[&str]) {
@@ -49,7 +66,7 @@ fn write_tsconfig(dir: &Path, files: &[&str]) {
 
 // Two-half homomorphic remapped intersection (`ReqData<T, C>`) in the shape of MikroORM's `RequiredEntityData`, with
 // top-level union/indexed-access helper aliases (`ProbablyOpt<T>`, `NullableKeys<T>`) evaluated on every key.
-const CARTESIAN_TYPES_HEADER: &str = r"
+const CARTESIAN_TYPES_HEADER: &str = "
 declare const optBrand: unique symbol;
 export type Opt<T> = T & { [optBrand]?: true };
 export type Raw = { __raw: true };
@@ -109,7 +126,7 @@ fn fast_type_memos_match_default_on_cartesian_mapped_unions_and_local_aliases() 
 
     // Case A: valid and invalid nested `em.create` calls exercising Cartesian `keyof ReqData<AnyEnt, Convert>`,
     // plus adversarial local alias capturing an outer type param `K` and a conditional alias reducing on `never`.
-    let use_ts = r"
+    let use_ts = "
 import { Manager, Holder, Ent0, Ent1 } from './types';
 
 declare const em: Manager;
@@ -158,6 +175,7 @@ void [checkCond, c1, c2];
     assert!(default_out.contains("use.ts(15,"), "expected extra-property error: {default_out}");
     assert!(default_out.contains("use.ts(22,"), "expected local-alias error: {default_out}");
     assert!(default_out.contains("use.ts(35,"), "expected CondAlias<never> error: {default_out}");
+    assert_keyof_memo_is_exact(&dir, &(default_code, default_out.clone()));
 
     assert_eq!(
         run_tsrs(&dir, &["--fast", "--singleThreaded"]),
@@ -193,7 +211,7 @@ fn fast_index_type_memo_preserves_ts2589_instantiation_budget() {
     // incurs hundreds of steady-state instantiations, crossing the 5,000,000 instantiation cap (TS2589).
     // `--fast` must still report TS2589 at the same site rather than hiding it behind the steady-state memo.
     let mut src = String::from(
-        r"
+        "
 declare const optBrand: unique symbol;
 type Opt<T> = T & { [optBrand]?: true };
 type ExplicitlyOpt<T> = { [K in keyof T]: T[K] extends { [optBrand]?: true } ? K : never }[keyof T];
@@ -230,6 +248,7 @@ type Split<T> = { [K in keyof T as Remap1<T, K>]: T[K] } & { [K in keyof T as Re
     let (fast_code, fast_out) = run_tsrs(&dir, &["--fast", "--singleThreaded"]);
     assert_eq!(default_code, 2, "expected TS2589 in default mode: {default_out}");
     assert!(default_out.contains("TS2589"), "expected TS2589 in default mode: {default_out}");
+    assert_keyof_memo_is_exact(&dir, &(default_code, default_out.clone()));
     assert_eq!(
         (fast_code, fast_out),
         (default_code, default_out),
@@ -269,7 +288,7 @@ fn fast_type_memos_keep_ts2589_on_cartesian_unions_near_the_limit() {
         std::fs::write(dir.join("types.ts"), &types_ts).unwrap();
         std::fs::write(
             dir.join("use.ts"),
-            r"
+            "
 import { Manager, Holder, Ent0, Ent1 } from './types';
 
 declare const em: Manager;
@@ -293,6 +312,7 @@ em.create(Holder, {
             default_out.contains("TS2589"),
             "extra={extra}: expected TS2589 in default mode: {default_out}"
         );
+        assert_keyof_memo_is_exact(&dir, &(default_code, default_out.clone()));
         assert_eq!(
             run_tsrs(&dir, &["--fast", "--singleThreaded"]),
             (default_code, default_out.clone()),

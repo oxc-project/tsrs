@@ -99,7 +99,7 @@ impl LanguageService {
         &self,
         ctx: &Context,
         position: u32,
-        program: &'static Program,
+        program: &Program,
         source_file: P<SourceFile>,
         context: Option<&lsproto::SignatureHelpContext>,
     ) -> Option<lsproto::SignatureHelp> {
@@ -339,7 +339,7 @@ impl LanguageService {
         &self,
         ctx: &Context,
         argument_info: &ArgumentListInfo,
-        program: &'static Program,
+        program: &Program,
         c: &mut Checker,
     ) -> Option<lsproto::SignatureHelp> {
         if argument_info.invocation.contextual_invocation.is_some() {

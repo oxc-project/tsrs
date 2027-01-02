@@ -179,7 +179,7 @@ fn the_program_names_a_manifest_package_by_its_package_name() {
         importing,
         FIRST_DECLARATION,
         &tsrs_core::CompilerOptions::default(),
-        program,
+        &***program,
         &tsrs_modulespecifiers::UserPreferences::default(),
         tsrs_modulespecifiers::ModuleSpecifierOptions::default(),
         true, /*forAutoImports*/
@@ -210,13 +210,13 @@ impl tsrs_ls::autoimport::RegistryCloneHost for SessionCloneHost {
     fn get_default_project(
         &self,
         _path: &tsrs_core::tspath::Path,
-    ) -> (Option<tsrs_ls::autoimport::ProjectID>, Option<&'static tsrs_compiler::Program>) {
+    ) -> (Option<tsrs_ls::autoimport::ProjectID>, Option<Arc<tsrs_compiler::Program>>) {
         (None, None)
     }
     fn get_program_for_project(
         &self,
         _project_id: &tsrs_ls::autoimport::ProjectID,
-    ) -> Option<&'static tsrs_compiler::Program> {
+    ) -> Option<Arc<tsrs_compiler::Program>> {
         None
     }
     fn get_package_json(&self, _file_name: &str) -> P<tsrs_module::packagejson::InfoCacheEntry> {
@@ -253,23 +253,22 @@ fn the_auto_import_alias_resolver_names_a_manifest_package_by_its_package_name()
     let service = session.get_language_service(&ctx(), &uri("file:///src/index.ts")).unwrap();
     let program = service.get_program();
     let importing = program.get_source_file(SOURCE).expect("the project file is in the program");
-    let host: &'static SessionCloneHost = Box::leak(Box::new(SessionCloneHost {
+    let host = Arc::new(SessionCloneHost {
         fs: Arc::clone(&init.fs),
         pnp_api: Arc::clone(init.pnp_api.as_ref().expect("the manifest")),
-    }));
-    let resolver = tsrs_core::alloc(tsrs_module::new_resolver(tsrs_module::ResolverOptions::new(
-        host,
+    });
+    let resolver = Arc::new(tsrs_module::new_resolver(tsrs_module::ResolverOptions::with_host(
+        tsrs_module::ResolutionHostRef::Shared(Arc::<SessionCloneHost>::clone(&host)),
         tsrs_core::empty_compiler_options(),
     )));
-    let alias_resolver: &'static tsrs_ls::autoimport::aliasresolver::AliasResolver =
-        tsrs_core::alloc(tsrs_ls::autoimport::aliasresolver::new_alias_resolver(
-            vec![importing],
-            rustc_hash::FxHashMap::default(),
-            host,
-            resolver,
-            Arc::new(|file_name: &str| tsrs_core::tspath::to_path(file_name, "/", true)),
-            Box::new(|_, _| {}),
-        ));
+    let alias_resolver = tsrs_ls::autoimport::aliasresolver::new_alias_resolver(
+        vec![importing],
+        rustc_hash::FxHashMap::default(),
+        host,
+        resolver,
+        Arc::new(|file_name: &str| tsrs_core::tspath::to_path(file_name, "/", true)),
+        Box::new(|_, _| {}),
+    );
 
     // What the auto-import path can ask this object: it reports the session's own manifest, not a
     // second one, so the naming question asked through it is answered by the install the program
@@ -278,9 +277,9 @@ fn the_auto_import_alias_resolver_names_a_manifest_package_by_its_package_name()
     // checker.Program (aliasresolver.go:238) rather than as a specifier generation host — so the
     // assertion is made on that forward, and the specifier call itself is asserted above through the
     // program.
-    let reported = tsrs_modulespecifiers::ModuleSpecifierGenerationHost::pnp_api(alias_resolver)
+    let reported = tsrs_modulespecifiers::ModuleSpecifierGenerationHost::pnp_api(&alias_resolver)
         .expect("the alias resolver reports the manifest");
-    let program_api = tsrs_modulespecifiers::ModuleSpecifierGenerationHost::pnp_api(program)
+    let program_api = tsrs_modulespecifiers::ModuleSpecifierGenerationHost::pnp_api(&***program)
         .expect("the program reports the manifest");
     assert!(
         std::ptr::eq(reported, program_api),

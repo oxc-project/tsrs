@@ -1,0 +1,2 @@
+a.ts(1,18): error TS1470: The 'import.meta' meta-property is not allowed in files which will build into CommonJS output.
+a.ts(2,19): error TS2307: Cannot find module 'pkg' or its corresponding type declarations.

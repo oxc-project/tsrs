@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import module from "node:module";
+import os from "node:os";
 import path from "node:path";
 import url from "node:url";
 import getExePath from "./getExePath.js";
@@ -54,7 +55,9 @@ child.on("error", e => {
 child.on("exit", (code, signal) => {
     for (const [s, handler] of handlers) process.off(s, handler);
     if (signal) {
-        // Die the same way the binary did, so callers see the signal rather than an exit code.
+        // Die the same way the binary did, so callers see the signal rather than an exit code. Node ignores SIGPIPE,
+        // so then exit with the status a shell gives that signal.
+        process.exitCode = 128 + os.constants.signals[signal];
         process.kill(process.pid, signal);
         return;
     }

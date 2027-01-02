@@ -36,9 +36,3 @@ pub fn default_lib_path_from(override_dir: Option<String>) -> String {
 pub fn embedded_file(path: &str) -> Option<&'static str> {
     implementation::embedded_file(path)
 }
-
-// TestingLibPath returns the path to the source bundled libs directory.
-// It's only valid to use where the source code is available.
-pub fn testing_lib_path() -> String {
-    tspath::normalize_slashes(concat!(env!("CARGO_MANIFEST_DIR"), "/libs"))
-}

@@ -10,7 +10,7 @@ pub use tsrs_compiler::{
 
 // Go `(*compiler.Program).Emit` (program.go:2059).
 pub(crate) fn compiler_program_emit(
-    program: &'static CompilerProgram,
+    program: &CompilerProgram,
     ctx: &Context,
     options: &EmitOptions,
 ) -> Option<EmitResult> {

@@ -21,7 +21,6 @@ use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::*;
-use tsrs_core::stringutil;
 use tsrs_core::*;
 use tsrs_scanner as scanner;
 
@@ -105,13 +104,9 @@ pub struct Printer {
     pub(crate) unique_helper_names: Option<FxHashMap<String, P<Node>>>,
     pub(crate) external_helpers_module_name: Option<P<Node>>,
     pub(crate) next_list_element_pos: TextPos,
-    pub(crate) writer: Option<Box<dyn EmitTextWriter>>,
     pub(crate) own_writer: Option<Box<dyn EmitTextWriter>>,
     write_kind: WriteKind,
     pub(crate) source_maps_disabled: bool,
-    // Borrowed from the caller of `write` for the duration of the call (Go `*sourcemap.Generator`); see
-    // `source_map_generator()`.
-    pub(crate) source_map_generator: Option<*mut SourceMapGenerator>,
     pub(crate) source_map_source: Option<SourceMapSource>,
     pub(crate) source_map_source_index: tsrs_sourcemap::SourceIndex,
     pub(crate) source_map_source_is_json: bool,
@@ -179,11 +174,9 @@ pub fn new_printer(
         unique_helper_names: None,
         external_helpers_module_name: None,
         next_list_element_pos: TextPos::source(0),
-        writer: None,
         own_writer: None,
         write_kind: WriteKind::None,
         source_maps_disabled: false,
-        source_map_generator: None,
         source_map_source: None,
         source_map_source_index: tsrs_sourcemap::SourceIndex::Missing,
         source_map_source_is_json: false,
@@ -342,7 +335,28 @@ fn is_file_level_unique_name_in_current_file_worker(
     }
 }
 
-impl Printer {
+/// One `Printer::write` call: the printer's state with the caller's writer and source map generator, which Go keeps in
+/// `Printer` fields. They are borrowed here instead, so they cannot outlive the call, even when printing panics.
+pub(crate) struct PrintJob<'a> {
+    pub(crate) printer: &'a mut Printer,
+    pub(crate) output: &'a mut dyn EmitTextWriter,
+    pub(crate) source_map_generator: Option<&'a mut SourceMapGenerator>,
+}
+
+impl std::ops::Deref for PrintJob<'_> {
+    type Target = Printer;
+    fn deref(&self) -> &Printer {
+        self.printer
+    }
+}
+
+impl std::ops::DerefMut for PrintJob<'_> {
+    fn deref_mut(&mut self) -> &mut Printer {
+        self.printer
+    }
+}
+
+impl PrintJob<'_> {
     pub(crate) fn current_source_file(&self) -> Option<P<SourceFile>> {
         self.text_state.current_source_file.get()
     }
@@ -352,7 +366,7 @@ impl Printer {
     }
 
     pub(crate) fn writer(&mut self) -> &mut dyn EmitTextWriter {
-        self.writer.as_deref_mut().unwrap()
+        self.output
     }
 
     pub(crate) fn get_literal_text_of_node(
@@ -362,8 +376,8 @@ impl Printer {
         flags: getLiteralTextFlags,
     ) -> String {
         get_literal_text_of_node_worker(
-            &mut self.name_generator,
-            &self.text_state,
+            &mut self.printer.name_generator,
+            &self.printer.text_state,
             node,
             source_file,
             flags,
@@ -372,7 +386,12 @@ impl Printer {
 
     // `node` must be one of Identifier | PrivateIdentifier | LiteralExpression | JsxNamespacedName
     fn get_text_of_node(&mut self, node: P<Node>, include_trivia: bool) -> String {
-        get_text_of_node_worker(&mut self.name_generator, &self.text_state, node, include_trivia)
+        get_text_of_node_worker(
+            &mut self.printer.name_generator,
+            &self.printer.text_state,
+            node,
+            include_trivia,
+        )
     }
 }
 
@@ -395,7 +414,7 @@ pub enum WriteKind {
     Literal,
 }
 
-impl Printer {
+impl PrintJob<'_> {
     fn write_as(&mut self, text: &str, write_kind: WriteKind) {
         match write_kind {
             WriteKind::None => self.writer().write(text),
@@ -945,7 +964,7 @@ impl Printer {
 // Custom emit behavior stubs (i.e., from `EmitNode`, `EmitFlags`, etc.)
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn should_emit_comments(&self, node: P<Node>) -> bool {
         !self.comments_disabled && !is_source_file(node)
     }
@@ -1154,7 +1173,7 @@ impl Printer {
 // Tokens/Keywords
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn write_token_text(
         &mut self,
         token: Kind,
@@ -1243,7 +1262,7 @@ impl Printer {
 // Literals
 //
 
-impl Printer {
+impl PrintJob<'_> {
     // Emits literals of the following kinds
     //
     //	SyntaxKindNumericLiteral
@@ -1318,7 +1337,7 @@ impl Printer {
 // Pseudo-literals
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_template_head(&mut self, node: P<Node>) {
         let state = self.enter_node(node);
         self.emit_literal(node, getLiteralTextFlags::None);
@@ -1350,7 +1369,7 @@ impl Printer {
 // Snippet Elements
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_snippet_node(&mut self, node: P<Node>, snippet_element: SnippetElement) {
         match snippet_element.kind {
             SnippetKind::TabStop => self.emit_tab_stop(node, snippet_element),
@@ -1370,7 +1389,7 @@ impl Printer {
 // Names
 //
 
-impl Printer {
+impl PrintJob<'_> {
     fn emit_identifier_text(&mut self, node: P<Node>) {
         let f = get_source_file_of_node(node);
         assert!(
@@ -1622,7 +1641,7 @@ enum Mode {
     ModeDecorators,
 }
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_modifier_list(
         &mut self,
         parent_node: P<Node>,
@@ -1650,7 +1669,7 @@ impl Printer {
 
             // if all modifier-likes are `Decorator`, simply emit the list as decorators.
             self.emit_list(
-                Printer::emit_modifier_like,
+                Self::emit_modifier_like,
                 parent_node,
                 Some(modifier_list),
                 ListFormat::Decorators,
@@ -1695,7 +1714,7 @@ impl Printer {
                 }
                 if allow_decorators || last_mode == Mode::ModeModifiers {
                     self.emit_list_items(
-                        Printer::emit_modifier_like,
+                        Self::emit_modifier_like,
                         Some(parent_node),
                         &modifier_nodes[start..pos],
                         if last_mode == Mode::ModeModifiers {
@@ -1805,7 +1824,7 @@ impl Printer {
             return;
         }
         self.emit_list(
-            Printer::emit_type_parameter_declaration_node,
+            Self::emit_type_parameter_declaration_node,
             parent_node,
             nodes,
             ListFormat::TypeParameters
@@ -1855,7 +1874,7 @@ impl Printer {
 
     fn emit_parameters(&mut self, parent_node: P<Node>, parameters: Option<P<NodeList>>) {
         self.generate_all_names(parameters);
-        self.emit_list(Printer::emit_parameter_declaration_node, parent_node, parameters, ListFormat::Parameters /*|core.IfElse(p.shouldAllowTrailingComma(parentNode, parameters), LFAllowTrailingComma, LFNone)*/); // TODO: preserve trailing comma after Strada migration
+        self.emit_list(Self::emit_parameter_declaration_node, parent_node, parameters, ListFormat::Parameters /*|core.IfElse(p.shouldAllowTrailingComma(parentNode, parameters), LFAllowTrailingComma, LFNone)*/); // TODO: preserve trailing comma after Strada migration
     }
 }
 
@@ -1870,6 +1889,7 @@ fn can_emit_simple_arrow_head(parent_node: P<Node>, parameters: P<NodeList>) -> 
     let parameter = parameter_node.as_parameter_declaration();
 
     parameter_node.pos() == parent_node.pos() // may not have parsed tokens between start of parent and parameter
+        && !parent_node.has_trailing_comma_marker() // Go's deep clone gives the last item of a trailing-comma list position -2
         && parent.type_parameters().is_none() // parent may not have type parameters
         && parent.type_().is_none() // parent may not have return type annotation
         && (parent_node.modifiers().is_none() || parent_node.modifiers().unwrap().nodes().is_empty()) // parent may not have modifiers
@@ -1882,7 +1902,7 @@ fn can_emit_simple_arrow_head(parent_node: P<Node>, parameters: P<NodeList>) -> 
         && is_identifier(parameter.name()) // parameter name must be identifier
 }
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_parameters_for_arrow(
         &mut self,
         parent_node: P<Node>, /*FunctionType | ConstructorType | ArrowFunction*/
@@ -1891,7 +1911,7 @@ impl Printer {
         if can_emit_simple_arrow_head(parent_node, parameters.unwrap()) {
             self.generate_all_names(parameters);
             self.emit_list(
-                Printer::emit_parameter_declaration_node,
+                Self::emit_parameter_declaration_node,
                 parent_node,
                 parameters,
                 ListFormat::SingleArrowParameter,
@@ -1908,7 +1928,7 @@ impl Printer {
     ) {
         self.generate_all_names(parameters);
         self.emit_list(
-            Printer::emit_parameter_declaration_node,
+            Self::emit_parameter_declaration_node,
             parent_node,
             parameters,
             ListFormat::IndexSignatureParameters,
@@ -1956,7 +1976,7 @@ impl Printer {
         {
             self.decrease_indent();
             self.emit_list_range(
-                Printer::emit_statement,
+                Self::emit_statement,
                 Some(body),
                 Some(statements),
                 ListFormat::SingleLineFunctionBodyStatements,
@@ -1966,7 +1986,7 @@ impl Printer {
             self.increase_indent();
         } else {
             self.emit_list_range(
-                Printer::emit_statement,
+                Self::emit_statement,
                 Some(body),
                 Some(statements),
                 ListFormat::MultiLineFunctionBodyStatements,
@@ -2008,7 +2028,7 @@ impl Printer {
 // Type Members
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_property_signature(&mut self, node: P<Node>) {
         let state = self.enter_node(node);
         let n = node.as_property_signature_declaration();
@@ -2204,7 +2224,7 @@ impl Printer {
 // Types
 //
 
-impl Printer {
+impl PrintJob<'_> {
     fn emit_keyword_type_node(&mut self, node: P<Node>) {
         self.emit_keyword_node(Some(node));
     }
@@ -2242,7 +2262,7 @@ impl Printer {
         if nodes.is_none() {
             return;
         }
-        self.emit_list(Printer::emit_type_argument, parent_node, nodes, ListFormat::TypeArguments /*|core.IfElse(p.shouldAllowTrailingComma(parentNode, nodes), LFAllowTrailingComma, LFNone)*/); // TODO: preserve trailing comma after Strada migration
+        self.emit_list(Self::emit_type_argument, parent_node, nodes, ListFormat::TypeArguments /*|core.IfElse(p.shouldAllowTrailingComma(parentNode, nodes), LFAllowTrailingComma, LFNone)*/); // TODO: preserve trailing comma after Strada migration
     }
 
     // emitDisplayTypeArguments prints type arguments recorded for display. They can
@@ -2252,7 +2272,7 @@ impl Printer {
             return;
         }
         self.emit_list(
-            Printer::emit_display_type_argument,
+            Self::emit_display_type_argument,
             parent_node,
             nodes,
             ListFormat::TypeArguments,
@@ -2357,7 +2377,7 @@ impl Printer {
             ListFormat::MultiLineTypeLiteralMembers
         };
         self.emit_list(
-            Printer::emit_type_element,
+            Self::emit_type_element,
             node,
             Some(members),
             flags | ListFormat::NoSpaceIfEmpty,
@@ -2404,7 +2424,7 @@ impl Printer {
             ListFormat::MultiLineTupleTypeElements
         };
         self.emit_list(
-            Printer::emit_tuple_element_type,
+            Self::emit_tuple_element_type,
             node,
             Some(elements),
             flags | ListFormat::NoSpaceIfEmpty,
@@ -2452,7 +2472,7 @@ impl Printer {
     fn emit_union_type(&mut self, node: P<Node>) {
         let state = self.enter_node(node);
         self.emit_list(
-            Printer::emit_union_type_constituent,
+            Self::emit_union_type_constituent,
             node,
             Some(node.as_union_type_node().types()),
             ListFormat::UnionTypeConstituents,
@@ -2466,7 +2486,7 @@ impl Printer {
 
     fn emit_intersection_type(&mut self, node: P<Node>) {
         let state = self.enter_node(node);
-        self.emit_list(Printer::emit_intersection_type_constituent, node, Some(node.as_intersection_type_node().types()), ListFormat::IntersectionTypeConstituents /*, parenthesizer.parenthesizeConstituentTypeOfIntersectionType*/); // !!!
+        self.emit_list(Self::emit_intersection_type_constituent, node, Some(node.as_intersection_type_node().types()), ListFormat::IntersectionTypeConstituents /*, parenthesizer.parenthesizeConstituentTypeOfIntersectionType*/); // !!!
         self.exit_node(node, state);
     }
 
@@ -2608,12 +2628,7 @@ impl Printer {
             } else {
                 self.write_line();
             }
-            self.emit_list(
-                Printer::emit_type_element,
-                node,
-                Some(members),
-                ListFormat::PreserveLines,
-            );
+            self.emit_list(Self::emit_type_element, node, Some(members), ListFormat::PreserveLines);
         }
         if single_line {
             self.write_space();
@@ -2648,7 +2663,7 @@ impl Printer {
         let n = node.as_template_literal_type_node();
         self.emit_template_head(n.head());
         self.emit_list(
-            Printer::emit_template_type_span_node,
+            Self::emit_template_type_span_node,
             node,
             Some(n.template_spans()),
             ListFormat::TemplateExpressionSpans,
@@ -2665,7 +2680,7 @@ impl Printer {
         self.write_punctuation(":");
         self.write_space();
         self.emit_list(
-            Printer::emit_import_attribute_node,
+            Self::emit_import_attribute_node,
             node,
             Some(n.attributes()),
             ListFormat::ImportAttributes,
@@ -2796,12 +2811,12 @@ impl Printer {
 // Binding patterns
 //
 
-impl Printer {
+impl PrintJob<'_> {
     pub(crate) fn emit_object_binding_pattern(&mut self, node: P<Node>) {
         let state = self.enter_node(node);
         self.write_punctuation("{");
         self.emit_list(
-            Printer::emit_binding_element_node,
+            Self::emit_binding_element_node,
             node,
             Some(node.as_binding_pattern().elements()),
             ListFormat::ObjectBindingPatternElements,
@@ -2814,7 +2829,7 @@ impl Printer {
         let state = self.enter_node(node);
         self.write_punctuation("[");
         self.emit_list(
-            Printer::emit_binding_element_node,
+            Self::emit_binding_element_node,
             node,
             Some(node.as_binding_pattern().elements()),
             ListFormat::ArrayBindingPatternElements,

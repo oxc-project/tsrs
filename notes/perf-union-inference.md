@@ -126,8 +126,9 @@ Why a hit is then exact:
   - the alias case: a pending alias is allocated only when a union is created, and a cached union already has one.
 - Types are never freed while their checker lives (only mappers, inference contexts and type lists are recycled), so a
   handle in a key never comes to name another type.
-- Under `--checkerAssignment go` the cache is off by default. `TSRS_UNION_CACHE=1` or `shadow` turns it on there too.
-  Nothing observable differs, `--extendedDiagnostics` counters included.
+- Since 2026-12-26 the cache is on under Go-compatible history and `--checkerAssignment go` too
+  (notes/perf-union-cache-default.md). Before that it was off there by default. Nothing observable differs,
+  `--extendedDiagnostics` counters included.
 
 ### Shadow mode
 

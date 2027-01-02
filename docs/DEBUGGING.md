@@ -19,7 +19,7 @@ monorepo used for end-to-end checks, outside this repository.
   or another agent's worktree). `ts-ref` inside it may be a symlink to a shared reference checkout; verify it
   against the worktree's own `Cargo.toml` pin.
 - Build with your own target dir: `CARGO_TARGET_DIR=$PWD/target cargo build --profile dev -p tsrs_testrunner -p tsrs_cli`
-  (`dev`: Cargo's default development settings with debug information disabled. Build `--release` only to measure
+  (`dev`: opt-level 1 without LTO or debug information. Build `--release` only to measure
   performance.)
 
 ## Landing changes (trunk-based, through GitHub)
@@ -292,7 +292,11 @@ heap and other anonymous memory, and file-backed pages, with a one-line split `a
 heap live + heap retained (in pages, outside pages) | stacks | file` (`crates/tsrs_core/src/memsplit.rs`,
 notes/mem-linux-residency-32.md). `TSRS_MEM_SPLIT=purge` also has mimalloc purge its freed memory after `check end`
 (`mi_collect(true)`) and prints the split again. Under `tsc -b` with more than one builder, programs build at once, so
-it prints only at `exit`, without the mimalloc walk (which collects frees on pages other threads own).
+it prints only at `exit`, without the mimalloc walk (which collects frees on pages other threads own, so it is safe only
+while those threads are parked). A watch session (`--watch`, `-b --watch`) also skips the walk, because the file
+watcher's threads keep running: its reports have the other lines, and the Linux split shows `?` for the heap parts. The
+language server (`--lsp`) and the API server (`--api`) print no reports, since their request threads allocate at any time.
+Run the project once without `--watch` for the heap numbers.
 The thread arena line also gives the bytes on their free lists. A checker that runs in a region of its own (watch mode,
 `--maxMemory`, or `TSRS_CHECKER_REGIONS=1`) gets a line of its own: the region's capacity, used and resident bytes, its
 drop list (the values whose type needs drop, and the heap the list takes), its free lists, and the frees of such values
@@ -385,17 +389,17 @@ them with the memo on, off and in shadow mode.
 in input order, the reduction mode and the alias (symbol and type arguments), at most 8 words. A call is stored only if
 it created no type other than the union it returns, instantiated nothing, took neither the template-literal nor the
 constrained-type-variable reduction, and did not return `errorType` (the TS2590 path); the module comment has the
-argument for why a hit then returns exactly what the uncached call would. On with `--fast`, off under
-`--checkerAssignment go`. Diagnostics, `.types`/`.symbols` output and the `Types`/`Instantiations` counters are the
+argument for why a hit then returns exactly what the uncached call would. On in every mode, Go-compatible history
+included (notes/perf-union-cache-default.md). Diagnostics, `.types`/`.symbols` output and the `Types`/`Instantiations` counters are the
 same either way.
 
 | variable | values | effect |
 | --- | --- | --- |
-| `TSRS_UNION_CACHE` | unset (off in Go history, on in fast mode), `0`/`off`, `1`/`on` (on in every mode), `shadow` | `shadow` also computes the uncached answer at every hit and panics if it is a different type (the panic names the input type ids, the reduction and both answers) |
+| `TSRS_UNION_CACHE` | unset or `1`/`on` (on in every mode), `0`/`off`, `shadow` | `shadow` also computes the uncached answer at every hit and panics if it is a different type (the panic names the input type ids, the reduction and both answers) |
 | `TSRS_UNION_CACHE_STATS` | `1` | at exit, one line on stderr: lookups, hits, stores, why misses were not stored, calls that bypass the cache (shadow mode prints it too) |
 | `TSRS_UNION_CACHE_BITS` | default `10` | log2 of the table size. Larger tables hit slightly more often (2^12: 0.03% fewer instructions) but cost up to 2 MiB of RSS per checker (an allocation above mimalloc's medium size) |
 
-The indexed-access memo has the same history-dependent default: off in Go history, on in canonical history.
+The indexed-access memo has a history-dependent default: off in Go history, on in canonical history.
 `TSRS_IA_MEMO=0` / `off` disables it, `1` / `on` enables it in either mode, and `shadow` checks cached answers
 against an uncached evaluation ([implementation](../crates/tsrs_checker/src/unioncache.rs)).
 
@@ -403,6 +407,18 @@ To audit a change near union construction, run the suite and a corpus with `TSRS
 and the diagnostics must equal a `TSRS_UNION_CACHE=0` run, with no panics (`tsrs-test run --panic-summary`). A shadow
 failure means a stored call was not a function of its inputs: find which branch of `get_union_type_worker_inner` it
 took and either keep it out of the cache (count it in `union_front_cache.impure`) or fix the state it read.
+
+## The `keyof` memo and its shadow mode: `TSRS_KEYOF_MEMO`
+
+Under Go-compatible history, `keyof` of a mapped type with an `as` clause and of a union with at least 16 constituents
+goes through a per-checker map (`crates/tsrs_checker/src/keyofmemo.rs`). An entry is used once two runs agreed on the
+result and the number of instantiations and the second changed and read nothing outside itself; a hit adds those
+instantiations to the counters, so TS2589 is reported where it was. The module comment lists the conditions.
+`--fast` uses its own memo instead (`index_type_memo`).
+
+| variable | values | effect |
+| --- | --- | --- |
+| `TSRS_KEYOF_MEMO` | unset or `1` (on), `0`/`off`, `shadow` | `shadow` also computes every hit and panics unless the run has the stored result and instantiation count and meets every condition; at exit it prints the number of hits on stderr |
 
 ## The inference walk memo and its shadow mode: `TSRS_INFER_MEMO`
 
@@ -498,7 +514,8 @@ A warm run that checks little pays for the file regions without freeing much: no
 thread count (`RAYON_NUM_THREADS`, else the available cores). A leaf is freed after its rules have run, the last
 pass over it, and the checker running them reads it until then (`Checker::set_readable_leaf`). A request that
 reports type errors for a project with declaration output keeps every tree, because the declaration pass reads them
-all. A file the request lists under two names is kept. The linter frees each program when it is done, so a program
+all. A file the request lists under two names is kept, and `--incremental` keeps every tree, because the signatures it
+stores are computed after linting. The linter frees each program when it is done, so a program
 with loader regions keeps its file regions with them instead of in the process-wide table, whose entries would
 outlive the files they are keyed by.
 

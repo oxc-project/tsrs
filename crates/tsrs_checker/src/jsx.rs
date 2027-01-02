@@ -1,12 +1,10 @@
 use crate::*;
-use std::cell::RefCell;
 use std::fmt::Display;
 use std::rc::Rc;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in jsx.go are hand-ported in jsx_types.rs.
 

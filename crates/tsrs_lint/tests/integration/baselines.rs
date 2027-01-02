@@ -16,4 +16,10 @@ fn all_imported_rule_baselines_match() {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
+    // The runner prints its totals last, so a run that ended early does not pass.
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.lines().last().is_some_and(|line| line.contains(" cases passed; ")),
+        "the baseline run did not finish\n{stdout}"
+    );
 }

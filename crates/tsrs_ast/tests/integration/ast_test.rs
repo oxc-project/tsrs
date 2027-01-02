@@ -1,4 +1,3 @@
-use tsrs_ast::generated::NodeDataTag;
 use tsrs_ast::*;
 
 use std::rc::Rc;

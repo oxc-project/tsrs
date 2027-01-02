@@ -1,6 +1,11 @@
 mod baselines;
+mod contentmapper;
 mod engine_test;
 mod headless;
+mod incremental;
+mod incremental_declarations;
+mod incremental_names;
+mod incremental_overlap;
 mod isolated;
 mod lifecycle;
 mod protocol;

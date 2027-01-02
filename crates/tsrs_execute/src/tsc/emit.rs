@@ -13,7 +13,7 @@ use super::{
 
 pub struct EmitInput<'a> {
     pub(crate) sys: &'a dyn System,
-    pub(crate) program: &'static Program,
+    pub(crate) program: &'a Program,
     pub(crate) config: P<ParsedCommandLine>,
     pub(crate) report_diagnostic: &'a DiagnosticReporter<'a>,
     // tsrs-only: what `report_diagnostic` writes for a diagnostic, when it writes it through `write` (see
@@ -22,7 +22,7 @@ pub struct EmitInput<'a> {
     pub(crate) report_error_summary: &'a DiagnosticsReporter<'a>,
     pub(crate) compile_times: CompileTimes,
     // Go `EmitInput.ProgramLike` when it is an `*incremental.Program`.
-    pub(crate) incremental: Option<P<tsrs_incremental::Program>>,
+    pub(crate) incremental: Option<&'a tsrs_incremental::Program>,
     // Go `EmitInput.Writer` (nil here means `sys.Writer()`), `EmitInput.WriteFile` and `EmitInput.Testing`.
     pub(crate) writer: Option<&'a (dyn Fn(&str) + 'a)>,
     pub(crate) write_file: Option<tsrs_compiler::WriteFile<'a>>,
@@ -298,14 +298,13 @@ impl std::io::Write for LineWriter<'_, '_> {
 fn emit_files_and_report_errors_incremental(
     ctx: &Context,
     input: &EmitInput,
-    program_like: P<tsrs_incremental::Program>,
+    program_like: &tsrs_incremental::Program,
 ) -> CompileAndEmitResult {
     use tsrs_incremental::emit::{
         EmitOptions, EmitResult, ProgramLike,
         get_diagnostics_of_any_program as get_diagnostics_of_any_program_like,
     };
 
-    let program_like: &'static tsrs_incremental::Program = program_like.get();
     let mut times = input.compile_times.clone();
     let bind_time = Cell::new(times.bind_time);
     let check_time = Cell::new(times.check_time);
@@ -313,7 +312,7 @@ fn emit_files_and_report_errors_incremental(
 
     let mut all_diagnostics = get_diagnostics_of_any_program_like(
         ctx,
-        &program_like,
+        program_like,
         None,
         false,
         &mut |ctx, file| {

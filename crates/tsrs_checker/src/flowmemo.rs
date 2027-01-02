@@ -721,12 +721,13 @@ impl Checker {
         }
     }
 
-    /// Clears the flow and inference memos after a cached value they may have read is replaced.
+    /// Clears the flow, inference and `keyof` memos after a cached value they may have read is replaced.
     #[cold]
     pub(crate) fn forget_answers(&mut self) {
         self.flow_memo.forget();
         self.flow_memo.taint(0); // active frames may have read the old value
         self.infer_memo.forget();
+        self.keyof_memo.forget();
     }
 
     /// Go's `saveFlowTypeCache := c.flowTypeCache; c.flowTypeCache = nil`, with the memo's bookkeeping.

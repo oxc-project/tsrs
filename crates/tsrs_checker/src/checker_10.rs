@@ -1,11 +1,9 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::rc::Rc;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // checker.go:19608
 pub(crate) fn get_base_type_node_of_class(t: P<Type>) -> Option<P<Node>> {
@@ -365,9 +363,9 @@ impl Checker {
         let mut mapper = None;
         if let Some(inference_context) = inference_context {
             if rest_type.is_some_and(|r| r.flags().intersects(TypeFlags::TypeParameter)) {
-                mapper = inference_context.non_fixing_mapper();
+                mapper = inference_context.get().non_fixing_mapper();
             } else {
-                mapper = inference_context.mapper();
+                mapper = inference_context.get().mapper();
             }
         }
         let source_signature = if mapper.is_some() {
@@ -2665,7 +2663,7 @@ impl Checker {
         if let Some(modifiers_prop) = modifiers_prop {
             late_flag = modifiers_prop.check_flags() & CheckFlags::Late;
         }
-        let prop = self.new_symbol(
+        let prop = self.new_mapped_symbol(
             SymbolFlags::Property
                 | if is_optional { SymbolFlags::Optional } else { SymbolFlags::None },
             if prop_name_type.flags().intersects(TypeFlags::StringLiteral)
@@ -2686,7 +2684,7 @@ impl Checker {
         let value_links = self.value_symbol_links.get(prop);
         value_links.set_containing_type(Some(t));
         value_links.set_name_type(Some(prop_name_type));
-        let mapped_links = self.mapped_symbol_links.get(prop);
+        let mapped_links = self.value_symbol_links.mapped(prop);
         mapped_links.key_type.set(Some(key_type));
         if let Some(modifiers_prop) = modifiers_prop {
             mapped_links.synthetic_origin.set(Some(modifiers_prop));
@@ -2951,7 +2949,7 @@ fn mapped_type_add_member_for_key_type_worker(
             let value_links = c.value_symbol_links.get(existing_prop);
             let name_type = c.get_union_type(&[value_links.name_type().unwrap(), prop_name_type]);
             value_links.set_name_type(Some(name_type));
-            let mapped_links = c.mapped_symbol_links.get(existing_prop);
+            let mapped_links = c.value_symbol_links.mapped(existing_prop);
             let key_type_union =
                 c.get_union_type(&[mapped_links.key_type.get().unwrap(), key_type]);
             mapped_links.key_type.set(Some(key_type_union));
@@ -3060,7 +3058,7 @@ impl Checker {
                 mapped_type.as_mapped_type().target.get().unwrap_or(mapped_type),
             );
             let type_parameter = self.get_type_parameter_from_mapped_type(mapped_type);
-            let key_type = self.mapped_symbol_links.get(symbol).key_type.get().unwrap();
+            let key_type = self.value_symbol_links.mapped(symbol).key_type.get().unwrap();
             let mapper = append_type_mapping(
                 mapped_type.as_mapped_type().mapper.get(),
                 type_parameter,

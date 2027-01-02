@@ -10,7 +10,7 @@ pub struct ProgramCounter {
     mu: Mutex<FxHashMap<usize, usize>>,
 }
 
-fn key(program: &'static Program) -> usize {
+fn key(program: &Program) -> usize {
     std::ptr::from_ref::<Program>(program) as usize
 }
 
@@ -18,12 +18,12 @@ impl ProgramCounter {
     // programcounter.go:16
     // Ref increments the reference count for a program. If the program is not
     // yet tracked, it is added with a reference count of 1.
-    pub(crate) fn ref_(&self, program: &'static Program) {
+    pub(crate) fn ref_(&self, program: &Program) {
         *self.mu.lock().unwrap().entry(key(program)).or_insert(0) += 1;
     }
 
     // programcounter.go:25
-    pub(crate) fn deref(&self, program: &'static Program) -> bool {
+    pub(crate) fn deref(&self, program: &Program) -> bool {
         let mut refs = self.mu.lock().unwrap();
         let Entry::Occupied(mut entry) = refs.entry(key(program)) else {
             return false;

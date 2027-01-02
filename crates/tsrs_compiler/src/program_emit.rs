@@ -8,17 +8,18 @@
 // file's checker (`newEmitHost`) and then prints it; so does tsrs. Each file's result goes into a slot indexed by its
 // position in the emit list, and `combine_emit_results` runs in input order, which is Go's observable order.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use tsrs_ast::{Diagnostic, SourceFile};
+use rustc_hash::FxHashSet;
+use tsrs_ast::{Diagnostic, Kind, Node, SourceFile};
 use tsrs_core::P;
 use tsrs_core::arena::Region;
 
 use crate::checkerpool::Context;
 use crate::emitter::{EmitOnly, Emitter};
-use crate::program::Program;
+use crate::program::{Program, ProgramCore};
 use crate::programlike::{ProgramLike, get_diagnostics_of_any_program_like};
 use tsrs_tsoptions::outputpaths::{self, ForceEmitPaths};
 
@@ -43,6 +44,10 @@ pub struct EmitOptions<'a> {
     pub emit_only: EmitOnly,
     pub force_emit: bool,
     pub write_file: Option<WriteFile<'a>>,
+    /// tsrs-only: declaration text that stands for everything another file can see of a file, for a signature that lint
+    /// results of its importers depend on, not for a `.d.ts`: private members keep their types, `stripInternal` and
+    /// `removeComments` are ignored, and the type of an expression in error differs from `any`.
+    pub shape_text: bool,
 }
 
 // program.go:1862
@@ -178,15 +183,61 @@ impl EmitTimes {
     }
 }
 
+impl ProgramCore {
+    /// Index bound names once before the emit workers start. Declaration inference and
+    /// diagnostic counters can observe the property checks skipped by JavaScript-only emit.
+    pub fn prepare_one_shot_js_emit(&self) {
+        fn visit(node: P<Node>, ambient: bool, names: &mut FxHashSet<&'static str>) -> bool {
+            if node.kind() == Kind::EnumDeclaration && tsrs_ast::is_enum_const(node) {
+                names.extend(node.members().iter().filter_map(|m| m.symbol()).map(|s| s.name()));
+            }
+            // In .d.ts files only descend into namespaces. Walking class and interface
+            // members would force their lazy lists even when the program never uses them.
+            if ambient
+                && !matches!(
+                    node.kind(),
+                    Kind::SourceFile | Kind::ModuleDeclaration | Kind::ModuleBlock
+                )
+            {
+                return false;
+            }
+            node.for_each_child(&mut |child| visit(child, ambient, names))
+        }
+        let options = self.options();
+        if !options.no_check.is_true()
+            || options.no_emit.is_true()
+            || options.list_files_only.is_true()
+            || options.is_incremental()
+            || options.get_emit_declarations()
+            || options.get_isolated_modules()
+            || options.diagnostics_enabled()
+            || !options.generate_trace.is_empty()
+        {
+            return;
+        }
+        self.bind_source_files();
+        self.js_emit_const_enum_names.get_or_init(|| {
+            let mut names = FxHashSet::default();
+            for &file in self.source_files() {
+                // The parser also accepts escaped keywords in error recovery.
+                if file.text().contains("enum") || file.text().contains("\\u") {
+                    visit(file.as_node(), file.is_declaration_file.get(), &mut names);
+                }
+            }
+            names
+        });
+    }
+}
+
 impl Program {
     // program.go:2059. None when ctx is cancelled.
-    pub fn emit(&'static self, ctx: &Context, options: &EmitOptions) -> Option<EmitResult> {
+    pub fn emit(&self, ctx: &Context, options: &EmitOptions) -> Option<EmitResult> {
         self.emit_with_map_data(ctx, options, true)
     }
 
     /// Set `collect_map_data` when the caller consumes the raw maps in `EmitResult::source_maps`.
     pub fn emit_with_map_data(
-        &'static self,
+        &self,
         ctx: &Context,
         options: &EmitOptions,
         collect_map_data: bool,
@@ -196,7 +247,7 @@ impl Program {
         }
         if !options.force_emit && options.emit_only != EmitOnly::EmitOnlyBuilderSignature {
             let result =
-                handle_no_emit_options(ctx, &self, options.target_source_files.as_deref(), None);
+                handle_no_emit_options(ctx, self, options.target_source_files.as_deref(), None);
             if let Some(result) = result {
                 return Some(result);
             }
@@ -209,12 +260,55 @@ impl Program {
         ))
     }
 
+    /// tsrs-only: whether `noEmitOnError` lets every one of `files` be emitted, decided in passes over the checkers
+    /// instead of one `handle_no_emit_options` per file. The passes keep the order of `GetDiagnosticsOfAnyProgram`:
+    /// configuration, program, syntactic and global diagnostics, the semantic diagnostics, the global ones again, and
+    /// the declaration diagnostics (which the incremental program has normally asked for already). False also when the answer is not known (no built-in checker pool, a
+    /// single-threaded program, a cancelled `ctx`); the caller then asks file by file.
+    ///
+    /// A file can be the first to need a missing global type, and Go's per-file tasks then emit whichever files asked
+    /// before it was reported. The answers here are two of Go's outcomes: if a semantic check reports it, no file is
+    /// emitted (the calls that follow find it up front); if only a declaration transform does, every file is, since Go
+    /// does not look at the globals again after that.
+    pub fn no_emit_on_error_allows_all(&self, ctx: &Context, files: &[P<SourceFile>]) -> bool {
+        if self.single_threaded()
+            || self.options().list_files_only.is_true()
+            || !self.get_config_file_parsing_diagnostics().is_empty()
+            || !self.get_program_diagnostics().is_empty()
+            || !self.get_global_diagnostics(ctx).is_empty()
+            || files.iter().any(|&f| !self.get_syntactic_diagnostics(ctx, Some(f)).is_empty())
+        {
+            return false;
+        }
+        // Whether `has_errors` is false for every file, asked on the file's checker.
+        let all_clean = |has_errors: &(
+                              dyn Fn(&mut crate::checkerpool::Checker, P<SourceFile>) -> bool + Sync
+                          )| {
+            // Relaxed: a flag that only ever turns off, read once the checkers' threads have been joined.
+            let clean = AtomicBool::new(true);
+            let ran = self.for_each_checker_group(ctx, files, |checker, _, file| {
+                if clean.load(Ordering::Relaxed) && has_errors(checker, file) {
+                    clean.store(false, Ordering::Relaxed); // Relaxed: as for the load.
+                }
+            });
+            ran && clean.into_inner() && !ctx.is_canceled()
+        };
+        all_clean(&|checker, file| {
+            !self.get_semantic_diagnostics_with_checker(ctx, checker, file).is_empty()
+        }) && self.get_global_diagnostics(ctx).is_empty()
+            && !ctx.is_canceled()
+            && (!self.options().get_emit_declarations()
+                || all_clean(&|checker, file| {
+                    !self.get_declaration_diagnostics_with_checker(ctx, checker, file).is_empty()
+                }))
+    }
+
     /// The emit of `emit`, with each emitted file's result kept apart (in the order of the files), and without the
     /// `noEmit` / `noEmitOnError` handling (`handle_no_emit_options`), which the caller applies. The files run on their
     /// checkers' threads, so one call over many files is the parallel equivalent of a call per file (the incremental
     /// emit). None when ctx is cancelled.
     pub fn emit_each_file(
-        &'static self,
+        &self,
         ctx: &Context,
         options: &EmitOptions,
     ) -> Option<Vec<(P<SourceFile>, EmitResult)>> {
@@ -222,7 +316,7 @@ impl Program {
     }
 
     fn emit_each_file_with_map_data(
-        &'static self,
+        &self,
         ctx: &Context,
         options: &EmitOptions,
         collect_map_data: bool,
@@ -260,7 +354,11 @@ impl Program {
                 let emit_context = tsrs_printer::new_scratch_emit_context();
                 let emit_resolver = c.new_emit_resolver(emit_context);
                 let checker_slot = P::new(tsrs_checker::CheckerSlot::default());
-                let host = crate::emithost::new_emit_host(self, emit_resolver, checker_slot);
+                let host = crate::emithost::new_emit_host(
+                    Arc::clone(self.core()),
+                    emit_resolver,
+                    checker_slot,
+                );
                 let paths = outputpaths::get_output_paths_for(
                     source_file,
                     &self.options(),
@@ -283,6 +381,7 @@ impl Program {
                     force_emit: options.force_emit,
                     ctx,
                     write_file: options.write_file,
+                    shape_text: options.shape_text,
                     times: &times,
                     pending_js: None,
                     pending_declaration: None,
@@ -365,7 +464,9 @@ impl Program {
                 });
             }
             // Go's single-threaded work group runs the queued files last first (`singleThreadedWorkGroup.pop`), which
-            // decides what the emit resolver resolves first.
+            // decides what the emit resolver resolves first. It gets a checker per file, so without files it neither
+            // binds the program nor creates one.
+            Some(_) if source_files.is_empty() => {}
             Some(pool) => {
                 pool.for_each_checker_group_do(ctx, &last_first, true, |c, index, file| {
                     if let Some(e) = transform(c, file) {

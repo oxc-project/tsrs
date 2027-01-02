@@ -11,8 +11,13 @@
 // - through its checker pool, the checkers' regions.
 //
 // `programOwner` is held by every `Project` value that refers to the program (projects are cloned per snapshot and
-// live as long as a snapshot or a language service refers to them), so it is dropped exactly when nothing can reach
-// the program any more. Dropping it frees the checkers and their regions, the `Program` itself, then the regions.
+// live as long as a snapshot or a language service refers to them), so it is dropped once no project value refers to
+// the program any more. Dropping it frees the checkers and their regions, then its `Arc<Program>`, then the regions.
+//
+// The `Program` usually goes with that `Arc`, but another holder can outlive the regions: a `LanguageService` drops
+// its `host` (the snapshot, which may hold the last owner) before its `program`. That is safe because dropping a
+// `Program` without checkers reads nothing in the regions; such a holder must only drop it, not read its files or
+// other arena data.
 
 use std::sync::Arc;
 
@@ -24,9 +29,9 @@ use crate::checkerpool::CheckerPoolImpl;
 pub struct ProgramOwner {
     program: Arc<Program>,
     checker_pool: Option<Arc<CheckerPoolImpl>>,
-    // Dropped in this order, after `drop` freed the checkers and the program's reference (above) went. The last project
-    // value referring to the program is gone then: no snapshot, language service or held checker can reach it (see the
-    // file comment).
+    // Dropped in this order, after `drop` freed the checkers and the program's reference (above) went. No project value
+    // or held checker refers to the program then; whoever still has an `Arc<Program>` may only drop it (see the file
+    // comment).
     region: Region,
     pub(crate) base: Region,
     files: Vec<Region>,

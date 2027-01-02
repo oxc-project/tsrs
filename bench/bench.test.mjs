@@ -8,7 +8,6 @@ import { cacheKeys, catalog, selectProjects, writeJson } from './lib.mjs';
 import { loadBundle, mergeBundles } from './results.mjs';
 import { render } from './render.mjs';
 import { watchSession } from './special.mjs';
-import { measureGroup, planGroups } from './wallclock.mjs';
 
 const temp = () => mkdtemp(path.join(os.tmpdir(), 'tsrs-bench-test-'));
 const sample = (wall, instructions, memory) => ({ time_wall_clock: { value: wall, unit: 'second' }, instructions: { value: instructions, unit: null }, memory_peak_resident: { value: memory, unit: 'byte' }, exit_code: 0 });
@@ -89,39 +88,4 @@ test('history and regression reports compare compatible run bundles', async () =
   assert.match(history, /fixture-new.*102000 \(\+2\.0%!\)/);
   const regression = execFileSync(process.execPath, [cli, 'regressions', '--results-dir', root], { encoding: 'utf8' });
   assert.match(regression, /Compiler \| instructions \| 100000 \| 102000 \| 2\.00% \| regression/);
-});
-
-test('comparison groups cover every pair once and keep expensive and unknown pairs alone', async () => {
-  const pairs = (await catalog()).projects.flatMap(({ name }) => ['check', 'incremental'].map(mode => ({ name, mode })));
-  const key = ({ name, mode }) => `${name}.${mode}`;
-  const groups = planGroups();
-  assert.deepEqual(groups.flatMap(g => g.pairs).map(key).sort(), pairs.map(key).sort());
-  assert.equal(new Set(groups.map(g => g.name)).size, groups.length);
-  for (const { pairs } of groups) if (pairs.some(p => ['lobehub', 'vscode'].includes(p.name))) assert.equal(pairs.length, 1);
-  const small = [{ name: 'vscode', mode: 'check' }, { name: 'slow', mode: 'check' }, { name: 'new', mode: 'check' }, ...[1, 2, 3, 4].map(i => ({ name: `p${i}`, mode: 'check' }))];
-  const plan = planGroups(small, { 'vscode.check': 1, 'slow.check': 300, 'p1.check': 200, 'p2.check': 190, 'p3.check': 60, 'p4.check': 50 });
-  assert.deepEqual(plan.map(g => g.pairs.map(p => p.name)), [['vscode'], ['slow'], ['new'], ['p1', 'p4'], ['p2', 'p3']]);
-});
-
-test('a comparison group continues after failures and reports them', async () => {
-  const out = await temp(), seen = [];
-  const pairs = ['throws', 'silent', 'good'].map(name => ({ name, mode: 'check' }));
-  const { failures, durations } = await measureGroup(pairs, out, async ({ name, mode }) => {
-    seen.push(name);
-    if (name === 'throws') throw new Error('compiler crashed');
-    if (name === 'good') await writeJson(path.join(out, `${name}.${mode}.json`), { project: name, mode });
-  });
-  assert.deepEqual(seen, ['throws', 'silent', 'good']);
-  assert.deepEqual(failures, ['throws, check', 'silent, check']);
-  assert.deepEqual(Object.keys(durations), ['good.check']);
-});
-
-test('the benchmark workflow runs the planned groups and checks their results', async () => {
-  const workflow = await readFile(new URL('../.github/workflows/benchmark.yml', import.meta.url), 'utf8');
-  const job = name => workflow.match(new RegExp(`^  ${name}:\\n(?:(?:    .*)?\\n)+`, 'm'))[0];
-  assert.match(job('decide'), /groups=\$\(node bench\/wallclock\.mjs plan\)/);
-  assert.match(job('compare'), /^        group: \$\{\{ fromJSON\(needs\.decide\.outputs\.groups /m);
-  assert.doesNotMatch(job('compare'), /^        (?:project|mode):/m);
-  assert.match(job('compare'), /wallclock\.mjs measure-group --pairs "\$PAIRS"/);
-  assert.match(job('report'), /wallclock\.mjs verify --groups "\$PLAN"/);
 });

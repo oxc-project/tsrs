@@ -9,7 +9,6 @@ import {
     json,
     writeJSON,
     run,
-    runAsync,
     median,
     required,
     requireValue,
@@ -38,129 +37,8 @@ async function requestJSON(url, token, method = "GET", data) {
     requireValue(response.ok, `HTTP ${response.status}`);
     return response.json();
 }
-const positive = (v) => {
-    requireValue(typeof v === "number" && Number.isFinite(v) && v > 0, "invalid benchmark measurement");
-    return v;
-};
 const digest = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const suffix = (file, ending) => file.replace(/\.[^/.]*$/, "") + ending;
-const workloads = () => json(path.join(BENCH, "projects.json")).projects
-    .flatMap(({ name }) => modes.map((mode) => ({ name, mode })));
-const DURATIONS = path.join(BENCH, "wallclock-durations.json"),
-    // Pairs at least this long keep a runner of their own, and so do pairs without a recorded duration.
-    SOLO_SECONDS = 240,
-    SOLO_PROJECTS = ["lobehub", "vscode"],
-    // Below the longest pair (lobehub), so that no group decides when the comparison ends.
-    GROUP_SECONDS = 480,
-    // The slowest pair takes under 15 minutes. A hung pair must not use up the time of the rest of its group.
-    PAIR_TIMEOUT_SECONDS = 45 * 60;
-// Returns the comparison jobs, each a list of project/mode pairs which one runner measures in turn.
-export function planGroups(pairs = workloads(), durations = json(DURATIONS)) {
-    const seconds = ({ name, mode }) => durations[`${name}.${mode}`],
-        alone = (pair) => SOLO_PROJECTS.includes(pair.name) || !(seconds(pair) < SOLO_SECONDS),
-        solo = pairs.filter(alone),
-        short = pairs.filter((pair) => !alone(pair)).sort((a, b) => seconds(b) - seconds(a)),
-        groups = Array.from(
-            { length: Math.ceil(short.reduce((sum, pair) => sum + seconds(pair), 0) / GROUP_SECONDS) },
-            () => ({ total: 0, pairs: [] }),
-        );
-    // Longest first, each into the group with the least work so far.
-    for (const pair of short) {
-        const group = groups.reduce((a, b) => (b.total < a.total ? b : a));
-        group.total += seconds(pair);
-        group.pairs.push(pair);
-    }
-    return [
-        ...solo.map((pair) => ({ name: `${pair.name}, ${pair.mode}`, pairs: [pair] })),
-        ...groups.map(({ pairs }, i) => ({ name: `group ${i + 1} of ${groups.length}`, pairs })),
-    ];
-}
-function readResult(dir, { name, mode }) {
-    const file = path.join(dir, `${name}.${mode}.json`);
-    requireValue(fs.statSync(file).size <= 100000, "result too large");
-    const d = json(file);
-    requireValue(d.project === name && d.mode === mode, "wrong project or mode in result");
-    return d;
-}
-// Measures the pairs one at a time. A failed pair doesn't stop the ones after it; the caller fails the job.
-export async function measureGroup(pairs, out, measurePair) {
-    const failures = [],
-        durations = {};
-    for (const pair of pairs) {
-        const label = `${pair.name}, ${pair.mode}`,
-            start = performance.now();
-        console.log(`::group::Compare ${label}`);
-        let failure;
-        try {
-            await measurePair(pair);
-            readResult(out, pair);
-            durations[`${pair.name}.${pair.mode}`] = Math.round((performance.now() - start) / 1000);
-        } catch (error) {
-            failure = error.message;
-        }
-        console.log("::endgroup::");
-        if (failure !== undefined) {
-            failures.push(label);
-            console.log(`::error title=Compare PR (${label})::${failure.trim().replaceAll("%", "%25").replaceAll(/\r?\n/g, "%0A")}`);
-        } else console.log(`${label}: ${durations[`${pair.name}.${pair.mode}`]} s`);
-    }
-    return { failures, durations };
-}
-// Project installs can leave daemons behind, which would run during the next pair's measurement.
-function killProcessesIn(dir) {
-    if (process.platform !== "linux") return;
-    for (const pid of fs.readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
-        try {
-            if (fs.readlinkSync(`/proc/${pid}/cwd`).startsWith(dir + path.sep)) process.kill(Number(pid), "SIGKILL");
-        } catch {
-            // The process has exited or belongs to another user.
-        }
-    }
-}
-async function measureGroupCommand(a) {
-    const pairs = JSON.parse(a.pairs),
-        out = path.resolve(a["out-dir"]),
-        root = path.resolve(a["work-root"]);
-    requireValue(Array.isArray(pairs) && pairs.length, "no pairs to measure");
-    const { failures, durations } = await measureGroup(pairs, out, async ({ name, mode }) => {
-        const work = path.join(root, `${name}.${mode}`);
-        try {
-            await runAsync(
-                [
-                    process.execPath,
-                    import.meta.filename,
-                    "measure",
-                    ...["--project", name, "--mode", mode, "--base", a.base, "--head", a.head],
-                    ...["--out", path.join(out, `${name}.${mode}.json`), "--work-dir", work, "--runs", a.runs],
-                ],
-                { inherit: true, timeout: PAIR_TIMEOUT_SECONDS },
-            );
-        } finally {
-            killProcessesIn(work);
-            fs.rmSync(work, { recursive: true, force: true, maxRetries: 3 });
-        }
-    });
-    writeJSON(path.join(out, `durations.${pairs[0].name}.${pairs[0].mode}.json`), durations);
-    requireValue(!failures.length, `${failures.length} of ${pairs.length} comparisons failed: ${failures.join("; ")}`);
-}
-// Replaces the recorded durations of every pair found in downloaded wallclock-results artifacts with their medians.
-function updateDurations(dir) {
-    const samples = {},
-        recorded = json(DURATIONS);
-    for (const file of fs.readdirSync(dir, { recursive: true }))
-        if (/^durations\..*\.json$/.test(path.basename(file)))
-            for (const [pair, seconds] of Object.entries(json(path.join(dir, file)))) (samples[pair] ??= []).push(seconds);
-    requireValue(Object.keys(samples).length, `no durations in ${dir}`);
-    writeJSON(
-        DURATIONS,
-        Object.fromEntries(
-            workloads()
-                .map(({ name, mode }) => `${name}.${mode}`)
-                .filter((pair) => samples[pair] || pair in recorded)
-                .map((pair) => [pair, samples[pair] ? Math.round(median(samples[pair])) : recorded[pair]]),
-        ),
-    );
-}
 async function decide() {
     const event = json(process.env.GITHUB_EVENT_PATH),
         pr = event.pull_request;
@@ -252,7 +130,6 @@ async function decide() {
                     metrics: ["default and single-threaded wall time", "peak RSS", "single-threaded instructions"],
                     projects: json(path.join(BENCH, "projects.json")).projects.map((p) => p.name),
                     harnesses: [
-                        "PR check and incremental comparisons",
                         "Seabed instruction counts and estimated cycles",
                         "cross-compiler benchmark report",
                         "PR tsrs-lint comparison",
@@ -427,105 +304,8 @@ export function renderReport(a) {
         "",
     ];
     if (a.decision !== "true") return lines.concat("Benchmarks skipped.", "").join("\n");
-    const lint = renderLint(a.lint, a["lint-results"]);
-    if (a.identical === "true")
-        return lines
-            .concat(
-                "The main and PR `tsrs` release binaries are byte-for-byte identical. No compiler performance difference to measure.",
-                "",
-                ...lint,
-            )
-            .join("\n");
-    let results;
-    try {
-        results = json(a.results).projects;
-    } catch {
-        results = {};
-    }
-    const missing = [],
-        mismatched = [],
-        measured = [],
-        pct = (n, digits = 1) => {
-            const value = Number(n.toFixed(digits));
-            return `${value > 0 ? "+" : ""}${value.toFixed(digits)}%`;
-        };
-    lines.push(
-        "Release builds in fast mode (TSRS_FAST=1) with Hyperfine 2 hardware counters. After warming each binary, alternating main/PR pairs measure wall time at both the fast preset's default checker count and with --singleThreaded, with ten pairs per configuration by default. Instructions come from the single-threaded runs; peak RSS comes from the default-count runs.",
-        "Incremental runs start with fresh build info before every invocation; check runs disable incremental compilation.",
-        "",
-        "| Project | Mode | Single-thread wall time Δ | Single-thread instructions Δ | Default wall time Δ | Default peak RSS Δ |",
-        "| --- | --- | ---: | ---: | ---: | ---: |",
-    );
-    for (const { name, mode } of workloads()) {
-        try {
-            const d = results[`${name}.${mode}`];
-            requireValue(
-                d.project === name &&
-                    d.mode === mode &&
-                    Array.isArray(d.pair_ratios) &&
-                    d.pair_ratios.length === d.timing_pairs &&
-                    d.timing_pairs >= 2 &&
-                    Array.isArray(d.single_pair_ratios) &&
-                    d.single_pair_ratios.length === d.single_timing_pairs &&
-                    d.single_timing_pairs === d.timing_pairs &&
-                    d.rss_runs >= 1,
-                "incomplete samples",
-            );
-            for (const side of ["main", "pr"]) {
-                positive(d[side].median_s);
-                positive(d[side].single_median_s);
-                positive(d[side].peak_rss_bytes);
-                positive(d[side].instructions);
-                // An even number of integer samples can have a fractional median.
-                requireValue(
-                    d[side].instructions <= Number.MAX_SAFE_INTEGER,
-                    "invalid instruction count",
-                );
-            }
-            d.pair_ratios.forEach(positive);
-            d.single_pair_ratios.forEach(positive);
-            d.instruction_ratios.forEach(positive);
-            requireValue(
-                d.instruction_ratios.length === d.instruction_pairs && d.instruction_pairs === d.single_timing_pairs,
-                "incomplete instruction samples",
-            );
-            for (const k of ["diagnostics_match", "count_exit_match", "count_diagnostics_match"])
-                requireValue(typeof d[k] === "boolean", "invalid diagnostic comparison");
-            requireValue(Number.isInteger(d.main_exit) && Number.isInteger(d.pr_exit), "invalid exits");
-            lines.push(
-                `| ${name} | ${mode} | ${pct((median(d.single_pair_ratios) - 1) * 100)} | ${pct((median(d.instruction_ratios) - 1) * 100, 3)} | ${pct((median(d.pair_ratios) - 1) * 100)} | ${pct((d.pr.peak_rss_bytes / d.main.peak_rss_bytes - 1) * 100)} |`,
-            );
-            measured.push(
-                `| ${name} | ${mode} | ${d.main.single_median_s.toFixed(3)} → ${d.pr.single_median_s.toFixed(3)} | ${d.main.instructions.toLocaleString("en-US")} → ${d.pr.instructions.toLocaleString("en-US")} | ${d.main.median_s.toFixed(3)} → ${d.pr.median_s.toFixed(3)} | ${(d.main.peak_rss_bytes / 2 ** 20).toFixed(1)} → ${(d.pr.peak_rss_bytes / 2 ** 20).toFixed(1)} |`,
-            );
-            if (!d.diagnostics_match || d.main_exit !== d.pr_exit || !d.count_exit_match || !d.count_diagnostics_match)
-                mismatched.push(`${name} (${mode})`);
-        } catch {
-            missing.push(`${name} (${mode})`);
-            lines.push(`| ${name} | ${mode} | failed | — | — | — |`);
-        }
-    }
-    lines.push(
-        "",
-        "Negative means the PR used less; positive means it used more. Deltas are medians of paired PR/main ratios for wall time and instructions. Single-threaded runs reduce scheduling noise; shared CI machines can still add noise to wall time.",
-    );
-    if (mismatched.length) lines.push(`Diagnostics or exit status differed on: ${mismatched.join(", ")}.`);
-    if (missing.length)
-        lines.push(`Measurements missing or invalid on: ${missing.join(", ")}. See the workflow run for errors.`);
-    if (measured.length)
-        lines.push(
-            "",
-            "<details>",
-            "<summary>Measured medians (main → PR)</summary>",
-            "",
-            "| Project | Mode | Single-thread wall time (s) | Single-thread instructions | Default wall time (s) | Default peak RSS (MiB) |",
-            "| --- | --- | ---: | ---: | ---: | ---: |",
-            ...measured,
-            "",
-            "</details>",
-        );
-    if (lint.length) lines.push("", ...lint);
-    return lines.join("\n") + "\n";
+    if (!a.lint) return lines.concat("The benchmark build failed. See the workflow run for errors.", "").join("\n");
+    return lines.concat(renderLint(a.lint, a["lint-results"])).join("\n") + "\n";
 }
 async function comment(a) {
     const token = process.env.GH_TOKEN,
@@ -570,18 +350,6 @@ if (isMain(import.meta.url))
                     "work-dir": path.join(BENCH, ".work"),
                     runs: 10,
                 },
-                plan: {},
-                "measure-group": {
-                    pairs: null,
-                    base: null,
-                    head: null,
-                    "out-dir": null,
-                    "work-root": null,
-                    runs: 10,
-                },
-                join: { results: null, out: null },
-                verify: { groups: null, results: null },
-                durations: { results: null },
                 comment: {
                     ...Object.fromEntries(
                         [
@@ -591,8 +359,6 @@ if (isMain(import.meta.url))
                             "merge-sha",
                             "run-url",
                             "decision",
-                            "identical",
-                            "results",
                         ].map((k) => [k, null]),
                     ),
                     reason: "",
@@ -601,7 +367,7 @@ if (isMain(import.meta.url))
                 },
             };
         if (!command || ["--help", "-h"].includes(command)) {
-            console.log("Wall-clock benchmark commands: decide, plan, measure, measure-group, join, verify, durations, comment.");
+            console.log("Wall-clock benchmark commands: decide, measure, comment.");
             return;
         }
         requireValue(command in specs, "unknown command");
@@ -609,29 +375,5 @@ if (isMain(import.meta.url))
         for (const [k, v] of Object.entries(specs[command])) if (v === null) required(a, k);
         if (command === "decide") await decide();
         else if (command === "measure") await measure(a);
-        else if (command === "plan") console.log(JSON.stringify(planGroups()));
-        else if (command === "measure-group") await measureGroupCommand(a);
-        else if (command === "verify") {
-            const planned = JSON.parse(a.groups).flatMap((group) => group.pairs),
-                { projects } = json(a.results),
-                missing = planned.filter(({ name, mode }) => !projects[`${name}.${mode}`]);
-            requireValue(planned.length, "no planned comparisons");
-            requireValue(
-                !missing.length,
-                `${missing.length} of ${planned.length} planned comparisons have no result: ${missing.map(({ name, mode }) => `${name} (${mode})`).join(", ")}`,
-            );
-            console.log(`All ${planned.length} planned comparisons have a result`);
-        } else if (command === "durations") updateDurations(path.resolve(a.results));
-        else if (command === "comment") await comment(a);
-        else {
-            const projects = {};
-            for (const { name, mode } of workloads()) {
-                try {
-                    projects[`${name}.${mode}`] = readResult(a.results, { name, mode });
-                } catch (error) {
-                    console.error(`Skipping ${name} (${mode}): ${error.message}`);
-                }
-            }
-            writeJSON(a.out, { projects });
-        }
+        else await comment(a);
     });

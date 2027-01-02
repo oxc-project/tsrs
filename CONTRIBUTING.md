@@ -184,16 +184,14 @@ does.
   run sequentially: the runner rewrites the shared GitHub event file when starting steps, so parallel actions
   can read an incomplete payload.
   `benchmark.yml` asks Clef whether a push or PR needs measurement, then builds all release benchmark artifacts in one
-  job before sharding Seabed and PR comparisons. Cross-compiler reports run only by manual dispatch and remain in
+  job before sharding Seabed and comparing `tsrs-lint` on PRs. Cross-compiler reports run only by manual dispatch and remain in
   workflow artifacts without opening update PRs. Manual dispatch forces measurement; unavailable Clef decisions run
-  benchmarks. PR comparisons and cross-compiler reports share the plain release CLI.
-  PR comparisons report single-threaded wall time and instruction counts alongside default-checker wall time and
-  peak RSS, using ten alternating base/PR pairs per configuration by default.
-  Long project/mode comparisons have a runner each; short ones share runners, in groups balanced by the durations in
-  `bench/wallclock-durations.json`. Comparisons without a recorded duration run alone. To refresh the file, download
-  the `wallclock-results-*` artifacts of recent runs into one directory per run and pass their parent directory to
-  `node bench/wallclock.mjs durations --results <dir>`.
-  Measured main pushes cache it for the exact commit and build configuration; misses build the base in the same job.
+  benchmarks. The lint comparison and cross-compiler reports share the plain release CLI.
+  PRs don't measure compiler wall time or default-checker peak RSS: Seabed counts cover four projects on one thread.
+  Measure the rest locally with `node bench/wallclock.mjs measure`, which runs ten alternating base/PR pairs per
+  configuration by default.
+  Measured main pushes cache `tsrs-lint` for the exact commit and build configuration; misses build the base in the
+  same job.
   Benchmark project and Node API harness caches are saved on main pushes and restored by PRs.
   Autofix removes unused Cargo dependencies and updates the lock file on pull requests; merge groups reject pending fixes.
   Auxiliary workflow definitions preserved as `.github/workflows/*.yml.bak` do not run

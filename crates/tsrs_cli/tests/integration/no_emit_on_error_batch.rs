@@ -81,7 +81,7 @@ fn emits_all_or_nothing() {
 #[test]
 fn missing_global_types() {
     // A build that names no tsrs commit reuses no build info, and reports the global before it emits.
-    if !tsrs_incremental::reuses_own_build_info() {
+    if !crate::reuses_own_build_info() {
         return;
     }
     let root = std::env::temp_dir().join(format!("tsrs-no-emit-global-{}", std::process::id()));

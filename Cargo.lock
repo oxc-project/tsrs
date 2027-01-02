@@ -1600,6 +1600,7 @@ dependencies = [
  "tsrs_core",
  "tsrs_diagnostics",
  "tsrs_execute",
+ "tsrs_incremental",
  "tsrs_scanner",
  "tsrs_vfs",
 ]

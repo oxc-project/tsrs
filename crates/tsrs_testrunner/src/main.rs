@@ -569,6 +569,8 @@ fn cmd_types_dump(mut args: Args) {
 fn main() {
     // The baselines are tsgo's output (one checker in program order): keep Go's check history (tsrs_core::compat).
     tsrs_core::compat::use_go_history_for_tsgo_baselines();
+    // The incremental cases reuse build info, which a build that names no tsrs commit never does.
+    tsrs_incremental::set_source_commit(&"0".repeat(40));
     // tsrs-only (notes/mem-lazy-dts-members.md): `TSRS_LAZY_DTS=force` parses every declaration-file member list
     // lazily, checked files included, to test that forcing gives the same output. Off by default.
     if std::env::var_os("TSRS_LAZY_DTS").is_some_and(|v| v == "force") {

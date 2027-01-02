@@ -46,6 +46,8 @@ pub fn run(request: &[u8]) -> (i32, Vec<u8>) {
 }
 
 fn run_with_output(request: &[u8], out: Box<dyn Write + Send>) -> (i32, Vec<u8>) {
+    // The `tsrsVersion` of this build (build.rs), before any build info is read or written.
+    tsrs_incremental::set_source_commit(env!("TSRS_SOURCE_COMMIT"));
     // The one-thread rayon pool must exist before any other rayon use (tsrs_compiler::worker_pool).
     tsrs_compiler::worker_pool();
     let request = parse_request(request);

@@ -14,8 +14,7 @@ use tsrs_core::collections::{Set, new_set_from_items};
 use tsrs_core::tspath::{self, Path};
 use tsrs_diagnostics::{self as diagnostics, Message};
 use tsrs_incremental::{
-    BuildInfo, BuildInfoRootInfoReader, TSRS_VERSION, VersionMismatch,
-    is_build_info_file_name_default_library,
+    BuildInfo, BuildInfoRootInfoReader, VersionMismatch, is_build_info_file_name_default_library,
 };
 use tsrs_tsoptions::ParsedCommandLine;
 
@@ -1301,7 +1300,7 @@ impl BuildTask {
 
         // build info version
         if !build_info.is_valid_version() {
-            let data = match build_info.version_mismatch(TSRS_VERSION) {
+            let data = match build_info.version_mismatch(tsrs_incremental::tsrs_version()) {
                 VersionMismatch::Differs(written, current) => {
                     StatusData::Versions(written.to_string(), current.to_string())
                 }
@@ -1806,7 +1805,7 @@ impl BuildTask {
             }
             UpToDateStatusType::TsVersionOutputOfDate => {
                 if matches!(status.data, StatusData::NamesNoCommit) {
-                    self.report_status(diag(&TSRS_VERSION_NAMES_NO_COMMIT, &[&config, &TSRS_VERSION]));
+                    self.report_status(diag(&TSRS_VERSION_NAMES_NO_COMMIT, &[&config, &tsrs_incremental::tsrs_version()]));
                 } else {
                     let (written, current) = status.versions();
                     self.report_status(diag(

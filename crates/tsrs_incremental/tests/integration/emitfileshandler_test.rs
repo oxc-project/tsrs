@@ -82,6 +82,7 @@ fn codes_and_files(diagnostics: &[P<tsrs_ast::Diagnostic>]) -> Vec<(i32, String)
 
 #[test]
 fn incremental_emit_matches_a_plain_emit_file_by_file() {
+    crate::name_source_commit();
     let ctx = Context::default();
     let plain = new_program(
         &tsrs_compiler::Context::default(),

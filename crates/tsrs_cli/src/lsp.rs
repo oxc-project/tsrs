@@ -10,6 +10,7 @@ use crate::platform;
 
 // lsp.go:18
 pub fn run_lsp(ctx: &Context, args: &[String]) -> i32 {
+    crate::set_source_commit();
     let mut flag = FlagSet::new("lsp");
     flag.bool("stdio", "use stdio for communication");
     flag.string("pprofDir", "Generate pprof CPU/memory profiles to the given directory.");

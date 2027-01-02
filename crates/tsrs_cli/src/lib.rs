@@ -6,3 +6,9 @@ pub mod lsp;
 pub mod memmove;
 mod platform;
 pub mod signals;
+
+/// Names the tsrs commit this crate is built from (build.rs) for the `tsrsVersion` in `.tsbuildinfo`. `main` and every
+/// entry point here that can build call it first.
+pub fn set_source_commit() {
+    tsrs_incremental::set_source_commit(env!("TSRS_SOURCE_COMMIT"));
+}

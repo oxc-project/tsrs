@@ -12,8 +12,7 @@ use tsrs_tsoptions::{ParsedCommandLine, new_parsed_command_line};
 use tsrs_vfs::{FS, vfstest};
 
 use tsrs_incremental::{
-    BuildInfo, BuildInfoReader, TSRS_VERSION, content_mapper_identities, read_build_info_program,
-    reuses_own_build_info,
+    BuildInfo, BuildInfoReader, content_mapper_identities, read_build_info_program,
 };
 
 // buildinfo_contentmapper_test.go:16
@@ -101,9 +100,10 @@ fn host_with(project: Arc<dyn contentmapper::Project>) -> Arc<dyn tsrs_compiler:
 
 // tsrs: written by this build, as Go's fixtures are by the current version, so only the mapper identities decide.
 fn incremental_build_info(content_mapper_identities: &[&str]) -> BuildInfo {
+    crate::name_source_commit();
     BuildInfo {
         version: tsrs_core::version().to_string(),
-        tsrs_version: TSRS_VERSION.to_string(),
+        tsrs_version: tsrs_incremental::tsrs_version().to_string(),
         file_names: vec!["/src/a.ts".to_string()],
         content_mapper_identities: Some(
             content_mapper_identities.iter().map(std::string::ToString::to_string).collect(),
@@ -132,14 +132,10 @@ fn test_dynamic_content_mapper_identities() {
         "expected opaque mapper identity changes to discard the old program"
     );
 
-    // tsrs: the same build info with the current identity keeps the old program, unless this build names no commit.
+    // tsrs: the same build info with the current identity keeps the old program.
     let build_info = incremental_build_info(&["dynamic@1.0.0:opaque"]);
     let program = read_build_info_program(config, &FakeBuildInfoReader { build_info }, &*host);
-    assert_eq!(
-        program.is_some(),
-        reuses_own_build_info(),
-        "expected an unchanged mapper identity to keep the old program, except in a build of no known commit"
-    );
+    assert!(program.is_some(), "expected an unchanged mapper identity to keep the old program");
 }
 
 // buildinfo_contentmapper_test.go:101. The project's error is returned as it is, with no identities.
@@ -175,12 +171,8 @@ fn test_read_build_info_program_content_mapper_identity_mismatch() {
         "expected the old program to be discarded when the mapper identity changed"
     );
 
-    // tsrs: the same build info with the current identity keeps the old program, unless this build names no commit.
+    // tsrs: the same build info with the current identity keeps the old program.
     let build_info = incremental_build_info(&["vue@2.0.0:current"]);
     let program = read_build_info_program(config, &FakeBuildInfoReader { build_info }, &*host);
-    assert_eq!(
-        program.is_some(),
-        reuses_own_build_info(),
-        "expected an unchanged mapper identity to keep the old program, except in a build of no known commit"
-    );
+    assert!(program.is_some(), "expected an unchanged mapper identity to keep the old program");
 }

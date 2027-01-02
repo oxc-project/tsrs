@@ -64,6 +64,7 @@ fn build_and_emit_test_program(fs: &Arc<dyn FS>) {
 }
 
 fn test_fs(files: &[(&str, &str)]) -> Arc<dyn FS> {
+    crate::name_source_commit();
     Arc::new(bundled::wrap_fs(vfstest::from_map(files.iter().map(|&(k, v)| (k, v)), true)))
 }
 

@@ -155,12 +155,16 @@ order with Go's `omitzero` rules (nil vs empty kept where Go distinguishes them,
 tuple encodings of the custom `MarshalJSON`s; unmarshaling follows the `UnmarshalJSON` fallbacks.
 
 The default CLI format follows Go, plus `tsrsVersion`, the tsrs build that wrote the file: its release, the
-TypeScript commit it ports and the tsrs commit (`crates/tsrs_incremental/build.rs`), as in
+TypeScript commit it ports and the tsrs commit, as in
 `7.1.0-beta.tsrs9+ts.0b0aeb31e416.git.e892b722499b`. A different or missing `tsrsVersion` is handled like a different
 `version`: the reader starts without the old state, and `--build --verbose` reports the two builds as the output's and
-the current version. The tsrs commit comes from the `.cargo_vcs_info.json` that `cargo package` writes, or else from
-Git when HEAD is a tsrs commit (it holds `crates/tsrs_incremental` and the tsrs workspace), never from another
-project's repository that holds a copy of the crate. Loose and packed refs, reftable, linked worktrees, detached HEAD,
+the current version. In a published or vendored crate, the tsrs commit comes from the `.cargo_vcs_info.json` that
+`cargo package` writes (`crates/tsrs_incremental/build.rs`). In a checkout, only the executable's crate embeds it, so a
+new commit does not recompile the library crates: the build scripts of `tsrs_cli` and `tsrs_wasm` read it from Git
+(`crates/tsrs_cli/build/source_commit.rs`) and pass it to `tsrs_incremental::set_source_commit`. Another program that
+builds from a checkout or a Git dependency has to do the same, or its `tsrsVersion` names no commit. Git counts only
+when HEAD is a tsrs commit (it holds the executable's crate and the tsrs workspace), never in another project's
+repository that holds a copy of the crate. Loose and packed refs, reftable, linked worktrees, detached HEAD,
 shallow clones, submodules and separate Git folders all name their commit, and a new commit reruns the build script.
 Uncommitted edits keep their commit's `tsrsVersion`. A build that cannot name its commit, or cannot tell when it
 changes, ends `tsrsVersion` in `.unknown` and reuses no `.tsbuildinfo`, not even its own, since another such build of
@@ -168,6 +172,11 @@ the same release would write the same value: a source archive without Git or pac
 uncommitted files, Git older than 2.31, and HEAD on a branch that is a symbolic ref to another branch.
 `--build --verbose` then says the project is out of date because its `tsrsVersion` names no commit, instead of TS6381,
 which would show that version as both the output's and the current one.
+
+Incremental linting stores its results as build info too. `tsrs --lint` names its commit as above. The standalone
+`tsrs-lint` does not read the commit from Git, because `tsrs_lint` would then recompile on every commit. A linter without
+a named commit ends `tsrsVersion` in `.exe.` and a hash of its executable (`tsrs_incremental::identify_by_executable`), so
+it reuses only the results of the same build.
 
 Fast mode (`--fast` or `TSRS_FAST=1`) records its checker history, lazy members and
 union traversal order in `tsrsPerformance`. Canonical CLI diagnostics also record `tsrsCanonicalCheckSignature`

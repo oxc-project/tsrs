@@ -1275,6 +1275,8 @@ fn a_library_that_frees_leaf_files_keeps_those_of_an_incremental_run() {
     ) {
         return;
     }
+    // The test calls the engine itself, and a program that names no build reuses no results.
+    assert!(tsrs_incremental::set_source_commit(&"0".repeat(40)));
     let project = floating_promise_project("leaf-files");
     let leaf =
         "import { foo } from './b';\nexport async function run() { foo(); }\nPromise.resolve(1);\n";

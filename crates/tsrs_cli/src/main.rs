@@ -76,6 +76,7 @@ fn mimalloc_collect(force: bool) {
 }
 
 fn main() -> std::process::ExitCode {
+    tsrs_cli::set_source_commit();
     // `std::env::args()` panics on an argument that isn't UTF-8. tsgo keeps the bytes and its diagnostics format them
     // with `strings.ToValidUTF8`, so converting the same way up front prints the same text.
     let args: Vec<String> = std::env::args_os()

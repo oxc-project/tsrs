@@ -113,7 +113,7 @@ fn incremental_build_after_up_to_date_references() {
     let text = stdout(&out);
     assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
     // A build that names no tsrs commit reuses no build info, so it builds a as well.
-    if tsrs_incremental::reuses_own_build_info() {
+    if crate::reuses_own_build_info() {
         assert!(text.contains("Project 'a/tsconfig.json' is up to date"), "{text}");
     } else {
         assert!(text.contains("Building project 'a/tsconfig.json'"), "{text}");

@@ -208,13 +208,16 @@ pub fn new_parse_cache(options: RefCountCacheOptions) -> ParseCache {
     let parse_regions = Arc::clone(&regions);
     let mut cache =
         new_ref_count_cache(options, move |key: &ParseCacheKey, fh: Arc<dyn FileHandle>| {
-            let text = fh.content();
-            let region = Region::new(file_region_first_chunk(text.len()));
+            let region = Region::new(file_region_first_chunk(fh.content().len()));
             let file = {
                 let _scope = region.enter();
-                let file = tsrs_parser::parse_source_file(
+                // Keep this version of the file alive even after its snapshot is
+                // replaced. The region unregisters the source text before dropping
+                // the handle, after the last program and cache entry let go.
+                let fh = P::new(fh).get();
+                let file = tsrs_parser::parse_source_file_static(
                     key.source_file_parse_options.clone(),
-                    text,
+                    fh.content(),
                     key.script_kind,
                 );
                 file.hash.set(fh.hash());
@@ -243,9 +246,8 @@ pub fn new_parse_cache(options: RefCountCacheOptions) -> ParseCache {
     cache
 }
 
-// The text is copied into the region; text, AST and binder data take about 8 times the text (measured on the
-// private monorepo: 7.8x on average). Regions grow by a quarter when this is exceeded, and the region is trimmed to
-// what it used after binding.
+// Size the first chunk from the source length. The region grows for denser
+// trees and is trimmed to what the parser and binder actually used.
 fn file_region_first_chunk(text_len: usize) -> usize {
     text_len.saturating_mul(10).saturating_add(4 << 10).min(64 << 20)
 }

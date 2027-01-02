@@ -319,7 +319,10 @@ pub fn parse_source_file_embedded(
     }
 }
 
-fn parse_source_file_static(
+/// Parse an existing buffer without copying it. If the file lives in a region,
+/// the caller must keep the buffer alive and unregister the file's source text
+/// index before releasing the region.
+pub fn parse_source_file_static(
     opts: SourceFileParseOptions,
     source_text: &'static str,
     script_kind: ScriptKind,

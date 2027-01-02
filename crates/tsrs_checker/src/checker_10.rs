@@ -2200,11 +2200,7 @@ impl Checker {
             let vars_only = SymbolTable::new();
             if let Some(members) = members {
                 for p in members.values() {
-                    if !(p.flags().intersects(SymbolFlags::BlockScoped)
-                        || p.flags().intersects(SymbolFlags::ValueModule)
-                            && !p.declarations().is_empty()
-                            && p.declarations().iter().all(|d| ast::is_ambient_module(*d)))
-                    {
+                    if is_property_of_global_this(p) {
                         vars_only.set(p.name(), p);
                     }
                 }

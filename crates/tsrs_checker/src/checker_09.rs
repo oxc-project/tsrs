@@ -3366,6 +3366,7 @@ impl Checker {
     ) -> &'static [P<Signature>] {
         if !t.flags().intersects(TypeFlags::StructuredType)
             || t.object_flags().intersects(ObjectFlags::Mapped | ObjectFlags::ReverseMapped)
+            || self.is_unlisted_global_this(t.symbol())
         {
             return &[];
         }
@@ -4286,6 +4287,9 @@ impl Checker {
             && let Some(member) = self.get_lazy_mapped_type_member(t, &lazy, name)
         {
             return member;
+        }
+        if self.is_unlisted_global_this(t.symbol()) {
+            return self.get_member_of_global_this(name);
         }
         self.resolve_structured_type_members(t);
         self.get_member(t, name)

@@ -19,6 +19,7 @@ impl Checker {
             // We cannot answer semantic questions within a with block, do not proceed any further
             return Vec::new();
         }
+        self.merge_all_globals();
 
         let symbols = SymbolTable::new();
         let mut is_static_symbol = false;

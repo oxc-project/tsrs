@@ -1065,7 +1065,7 @@ impl Checker {
         if let Some(found) = self.modules_exporting(symbol) {
             results = found;
         } else {
-            let other_files = self.program.source_files();
+            let other_files = self.all_files();
             results.extend(other_files.iter().filter_map(|&file| {
                 if !ast::is_external_module(file) {
                     return None;
@@ -1336,7 +1336,7 @@ impl Checker {
             return None;
         }
         let target = self.get_symbol_target_for_alias_lookup(symbol);
-        let files = self.program.source_files();
+        let files = self.all_files();
         if !self.module_export_index.started {
             self.module_export_index.started = true;
             self.module_export_index.pending = (0..files.len() as u32)
@@ -2142,6 +2142,7 @@ impl Checker {
             location = loc.parent();
         }
 
+        self.merge_all_globals();
         let globals = self.globals;
         callback(self, Some(globals), symbol_table_id_from_globals(), false, true, None)
     }

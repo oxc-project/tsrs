@@ -1140,6 +1140,7 @@ impl Checker {
         if !self.ambient_modules_once {
             self.ambient_modules_once = true;
             let mut seen: FxHashSet<P<Symbol>> = FxHashSet::default();
+            self.merge_all_globals();
             for (sym, global) in self.globals.entries() {
                 if ast::is_ambient_module_symbol_name(sym) {
                     self.ambient_modules.push(global);
@@ -1730,7 +1731,11 @@ impl Checker {
             }
         }
         let text = right.text();
-        let exports = self.get_exports_of_symbol(namespace);
+        let exports = if self.is_unlisted_global_this(Some(namespace)) {
+            Some(self.globals)
+        } else {
+            self.get_exports_of_symbol(namespace)
+        };
         let mut symbol = self.get_symbol(exports, text, meaning).map(|s| self.get_merged_symbol(s));
         if symbol.is_none() && namespace.flags().intersects(SymbolFlags::Alias) {
             // `namespace` can be resolved further if there was a symbol merge with a re-export
@@ -2136,6 +2141,9 @@ impl Checker {
 
     // checker.go:16454
     pub(crate) fn get_exports_of_module(&mut self, module_symbol: P<Symbol>) -> P<SymbolTable> {
+        if self.is_unlisted_global_this(Some(module_symbol)) {
+            self.merge_all_globals();
+        }
         let links = self.module_symbol_links.get(module_symbol);
         if links.resolved_exports.get().is_none() {
             // A nested computation of the same table (export * cycles) caches its result, which this one then replaces.

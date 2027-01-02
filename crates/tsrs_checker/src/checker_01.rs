@@ -324,6 +324,7 @@ impl Checker {
         let mut ambient_module_symbols: Vec<P<Symbol>> = Vec::new();
         let mut augmentations: Vec<&'static [P<Node>]> = Vec::with_capacity(self.files.len());
         let files = self.files;
+        let by_name = self.globals_by_name.is_some();
         for &file in files {
             if !ast::is_external_or_common_js_module(file) {
                 // It is an error for a non-external-module (i.e. script) to declare its own `globalThis`.
@@ -339,7 +340,7 @@ impl Checker {
                         ));
                     }
                 }
-                if let Some(locals) = file.locals() {
+                if let Some(locals) = file.locals().filter(|_| !by_name) {
                     for symbol in locals.values() {
                         // We defer merging of global ambient module declarations since they may require other global symbols
                         // and types to be resolved. See https://github.com/microsoft/TypeScript/tsc/issues/2953.
@@ -355,7 +356,7 @@ impl Checker {
             }
             self.pattern_ambient_modules.extend_from_slice(file.pattern_ambient_modules());
             augmentations.push(file.module_augmentations());
-            if file.symbol().is_some() {
+            if file.symbol().is_some() && !by_name {
                 // Merge in UMD exports with first-in-wins semantics (see #9771)
                 if let Some(global_exports) = file.global_exports() {
                     for (name, symbol) in global_exports.entries() {
@@ -376,10 +377,17 @@ impl Checker {
             for &augmentation in *list {
                 // Merge 'global' module augmentations. This needs to be done after global symbol table is initialized to
                 // make sure that all ambient modules are indexed
-                if ast::is_global_scope_augmentation(augmentation.parent().unwrap()) {
+                if !by_name && ast::is_global_scope_augmentation(augmentation.parent().unwrap()) {
                     self.merge_module_augmentation(augmentation);
                 }
             }
+        }
+        if by_name {
+            for &file in files {
+                self.merge_globals_of_file(file);
+            }
+            self.merge_global_named(self.undefined_symbol.name());
+            self.merge_global_named(self.global_this_symbol.name());
         }
         self.add_undefined_to_globals_or_error_on_redeclaration();
         self.value_symbol_links
@@ -436,6 +444,7 @@ impl Checker {
         for symbol in ambient_module_symbols {
             self.merge_global_symbol(symbol);
         }
+        self.merge_waiting_ambient_modules();
         self.merge_pattern_ambient_modules();
         // merge _nonglobal_ module augmentations.
         // this needs to be done after global symbol table is initialized to make sure that all ambient modules are indexed
@@ -449,7 +458,7 @@ impl Checker {
     }
 
     // checker.go:1397
-    fn merge_global_symbol(&mut self, symbol: P<Symbol>) {
+    pub(crate) fn merge_global_symbol(&mut self, symbol: P<Symbol>) {
         let global_symbol = self.globals.lookup(symbol.name());
         let merged = if let Some(global_symbol) = global_symbol {
             self.merge_symbol(global_symbol, symbol, false /*unidirectional*/)
@@ -1256,6 +1265,9 @@ impl Checker {
         let symbol = self.get_symbol(symbols, name, meaning);
         if symbol.is_some() {
             return symbol;
+        }
+        if symbols == Some(self.globals) {
+            self.merge_all_globals();
         }
         let mut extras: Vec<P<Symbol>> = Vec::new();
         if meaning.intersects(SymbolFlags::GlobalLookup) {

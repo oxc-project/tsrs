@@ -1122,6 +1122,8 @@ pub struct Checker {
     pub(crate) compiler_options: P<CompilerOptions>,
     pub(crate) files: &'static [P<SourceFile>],
     pub(crate) file_index_map: FxHashMap<P<SourceFile>, usize>,
+    /// Not in Go: the globals merged so far, if the program left files out (globalsbyname.rs).
+    pub(crate) globals_by_name: Option<Box<GlobalsByName>>,
     /// `source_file_and_index_of_node` (utilities.rs): (node key, file key, file index); key 0 is an empty slot.
     pub(crate) node_file_cache: Vec<(tsrs_core::ptr::PKey, tsrs_core::ptr::PKey, usize)>,
     /// Reused buffer of `sort_symbols_by_place`.
@@ -1734,13 +1736,21 @@ pub fn new_checker(program: &'static dyn Program) -> Box<Checker> {
     });
 
     let files = program.source_files();
+    let globals_by_name =
+        program.deferred_globals().map(|d| Box::new(GlobalsByName::new(d, files)));
     let (shared_results, shared_track) = crate::sharedresults::join(program);
     let mut c = Box::new(Checker {
         id: NEXT_CHECKER_ID.fetch_add(1, Ordering::Relaxed) + 1,
         program,
         compiler_options,
         files,
-        file_index_map: create_file_index_map(files),
+        // `source_file_and_index_of_node` asks the program that left files out.
+        file_index_map: if globals_by_name.is_some() {
+            FxHashMap::default()
+        } else {
+            create_file_index_map(files)
+        },
+        globals_by_name,
         node_file_cache: Vec::new(),
         placed_symbols: Vec::new(),
         type_count: 0,
@@ -2316,6 +2326,7 @@ impl Checker {
     /// its own. Interning and identity maps are cloned (their keys and values point into the frozen graph), pure memos
     /// start empty, link stores read through to the base's and copy a record on first access, stacks start empty.
     pub fn fork(base: &'static Checker) -> Box<Checker> {
+        assert!(base.globals_by_name.is_none(), "forks share globals, which must all be merged");
         base.assert_freezable();
         let (shared_results, shared_track) = crate::sharedresults::join(base.program);
         let mut c = Box::new(Checker {
@@ -2325,6 +2336,7 @@ impl Checker {
             compiler_options: base.compiler_options,
             files: base.files,
             file_index_map: base.file_index_map.clone(),
+            globals_by_name: None,
             type_count: base.type_count,
             symbol_count: base.symbol_count,
             signature_count: base.signature_count,

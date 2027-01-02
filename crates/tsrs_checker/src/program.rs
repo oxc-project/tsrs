@@ -77,6 +77,12 @@ pub trait Program: Send + Sync {
         None
     }
 
+    /// Not in Go: the files left out of `source_files`, whose globals the checker merges when it first looks them up
+    /// (globalsbyname.rs). None: `source_files` has every file.
+    fn deferred_globals(&self) -> Option<&dyn DeferredGlobals> {
+        None
+    }
+
     /// Not in Go: where tsgo's compiler, at its default checker count, type checks `file`: the checker's index and the
     /// file's index in the program (each checker visits its files in program order). None when it does not type check
     /// the file, or for an external project/API pool with no fixed assignment (then every declaring file counts as

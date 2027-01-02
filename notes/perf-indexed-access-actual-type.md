@@ -71,3 +71,16 @@ No timing regression test was added: the change does not alter diagnostics,
 and a wall-time assertion would be machine-dependent. The existing
 `testdata/regressions/simplified-conditional-mapped-never` fixture and the
 conformance suite cover the fast-mode lazy branch behavior.
+
+## Follow-up to #1659
+
+The indexed access itself now records both possible answers in two existing
+`ObjectFlags` bits. Other type kinds use the same bits for their own caches.
+This removes the per-checker hash map and keeps the indexed access payload
+at 20 bytes. On frozen types, `object_flags_lazy` and `ObjectFlagsCell::set`
+read and write the checker's shared-graph overlay.
+
+The compiler integration test
+`indexed_access_prefixes_cache_both_actual_type_variable_outcomes` checks
+that visiting a nested access caches its prefix, including the case where
+a substitution requires the checker to fall back to Go's evaluation order.

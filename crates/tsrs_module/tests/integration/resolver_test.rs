@@ -408,6 +408,36 @@ fn test_package_patterns_with_overlapping_prefix_and_trailer() {
     assert_eq!(resolve("#aa").resolved_file_name, "/repo/specific.ts");
 }
 
+#[test]
+fn test_types_versions_with_a_file_without_types_is_not_found() {
+    let types_versions =
+        |file: &str| format!(r#"{{"name":"pkg","typesVersions":{{"*":{{"*":["{file}"]}}}}}}"#);
+    let [script, json, types] = ["index.js", "data.json", "types.d.ts"].map(types_versions);
+    let fs = vfstest::from_map(
+        [
+            ("/repo/index.ts", ""),
+            ("/repo/node_modules/script/package.json", script.as_str()),
+            ("/repo/node_modules/script/index.js", "exports.a = 1;"),
+            ("/repo/node_modules/json/package.json", json.as_str()),
+            ("/repo/node_modules/json/data.json", "{}"),
+            ("/repo/node_modules/@types/root/package.json", script.as_str()),
+            ("/repo/node_modules/@types/root/index.js", "exports.a = 1;"),
+            ("/repo/node_modules/types/package.json", types.as_str()),
+            ("/repo/node_modules/types/types.d.ts", "export {};"),
+        ],
+        true,
+    );
+    let resolver = new_resolver(ResolverOptions::new(host(fs, "/repo"), bundler_options()));
+    let resolve = |name| {
+        resolver.resolve_type_reference_directive(name, "/repo/index.ts", ModuleKind::NONE, None).0
+    };
+
+    assert!(!resolve("script").is_resolved());
+    assert!(!resolve("json").is_resolved());
+    assert!(!resolve("root").is_resolved());
+    assert_eq!(resolve("types").resolved_file_name, "/repo/node_modules/types/types.d.ts");
+}
+
 // Regression test for https://github.com/microsoft/TypeScript/tsc/issues/3526.
 //
 // Resolving a node_modules import with a trailing slash (e.g. `pkg/`) must

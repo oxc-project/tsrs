@@ -2241,12 +2241,11 @@ impl<'r> ResolutionState<'r> {
             ..Default::default()
         };
 
-        if resolved.is_resolved() {
-            let resolved = resolved.unwrap();
-            assert!(
-                tspath::extension_is_ts(&resolved.extension),
-                "expected a TypeScript file extension"
-            );
+        // `typesVersions` can name a file without type definitions, such as a JavaScript or JSON file. Go panics here.
+        let resolved = resolved.filter(|resolved| {
+            !resolved.path.is_empty() && tspath::extension_is_ts(&resolved.extension)
+        });
+        if let Some(resolved) = resolved {
             resolved_type_reference_directive.resolved_file_name = alloc_string(&resolved.path);
             resolved_type_reference_directive.primary = primary;
             resolved_type_reference_directive.package_id = resolved.package_id;

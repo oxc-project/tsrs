@@ -433,7 +433,7 @@ impl<T: Copy> SyncCell<T> {
     }
 }
 
-// The programs made from a snapshot share it (`Arc`), and a watch's signature job reads and updates it on a thread of
+// A program made from another one for the same compiler program shares its snapshot (`Arc`), and a watch's signature job reads and updates it on a thread of
 // its own, so the fields that change once it is built are synchronized.
 #[derive(Default)]
 pub struct Snapshot {

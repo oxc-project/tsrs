@@ -75,6 +75,8 @@ pub struct ProgramOptions {
     /// The one-shot CLI keeps every file's text alive for the lifetime of the resolution maps.
     /// Hosts that can replace files while reusing those maps must leave this off.
     pub borrow_import_names: bool,
+    /// A one-shot file listing has no reader of the binder's symbols or diagnostics.
+    pub skip_bind_for_listing: bool,
     /// tsrs-only: whether callers may request `get_suggestion_diagnostics`.
     ///
     /// The language server, API, and test runner leave this on; CLI commands that never print suggestions set it to
@@ -136,6 +138,7 @@ impl ProgramOptions {
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
             borrow_import_names: false,
+            skip_bind_for_listing: false,
             suggestions: true,
             checker_recycling: false,
             canonical_diagnostics: true,
@@ -170,6 +173,7 @@ impl ProgramOptions {
             assign_checkers: None,
             leaf_files: crate::fileregions::LeafMode::Off,
             borrow_import_names: false,
+            skip_bind_for_listing: false,
             suggestions: config.suggestions,
             checker_recycling: false,
             canonical_diagnostics: true,
@@ -194,6 +198,7 @@ impl ProgramOptions {
             skip_module_resolution: self.skip_module_resolution,
             regions: self.regions.clone(),
             borrow_import_names: self.borrow_import_names && self.regions.is_none(),
+            skip_bind_for_listing: self.skip_bind_for_listing,
             suggestions: self.suggestions,
             size_load_pool: self.size_load_pool,
         }
@@ -211,6 +216,7 @@ pub struct ProgramConfig {
     pub(crate) regions: Option<std::sync::Arc<crate::programregions::ProgramRegions>>,
     pub(crate) size_load_pool: bool,
     pub(crate) borrow_import_names: bool,
+    pub(crate) skip_bind_for_listing: bool,
     pub(crate) suggestions: bool,
 }
 
@@ -4344,8 +4350,11 @@ pub fn get_diagnostics_of_any_program(
             || program.get_program_diagnostics(),
         ));
 
-        // Do binding early so we can track the time.
-        append_diagnostics_for_all_files(&mut Vec::new(), get_bind_diagnostics);
+        // Go binds here to measure binding time and discards the diagnostics.
+        // A file listing without statistics skips the following checker passes too.
+        if !program.opts.skip_bind_for_listing {
+            append_diagnostics_for_all_files(&mut Vec::new(), get_bind_diagnostics);
+        }
 
         if program.options().list_files_only.is_false_or_unknown() {
             all_diagnostics.extend(tsrs_core::phases::time(

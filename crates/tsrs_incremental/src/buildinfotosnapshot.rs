@@ -19,7 +19,7 @@ pub fn build_info_to_snapshot(
     build_info: &BuildInfo,
     config: &ParsedCommandLine,
     host: &dyn CompilerHost,
-) -> P<Snapshot> {
+) -> Arc<Snapshot> {
     let mut to = ToSnapshot {
         build_info,
         build_info_directory: tspath::get_directory_path(&tspath::get_normalized_absolute_path(
@@ -69,7 +69,7 @@ pub fn build_info_to_snapshot(
     to.set_emit_diagnostics();
     to.set_affected_files_pending_emit();
     if !build_info.latest_changed_dts_file.is_empty() {
-        *to.snapshot.latest_changed_dts_file.borrow_mut() =
+        *to.snapshot.latest_changed_dts_file.lock().unwrap() =
             to.to_absolute_path(&build_info.latest_changed_dts_file);
     }
     to.snapshot.has_errors.set(if build_info.errors {
@@ -80,7 +80,7 @@ pub fn build_info_to_snapshot(
     to.snapshot.has_semantic_errors.set(build_info.semantic_errors);
     to.snapshot.check_pending.set(build_info.check_pending);
     to.set_package_jsons();
-    P::new(to.snapshot)
+    Arc::new(to.snapshot)
 }
 
 struct ToSnapshot<'a> {
@@ -152,10 +152,9 @@ impl ToSnapshot<'_> {
     }
 
     // buildinfotosnapshot.go:120
-    fn set_compiler_options(&self) {
-        self.snapshot
-            .options
-            .set(Some(P::new(self.build_info.get_compiler_options(&self.build_info_directory))));
+    fn set_compiler_options(&mut self) {
+        self.snapshot.options =
+            Some(P::new(self.build_info.get_compiler_options(&self.build_info_directory)));
     }
 
     // buildinfotosnapshot.go:124
@@ -273,11 +272,11 @@ impl ToSnapshot<'_> {
 
     // buildinfotosnapshot.go:193
     fn set_package_jsons(&self) {
-        *self.snapshot.package_jsons.borrow_mut() = Some(match &self.build_info.package_jsons {
+        *self.snapshot.package_jsons.lock().unwrap() = Some(match &self.build_info.package_jsons {
             Some(package_jsons) => package_jsons.iter().map(|p| self.to_absolute_path(p)).collect(),
             None => Vec::new(),
         });
-        *self.snapshot.missing_package_jsons.borrow_mut() =
+        *self.snapshot.missing_package_jsons.lock().unwrap() =
             Some(match &self.build_info.missing_package_jsons {
                 Some(missing) => missing.iter().map(|p| self.to_absolute_path(p)).collect(),
                 None => Vec::new(),

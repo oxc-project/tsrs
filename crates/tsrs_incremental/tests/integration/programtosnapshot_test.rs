@@ -158,7 +158,7 @@ fn incremental(program: Arc<CompilerProgram>, old: Option<&Program>) -> Arc<Prog
 
 // Per file: the version, whether it affects the global scope, and its references, sorted.
 fn file_states(program: &Program) -> Vec<(Path, String, bool, Vec<String>)> {
-    let snapshot = program.snapshot;
+    let snapshot = &program.snapshot;
     let mut paths = snapshot.file_infos.keys();
     paths.sort();
     paths

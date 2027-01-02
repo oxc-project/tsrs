@@ -427,8 +427,8 @@ impl Session {
         mut parts: FxHashMap<Path, PartHashes>,
         mut entries: FxHashMap<Path, Entry>,
     ) {
-        let snapshot = state.snapshot;
-        update_signatures(program, &self.root, &snapshot, facts, affected, &entries, &mut parts);
+        let snapshot = &state.snapshot;
+        update_signatures(program, &self.root, snapshot, facts, affected, &entries, &mut parts);
         // The build info only has to tell the next run what changes affect: the results are in the cache. Every file is
         // up to date with the program now, and a file without results is linted when it is asked for.
         for file in program.get_source_files() {
@@ -437,7 +437,7 @@ impl Session {
         }
         snapshot.affected_files_pending_emit.clear();
         let name = &program.options().ts_build_info_file;
-        let Ok(build_info) = tsrs_incremental::snapshot_to_build_info(&snapshot, program, name)
+        let Ok(build_info) = tsrs_incremental::snapshot_to_build_info(snapshot, program, name)
         else {
             return;
         };

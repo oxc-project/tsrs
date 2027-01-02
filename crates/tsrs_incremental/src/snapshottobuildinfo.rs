@@ -61,7 +61,7 @@ pub fn snapshot_to_build_info(
         to.set_semantic_diagnostics();
         to.set_emit_diagnostics();
         to.set_affected_files_pending_emit();
-        let latest_changed_dts_file = snapshot.latest_changed_dts_file.borrow().clone();
+        let latest_changed_dts_file = snapshot.latest_changed_dts_file.lock().unwrap().clone();
         if !latest_changed_dts_file.is_empty() {
             to.build_info.latest_changed_dts_file =
                 to.relative_to_build_info(&latest_changed_dts_file);
@@ -649,13 +649,13 @@ impl ToBuildInfo<'_> {
 
     // snapshottobuildinfo.go:379
     fn set_package_jsons(&mut self) {
-        let package_jsons = self.snapshot.package_jsons.borrow().clone().unwrap_or_default();
+        let package_jsons = self.snapshot.package_jsons.lock().unwrap().clone().unwrap_or_default();
         if !package_jsons.is_empty() {
             self.build_info.package_jsons =
                 Some(package_jsons.iter().map(|p| self.relative_to_build_info(p)).collect());
         }
         let missing_package_jsons =
-            self.snapshot.missing_package_jsons.borrow().clone().unwrap_or_default();
+            self.snapshot.missing_package_jsons.lock().unwrap().clone().unwrap_or_default();
         if !missing_package_jsons.is_empty() {
             self.build_info.missing_package_jsons = Some(
                 missing_package_jsons.iter().map(|p| self.relative_to_build_info(p)).collect(),

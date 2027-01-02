@@ -1,6 +1,5 @@
 // Port of execute/incremental/snapshot.go.
 
-use std::cell::{Cell, RefCell};
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -420,13 +419,29 @@ impl DiagnosticsOrBuildInfoDiagnosticsWithFileName {
 
 pub type DiagnosticsCache = Arc<DiagnosticsOrBuildInfoDiagnosticsWithFileName>;
 
+/// A `Cell` that threads can share: a snapshot's flags are set and read a few times per file at most.
+#[derive(Default)]
+pub struct SyncCell<T>(Mutex<T>);
+
+impl<T: Copy> SyncCell<T> {
+    pub fn get(&self) -> T {
+        *self.0.lock().unwrap()
+    }
+
+    pub fn set(&self, value: T) {
+        *self.0.lock().unwrap() = value;
+    }
+}
+
+// A program made from another one for the same compiler program shares its snapshot (`Arc`), and a watch's signature job reads and updates it on a thread of
+// its own, so the fields that change once it is built are synchronized.
 #[derive(Default)]
 pub struct Snapshot {
     // These are the fields that get serialized
 
     // Information of the file eg. its version, signature etc
     pub file_infos: SyncMap<Path, FileInfo>,
-    pub(crate) options: Cell<Option<P<CompilerOptions>>>,
+    pub(crate) options: Option<P<CompilerOptions>>,
     //  Contains the map of ReferencedSet=Referenced files of the file if module emit is enabled
     pub referenced_map: ReferenceMap,
     // Cache of semantic diagnostics for files with their Path being the key
@@ -438,18 +453,18 @@ pub struct Snapshot {
     // Files pending to be emitted
     pub affected_files_pending_emit: SyncMap<Path, FileEmitKind>,
     // Name of the file whose dts was the latest to change
-    pub(crate) latest_changed_dts_file: RefCell<String>,
+    pub(crate) latest_changed_dts_file: Mutex<String>,
     // Hash of d.ts emitted for the file, use to track when emit of d.ts changes
     pub(crate) emit_signatures: SyncMap<Path, EmitSignature>,
     // Recorded if program had errors that need to be reported even with --noCheck
-    pub(crate) has_errors: Cell<Tristate>,
+    pub(crate) has_errors: SyncCell<Tristate>,
     // Recorded if program had semantic errors only for non incremental build
-    pub(crate) has_semantic_errors: Cell<bool>,
+    pub(crate) has_semantic_errors: SyncCell<bool>,
     // If semantic diagnostic check is pending
-    pub(crate) check_pending: Cell<bool>,
+    pub(crate) check_pending: SyncCell<bool>,
     // Looked up package.json files from
-    pub(crate) package_jsons: RefCell<Option<Vec<String>>>,
-    pub(crate) missing_package_jsons: RefCell<Option<Vec<String>>>,
+    pub(crate) package_jsons: Mutex<Option<Vec<String>>>,
+    pub(crate) missing_package_jsons: Mutex<Option<Vec<String>>>,
     // tsrs-only, versioned proof of canonical report placement; absent in Go-compatible history.
     pub canonical_check_signature: OnceLock<String>,
 
@@ -459,15 +474,15 @@ pub struct Snapshot {
     // history-dependent diagnostics.
     pub file_order: Vec<Path>,
     // true if build info emit is pending
-    pub build_info_emit_pending: Cell<bool>,
-    pub(crate) has_errors_from_old_state: Cell<Tristate>,
-    pub(crate) has_semantic_errors_from_old_state: Cell<bool>,
-    pub(crate) package_jsons_from_old_state: RefCell<Option<Vec<String>>>,
-    pub(crate) missing_package_jsons_from_old_state: RefCell<Option<Vec<String>>>,
+    pub build_info_emit_pending: SyncCell<bool>,
+    pub(crate) has_errors_from_old_state: Tristate,
+    pub(crate) has_semantic_errors_from_old_state: bool,
+    pub(crate) package_jsons_from_old_state: Option<Vec<String>>,
+    pub(crate) missing_package_jsons_from_old_state: Option<Vec<String>>,
     //  Cache of all files excluding default library file for the current program
     pub(crate) all_files_excluding_default_library_file: OnceLock<Vec<P<SourceFile>>>,
-    pub(crate) has_changed_dts_file: Cell<bool>,
-    pub(crate) has_emit_diagnostics: Cell<bool>,
+    pub(crate) has_changed_dts_file: SyncCell<bool>,
+    pub(crate) has_emit_diagnostics: SyncCell<bool>,
 
     // Used with testing to add text of hash for better comparison
     pub(crate) hash_with_text: bool,
@@ -475,7 +490,7 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub(crate) fn options(&self) -> P<CompilerOptions> {
-        self.options.get().unwrap()
+        self.options.unwrap()
     }
 
     // snapshot.go:351

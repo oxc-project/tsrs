@@ -63,8 +63,10 @@ are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
     gone. A single CLI run still leaves its program to process exit (`mem::forget` of an `Arc`). This frees the
     program's heap data only: the handles into its regions are still `'static` (`P::get`), so a program kept past its
     regions must not be read.
-  - **Left: `Program::drop_replaced` / `free_replaced` for the incremental snapshot.** A snapshot is a `P` shared with
-    the program that reuses it; the two free only the snapshot now.
+  - **Done for the incremental snapshot.** `Program::snapshot` is an `Arc<Snapshot>`, shared with a program made from it
+    for the same compiler program and, in the test harness, with the next program's `TestingData`. The fields that change
+    after it is built are synchronized (`SyncCell`, `Mutex`), so the compiler checks that the signature job's thread may
+    use it. `drop_replaced` and `free_replaced` are gone.
 - **Checker handles (the API's `node_index_table` / `encode_source_file`).** A handle borrows
   its pool (`CheckerHandle<'pool>`), so dropping an owned pool while a checker is held no longer compiles, and the
   built-in pool owns its `Box<[CheckerSlot]>`: the slice's `Box::leak` and the `PoolState::drop` block and

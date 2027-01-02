@@ -2201,7 +2201,7 @@ impl Parser {
         type_arguments: Option<P<NodeList>>,
     ) -> P<Node> {
         let template: P<Node> = if self.token == Kind::NoSubstitutionTemplateLiteral {
-            self.re_scan_template_token(true /*isTaggedTemplate*/);
+            self.re_scan_no_substitution_template(true /*isTaggedTemplate*/);
             self.parse_literal_expression()
         } else {
             self.parse_template_expression(true /*isTaggedTemplate*/)
@@ -2270,7 +2270,7 @@ impl Parser {
                 if token == Kind::NoSubstitutionTemplateLiteral
                     && self.scanner.token_flags().intersects(TokenFlags::IsInvalid)
                 {
-                    self.re_scan_template_token(false /*isTaggedTemplate*/);
+                    self.re_scan_no_substitution_template(false /*isTaggedTemplate*/);
                 }
                 return self.parse_literal_expression();
             }

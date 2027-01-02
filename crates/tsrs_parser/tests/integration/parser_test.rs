@@ -247,6 +247,27 @@ fn test_jsdoc_types_in_optional_type_positions() {
     }
 }
 
+// At a merge conflict marker in JSX text, the scanner goes past the token that the parser is still at.
+#[test]
+fn test_token_before_a_conflict_marker_in_jsx_text() {
+    for source in [
+        "(<T extends ~<><c `\n<<<<<<< x\n",
+        "<T extends ~<><c a `\\u\n<<<<<<< x\n`b`",
+        "<T extends ~<><c `\\u\n<<<<<<< x\n${a}`",
+        "<T extends ~<><c `a\n<<<<<<< €\n${a}`",
+        "type A = <T extends ~<><c ??\n<<<<<<< x\n",
+        "type A = F<<T extends ~<><c *=\n<<<<<<< x\n>",
+    ] {
+        let file = parse_source_file(
+            SourceFileParseOptions { file_name: "/a.tsx".to_string(), ..Default::default() },
+            source,
+            ScriptKind::TSX,
+        );
+        let codes: Vec<_> = file.diagnostics().iter().map(|diagnostic| diagnostic.code()).collect();
+        assert!(codes.contains(&1185), "{source:?}: {codes:?}");
+    }
+}
+
 // parser_test.go: TestCommonJSModuleIndicator
 #[test]
 fn test_common_js_module_indicator() {

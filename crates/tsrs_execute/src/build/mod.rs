@@ -8,6 +8,4 @@ pub mod orchestrator;
 mod parsecache;
 pub mod uptodatestatus;
 
-pub use orchestrator::{
-    Options, Orchestrator, OrchestratorResult, free_api_orchestrator, new_orchestrator,
-};
+pub use orchestrator::{Options, Orchestrator, OrchestratorResult, new_orchestrator};

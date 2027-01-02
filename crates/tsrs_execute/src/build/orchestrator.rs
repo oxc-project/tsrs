@@ -10,7 +10,7 @@
 use std::collections::hash_map::Entry;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{Diagnostic, new_compiler_diagnostic};
@@ -104,7 +104,7 @@ impl OrchestratorResult {
 pub struct Orchestrator {
     pub(crate) opts: Options,
     pub(crate) compare_paths_options: ComparePathsOptions,
-    host: OnceLock<&'static HostImpl>,
+    host: Arc<HostImpl>,
 
     // contentMapperHost transforms content-mapped files; it is created once per build session (when
     // enabled) and shared across all projects so mapper processes are consolidated. It closes itself when
@@ -119,10 +119,6 @@ pub struct Orchestrator {
     graph_generated: AtomicBool,
     // Set when a builder thread panicked (see range_tasks).
     pub(crate) aborted: AtomicBool,
-    // API builds (crates/tsrs_cli/src/api.rs): every thread that works on this orchestrator allocates in a
-    // region collected here, so the whole orchestrator (configs, programs, checkers' arenas, diagnostics) can be
-    // freed at once (`free_api_orchestrator`). Off for the CLI, whose single build runs to process exit.
-    regions: Mutex<Vec<tsrs_core::arena::Region>>,
     api_mode: AtomicBool,
     // API clean existence answers, kept until the next build (which uses a fresh orchestrator): Go's `Clean` asks
     // the orchestrator's cachedvfs, which only `Build`'s recheck clears, so a later clean reuses them.
@@ -146,6 +142,13 @@ pub struct Orchestrator {
     realpaths: Mutex<FxHashMap<String, String>>,
     // tsrs-only (`reserve_checkers`): decided at the first build, after the API has set `api_mode`.
     checker_budget: OnceLock<Option<CheckerBudget>>,
+    // API builds (crates/tsrs_cli/src/api.rs): every thread that works on this orchestrator allocates in a
+    // region collected here, so dropping the orchestrator frees everything its builds allocated (configs, programs,
+    // checkers' arenas, diagnostics): nothing obtained from it may be used afterwards. Empty for the CLI, whose single
+    // build runs to process exit. Declared last, so that the regions are freed after the fields above. A program in a
+    // region shares the host, so the host may be dropped only while the regions are. The destructors of both only free
+    // heap containers (maps of `P<..>` pointers, Arcs) and never read region memory. Keep it that way.
+    regions: Mutex<Vec<tsrs_core::arena::Region>>,
 }
 
 /// tsrs-only: how many checker threads the projects being built may have at once, under `-b --fast` with neither
@@ -188,8 +191,13 @@ impl Drop for CheckerReservation<'_> {
 }
 
 impl Orchestrator {
-    pub(crate) fn host(&self) -> &'static HostImpl {
-        self.host.get().unwrap()
+    pub(crate) fn host(&self) -> &HostImpl {
+        &self.host
+    }
+
+    // For the programs' hosts, which own it.
+    pub(crate) fn shared_host(&self) -> Arc<HostImpl> {
+        Arc::clone(&self.host)
     }
 
     // orchestrator.go:94 and `relativePath` (:98): the absolute name when the relative path would start with a root.
@@ -490,7 +498,7 @@ impl Orchestrator {
     }
 
     // orchestrator.go:396
-    fn recheck_all_projects(&'static self, ctx: &Context, project: &str) {
+    fn recheck_all_projects(&self, ctx: &Context, project: &str) {
         if !self.graph_generated.load(Ordering::SeqCst) || ctx.is_canceled() {
             return;
         }
@@ -521,7 +529,7 @@ impl Orchestrator {
 
     // tsc -b entrypoint
     // orchestrator.go:340
-    pub(crate) fn start(&'static self, ctx: &Context) -> CommandLineResult {
+    pub(crate) fn start(self: &Arc<Self>, ctx: &Context) -> CommandLineResult {
         if self.opts.command.compiler_options.watch.is_true() {
             // TSRS_MEM_SPLIT: the file watcher's threads run during every later build, so no report walks the allocator.
             tsrs_core::memsplit::set_watch_session();
@@ -536,7 +544,7 @@ impl Orchestrator {
         let watcher = (self.opts.command.compiler_options.watch.is_true()
             && self.opts.testing.is_some()
             && !ctx.is_canceled())
-        .then(|| Box::new(OrchestratorWatcher(self)) as Box<dyn tsc::Watcher>);
+        .then(|| Box::new(OrchestratorWatcher(Arc::clone(self))) as Box<dyn tsc::Watcher>);
         CommandLineResult { status, watcher }
     }
 
@@ -558,7 +566,7 @@ impl Orchestrator {
         !self.api_mode.load(Ordering::SeqCst)
     }
 
-    // A fresh region for the calling thread, registered for `free_api_orchestrator`; `None` for CLI builds.
+    // A fresh region for the calling thread, registered to be freed with the orchestrator; `None` for CLI builds.
     pub(crate) fn enter_api_region(&self) -> Option<tsrs_core::arena::RegionScope> {
         if !self.api_mode.load(Ordering::SeqCst) {
             return None;
@@ -572,7 +580,7 @@ impl Orchestrator {
     // orchestrator.go:295/301 `Build` / `BuildReferences` entrypoints for the API: one orchestrator per API
     // handle, rechecked (statuses, configs, mtimes, caches) on every call; unchanged tasks are reused.
     pub fn build_for_api(
-        &'static self,
+        self: &Arc<Self>,
         ctx: &Context,
         project: &str,
         only_references: bool,
@@ -586,7 +594,7 @@ impl Orchestrator {
 
     // orchestrator.go:415-493 `Clean` / `CleanReferences` entrypoints for the API.
     pub fn clean_for_api(
-        &'static self,
+        self: &Arc<Self>,
         ctx: &Context,
         project: &str,
         only_references: bool,
@@ -719,7 +727,7 @@ impl Orchestrator {
 
     // orchestrator.go:356
     fn start_worker(
-        &'static self,
+        self: &Arc<Self>,
         ctx: &Context,
         project: &str,
         only_references: bool,
@@ -841,7 +849,7 @@ impl Orchestrator {
 
     // orchestrator.go:960 (`report`: tsrs-only, see `watch`)
     fn build_or_clean_order(
-        &'static self,
+        self: &Arc<Self>,
         ctx: &Context,
         order: &[String],
         report: bool,
@@ -906,7 +914,14 @@ impl Orchestrator {
                 return build_result;
             }
             // A cancellation releases the builders waiting on upstream tasks (`BuildTask::wait_on_upstream`).
-            let wake_waiters = ctx.after_func(move || self.wake_task_signals());
+            let wake_waiters = {
+                let orchestrator = Arc::downgrade(self);
+                ctx.after_func(move || {
+                    if let Some(orchestrator) = orchestrator.upgrade() {
+                        orchestrator.wake_task_signals();
+                    }
+                })
+            };
             // Builders pick up selected projects in dependency-depth order; reporting preserves the selected build order.
             // (Go: a reporter goroutine; here the calling thread, while rangeTasks runs the builders on their own threads).
             let mut aborted_report = false;
@@ -1024,7 +1039,7 @@ impl Orchestrator {
     }
 
     // orchestrator.go:925
-    pub fn range_tasks(&'static self, order: &[String], f: &(dyn Fn(&Path, P<BuildTask>) + Sync)) {
+    pub fn range_tasks(&self, order: &[String], f: &(dyn Fn(&Path, P<BuildTask>) + Sync)) {
         let num_routines = self.builder_count();
         // TSRS_MEM_SPLIT: with programs built at once, only the report at exit runs, without the allocator walk.
         if num_routines > 1 {
@@ -1096,7 +1111,7 @@ impl Orchestrator {
     }
 
     // orchestrator.go:1061
-    fn build_or_clean_project(&'static self, ctx: &Context, task: P<BuildTask>, path: &Path) {
+    fn build_or_clean_project(&self, ctx: &Context, task: P<BuildTask>, path: &Path) {
         let builder: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
         *task.result.lock().unwrap() = Some(TaskResult::new(builder));
         let report_status = self.create_builder_status_reporter(Some(task));
@@ -1152,7 +1167,7 @@ impl Orchestrator {
 
     // orchestrator.go:555 Watch
     fn watch(
-        &'static self,
+        self: &Arc<Self>,
         ctx: &Context,
         build_started: std::time::SystemTime,
         first_build: &mut OrchestratorResult,
@@ -1271,7 +1286,7 @@ impl Orchestrator {
     }
 
     // orchestrator.go:894 DoCycle
-    fn do_cycle(&'static self, ctx: &Context) {
+    fn do_cycle(self: &Arc<Self>, ctx: &Context) {
         let mut state = self.wm.lock();
         if ctx.is_canceled() {
             return;
@@ -1295,7 +1310,7 @@ impl Orchestrator {
     }
 
     fn build_changes(
-        &'static self,
+        self: &Arc<Self>,
         ctx: &Context,
         state: &mut watchmanager::WatchState,
         changed_paths: &FxHashMap<String, tsrs_fswatch::EventKind>,
@@ -1357,7 +1372,7 @@ impl Orchestrator {
     // which the task keeps for its next build. Without it, the first edit of a file rechecks everything in its project
     // that imports it. The next cycle cancels the job and waits for the chunk in progress before any task builds, so
     // the programs the job reads stay unchanged and alive while it runs.
-    fn start_signature_job(&'static self) {
+    fn start_signature_job(&self) {
         let order = self.order.lock().unwrap().clone();
         let programs: Vec<Arc<tsrs_incremental::Program>> = order
             .iter()
@@ -1378,6 +1393,7 @@ impl Orchestrator {
             return;
         }
         let (ctx, cancel) = tsrs_compiler::Context::default().with_cancel();
+        let wm = Arc::clone(&self.wm);
         // The stack of a checker thread, as in watcher.rs.
         let job = std::thread::Builder::new()
             .name("tsrs-signatures".to_string())
@@ -1390,7 +1406,7 @@ impl Orchestrator {
                         .compute_placeholder_signatures(&ctx, crate::watcher::SIGNATURE_JOB_CHUNK);
                 }
                 let state = if ctx.err().is_some() { "canceled" } else { "done" };
-                self.wm.debug(|| {
+                wm.debug(|| {
                     format!(
                         "[watch] stored {stored} declaration signature(s) in {:?} ({state})\n",
                         start.elapsed()
@@ -1436,7 +1452,7 @@ impl Orchestrator {
 
     // orchestrator.go:515
     fn check_tasks_for_event_changes(
-        &'static self,
+        &self,
         state: &watchmanager::WatchState,
         changed_paths: &FxHashMap<String, tsrs_fswatch::EventKind>,
         needs_config_update: &mut bool,
@@ -1605,7 +1621,7 @@ impl Orchestrator {
 
     // A root file, content mapper input, buildinfo-recorded dependency, or package.json lookup changed.
     fn task_inputs_changed(
-        &'static self,
+        &self,
         task: &BuildTask,
         resolved: &tsrs_tsoptions::ParsedCommandLine,
         changed: &FxHashMap<Path, tsrs_fswatch::EventKind>,
@@ -1873,7 +1889,7 @@ impl Orchestrator {
 }
 
 // Go's `tsc.Watcher` for the test harness.
-pub struct OrchestratorWatcher(&'static Orchestrator);
+pub struct OrchestratorWatcher(Arc<Orchestrator>);
 
 impl OrchestratorWatcher {
     // tsrs-only: the current config of the project at `config` and the program built last, for tests of what a
@@ -1958,35 +1974,22 @@ fn add_package_json_watch_dirs(desired_dirs: &mut DirWatchSet, package_json: &st
     }
 }
 
-/// Frees an orchestrator created with `enable_api_mode` and everything its builds allocated.
-///
-/// # Safety
-/// `o` came from `new_orchestrator`, `enable_api_mode` was called before its first build, no build or clean
-/// is running, and nothing obtained from it (results, programs, diagnostics) is used afterwards.
-pub unsafe fn free_api_orchestrator(o: &'static Orchestrator) {
-    // The lock may be poisoned if the build unwound (`CliOrchestrator::build`); the list itself is intact.
-    let regions =
-        std::mem::take(&mut *o.regions.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-    if std::env::var_os("TSRS_REGION_LOG").is_some() {
-        eprintln!(
-            "regions: api orchestrator freed ({} regions, {} KiB)",
-            regions.len(),
-            regions.iter().map(tsrs_core::arena::Region::allocated_bytes).sum::<usize>() >> 10
-        );
+impl Drop for Orchestrator {
+    fn drop(&mut self) {
+        if self.api_mode.load(Ordering::SeqCst) && std::env::var_os("TSRS_REGION_LOG").is_some() {
+            // The lock may be poisoned if the build unwound (`CliOrchestrator::build`); the list itself is intact.
+            let regions = self.regions.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner);
+            eprintln!(
+                "regions: api orchestrator freed ({} regions, {} KiB)",
+                regions.len(),
+                regions.iter().map(tsrs_core::arena::Region::allocated_bytes).sum::<usize>() >> 10
+            );
+        }
     }
-    let h = o.host();
-    // Order: the host and orchestrator are dropped before the regions. Their destructors only free heap containers
-    // (maps of `P<..>` pointers, Arcs); none dereferences arena memory, which is still alive here. Keep it that way:
-    // a destructor that reads region memory must run before `drop(regions)`.
-    // SAFETY: `new_orchestrator` leaked both from `Box`es, and nothing uses them afterwards (this function's contract).
-    drop(unsafe { Box::from_raw(std::ptr::from_ref::<HostImpl>(h).cast_mut()) });
-    // SAFETY: as above.
-    drop(unsafe { Box::from_raw(std::ptr::from_ref::<Orchestrator>(o).cast_mut()) });
-    drop(regions);
 }
 
 // orchestrator.go:921
-pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
+pub fn new_orchestrator(opts: Options) -> Arc<Orchestrator> {
     // Several projects build at once: no pool sizes itself for the whole machine (the build task sizes each project's).
     tsrs_compiler::use_go_default_checker_count();
     let sys = opts.sys;
@@ -2011,10 +2014,33 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
     if watch && let Some(backend) = opts.testing.and_then(tsc::CommandLineTesting::watch_backend) {
         WatchManager::set_backend(&mut wm.lock(), backend);
     }
-    let orchestrator: &'static Orchestrator = Box::leak(Box::new(Orchestrator {
+    let cached_fs = Arc::new(tsrs_vfs::cachedvfs::from(sys.fs()));
+    let compiler_host: Arc<dyn CompilerHost> = tsrs_compiler::new_compiler_host(
+        sys.get_current_directory(),
+        Arc::<tsrs_vfs::cachedvfs::FS<_>>::clone(&cached_fs),
+        sys.default_library_path(),
+        None,
+        None,
+        None,
+    );
+    Arc::new_cyclic(|orchestrator| Orchestrator {
+        host: Arc::new(HostImpl {
+            orchestrator: Weak::clone(orchestrator),
+            compare_paths_options: compare_paths_options.clone(),
+            host: compiler_host,
+            cached_fs,
+            extended_config_cache: Mutex::new(Arc::new(tsc::ExtendedConfigCache::default())),
+            source_files: ParseCache::default(),
+            config_times: Mutex::new(FxHashMap::default()),
+            resolved_references: ParseCache::default(),
+            m_times: std::sync::RwLock::new(Arc::default()),
+            watch_source_files: watch.then(|| Mutex::new(FxHashMap::default())),
+            watch_writes: Mutex::new(FxHashMap::default()),
+            watch_file_regions: crate::watchmem::FileRegions::default(),
+            watch_config_regions: crate::watchmem::ConfigRegions::default(),
+        }),
         opts,
         compare_paths_options,
-        host: OnceLock::new(),
         tasks: Mutex::new(FxHashMap::default()),
         order: Mutex::new(Vec::new()),
         errors: Mutex::new(Vec::new()),
@@ -2033,31 +2059,5 @@ pub fn new_orchestrator(opts: Options) -> &'static Orchestrator {
         api_mode: AtomicBool::new(false),
         api_clean_exists: Mutex::new(FxHashMap::default()),
         content_mapper_host: Mutex::new(None),
-    }));
-    let cached_fs = Arc::new(tsrs_vfs::cachedvfs::from(sys.fs()));
-    let compiler_host: Arc<dyn CompilerHost> = tsrs_compiler::new_compiler_host(
-        sys.get_current_directory(),
-        Arc::<tsrs_vfs::cachedvfs::FS<_>>::clone(&cached_fs),
-        sys.default_library_path(),
-        None,
-        None,
-        None,
-    );
-    let h: &'static HostImpl = Box::leak(Box::new(HostImpl {
-        orchestrator: OnceLock::new(),
-        host: compiler_host,
-        cached_fs,
-        extended_config_cache: Mutex::new(Arc::new(tsc::ExtendedConfigCache::default())),
-        source_files: ParseCache::default(),
-        config_times: Mutex::new(FxHashMap::default()),
-        resolved_references: ParseCache::default(),
-        m_times: std::sync::RwLock::new(Arc::default()),
-        watch_source_files: watch.then(|| Mutex::new(FxHashMap::default())),
-        watch_writes: Mutex::new(FxHashMap::default()),
-        watch_file_regions: crate::watchmem::FileRegions::default(),
-        watch_config_regions: crate::watchmem::ConfigRegions::default(),
-    }));
-    let _ = h.orchestrator.set(orchestrator);
-    let _ = orchestrator.host.set(h);
-    orchestrator
+    })
 }

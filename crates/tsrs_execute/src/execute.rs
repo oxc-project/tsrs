@@ -709,7 +709,7 @@ fn perform_incremental_compilation(
 }
 
 // tsrs-only: a one-shot compilation ends with the process, which gives its memory back faster than dropping a large
-// program and its checkers would. The test harness runs many compilations in one process, so there it is dropped.
+// program (or a build's projects) would. The test harness runs many compilations in one process, so there it is dropped.
 fn leave_to_exit<T>(program: Arc<T>, testing: Option<&'static dyn tsc::CommandLineTesting>) {
     if testing.is_none() {
         #[expect(clippy::mem_forget, reason = "the process exits next, which frees the program")]
@@ -793,7 +793,9 @@ fn tsc_build_compilation(
         command: build_command,
         testing,
     });
-    orchestrator.start(ctx)
+    let result = orchestrator.start(ctx);
+    leave_to_exit(orchestrator, testing);
+    result
 }
 
 // tsc.go getTraceFromSys / tsc.GetTraceWithWriterFromSys

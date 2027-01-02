@@ -255,26 +255,16 @@ pub(crate) struct ExecuteBuildBackend;
 struct ExecuteOrchestrator {
     sys: &'static ApiBuildSystem,
     command: P<tsrs_tsoptions::ParsedBuildCommandLine>,
-    orchestrator: Option<ApiOrchestratorOwner>,
-}
-
-// Owns one API-mode orchestrator and its regions. A successful build keeps this owner until the next successful
-// build or disposal, so its diagnostics remain alive while the API serializes the response and cleans use its graph.
-struct ApiOrchestratorOwner(&'static tsrs_execute::build::Orchestrator);
-
-impl Drop for ApiOrchestratorOwner {
-    fn drop(&mut self) {
-        // SAFETY: `fresh` creates and enables this orchestrator exclusively for one serialized API handle.
-        // Its build/clean call has returned or unwound (joining scoped workers), and no result outlives the owner.
-        unsafe { tsrs_execute::build::free_api_orchestrator(self.0) };
-    }
+    // Dropping it frees everything its builds allocated. A successful build's is kept until the next successful build
+    // or disposal, so its diagnostics remain alive while the API serializes the response and cleans use its graph.
+    orchestrator: Option<Arc<tsrs_execute::build::Orchestrator>>,
 }
 
 impl ExecuteOrchestrator {
-    fn fresh(&self) -> ApiOrchestratorOwner {
+    fn fresh(&self) -> Arc<tsrs_execute::build::Orchestrator> {
         let o = new_orchestrator(Options { sys: self.sys, command: self.command, testing: None });
         o.enable_api_mode();
-        ApiOrchestratorOwner(o)
+        o
     }
 }
 
@@ -315,7 +305,7 @@ fn outcome(result: tsrs_execute::build::OrchestratorResult) -> BuildOutcome {
 impl BuildOrchestrator for ExecuteOrchestrator {
     fn build(&mut self, ctx: &Context, project: &str, only_references: bool) -> BuildOutcome {
         let o = self.fresh();
-        let result = outcome(o.0.build_for_api(ctx, project, only_references));
+        let result = outcome(o.build_for_api(ctx, project, only_references));
         self.orchestrator = Some(o);
         result
     }
@@ -324,6 +314,6 @@ impl BuildOrchestrator for ExecuteOrchestrator {
             self.orchestrator = Some(self.fresh());
         }
         let o = self.orchestrator.as_ref().unwrap();
-        outcome(o.0.clean_for_api(ctx, project, only_references))
+        outcome(o.clean_for_api(ctx, project, only_references))
     }
 }

@@ -1,7 +1,6 @@
 # Every unsafe site and lifetime escape (tools/lint/source.mjs --update; notes/unsafe-audit.md).
 # file	item	kind	class	safety	verdict	note. --update keeps class, verdict and note of a row whose key
 # (file, item, kind, safety) still exists; a new site gets a class from its crate and verdict `unknown`.
-crates/tsrs_api/src/build.rs	ApiOrchestratorOwner::drop	block	ownership	`fresh` creates and enables this orchestrator exclusively for one serialized API handle.	keep	private RAII owner reclaims its API-mode orchestrator once, after its last serialized operation or unwind
 crates/tsrs_api/src/build.rs	ExecuteBuildBackend::create	leak	ownership		keep	process-lifetime build system; one allocation per API orchestrator
 crates/tsrs_api_transport/src/transport_windows.rs	LocalAllocation::drop	block	boundary	the conversion functions allocate these pointers with LocalAlloc; this is their matching free.	keep	Win32 boundary with owned handles, aligned live buffers and paired LocalFree
 crates/tsrs_api_transport/src/transport_windows.rs	PipeListener::accept	block	boundary	`closer` keeps the same server handle used for reads alive. Cancelling	keep	Win32 boundary with owned handles, aligned live buffers and paired LocalFree
@@ -308,13 +307,6 @@ crates/tsrs_execute/src/build/buildtask.rs	BuildTask::compile_and_emit	block	own
 crates/tsrs_execute/src/build/buildtask.rs	BuildTask::compile_and_emit	block	ownership	the task's kept state, taken above, which nothing else holds, and which this build did not	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
 crates/tsrs_execute/src/build/buildtask.rs	BuildTask::free_built_program	block	ownership	nothing reads the incremental program or its snapshot again (see above; it was not made for the test	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
 crates/tsrs_execute/src/build/buildtask.rs	BuildTask::free_watch_program	block	ownership	the task's kept state, taken above. The signature job, which reads it too, does not run	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
-crates/tsrs_execute/src/build/orchestrator.rs	free_api_orchestrator	block	ownership	`new_orchestrator` leaked both from `Box`es, and nothing uses them afterwards (this function's contract).	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
-crates/tsrs_execute/src/build/orchestrator.rs	free_api_orchestrator	block	ownership	as above.	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
-crates/tsrs_execute/src/build/orchestrator.rs	free_api_orchestrator	fn	ownership	`o` came from `new_orchestrator`, `enable_api_mode` was called before its first build, no build or clean	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
-crates/tsrs_execute/src/build/orchestrator.rs	free_api_orchestrator	from_raw	ownership	`new_orchestrator` leaked both from `Box`es, and nothing uses them afterwards (this function's contract).	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
-crates/tsrs_execute/src/build/orchestrator.rs	free_api_orchestrator	from_raw	ownership	as above.	safe-api-possible	a program owner type with Drop (#646 milestone 1) replaces this manual free
-crates/tsrs_execute/src/build/orchestrator.rs	new_orchestrator	leak	ownership		safe-api-possible	paired with free_api_orchestrator; a program owner type with Drop (#646 milestone 1) replaces this manual free
-crates/tsrs_execute/src/build/orchestrator.rs	new_orchestrator	leak	ownership	#2	safe-api-possible	paired with free_api_orchestrator; a program owner type with Drop (#646 milestone 1) replaces this manual free
 crates/tsrs_execute/src/execute.rs	leave_to_exit	forget	ownership	the process exits next, which frees the program	keep	one-shot CLI run only: forgets one Arc so that the exit frees the program
 crates/tsrs_execute/src/execute.rs	one_shot_parse_config_host	leak	ownership		keep	process-lifetime by design; one allocation, no growth (tsc host; the server does not use it)
 crates/tsrs_execute/src/execute.rs	parse_config_host	leak	ownership		keep	process-lifetime by design; one allocation, no growth (tsc host; the server does not use it)

@@ -229,7 +229,7 @@ function classify(rel, item, kind, body) {
     if (kind === "extern") return "boundary";
     if (
         ["leak", "from_raw", "forget", "lifetime"].includes(kind) ||
-        /free_program|\.free\(\)|free_checkers|free_api_orchestrator|drop_replaced|free_replaced|Box::from_raw|Box::leak/.test(
+        /free_program|\.free\(\)|free_checkers|drop_replaced|free_replaced|Box::from_raw|Box::leak/.test(
             body,
         ) ||
         /^(assume_static$|free_|Program::(drop|free)_replaced$)/.test(item)

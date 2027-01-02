@@ -6,6 +6,7 @@ use tsrs_core::tspath::Path;
 use tsrs_core::{CompilerOptions, ModuleKind, P, ResolutionMode};
 use tsrs_module::symlinks::KnownSymlinks;
 use tsrs_module::{ModeAwareCache, ResolvedModule, packagejson};
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::{ParsedCommandLine, SourceOutputAndProjectReference};
 
 use crate::program::ProgramCore;
@@ -170,6 +171,11 @@ impl tsrs_checker::Program for ProgramCore {
 // `OutputPathsHost` is implemented in program.rs); the node builder reaches it through
 // `checker::Program::as_module_specifier_generation_host`.
 impl tsrs_modulespecifiers::ModuleSpecifierGenerationHost for ProgramCore {
+    // program.go, which the reference's Program forwards from its host.
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        ProgramCore::pnp_api(self)
+    }
+
     fn get_symlink_cache(&self) -> P<KnownSymlinks> {
         ProgramCore::get_symlink_cache(self)
     }

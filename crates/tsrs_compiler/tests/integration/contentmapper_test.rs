@@ -1300,6 +1300,7 @@ fn test_content_mapper_relative_symlinked_directory() {
         let parse_host = tsrs_tsoptions::tsoptionstest::VfsParseConfigHost {
             vfs: &**vfs,
             current_directory: "/".to_string(),
+            pnp_api: None,
         };
         let (config, errors) = tsrs_tsoptions::get_parsed_command_line_of_config_file(
             "/project/tsconfig.json",

@@ -17,6 +17,8 @@ pub enum FileChangeKind {
     WatchCreate,
     WatchChange,
     WatchDelete,
+    /// A rewritten manifest: everything the session cached for the install it described is stale.
+    WatchPnpInstall,
 }
 
 impl FileChangeKind {

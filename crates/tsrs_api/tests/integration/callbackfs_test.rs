@@ -138,3 +138,54 @@ fn program_reads_through_client_callbacks() {
 fn unknown_callbacks_are_rejected() {
     CallbackConfig::parse(&["nope"]).unwrap_err();
 }
+
+#[track_caller]
+fn assert_unwinds<T>(read: impl FnOnce() -> T) {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read));
+    assert!(result.is_err(), "the read returned instead of unwinding");
+}
+
+#[test]
+fn unwired_and_failing_read_file_callbacks_surface_errors_without_reading_disk() {
+    struct FailingClient;
+    impl Caller for FailingClient {
+        fn notify(&self, _method: &str, _params: Option<&[u8]>) -> Result<(), TransportError> {
+            Ok(())
+        }
+        fn call(&self, _method: &str, _params: Option<&[u8]>) -> Result<Vec<u8>, TransportError> {
+            Err(TransportError::Protocol("readFile callback failed".to_string()))
+        }
+    }
+
+    let dir = TempDir::new("cbfs-err");
+    let file_path = format!("{}/secret.ts", dir.dir());
+    std::fs::write(&file_path, "export const onDisk = 1;\n").unwrap();
+
+    // Unwired CallbackFs with --callbacks=readFile must unwind rather than fall back to disk.
+    let unwired = CallbackFs::new(
+        Arc::new(osvfs::fs()),
+        &CallbackConfig::parse(&["readFile"]).unwrap(),
+        Some(true),
+    );
+    assert_unwinds(|| unwired.read_file(&file_path));
+    assert_unwinds(|| unwired.read_file_bytes(&file_path));
+
+    // --callbacks=readFile:error must unwind on both read_file and read_file_bytes.
+    let err_fs = CallbackFs::new(
+        Arc::new(osvfs::fs()),
+        &CallbackConfig::parse(&["readFile:error"]).unwrap(),
+        Some(true),
+    );
+    assert_unwinds(|| err_fs.read_file(&file_path));
+    assert_unwinds(|| err_fs.read_file_bytes(&file_path));
+
+    // A transport error from the client must unwind rather than fall back to disk.
+    let failing = CallbackFs::new(
+        Arc::new(osvfs::fs()),
+        &CallbackConfig::parse(&["readFile"]).unwrap(),
+        Some(true),
+    );
+    failing.set_connection(Arc::new(FailingClient));
+    assert_unwinds(|| failing.read_file(&file_path));
+    assert_unwinds(|| failing.read_file_bytes(&file_path));
+}

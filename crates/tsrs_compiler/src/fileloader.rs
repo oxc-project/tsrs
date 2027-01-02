@@ -1250,10 +1250,11 @@ pub(crate) fn resolve_automatic_type_directives(
     let mut type_resolutions_in_file = ModeAwareCache::default();
     let mut type_resolutions_trace = Vec::new();
     let mut processing_diagnostics = Vec::new();
-    let automatic_type_directive_names = module::get_automatic_type_directive_names(
+    let automatic_type_directive_names = module::get_automatic_type_directive_names_with_pnp(
         &ctx.opts.config.compiler_options().unwrap(),
         ctx.host.get_current_directory(),
         ctx.host.fs(),
+        ctx.host.pnp_api(),
     );
     for name in automatic_type_directive_names {
         if cancel.is_canceled() {

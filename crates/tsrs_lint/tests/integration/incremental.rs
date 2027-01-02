@@ -74,16 +74,20 @@ impl Project {
     }
 
     pub(crate) fn write(&self, file: &str, text: &str) {
+        self.write_bytes(file, text.as_bytes());
+    }
+
+    pub(crate) fn write_bytes(&self, file: &str, contents: &[u8]) {
         let path = self.directory.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+        std::fs::write(path, contents).unwrap();
     }
 
     pub(crate) fn remove(&self, file: &str) {
         std::fs::remove_file(self.directory.join(file)).unwrap();
     }
 
-    fn sources(&self) -> Vec<PathBuf> {
+    pub(crate) fn sources(&self) -> Vec<PathBuf> {
         fn add(directory: &Path, sources: &mut Vec<PathBuf>) {
             for entry in std::fs::read_dir(directory).unwrap() {
                 let path = entry.unwrap().path();
@@ -117,7 +121,12 @@ impl Project {
         }
     }
 
-    fn run_with(&self, flags: &[&str], sources: &[PathBuf], overrides: &[(&str, &str)]) -> Output {
+    pub(crate) fn run_with(
+        &self,
+        flags: &[&str],
+        sources: &[PathBuf],
+        overrides: &[(&str, &str)],
+    ) -> Output {
         let text = |path: &Path| Value::String(path.to_str().unwrap().replace('\\', "/"));
         let rules = self
             .rules

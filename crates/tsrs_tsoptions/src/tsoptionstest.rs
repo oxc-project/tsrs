@@ -1,7 +1,11 @@
 // Go package `tsoptions/tsoptionstest`: test helpers shared with other crates' tests.
 
+use std::sync::Arc;
+
 use tsrs_core::P;
 use tsrs_core::tspath;
+use tsrs_pnp::pnp;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_vfs::FS;
 use tsrs_vfs::vfstest;
 
@@ -39,6 +43,8 @@ pub fn get_parsed_command_line(
 pub struct VfsParseConfigHost {
     pub vfs: &'static dyn FS,
     pub current_directory: String,
+    /// The Yarn Plug'n'Play API for `vfs` when the files declare a manifest.
+    pub pnp_api: Option<Arc<PnpApi>>,
 }
 
 impl ParseConfigHost for VfsParseConfigHost {
@@ -49,6 +55,24 @@ impl ParseConfigHost for VfsParseConfigHost {
     fn get_current_directory(&self) -> &str {
         &self.current_directory
     }
+
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.pnp_api.as_deref()
+    }
+}
+
+impl tsrs_module::ResolutionHost for VfsParseConfigHost {
+    fn fs(&self) -> &dyn FS {
+        self.vfs
+    }
+
+    fn get_current_directory(&self) -> &str {
+        &self.current_directory
+    }
+
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.pnp_api.as_deref()
+    }
 }
 
 // The hosts live in the arena for the test's life; config parsing only borrows them.
@@ -57,13 +81,18 @@ pub fn new_vfs_parse_config_host(
     current_directory: &str,
     use_case_sensitive_file_names: bool,
 ) -> &'static VfsParseConfigHost {
-    P::new(VfsParseConfigHost {
-        vfs: P::new(vfstest::from_map(
-            files.iter().map(|(k, v)| (*k, v.to_string())),
-            use_case_sensitive_file_names,
-        ))
-        .get(),
-        current_directory: current_directory.to_string(),
-    })
-    .get()
+    let fs: &'static dyn FS = P::new(vfstest::from_map(
+        files.iter().map(|(k, v)| (*k, v.to_string())),
+        use_case_sensitive_file_names,
+    ))
+    .get();
+    // Parsing a config in a Yarn Plug'n'Play project resolves through its manifest, and the
+    // packages the manifest points at are read out of their archives.
+    let (vfs, pnp_api): (&'static dyn FS, Option<Arc<PnpApi>>) =
+        match pnp::init_pnp_project(Arc::new(fs), current_directory) {
+            Some((overlay, pnp_api)) => (P::new(overlay).get(), Some(pnp_api)),
+            None => (fs, None),
+        };
+    P::new(VfsParseConfigHost { vfs, current_directory: current_directory.to_string(), pnp_api })
+        .get()
 }

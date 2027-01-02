@@ -16,6 +16,7 @@ use tsrs_core::{CompilerOptions, P, ProjectReference, ScriptKind, get_script_kin
 use tsrs_diagnostics as diagnostics;
 use tsrs_ls::lsutil::UserPreferences;
 use tsrs_lsproto as lsproto;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::{Mapper, ParsedCommandLine};
 
 use crate::client::Client;
@@ -42,6 +43,7 @@ use crate::projectcollection::{
 use crate::session::SessionOptions;
 use crate::snapshot::{APISnapshotRequest, ATAStateChange, ProjectTreeRequest};
 use crate::snapshotfs::{FileHandleSource, SnapshotFSBuilder};
+use crate::watch::PatternsAndIgnored;
 use crate::watch::get_typings_locations_globs;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -68,6 +70,8 @@ pub struct ProjectCollectionBuilder {
     /// The parse-cache references this clone's programs take (rolled back if the clone unwinds).
     pub(crate) parse_cache_journal: Arc<ParseCacheJournal>,
     pub(crate) content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
+    /// The Yarn Plug'n'Play API for the file system the projects resolve through.
+    pub(crate) pnp_api: Option<Arc<PnpApi>>,
     pub(crate) to_path: ToPath,
 
     pub(crate) ctx: Context,
@@ -113,12 +117,14 @@ pub fn new_project_collection_builder(
     content_mapped_parse_cache: Arc<ContentMappedParseCache>,
     extended_config_cache: Arc<ExtendedConfigCache>,
     content_mapper_host: Option<Arc<dyn contentmapper::Host>>,
+    pnp_api: Option<Arc<PnpApi>>,
     client: Option<Arc<dyn Client>>,
 ) -> ProjectCollectionBuilder {
     let open_files = open_file_paths(&overlays);
     let is_open_overlays = Arc::clone(&overlays);
     ProjectCollectionBuilder {
         ctx: ctx.clone(),
+        pnp_api: pnp_api.clone(),
         to_path: Arc::clone(&fs.to_path),
         compiler_options_for_inferred_projects,
         inferred_content_mappers,
@@ -138,6 +144,7 @@ pub fn new_project_collection_builder(
             extended_config_cache,
             new_snapshot_id,
             Arc::clone(&session_options),
+            pnp_api,
             custom_config_file_name,
             &LogTree::nil(),
         )),
@@ -2116,6 +2123,7 @@ impl ProjectCollectionBuilder {
                         project,
                         self,
                         logger.fork("CompilerHost"),
+                        self.pnp_api.clone(),
                     ));
                     let result = project.create_program(&self.ctx);
                     let mut watched_files: Vec<String> = Vec::new();
@@ -2175,6 +2183,15 @@ impl ProjectCollectionBuilder {
                     if result.update_kind == ProgramUpdateKind::NewFiles {
                         files_changed = true;
                         project.program_files_watch = project.clone_watchers();
+                        if let Some(manifest_watch) = project.pnp_manifest_watch.clone()
+                            && let Some(pnp_api) = self.pnp_api.as_ref()
+                        {
+                            project.pnp_manifest_watch =
+                                Some(manifest_watch.clone_with(PatternsAndIgnored {
+                                    patterns_inside_workspace: pnp_api.manifest_paths().into(),
+                                    ..Default::default()
+                                }));
+                        }
                     }
                     project.dirty = false;
                     project.dirty_file_path = Path::default();

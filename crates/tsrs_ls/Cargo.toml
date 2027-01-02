@@ -19,6 +19,7 @@ workspace = true
 memchr.workspace = true
 rayon.workspace = true
 tsrs_core.workspace = true
+tsrs_pnp.workspace = true
 tsrs_diagnostics.workspace = true
 tsrs_spanmap.workspace = true
 tsrs_ast.workspace = true

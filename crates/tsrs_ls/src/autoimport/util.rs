@@ -373,6 +373,8 @@ impl wrapvfs::FSRef for CloneHostFS {
 struct ResolutionHostImpl {
     fs: wrapvfs::WrappedFS<CloneHostFS>,
     current_directory: String,
+    /// Has the manifest the auto-import resolver resolves through (Go `util.go:329`).
+    host: Arc<dyn RegistryCloneHost>,
 }
 
 impl ResolutionHost for ResolutionHostImpl {
@@ -384,6 +386,10 @@ impl ResolutionHost for ResolutionHostImpl {
     // util.go:329
     fn fs(&self) -> &dyn FS {
         &self.fs
+    }
+
+    fn pnp_api(&self) -> Option<&tsrs_pnp::pnpapi::PnpApi> {
+        self.host.pnp_api()
     }
 }
 
@@ -402,6 +408,7 @@ pub(crate) fn get_module_resolver(
             },
         ),
         current_directory: host.get_current_directory().to_string(),
+        host: Arc::clone(host),
     });
     let opts = ResolverOptions::with_host(
         ResolutionHostRef::Shared(rh),

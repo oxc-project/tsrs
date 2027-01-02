@@ -9,6 +9,7 @@ use tsrs_module::packagejson::InfoCacheEntry;
 use tsrs_module::symlinks::KnownSymlinks;
 use tsrs_module::{DefaultResolver, ModeAwareCache, ModeAwareCacheKey, ResolvedModule};
 use tsrs_modulespecifiers::ModuleSpecifierGenerationHost;
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::outputpaths::OutputPathsHost;
 use tsrs_tsoptions::{ParsedCommandLine, SourceOutputAndProjectReference};
 
@@ -283,6 +284,11 @@ impl OutputPathsHost for AliasResolver {
 }
 
 impl ModuleSpecifierGenerationHost for AliasResolver {
+    // aliasresolver.go:249
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.host.pnp_api()
+    }
+
     // aliasresolver.go:143
     fn get_symlink_cache(&self) -> P<KnownSymlinks> {
         panic!("unimplemented")

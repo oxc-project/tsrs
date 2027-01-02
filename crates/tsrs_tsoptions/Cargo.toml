@@ -23,6 +23,7 @@ tsrs_scanner.workspace = true
 tsrs_parser.workspace = true
 tsrs_vfs.workspace = true
 tsrs_module.workspace = true
+tsrs_pnp.workspace = true
 rustc-hash.workspace = true
 xxhash-rust.workspace = true
 

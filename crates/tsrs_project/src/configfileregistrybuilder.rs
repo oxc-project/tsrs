@@ -4,6 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_core::P;
 use tsrs_core::collections::Set;
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_tsoptions::{
     self as tsoptions, ExtendedConfigCache as ExtendedConfigCacheTrait, ParseConfigHost,
     ParsedCommandLine,
@@ -37,6 +38,9 @@ pub struct ConfigFileRegistryBuilder {
     extended_config_cache: Arc<ExtendedConfigCache>,
     snapshot_id: u64,
     session_options: Arc<SessionOptions>,
+    /// The Yarn Plug'n'Play API for the file system this builder reads configs through
+    /// (`configfileregistrybuilder.go`'s `pnpApi`).
+    pnp_api: Option<Arc<PnpApi>>,
     custom_config_file_name: String,
 
     base: Arc<ConfigFileRegistry>,
@@ -56,6 +60,7 @@ pub fn new_config_file_registry_builder(
     extended_config_cache: Arc<ExtendedConfigCache>,
     snapshot_id: u64,
     session_options: Arc<SessionOptions>,
+    pnp_api: Option<Arc<PnpApi>>,
     custom_config_file_name: &str,
     _logger: &LogTree,
 ) -> ConfigFileRegistryBuilder {
@@ -65,6 +70,7 @@ pub fn new_config_file_registry_builder(
         fs: Arc::new(new_source_fs(false, fs, to_path)),
         is_open_file,
         session_options,
+        pnp_api,
         extended_config_cache,
         snapshot_id,
         custom_config_file_name: custom_config_file_name.to_string(),
@@ -1075,6 +1081,11 @@ impl ParseConfigHost for ConfigFileRegistryBuilder {
                 ancestor = parent;
             }
         })
+    }
+
+    // configfileregistrybuilder.go:803
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.pnp_api.as_deref()
     }
 }
 

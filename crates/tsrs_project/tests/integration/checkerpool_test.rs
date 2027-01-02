@@ -42,6 +42,7 @@ fn setup_checker_pool_session(opts: CheckerPoolOptions) -> (Arc<Session>, Arc<Ch
             ..Default::default()
         }),
         fs,
+        pnp_api: None,
         client: None,
         logger: Some(new_test_logger()),
         npm_executor: None,

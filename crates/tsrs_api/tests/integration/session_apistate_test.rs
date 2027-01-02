@@ -44,6 +44,7 @@ fn new_project_session(fs: Arc<dyn FS>, current_directory: &str) -> Arc<tsrs_pro
             ..Default::default()
         }),
         fs,
+        pnp_api: None,
         client: None,
         logger: None,
         npm_executor: None,

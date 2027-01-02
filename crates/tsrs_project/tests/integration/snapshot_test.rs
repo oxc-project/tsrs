@@ -34,6 +34,7 @@ fn setup(files: &[(&str, &str)]) -> Arc<Session> {
             ..Default::default()
         }),
         fs,
+        pnp_api: None,
         client: None,
         logger: None,
         npm_executor: None,

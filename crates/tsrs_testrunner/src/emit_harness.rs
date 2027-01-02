@@ -595,6 +595,7 @@ fn prepare_declaration_compilation_context(
         let dts_files = if into_input { &mut *decl_input_files } else { &mut *decl_other_files };
         if tspath::is_declaration_file_name(&file.unit_name)
             || tspath::has_json_file_extension(&file.unit_name)
+            || tsrs_pnp::pnp::is_pnp_loader_file(&file.unit_name)
         {
             dts_files.push(file.clone());
         } else if let Some(source) = program.get_source_file(&file.unit_name)

@@ -23,6 +23,7 @@ tsrs_parser.workspace = true
 tsrs_binder.workspace = true
 tsrs_vfs.workspace = true
 tsrs_module.workspace = true
+tsrs_pnp.workspace = true
 tsrs_tsoptions.workspace = true
 tsrs_checker.workspace = true
 tsrs_compiler.workspace = true
@@ -34,6 +35,7 @@ rustc-hash.workspace = true
 xxhash-rust.workspace = true
 
 [dev-dependencies]
+tsrs_modulespecifiers.workspace = true
 tsrs_contentmappertest.workspace = true
 tsrs_ipc.workspace = true
 

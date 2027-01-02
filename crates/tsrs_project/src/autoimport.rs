@@ -8,6 +8,7 @@ use tsrs_core::{P, alloc_str};
 use tsrs_ls::autoimport::{ProjectID, RegistryCloneHost};
 use tsrs_module::ResolutionHost;
 use tsrs_module::packagejson::{self, InfoCacheEntry, PackageJson};
+use tsrs_pnp::pnpapi::PnpApi;
 use tsrs_vfs::{Entries, FS};
 
 use crate::overlayfs::{FileHandle, ToPath};
@@ -69,6 +70,8 @@ pub struct AutoImportRegistryCloneHost {
     parse_cache: Arc<ParseCache>,
     fs: SourceFS,
     current_directory: String,
+    /// The manifest the clones resolve through (Go `autoimport.go:84`).
+    pnp_api: Option<Arc<PnpApi>>,
 
     // Go: filesMu + files.
     files: Mutex<Vec<ParseCacheKey>>,
@@ -81,6 +84,7 @@ pub fn new_auto_import_registry_clone_host(
     snapshot_fs_builder: Arc<SnapshotFSBuilder>,
     current_directory: &str,
     to_path: ToPath,
+    pnp_api: Option<Arc<PnpApi>>,
 ) -> AutoImportRegistryCloneHost {
     AutoImportRegistryCloneHost {
         project_collection,
@@ -94,6 +98,7 @@ pub fn new_auto_import_registry_clone_host(
             to_path,
         ),
         current_directory: current_directory.to_string(),
+        pnp_api,
         files: Mutex::new(Vec::new()),
     }
 }
@@ -107,6 +112,10 @@ impl ResolutionHost for AutoImportRegistryCloneHost {
     // autoimport.go:94
     fn get_current_directory(&self) -> &str {
         &self.current_directory
+    }
+
+    fn pnp_api(&self) -> Option<&PnpApi> {
+        self.pnp_api.as_deref()
     }
 }
 

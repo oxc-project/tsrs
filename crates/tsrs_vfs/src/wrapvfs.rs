@@ -34,6 +34,12 @@ impl FSRef for &'static dyn FS {
     }
 }
 
+impl FSRef for std::sync::Arc<dyn FS> {
+    fn get(&self) -> &dyn FS {
+        &**self
+    }
+}
+
 // wrapvfs.go:23
 pub fn wrap(fs: &'static dyn FS, replacements: Replacements) -> WrappedFS {
     WrappedFS { fs, replacements }

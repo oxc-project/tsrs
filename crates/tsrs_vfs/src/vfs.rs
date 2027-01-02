@@ -21,6 +21,9 @@ pub trait FS: Send + Sync {
     // ReadFileBytes reads the file specified by path and returns its decoded bytes without replacing invalid
     // UTF-8, matching Go's `vfs/internal.decodeBytes`. It exists because Rust strings cannot hold the invalid
     // bytes a Go string can; file systems that only have text use `read_file`.
+    //
+    // `pnpvfs` reads zip archives with it, whose first bytes are never a byte order mark. A file system under `PnpVfs` must
+    // not use this default: it replaces invalid UTF-8 if `read_file` does.
     fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
         self.read_file(path).map(String::into_bytes)
     }

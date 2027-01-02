@@ -18,6 +18,7 @@ workspace = true
 # The tsc driver (Go's internal/execute: tsc, tsc -b), as a library: the `tsrs` binary and the WebAssembly build
 # (crates/tsrs_wasm) call it. It links no allocator, language server, API server or file watcher.
 [dependencies]
+tsrs_pnp.workspace = true
 tsrs_core.workspace = true
 tsrs_diagnostics.workspace = true
 tsrs_ast.workspace = true

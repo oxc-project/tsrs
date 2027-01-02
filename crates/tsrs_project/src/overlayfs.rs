@@ -765,6 +765,9 @@ impl OverlayFS {
                         events.saved = false;
                     }
                 }
+                FileChangeKind::WatchPnpInstall => {
+                    result.invalidate_all = true;
+                }
                 FileChangeKind::WatchDelete => {
                     events.watch_changed = false;
                     events.saved = false;

@@ -2,8 +2,7 @@
 // and reports, for every AST node struct field of pointer type, whether it was ever observed nil.
 // Output: JSON {"Owner.Field": {"seen": n, "nil": m}, ...}; Owner is the Go struct declaring the field.
 //
-// Build: copy this file and tools/oracle/ast/kinds_gen.go to ts-ref/tsc/cmd/tsrs-oracle-nilfields/ and run
-// GOTOOLCHAIN=auto go build ./cmd/tsrs-oracle-nilfields from ts-ref/tsc.
+// Build with `node tools/oracle/build.mjs nilfields`, which also compiles in tools/oracle/ast/kinds_gen.go.
 package main
 
 import (
@@ -126,8 +125,4 @@ func main() {
 	fmt.Fprintf(os.Stderr, "parsed %d files\n", count)
 	out, _ := json.MarshalIndent(stats, "", "  ")
 	os.Stdout.Write(out)
-}
-
-func rfp(p string) tspath.RootedFilePath {
-	return tspath.RootedFilePath(tspath.RootedPathFromAbsolute(p))
 }

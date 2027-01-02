@@ -3,6 +3,7 @@ import path from "node:path";
 import os from "node:os";
 import { ROOT, args, read, write, walk, run, runAsync, mapLimit, requireValue } from "../lib/cli.mjs";
 import { unified } from "../lib/diff.mjs";
+import { oraclePath } from "./build.mjs";
 export async function runHash(binary, lines, mode) {
     const p = await runAsync([binary, "hash", ...(mode ? [mode] : [])], {
         input: lines.join("\n") + "\n",
@@ -42,9 +43,7 @@ export async function driver(printer) {
         "rust-only": false,
         ...(printer ? { mode: "default" } : { "make-tests": null, "make-libs": false }),
     });
-    const go =
-            process.env.ORACLE_GO ??
-            path.resolve(ROOT, printer ? "../../bin/tsrs-oracle-printer" : "../bin/tsrs-oracle-ast"),
+    const go = process.env.ORACLE_GO ?? oraclePath(printer ? "printer" : "ast"),
         rs =
             process.env.ORACLE_RS ??
             path.join(
@@ -53,11 +52,14 @@ export async function driver(printer) {
                     ? "target/release/examples/printer_oracle"
                     : "target/parser-integrate/release/examples/ast_oracle",
             );
+    const need = (b) =>
+        requireValue(fs.existsSync(b), `missing ${b}; build it with vp run oracle:${printer ? "printer" : "ast"}-build`);
     if (a["make-libs"]) {
         for (const file of walk(path.join(ROOT, "ts-ref/tsc/internal/bundled/libs"), (f) => f.endsWith(".d.ts")))
             console.log(file + "\t-");
         return;
     }
+    need(go);
     if (a["make-tests"]) {
         const cases = ["compiler", "conformance"]
             .flatMap((sub) => [...walk(path.join(ROOT, "ts-ref/tsc/testdata/tests/cases", sub))])
@@ -68,6 +70,7 @@ export async function driver(printer) {
         process.exitCode = p.code;
         return;
     }
+    need(rs);
     requireValue(a._.length === 1, "one list file is required");
     const lines = read(a._[0])
             .split("\n")

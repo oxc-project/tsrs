@@ -208,10 +208,6 @@ func (d *dumper) fileRefs(tag string, refs []*ast.FileReference) {
 	}
 }
 
-func parseFlags(flags string) ast.ExternalModuleIndicatorOptions {
-	return ast.ExternalModuleIndicatorOptions{JSX: strings.Contains(flags, "j"), Force: strings.Contains(flags, "f")}
-}
-
 func parse(path string, flags string) (*ast.SourceFile, bool) {
 	text, ok := osvfs.FS().ReadFile(rfp(path))
 	if !ok {
@@ -283,14 +279,6 @@ func dump(path string, flags string) (string, error) {
 	ast.SetExternalModuleIndicator(file, ast.ExternalModuleIndicatorOptions{Force: true})
 	d.sb.WriteString("EMI_F " + d.nodeRef(file.ExternalModuleIndicator) + "\n")
 	return d.sb.String(), nil
-}
-
-func splitLine(line string) (string, string) {
-	path, flags, _ := strings.Cut(line, "\t")
-	if flags == "" {
-		flags = "-"
-	}
-	return path, flags
 }
 
 var jsxOptionValues = map[string]bool{"react-jsx": true, "react-jsxdev": true}
@@ -436,8 +424,4 @@ func main() {
 			fmt.Printf("go: %d files, %.1f MB, %d nodes, %.3f s, %.1f MB/s\n", len(inputs), float64(total)/1e6, nodes, el.Seconds(), float64(total)/1e6/el.Seconds())
 		}
 	}
-}
-
-func rfp(p string) tspath.RootedFilePath {
-	return tspath.RootedFilePath(tspath.RootedPathFromAbsolute(p))
 }

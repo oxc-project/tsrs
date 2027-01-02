@@ -4,6 +4,7 @@ import path from "node:path";
 import os from "node:os";
 import { ROOT, args, read, write, walk, random, runAsync, requireValue, main } from "../lib/cli.mjs";
 import { hashAll } from "../oracle/hash.mjs";
+import { oraclePath } from "../oracle/build.mjs";
 import { unified } from "../lib/diff.mjs";
 const TOKENS = [
     "{",
@@ -137,9 +138,9 @@ main(async () => {
             jobs: Math.max(1, Math.floor(os.availableParallelism() / 2)),
             out: path.join(ROOT, "target/fuzz-parser"),
         }),
-        go = process.env.ORACLE_GO ?? path.resolve(ROOT, "../bin/tsrs-oracle-ast"),
+        go = process.env.ORACLE_GO ?? oraclePath("ast"),
         rs = process.env.ORACLE_RS ?? path.join(ROOT, "target/parser-integrate/release/examples/ast_oracle");
-    for (const b of [go, rs]) requireValue(fs.existsSync(b), `missing ${b}; build with sh tools/oracle/ast/build.sh`);
+    for (const b of [go, rs]) requireValue(fs.existsSync(b), `missing ${b}; build it with vp run oracle:ast-build`);
     const rng = random(a.seed),
         files = [
             ...walk(path.join(ROOT, "ts-ref/tsc/testdata/tests/cases"), (f) => /\.(ts|tsx|mts|cts|js|jsx)$/.test(f)),

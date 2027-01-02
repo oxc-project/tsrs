@@ -131,6 +131,7 @@ crates/tsrs_checker/src/types.rs	restore	fn	logic		keep	tagged word decode; the 
 crates/tsrs_cli/src/main.rs	main	leak	ownership		keep	process-lifetime by design; one allocation, no growth (CLI host)
 crates/tsrs_cli/src/main.rs	memmove	block	boundary	the caller's.	keep	C contract; replaces musl's symbol in the aarch64 musl binary
 crates/tsrs_cli/src/main.rs	memmove	extern	boundary		keep	C contract; replaces musl's symbol in the aarch64 musl binary
+crates/tsrs_cli/src/main.rs	mimalloc_abandon_pages	block	boundary	the Rayon worker owns this thread heap and the CLI never deletes it or its main heap.	keep	The calling worker owns its default allocator heap throughout the handoff
 crates/tsrs_cli/src/main.rs	mimalloc_collect	block	boundary	collects the calling thread's heap; no arguments to get wrong.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	mimalloc_heap_stats	block	boundary	`mi_heap_main` is the live main heap; the visitor only reads areas, and other threads are parked.	keep	OS, FFI or allocator call
 crates/tsrs_cli/src/main.rs	mimalloc_heap_stats	extern	boundary		keep	OS, FFI or allocator call

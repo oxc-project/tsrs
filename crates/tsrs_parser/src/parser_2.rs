@@ -1,7 +1,7 @@
 use tsrs_ast::{
     self as ast, DiagnosticExt, Kind, ModifierList, Node, NodeFlags, NodeList, TokenFlags,
 };
-use tsrs_core::{P, TextRange};
+use tsrs_core::{P, TextRange, stringutil};
 use tsrs_diagnostics::{self as diagnostics, Message};
 use tsrs_scanner as scanner;
 
@@ -559,15 +559,19 @@ impl Parser {
             }
             Kind::AsteriskEqualsToken => {
                 // If there is '*=', treat it as * followed by postfix =
-                self.scanner.re_scan_asterisk_equals_token();
-                self.report_scan_errors();
+                if self.scanner.token() == Kind::AsteriskEqualsToken {
+                    self.scanner.re_scan_asterisk_equals_token();
+                    self.report_scan_errors();
+                }
                 self.parse_jsdoc_all_type()
             }
             Kind::AsteriskToken => self.parse_jsdoc_all_type(),
             Kind::QuestionQuestionToken => {
                 // If there is '??', treat it as prefix-'?' in JSDoc type.
-                self.scanner.re_scan_question_token();
-                self.report_scan_errors();
+                if self.scanner.token() == Kind::QuestionQuestionToken {
+                    self.scanner.re_scan_question_token();
+                    self.report_scan_errors();
+                }
                 self.parse_jsdoc_nullable_type()
             }
             Kind::QuestionToken => self.parse_jsdoc_nullable_type(),
@@ -869,6 +873,17 @@ impl Parser {
         self.token = self.scanner.re_scan_template_token(is_tagged_template);
         self.report_scan_errors();
         self.token
+    }
+
+    /// Rescans a template without substitutions. At a merge conflict marker in JSX text, the scanner goes past the token
+    /// that the parser is at, so the rescan can give a token that is not a template. Go panics on it; this keeps the first scan.
+    pub(crate) fn re_scan_no_substitution_template(&mut self, is_tagged_template: bool) {
+        let token = self.token;
+        let state = self.mark();
+        if self.re_scan_template_token(is_tagged_template) != Kind::NoSubstitutionTemplateLiteral {
+            self.rewind(state);
+            self.token = token;
+        }
     }
 
     fn parse_type_arguments_of_type_reference(&mut self) -> Option<P<NodeList>> {
@@ -1826,7 +1841,12 @@ impl Parser {
         if self.scanner.token_flags().intersects(TokenFlags::Unterminated) {
             end_length = 0;
         }
-        &token_text[1..token_text.len() - end_length]
+        // At a merge conflict marker in JSX text, the scanner can be at another token than the template. Go panics if that is
+        // too short.
+        match token_text.len().checked_sub(end_length) {
+            Some(end @ 1..) => stringutil::slice_go_text_static(token_text, 1, end),
+            _ => "",
+        }
     }
 
     fn parse_template_type_spans(&mut self) -> P<NodeList> {

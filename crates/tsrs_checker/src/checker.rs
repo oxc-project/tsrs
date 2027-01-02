@@ -321,7 +321,7 @@ bitflags! {
 // 1.43M contexts on the private monorepo single, so the four fields that fewer than 4% of them set (return mappers, inferred type
 // parameters, intra-expression sites) live in a tail allocated on the first non-default write (`InferenceContextRare`,
 // read through accessors that return the zero value when it is absent), and `inferences` packs with `flags`:
-// 64 bytes instead of 128 (48 with compressed pointers, where `inferences` is a one-word `ThinSliceCell`).
+// 72 bytes with plain 64-bit pointers, 48 with compressed ones, where `inferences` is a one-word `ThinSliceCell`.
 
 #[derive(Default)]
 pub struct InferenceContext {

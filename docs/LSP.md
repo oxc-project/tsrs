@@ -270,9 +270,9 @@ file changing on disk through client notifications or the builtin watcher; fixtu
 The `tsrs_ls::autoimport` registry builds buckets sequentially where Go fans out to
 goroutines (discovery, extraction, bucket building; same results, the extraction checker pool holds one checker).
 `autoimport.ProjectID` (a Go `fmt.Stringer` interface) is a string newtype. Go shares one `*checker.Checker` between
-a request, its `autoimport.View` and the import adder built on the view; the view keeps the checker's address
-(`View::checker`, one `unsafe` with a SAFETY comment), because callers keep using the checker while the view is
-alive. The registry's clone host is only valid during `Registry::clone_registry`; the module resolvers, alias
+a request, its `autoimport.View` and the import adder built on the view; here the methods of the view and the import
+adder that need the checker take it from the caller, which keeps using it while the view is alive.
+The registry's clone host is only valid during `Registry::clone_registry`; the module resolvers, alias
 resolvers and checkers built from it live in the update's scratch region, freed before it returns. The
 extraction checker's `compareSymbols` is not a total order (files outside the alias resolver's root files map to
 index 0, as in Go), so `sort_symbols` uses Go's pdqsort port there (`checker::Program::source_files_complete`).

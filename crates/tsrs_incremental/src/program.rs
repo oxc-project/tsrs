@@ -35,7 +35,7 @@ struct NestedEmitState {
 }
 
 pub struct Program {
-    pub snapshot: P<Snapshot>,
+    pub snapshot: Arc<Snapshot>,
     pub program: Option<Arc<CompilerProgram>>,
     pub(crate) host: Option<Box<dyn Host + Send + Sync>>,
 
@@ -57,7 +57,7 @@ pub fn new_program(
     let snapshot = program_to_snapshot(&program, old_program, testing);
     let testing_data = if testing {
         let testing_data = TestingData {
-            old_snapshot: old_program.map(|p| p.snapshot),
+            old_snapshot: old_program.map(|p| Arc::clone(&p.snapshot)),
             updated_signature_kinds: FxHashMap::default(),
         };
         Some(Mutex::new(testing_data))
@@ -97,7 +97,7 @@ pub fn new_program_without_ambient_references(
 // Go's TestingData holds pointers to the program's and the old program's semantic diagnostics maps; Rust keeps the
 // old snapshot and answers the questions the harness asks (Program::testing_semantic_diagnostics_state).
 pub struct TestingData {
-    old_snapshot: Option<P<Snapshot>>,
+    old_snapshot: Option<Arc<Snapshot>>,
     pub(crate) updated_signature_kinds: FxHashMap<Path, SignatureUpdateKind>,
 }
 
@@ -110,7 +110,7 @@ pub enum SemanticDiagnosticsState {
 }
 
 impl Program {
-    pub(crate) fn new_from_snapshot(snapshot: P<Snapshot>) -> Arc<Program> {
+    pub(crate) fn new_from_snapshot(snapshot: Arc<Snapshot>) -> Arc<Program> {
         Arc::new(Program {
             snapshot,
             program: None,
@@ -127,8 +127,10 @@ impl Program {
             return SemanticDiagnosticsState::NotCached;
         };
         let testing_data = self.testing_data.as_ref().unwrap().lock().unwrap();
-        let old =
-            testing_data.old_snapshot.and_then(|s| s.semantic_diagnostics_per_file.load(path));
+        let old = testing_data
+            .old_snapshot
+            .as_ref()
+            .and_then(|s| s.semantic_diagnostics_per_file.load(path));
         match old {
             Some(old) if std::sync::Arc::ptr_eq(&old, &diagnostics) => {
                 SemanticDiagnosticsState::Reused
@@ -204,7 +206,7 @@ impl Program {
     /// concurrently with anything else that uses this program or its snapshot. Returns the number of signatures
     /// stored.
     pub fn compute_placeholder_signatures(&self, ctx: &Context, chunk: usize) -> usize {
-        let snapshot = self.snapshot;
+        let snapshot = &self.snapshot;
         if !snapshot.can_use_incremental_state()
             || snapshot.changed_files_set.size() != 0
             || ctx.err().is_some()
@@ -266,38 +268,6 @@ impl Program {
         stored
     }
 
-    /// tsrs-only (watch mode, Go's GC): drops a program nothing reads any more and runs the destructor of its snapshot,
-    /// giving back the heap they own (the snapshot's maps, the host and its file system caches, about 13 MB per full
-    /// build on a 9.4k-file project). The snapshot's arena block stays (`free_replaced` gives it back too).
-    ///
-    /// # Safety
-    /// Nothing reads the snapshot afterwards: `program` is the last reference to its program, the program made from it
-    /// (if any) has been created, and it was not created for the test harness (whose next program keeps the snapshot,
-    /// `TestingData`).
-    pub unsafe fn drop_replaced(program: Arc<Program>) {
-        let snapshot = program.snapshot;
-        drop(program);
-        // SAFETY: an arena value the thread arenas never drop, and nothing uses it any more (this function's contract),
-        // so it is dropped once.
-        unsafe {
-            std::ptr::drop_in_place(std::ptr::from_ref::<Snapshot>(snapshot.get()).cast_mut());
-        }
-    }
-
-    /// `drop_replaced`, and gives the snapshot's arena block to the thread's free list, for the next one
-    /// (`new_program`).
-    ///
-    /// # Safety
-    /// As `drop_replaced`; the snapshot was allocated on this thread in its own arena.
-    pub unsafe fn free_replaced(program: Arc<Program>) {
-        let snapshot = program.snapshot;
-        // SAFETY: this function's contract; the block is dead once dropped.
-        unsafe {
-            Program::drop_replaced(program);
-            tsrs_core::free!(snapshot);
-        }
-    }
-
     /// tsrs-only (a watch session's file regions, `tsrs_execute` watchmem.rs): calls `f` with each source
     /// file that the diagnostics the snapshot keeps refer to, related information and message chains
     /// included. Diagnostics copied from an older snapshot refer to the file versions they were reported for,
@@ -312,10 +282,10 @@ impl Program {
                 visit(d.related_information(), f);
             }
         }
-        let mut snapshots = vec![self.snapshot];
+        let mut snapshots = vec![Arc::clone(&self.snapshot)];
         // The test harness reads the previous snapshot's diagnostics too.
         if let Some(testing_data) = &self.testing_data
-            && let Some(old) = testing_data.lock().unwrap().old_snapshot
+            && let Some(old) = testing_data.lock().unwrap().old_snapshot.clone()
         {
             snapshots.push(old);
         }
@@ -533,14 +503,14 @@ impl Program {
                     self.ensure_has_errors_for_state(ctx, program);
                 },
             );
-            if self.snapshot.has_errors.get() != self.snapshot.has_errors_from_old_state.get()
+            if self.snapshot.has_errors.get() != self.snapshot.has_errors_from_old_state
                 || self.snapshot.has_semantic_errors.get()
-                    != self.snapshot.has_semantic_errors_from_old_state.get()
+                    != self.snapshot.has_semantic_errors_from_old_state
             {
                 self.snapshot.build_info_emit_pending.set(true);
             }
         }
-        if self.snapshot.package_jsons.borrow().is_none() {
+        if self.snapshot.package_jsons.lock().unwrap().is_none() {
             tsrs_core::phases::time(
                 program.options().diagnostics_enabled(),
                 "BuildInfo: package.jsons",
@@ -548,18 +518,18 @@ impl Program {
                     self.ensure_package_jsons_for_state();
                 },
             );
-            if self.snapshot.package_jsons.borrow().as_deref().unwrap_or_default()
-                != self
+            if self.snapshot.package_jsons.lock().unwrap().as_deref().unwrap_or_default()
+                != self.snapshot.package_jsons_from_old_state.as_deref().unwrap_or_default()
+                || self
                     .snapshot
-                    .package_jsons_from_old_state
-                    .borrow()
+                    .missing_package_jsons
+                    .lock()
+                    .unwrap()
                     .as_deref()
                     .unwrap_or_default()
-                || self.snapshot.missing_package_jsons.borrow().as_deref().unwrap_or_default()
                     != self
                         .snapshot
                         .missing_package_jsons_from_old_state
-                        .borrow()
                         .as_deref()
                         .unwrap_or_default()
             {
@@ -738,8 +708,8 @@ impl Program {
                 },
             );
         }
-        *self.snapshot.package_jsons.borrow_mut() = Some(normalize_package_jsons(package_jsons));
-        *self.snapshot.missing_package_jsons.borrow_mut() =
+        *self.snapshot.package_jsons.lock().unwrap() = Some(normalize_package_jsons(package_jsons));
+        *self.snapshot.missing_package_jsons.lock().unwrap() =
             Some(normalize_package_jsons(missing_package_jsons));
     }
 

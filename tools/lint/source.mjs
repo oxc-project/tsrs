@@ -229,10 +229,10 @@ function classify(rel, item, kind, body) {
     if (kind === "extern") return "boundary";
     if (
         ["leak", "from_raw", "forget", "lifetime"].includes(kind) ||
-        /free_program|\.free\(\)|free_checkers|drop_replaced|free_replaced|Box::from_raw|Box::leak/.test(
+        /free_program|\.free\(\)|free_checkers|Box::from_raw|Box::leak/.test(
             body,
         ) ||
-        /^(assume_static$|free_|Program::(drop|free)_replaced$)/.test(item)
+        /^(assume_static$|free_)/.test(item)
     )
         return "ownership";
     return ["tsrs_fswatch", "tsrs_wasm", "tsrs_cli"].includes(crate) || name === "allocator.rs" ? "boundary" : "logic";

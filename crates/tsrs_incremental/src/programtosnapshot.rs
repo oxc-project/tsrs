@@ -21,7 +21,7 @@ pub fn program_to_snapshot(
     program: &CompilerProgram,
     old_program: Option<&Program>,
     hash_with_text: bool,
-) -> P<Snapshot> {
+) -> Arc<Snapshot> {
     program_to_snapshot_with_options(program, old_program, hash_with_text, true)
 }
 
@@ -30,19 +30,18 @@ pub fn program_to_snapshot_with_options(
     old_program: Option<&Program>,
     hash_with_text: bool,
     include_ambient_references: bool,
-) -> P<Snapshot> {
+) -> Arc<Snapshot> {
     if let Some(old_program) = old_program
         && old_program.program.as_deref().is_some_and(|p| std::ptr::eq(p, program))
     {
-        return old_program.snapshot;
+        return Arc::clone(&old_program.snapshot);
     }
-    // Recycled: a watch session frees the snapshot it replaces (`Program::drop_replaced`).
-    let snapshot = P::new_recycled(Snapshot {
+    let snapshot = Snapshot {
         hash_with_text,
+        options: Some(program.options()),
         file_order: program.get_source_files().iter().map(|file| file.path().clone()).collect(),
         ..Default::default()
-    });
-    snapshot.options.set(Some(program.options()));
+    };
     snapshot.check_pending.set(program.options().no_check.is_true());
     let mut to = ToProgramSnapshot {
         program,
@@ -63,7 +62,7 @@ pub fn program_to_snapshot_with_options(
         to.handle_pending_emit();
         to.handle_pending_check();
     }
-    snapshot
+    Arc::new(to.snapshot)
 }
 
 // What computeProgramFileChanges' per-file function stores into the snapshot besides the file info and references.
@@ -81,7 +80,7 @@ struct FileChange {
 struct ToProgramSnapshot<'a> {
     program: &'a CompilerProgram,
     old_program: Option<&'a Program>,
-    snapshot: P<Snapshot>,
+    snapshot: Snapshot,
     include_ambient_references: bool,
     global_file_removed: bool,
     // Files of the old state that the new program does not have (compute_program_file_changes).
@@ -137,14 +136,15 @@ pub fn global_file_order_changed(old_snapshot: &Snapshot, new_snapshot: &Snapsho
 
 impl ToProgramSnapshot<'_> {
     // programtosnapshot.go:50
-    fn reuse_from_old_program(&self) {
+    fn reuse_from_old_program(&mut self) {
         if let Some(old_program) = self.old_program {
-            let old = old_program.snapshot;
+            let old = &old_program.snapshot;
             if self.snapshot.options().composite.is_true() {
                 self.snapshot
                     .latest_changed_dts_file
-                    .borrow_mut()
-                    .clone_from(&old.latest_changed_dts_file.borrow());
+                    .lock()
+                    .unwrap()
+                    .clone_from(&old.latest_changed_dts_file.lock().unwrap());
             }
             self.snapshot.build_info_emit_pending.set(old.build_info_emit_pending.get());
             // Copy old snapshot's changed files set
@@ -164,16 +164,14 @@ impl ToProgramSnapshot<'_> {
                 }
                 true
             });
-            self.snapshot.has_errors_from_old_state.set(old.has_errors.get());
-            self.snapshot.has_semantic_errors_from_old_state.set(old.has_semantic_errors.get());
+            self.snapshot.has_errors_from_old_state = old.has_errors.get();
+            self.snapshot.has_semantic_errors_from_old_state = old.has_semantic_errors.get();
             self.snapshot
                 .package_jsons_from_old_state
-                .borrow_mut()
-                .clone_from(&old.package_jsons.borrow());
+                .clone_from(&old.package_jsons.lock().unwrap());
             self.snapshot
                 .missing_package_jsons_from_old_state
-                .borrow_mut()
-                .clone_from(&old.missing_package_jsons.borrow());
+                .clone_from(&old.missing_package_jsons.lock().unwrap());
         } else {
             self.snapshot.build_info_emit_pending.set(self.snapshot.options().is_incremental());
         }
@@ -181,7 +179,7 @@ impl ToProgramSnapshot<'_> {
 
     // programtosnapshot.go:75
     fn compute_program_file_changes(&mut self) {
-        let old = self.old_program.map(|p| p.snapshot);
+        let old = self.old_program.map(|p| &*p.snapshot);
         let can_copy_semantic_diagnostics = old.is_some_and(|old| {
             !tsrs_tsoptions::compiler_options_affect_semantic_diagnostics(
                 Some(&old.options()),
@@ -209,7 +207,7 @@ impl ToProgramSnapshot<'_> {
                 == old.unwrap().options().skip_default_lib_check.is_true();
 
         let files = self.program.get_source_files();
-        let old_options = old.map(|old| old.options());
+        let old_options = old.map(Snapshot::options);
         let ambient_module_files_by_checker = AmbientModuleFilesByChecker::default();
         // Files of the old state that the new program does not have.
         let mut deleted_files: rustc_hash::FxHashSet<Path> = rustc_hash::FxHashSet::default();
@@ -544,23 +542,23 @@ impl ToProgramSnapshot<'_> {
             return;
         }
         if let Some(old_program) = self.old_program {
-            let snapshot = self.snapshot;
+            let snapshot = &self.snapshot;
+            let mut global_file_removed = false;
             for_each_deleted_file(
                 &old_program.snapshot.file_infos,
                 &snapshot.file_infos,
-                |file_path, old_info| self.handle_deleted_file(file_path, old_info),
+                |file_path, old_info| {
+                    snapshot.build_info_emit_pending.set(true);
+                    snapshot.changed_files_set.delete(file_path);
+                    snapshot.affected_files_pending_emit.delete(file_path);
+                    global_file_removed |= old_info.affects_global_scope;
+                },
             );
+            self.global_file_removed |= global_file_removed;
             if self.global_file_removed {
                 self.invalidate_global_scope();
             }
         }
-    }
-
-    fn handle_deleted_file(&mut self, file_path: &Path, old_info: &FileInfo) {
-        self.snapshot.build_info_emit_pending.set(true);
-        self.snapshot.changed_files_set.delete(file_path);
-        self.snapshot.affected_files_pending_emit.delete(file_path);
-        self.global_file_removed |= old_info.affects_global_scope;
     }
 
     fn invalidate_global_scope(&self) {

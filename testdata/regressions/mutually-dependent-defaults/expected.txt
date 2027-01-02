@@ -1,0 +1,2 @@
+left.ts(2,27): error TS2716: Type parameter 'T' has a circular default.
+right.ts(2,28): error TS2716: Type parameter 'U' has a circular default.

@@ -1337,12 +1337,11 @@ impl LanguageService {
             // Tolerate a nil import adder in untitled files.
             let mut import_adder: Option<Box<dyn ImportAdder>> = None;
             if !tspath::is_dynamic_file_name(file.file_name()) {
-                let view = self.get_prepared_auto_import_view(file, c)?;
+                let view = self.get_prepared_auto_import_view(file)?;
                 // Go checks the view for nil; a prepared view is never nil.
                 import_adder = Some(autoimport::new_import_adder(
                     ctx,
                     program,
-                    c,
                     file,
                     view,
                     self.format_options(),

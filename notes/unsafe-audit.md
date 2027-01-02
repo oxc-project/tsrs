@@ -66,11 +66,13 @@ are where a lifetime fix starts. Each is one safe API, not many unsafe blocks.
   - **Left: `Program::drop_replaced` / `free_replaced` for the incremental snapshot.** A snapshot is a `P` shared with
     the program that reuses it; the two free only the snapshot now.
 - **Checker handles (`CheckerHandle::from_raw` and its derefs, `checkerPool::create_release`,
-  `get_persistent_checker`, `View::checker`, the API's `node_index_table` / `encode_source_file`).** A handle borrows
+  `get_persistent_checker`, the API's `node_index_table` / `encode_source_file`).** A handle borrows
   its pool (`CheckerHandle<'pool>`), so dropping an owned pool while a checker is held no longer compiles, and the
   built-in pool owns its `Box<[CheckerSlot]>`: the slice's `Box::leak` and the `PoolState::drop` block and
   `Box::from_raw` that freed it are gone. Whether an external pool's checker is held is still enforced at run time
   (docs/LSP.md "Memory management"), not by the type.
+  - **Done for `View::checker`.** The auto-import view kept the checker's address and handed out `&mut Checker` from
+    `&self`. Its methods and the import adder's take the caller's checker now.
 - **Allocations #638 covered.** #638 was closed without merging, so each was decided on its own:
   - Gone: the background worker pool and timer state are plain `static`s, and
     `IncludeProcessor::get_reference_location` shares each location as an `Arc`.

@@ -384,7 +384,6 @@ fn import_adder_edits(
         source_file,
         project_id,
         program,
-        &mut checker,
         preferences.module_specifier_preferences(),
     );
     let format = tsrs_ls::Host::get_preferences(working.as_ref(), source_file.file_name())
@@ -392,7 +391,6 @@ fn import_adder_edits(
     let mut adder = tsrs_ls::autoimport::new_import_adder(
         &ctx,
         program,
-        &mut checker,
         source_file,
         view,
         format,
@@ -400,7 +398,7 @@ fn import_adder_edits(
         preferences,
     );
     for (symbol, valid) in symbols {
-        adder.add_import_from_exported_symbol(symbol, valid);
+        adder.add_import_from_exported_symbol(&mut checker, symbol, valid);
     }
     if !adder.has_fixes() {
         return Ok(Value::Array(Vec::new()));

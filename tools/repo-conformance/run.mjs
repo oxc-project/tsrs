@@ -760,10 +760,21 @@ async function discover(count, shards, out) {
     try {
         const env = childEnv(path.join(temp, "home"), path.join(temp, "cache"));
         await mapLimit(selected, 16, async (r) => {
-            const result = await runAsync(
-                ["git", "ls-remote", `https://github.com/${r.repository}.git`, `refs/heads/${r.branch}`],
-                { env, timeout: 60 },
-            );
+            let result;
+            for (let attempt = 1; ; attempt++) {
+                try {
+                    result = await runAsync(
+                        ["git", "ls-remote", `https://github.com/${r.repository}.git`, `refs/heads/${r.branch}`],
+                        { env, timeout: 60 },
+                    );
+                    break;
+                } catch (error) {
+                    if (attempt === 3) throw error;
+                    const delay = 5 * 2 ** (attempt - 1);
+                    console.error(`${error.message.trim()} (attempt ${attempt}/3); retrying in ${delay}s`);
+                    await sleep(delay * 1000);
+                }
+            }
             const sha = result.stdout.trim().split(/\s+/)[0];
             requireValue(SHA.test(sha), `Could not resolve ${r.repository} ${r.branch}`);
             r.commit = sha;

@@ -1,4 +1,5 @@
 use rustc_hash::FxHashSet;
+use std::fmt::Write as _;
 use std::rc::Rc;
 use tsrs_ast::{
     self as ast, CommentRange, FileReference, Kind, ModifierFlags, Node, NodeFlags, NodeList,
@@ -18,7 +19,7 @@ use crate::completions::{get_switched_type, is_equality_operator_kind};
 use crate::findallreferences::{RefInfo, get_range_of_node};
 use crate::languageservice::LanguageService;
 use crate::lsformat::get_range_of_enclosing_comment;
-use crate::lsutil::{self, QuotePreference, UserPreferences};
+use crate::lsutil::{self, UserPreferences};
 use crate::spanmap::{Feature, Fidelity};
 
 // utilities.go:26 (strings.NewReplacer("'", `\'`, `\"`, `"`): one left-to-right pass)
@@ -455,17 +456,47 @@ impl LanguageService {
 // utilities.go:309
 pub fn quote(file: P<SourceFile>, preferences: &UserPreferences, text: &str) -> String {
     // Editors can pass in undefined or empty string - we want to infer the preference in those cases.
-    let quote_preference = lsutil::get_quote_preference(file, preferences);
-    let mut quoted = tsrs_core::json::marshal_indent(
-        &tsrs_core::json::Value::String(text.to_string()),
-        "", /*prefix*/
-        "", /*indent*/
-    )
-    .unwrap_or_default();
-    if quote_preference == QuotePreference::Single {
-        quoted = format!("'{}'", quote_replacer_replace(stringutil::strip_quotes(&quoted)));
+    lsutil::quote_string(text, lsutil::get_quote_preference(file, preferences).quote_char())
+}
+
+pub fn escape_json_string(text: &str, quote: tsrs_printer::QuoteChar) -> String {
+    let escaped = map_lone_surrogates(text, |part| {
+        let quoted = tsrs_core::json::marshal_indent(
+            &tsrs_core::json::Value::String(part.to_string()),
+            "",
+            "",
+        )
+        .unwrap_or_default();
+        stringutil::strip_quotes(&quoted)
+            .replace('\u{2028}', r"\u2028")
+            .replace('\u{2029}', r"\u2029")
+    });
+    if quote == tsrs_printer::QuoteChar::SingleQuote {
+        quote_replacer_replace(&escaped)
+    } else {
+        escaped
     }
-    quoted
+}
+
+// mapLoneSurrogates applies f to the text between the lone surrogates in s and
+// writes each lone surrogate as a \uXXXX escape, as JSON.stringify does, since
+// neither JSON nor LSP can carry one as raw text.
+// utilities.go:328
+pub fn map_lone_surrogates(s: &str, f: impl Fn(&str) -> String) -> String {
+    let mut b = String::new();
+    let mut start = 0;
+    let mut i = 0;
+    while i < s.len() {
+        let (ch, size) = stringutil::decode_js_string_rune_bytes(&s.as_bytes()[i..]);
+        if stringutil::is_surrogate(ch) {
+            b.push_str(&f(&stringutil::js_string_for_display(&s[start..i])));
+            let _ = write!(b, "\\u{ch:04x}");
+            start = i + size;
+        }
+        i += size;
+    }
+    b.push_str(&f(&stringutil::js_string_for_display(&s[start..])));
+    b
 }
 
 // utilities.go:319
@@ -950,7 +981,10 @@ pub fn get_adjusted_location_for_declaration(
         Kind::ClassDeclaration | Kind::FunctionDeclaration => {
             // for class and function declarations, use the `default` modifier
             // when the declaration is unnamed.
-            node.modifier_nodes().iter().copied().find(|_| node.kind() == Kind::DefaultKeyword)
+            node.modifier_nodes()
+                .iter()
+                .copied()
+                .find(|modifier| modifier.kind() == Kind::DefaultKeyword)
         }
         Kind::ClassExpression => {
             // for class expressions, use the `class` keyword when the class is unnamed
@@ -1564,12 +1598,13 @@ pub fn find_preceding_matching_token(
     let matching_token_text = scanner::token_to_string(matching_token_kind);
     // Text-scan based fast path - can be bamboozled by comments and other trivia, but often provides
     // a good, fast approximation without too much extra work in the cases where it fails.
-    let text = source_file.text();
-    let Some(best_guess_index) = text.rfind(matching_token_text) else {
+    let preceding_text = &source_file.text()
+        [..token.pos().expect_source("parsed tokens have source positions") as usize];
+    let Some(best_guess_index) = preceding_text.rfind(matching_token_text) else {
         return None; // if the token text doesn't appear in the file, there can't be a match - super fast bail
     };
     // we can only use the textual result directly if we didn't have to count any close tokens within the range
-    let close_index = text.rfind(close_token_text);
+    let close_index = preceding_text.rfind(close_token_text);
     if close_index.is_none_or(|close_index| close_index < best_guess_index) {
         let node_at_guess = astnav::find_preceding_token(
             source_file,
@@ -1894,14 +1929,16 @@ pub fn get_contextual_type_from_parent_or_ancestor_type_node(
 // utilities.go:1394
 pub fn get_ancestor_type_node(node: P<Node>) -> Option<P<Node>> {
     let mut last_type_node: Option<P<Node>> = None;
+    // A heritage clause element such as Base<T> is an ExpressionWithTypeArguments,
+    // and its type arguments are written in a type position.
+    let is_type_node =
+        |n: P<Node>| ast::is_type_node(n) || ast::is_expression_with_type_arguments(n);
     ast::find_ancestor(node, |n| {
-        if ast::is_type_node(n) {
+        if is_type_node(n) {
             last_type_node = Some(n);
         }
         let parent = n.parent().unwrap();
-        !ast::is_qualified_name(parent)
-            && !ast::is_type_node(parent)
-            && !ast::is_type_element(parent)
+        !ast::is_qualified_name(parent) && !is_type_node(parent) && !ast::is_type_element(parent)
     });
     last_type_node
 }

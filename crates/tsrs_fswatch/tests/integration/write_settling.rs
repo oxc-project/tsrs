@@ -68,6 +68,41 @@ fn write_settling() {
     callbacks_wait_for_the_close();
     an_unclosed_file_stops_holding_after_the_idle_time();
     a_file_kept_open_holds_once();
+    a_file_moved_or_deleted_while_open_stops_holding();
+}
+
+// The writer closes the file under its new name, or without an event once it is deleted.
+fn a_file_moved_or_deleted_while_open_stops_holding() {
+    for delete in [false, true] {
+        let dir = temp_dir(if delete { "delete-open" } else { "move-open" });
+        let file = dir.join("a.ts");
+        let temporary = dir.join("a.ts.tmp");
+        let (recorder, watch) = watch(&dir, &file);
+        std::thread::sleep(Duration::from_millis(700));
+
+        let mut f = std::fs::File::create(&temporary).unwrap();
+        f.write_all(b"export const a = 1;\n").unwrap();
+        f.flush().unwrap();
+        if delete {
+            std::fs::write(&file, "export const a = 1;\n").unwrap();
+            std::fs::remove_file(&temporary).unwrap();
+        } else {
+            std::fs::rename(&temporary, &file).unwrap();
+        }
+        drop(f);
+        let done = Instant::now();
+
+        let seen = recorder.wait_for(1, Duration::from_secs(5));
+        let (at, content) = seen.first().expect("the change was seen");
+        assert_eq!(content, "export const a = 1;\n");
+        assert!(
+            at.saturating_duration_since(done) < Duration::from_millis(700),
+            "fired {:?} after the file was moved or deleted (delete: {delete})",
+            at.saturating_duration_since(done)
+        );
+        let _ = watch.close();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 fn callbacks_wait_for_the_close() {

@@ -8,7 +8,7 @@ use tsrs_module::packagejson::json::{self, Json};
 #[test]
 fn range_dependencies_stops_across_groups() {
     let fields = parse(
-        r#"{
+        br#"{
             "dependencies": {"b": "2", "a": "1"},
             "devDependencies": {"c": "3"},
             "peerDependencies": {"d": "4"},
@@ -48,7 +48,7 @@ fn member<'a>(value: &'a Json, name: &str) -> &'a Json {
 #[test]
 fn test_expected() {
     let p = parse(
-        r#"{
+        br#"{
 		"name": "test",
 		"version": 2,
 		"exports": null
@@ -80,7 +80,7 @@ fn test_expected() {
 #[test]
 fn test_exports() {
     let e = parse(
-        r##"{
+        br##"{
 		"imports": {
 			"#foo": {
 				"import": "./foo.ts"
@@ -139,15 +139,13 @@ fn test_json_value() {
 	}"#,
     )
     .unwrap();
-    let get = |name: &str| JSONValue::from_json(member(&raw, name));
+    let get = |name: &str| JSONValue::from_json(member(&raw, name)).unwrap();
 
     assert_eq!(get("private").data, JSONData::Boolean(true));
     assert!(!get("private").is_falsy());
     assert!(get("false").is_falsy());
     assert_eq!(get("name").data, JSONData::String("test".to_string()));
     assert_eq!(get("version").data, JSONData::Number(2.0));
-    // Go compares the float64 against an int-typed zero, so numbers are never falsy.
-    assert!(!JSONValue::from_json(&Json::Number(0.0)).is_falsy());
 
     let exports = get("exports");
     assert_eq!(exports.type_(), JSONValueType::Object);
@@ -166,9 +164,29 @@ fn test_json_value() {
 }
 
 #[test]
+fn test_json_value_is_falsy() {
+    for (text, falsy) in [
+        ("0", true),
+        ("-0", true),
+        ("0.0", true),
+        ("1", false),
+        ("-0.5", false),
+        ("null", true),
+        ("false", true),
+        (r#""""#, true),
+        (r#""0""#, false),
+        ("[]", false),
+        ("{}", false),
+    ] {
+        let value = JSONValue::from_json(&json::parse(text).unwrap()).unwrap();
+        assert_eq!(value.is_falsy(), falsy, "{text}");
+    }
+}
+
+#[test]
 fn test_parse() {
     let got = parse(
-        r#"{
+        br#"{
 				"name": "test-package",
 				"name": "test-package",
 				"version": "1.0.0"
@@ -185,7 +203,7 @@ fn test_parse() {
     );
 
     let got = parse(
-        r#"{
+        br#"{
 				"name": "test-package",
 				"typescript": {
 					"contentMapper": { "exec": ["mapper"], "dynamicConfig": true, "outputExtensions": { ".astro": ".js" } }
@@ -209,17 +227,17 @@ fn test_parse() {
         }
     );
 
-    let got = parse(r#"{ "name": "test-package", "typescript": "invalid" }"#).unwrap();
+    let got = parse(br#"{ "name": "test-package", "typescript": "invalid" }"#).unwrap();
     assert_eq!(got, Fields { name: expected_of("test-package".to_string()), ..Default::default() });
 }
 
 #[test]
 fn test_parse_errors_and_dependencies() {
-    assert!(parse("[]").is_err());
-    assert!(parse("{").is_err());
-    assert_eq!(parse("null").unwrap(), Fields::default());
+    parse(b"[]").unwrap_err();
+    parse(b"{").unwrap_err();
+    assert_eq!(parse(b"null").unwrap(), Fields::default());
 
-    let got = parse(r#"{ "dependencies": { "a": "1", "b": "2" }, "peerDependencies": { "c": 1 }, "devDependencies": { "d": "1", "d": "2" } }"#).unwrap();
+    let got = parse(br#"{ "dependencies": { "a": "1", "b": "2" }, "peerDependencies": { "c": 1 }, "devDependencies": { "d": "1", "d": "2" } }"#).unwrap();
     assert!(got.dependencies.valid);
     assert!(got.has_dependency("a"));
     assert!(!got.peer_dependencies.valid);

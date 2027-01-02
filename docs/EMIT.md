@@ -20,8 +20,8 @@ execute/tsc.go  performCompilation / performIncrementalCompilation (incremental/
        ├ Program.Emit(EmitOptions{WriteFile})         compiler/program.go:1875
        │   ├ HandleNoEmitOptions (noEmit / noEmitOnError)
        │   ├ getSourceFilesToEmit -> sourceFileMayBeEmitted        (emitter.rs)
-       │   └ per file, in parallel (work group): newEmitHost (acquires and locks the file's checker),
-       │     outputpaths.GetOutputPathsFor, emitter.emit():
+       │   └ per checker group (files last first; per file when single-threaded): newEmitHost (acquires and
+       │     locks the file's checker), outputpaths.GetOutputPathsFor, emitter.transform(), then emitter.print():
        │       ├ emitJSFile:  getScriptTransformers chain -> printer.NewPrinter -> printSourceFile
        │       │     metadata? -> typeEraser -> importElision? -> runtimeSyntax -> legacyDecorators?
        │       │     -> jsx? -> estransforms.GetESTransformer(target) -> useStrict -> module transformer
@@ -63,20 +63,22 @@ closure captures the `P<XTransformer>` (`&self` methods, `Cell`/`RefCell` fields
 
 ### Checker access
 
-Go's `newEmitHost` locks the file's checker for the whole emit of that file. Rust lends the
-checker to a `CheckerSlot` for the whole `emitter.emit()` (transform + print, JS + declarations), and `Resolver`
-borrows it per call, the mechanism `get_declaration_diagnostics` already uses.
+Go's `newEmitHost` locks the file's checker while `emitter.transform()` runs the JS and declaration
+transformers; `emitter.print()` prints and writes without it. Rust lends the checker to a `CheckerSlot` for the
+whole transform, and `Resolver` borrows it per call, the mechanism `get_declaration_diagnostics` already uses.
 
 ### Threading
 
-`Program::emit` (`tsrs_compiler/src/program_emit.rs`) runs one emit pass per
-checker group on the checker threads (`for_each_checker_group_do` over the files to emit, files in program order
-within a group), like `get_declaration_diagnostics`. Each file's `EmitResult` goes into a slot indexed by its
-position in the emit list, and `combine_emit_results` runs in input order, which is Go's observable order. With an
-external checker pool (the project system), files take their checker from the pool one by one, as in Go. A fresh
-text writer is created per file (Go pools them; the output is the same); emit contexts come from
-`get_emit_context()`. `EmitOptions.write_file` is a `&(dyn Fn(&str, &str, &mut WriteFileData) -> Result<(),
-String> + Sync)`, since it is called from the checker threads.
+`Program::emit` (`tsrs_compiler/src/program_emit.rs`) transforms the files of each checker in one task, as Go does
+(microsoft/TypeScript#64922): the groups run on the checker threads (`for_each_checker_group_do`, Go's
+`groupFilesByChecker`), each in reverse program order, the order of Go's single-threaded work group, so that one
+checker gives the same output whether or not the program is single-threaded. Each transformed file is then printed and
+written on the worker pool. Single-threaded programs transform and print file by file, last first. Each file's
+`EmitResult` goes into a slot indexed by its position in the emit list, and `combine_emit_results` runs in input
+order, which is Go's observable order. With an external checker pool (the project system), files take their checker
+from the pool one by one, as in Go. A fresh text writer is created per file (Go pools them; the output is the same);
+emit contexts come from `get_emit_context()`. `EmitOptions.write_file` is a `&(dyn Fn(&str, &str, &mut WriteFileData)
+-> Result<(), String> + Sync)`, since it is called from the checker threads.
 
 ### Arena and regions
 
@@ -99,7 +101,7 @@ which creates missing directories (iovfs `write_file_ensuring_dir`); the harness
 in-memory test FS. `Program::emit` is called by the CLI (`tsrs_execute::tsc::emit`, unless `--listFilesOnly`;
 under `noEmit` it returns early in `handle_no_emit_options`), by the incremental builder for shape signatures
 (`EmitOnlyBuilderSignature`, `tsrs_incremental`), by the Node API (`emit`, emit to string / selected files,
-`transpile`) and by the harness under `--baselines js`.
+`transpile`) and by the conformance harness, for every test.
 
 ### Source maps
 
@@ -134,9 +136,9 @@ checker count and input order; see [the remaining history dependencies](../notes
 ### Incremental programs
 
 The CLI runs `performIncrementalCompilation` for incremental
-projects (reads and writes `.tsbuildinfo`, described below). The `--baselines js` harness wraps the `@incremental` test
+projects (reads and writes `.tsbuildinfo`, described below). The conformance harness wraps the `@incremental` test
 variants in `incremental.NewProgram` like Go's `createProgram` (with `testBuildInfoReader`), through
-`compiler.ProgramLike`; the default mode keeps the plain program.
+`compiler.ProgramLike`.
 
 ## Incremental compilation and builds
 
@@ -152,8 +154,23 @@ variants in `incremental.NewProgram` like Go's `createProgram` (with `testBuildI
 order with Go's `omitzero` rules (nil vs empty kept where Go distinguishes them, e.g. `fileInfos: []`) and the
 tuple encodings of the custom `MarshalJSON`s; unmarshaling follows the `UnmarshalJSON` fallbacks.
 
-The default CLI format follows Go. Fast mode (`--fast` or `TSRS_FAST=1`) records its checker-history and
-lazy-member settings in `tsrsPerformance`; canonical CLI diagnostics also record `tsrsCanonicalCheckSignature`
+The default CLI format follows Go, plus `tsrsVersion`, the tsrs build that wrote the file: its release, the
+TypeScript commit it ports and the tsrs commit (`crates/tsrs_incremental/build.rs`), as in
+`7.1.0-beta.tsrs9+ts.0b0aeb31e416.git.e892b722499b`. A different or missing `tsrsVersion` is handled like a different
+`version`: the reader starts without the old state, and `--build --verbose` reports the two builds as the output's and
+the current version. The tsrs commit comes from the `.cargo_vcs_info.json` that `cargo package` writes, or else from
+Git when HEAD is a tsrs commit (it holds `crates/tsrs_incremental` and the tsrs workspace), never from another
+project's repository that holds a copy of the crate. Loose and packed refs, reftable, linked worktrees, detached HEAD,
+shallow clones, submodules and separate Git folders all name their commit, and a new commit reruns the build script.
+Uncommitted edits keep their commit's `tsrsVersion`. A build that cannot name its commit, or cannot tell when it
+changes, ends `tsrsVersion` in `.unknown` and reuses no `.tsbuildinfo`, not even its own, since another such build of
+the same release would write the same value: a source archive without Git or package metadata, a package of
+uncommitted files, Git older than 2.31, and HEAD on a branch that is a symbolic ref to another branch.
+`--build --verbose` then says the project is out of date because its `tsrsVersion` names no commit, instead of TS6381,
+which would show that version as both the output's and the current one.
+
+Fast mode (`--fast` or `TSRS_FAST=1`) records its checker history, lazy members and
+union traversal order in `tsrsPerformance`. Canonical CLI diagnostics also record `tsrsCanonicalCheckSignature`
 for safe warm reuse, and `tsrsInterfaceFiles`, the files that declare an interface: editing a file that declares
 none before or after keeps the other files' cached merged-interface diagnostics. The reader rejects caches with
 incompatible settings in either direction, including in non-incremental `--build` projects. Switching modes can
@@ -164,11 +181,11 @@ therefore require a fresh check. API builds omit both. See
 ### Version
 
 The tsbuildinfo `version` is `core::version()` as in Go. Go's release builds stamp it with ldflags
-(the matching npm package built from the pinned commit: `7.1.0-beta`); tsrs reads `TSRS_TS_VERSION` at build time for
-the same purpose (source default `7.1.0-beta`). Matching versions allow reuse when the diagnostic policy is also
+(the matching npm package built from the pinned commit: `7.1.2`); tsrs reads `TSRS_TS_VERSION` at build
+time for the same purpose (source default `7.1.2`). Matching versions allow reuse when the diagnostic policy is also
 compatible; fast mode rejects untagged reference caches and tsrs with the reference defaults rejects fast-mode caches.
 Different versions simply rebuild from scratch, as in Go. Release
-builds stamp `[workspace.metadata.typescript] nightly` (Cargo.toml), which now names the matching prerelease package;
+builds stamp `[workspace.metadata.typescript] nightly` (Cargo.toml), which names the matching nightly package;
 release.yml checks that it was built from
 the pinned commit (or a later one that changes nothing under tsc/) and that the binaries report it.
 
@@ -190,6 +207,11 @@ transformed file is then printed and written on the rayon worker pool, at most 4
 ### Build concurrency
 
 `--builders N` sets the builder count: four by default, one under `--singleThreaded`, with a minimum of one.
+With `--fast` the default comes from the machine and each project's checker count from the cores and its size
+(`fast_build_builders`, `fast_build_checkers` in `crates/tsrs_compiler/src/checkerpool.rs`); a builder then waits
+to start a project until the checkers estimated for the projects being built fit in twice the core count
+([measurements](../notes/perf-build-fast-defaults.md)). An explicit `--builders` or `--checkers` turns this sizing off:
+the other count stays at four and no project waits.
 Builders take projects from Go's `Order()`, wait for upstream tasks and buffer their output. The reporter
 prints those buffers in the same order. Completion signals use a mutex and condition variable; task state,
 host caches and reporter types preserve the cross-thread ownership contract. A panicking builder releases
@@ -202,7 +224,7 @@ builder counts 1, 4 and 8, dependency errors, cycles, `--stopBuildOnErrors`, `--
 
 Non-watch CLI builds free each completed program and its private arenas, with at most four outstanding frees.
 Diagnostics retain detached source text for later reporting, while shared declaration and JSON files remain
-owned by their cache generations. API builds also free finished programs' heap data with `free_unshared_program`
+owned by their cache generations. API builds also drop finished programs (`Arc<Program>`), which frees their heap data,
 and release their arenas with the orchestrator's task regions.
 
 ### Shape signatures
@@ -221,6 +243,15 @@ harness (`crates/tsrs_execute/tests/integration/tsctests`, part of the crate's i
 output sanitizer of `tsctests/sys.go`. Watch scenarios (`tscWatch/`, `tsbuildWatch/`) drive the watcher through
 Go's mock watch backend (`tsctests/mockwatch.rs`); content-mapper scenarios use the in-process test mappers of
 `tsrs_contentmappertest`.
+
+CI's workspace tests dump the scenarios first and set `TSCTESTS_REQUIRE_DUMP`, so the test fails without them. Every
+scenario must give Go's reference baseline byte for byte, except those listed with a reason in
+`tsctests/known-failures.txt`; the test also fails when a listed scenario passes, so the list cannot go stale. Each
+scenario runs in a child process of the test binary: thread arenas are never freed, and the 772 scenarios in one
+process ran out of the compressed-pointer address range on Linux. The Go unit tests of the same package (outside the
+scenario tables) are ported in `watch_shallow_test.rs`, `watcher_race_test.rs`, `watch_test.rs` and
+`cancellation_test.rs`, except the ones those files and [the content-mapper note](../notes/contentmappers.md#not-ported-recorded-not-silently-dropped)
+list as not ported.
 
 ## Validation
 

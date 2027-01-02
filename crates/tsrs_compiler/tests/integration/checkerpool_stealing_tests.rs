@@ -1,5 +1,7 @@
 use std::sync::Mutex;
-use tsrs_compiler::checkerpool::{FileQueue, heavy_files_first, import_depths, queues_next};
+use tsrs_compiler::checkerpool::{
+    FileQueue, heavy_files_first, import_depths, pin_touched, queues_next,
+};
 
 /// Owners taking from the front and thieves from the back of the same queues must hand out every position exactly
 /// once: a lost position is a file that is never checked (missing diagnostics), a repeated one is checked twice.
@@ -89,6 +91,32 @@ fn without_stealing_a_checker_keeps_its_own_files_in_order() {
         std::iter::from_fn(|| queues_next(&queues, 0, false, 0, &mut slot, None)).collect();
     assert_eq!(order, vec![(0, false), (2, false), (4, false)]);
     assert_eq!(queues[1].remaining(), 2);
+}
+
+/// A file its checker has worked on (a query, emit) stays with that checker: its queue is its owner's up to the last
+/// such file, in the queue's order, and thieves take only what follows. A queue without one keeps its pinned deep files.
+#[test]
+fn files_a_checker_has_worked_on_stay_with_it() {
+    let positions = vec![vec![7, 3, 9, 1, 5], vec![2, 4], vec![0, 6, 8]];
+    let mut pinned = vec![0, 1, 2];
+    pin_touched(&positions, &mut pinned, |i| i == 9 || i == 0);
+    assert_eq!(pinned, vec![3, 1, 2]);
+
+    let weight = |_: u32| 1;
+    let queues: Vec<FileQueue> = positions
+        .into_iter()
+        .zip(pinned)
+        .map(|(p, pinned)| FileQueue::new(p, pinned, weight))
+        .collect();
+    // Checker 1 runs its two files, then steals from the back of the busiest queue down to the pinned files only.
+    let mut slot = usize::MAX;
+    let order: Vec<(usize, bool)> =
+        std::iter::from_fn(|| queues_next(&queues, 1, true, 0, &mut slot, None)).collect();
+    assert_eq!(order, vec![(2, false), (4, false), (5, true), (1, true), (8, true)]);
+    let mut slot = usize::MAX;
+    let owner: Vec<(usize, bool)> =
+        std::iter::from_fn(|| queues_next(&queues[..1], 0, false, 0, &mut slot, None)).collect();
+    assert_eq!(owner, vec![(7, false), (3, false), (9, false)]);
 }
 
 /// The heavy files move to the front, heaviest first; everything else keeps its (program) order, so the back of the

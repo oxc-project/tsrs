@@ -4,10 +4,9 @@
 // Usage:
 //   # server: built from ts-ref at the workspace pin (Cargo.toml [workspace.metadata.typescript].commit)
 //   (cd ts-ref/tsc && GOWORK=off go build -o /tmp/tsgo/tsc ./cmd/tsc)
-//   # client: the JavaScript API client of the same source (the pinned npm package)
-//   pnpm --dir /tmp/tsoracle add typescript@7.1.0-beta
-//   TSRS_CODEC_TSC=/tmp/tsgo/tsc TSRS_CODEC_ORACLE=/tmp/tsoracle/node_modules/typescript \
-//     node crates/tsrs_api_codec/gen/oracle.mjs
+//   # client: the JavaScript API client of the same source (the SDK copy in npm/tsrs, compiled)
+//   node npm/build.mjs --sdk-only
+//   TSRS_CODEC_TSC=/tmp/tsgo/tsc TSRS_CODEC_ORACLE=npm/tsrs node crates/tsrs_api_codec/gen/oracle.mjs
 //
 // The script refuses to run unless ts-ref is checked out at the pin (or TSRS_CODEC_COMMIT during an in-progress
 // source upgrade) and TSRS_CODEC_TSC is set, and records the
@@ -26,7 +25,7 @@ import { execFileSync } from "node:child_process";
 const crateRoot = path.resolve(import.meta.dirname, "..");
 const oracle = process.env.TSRS_CODEC_ORACLE;
 if (!oracle) {
-    console.error("set TSRS_CODEC_ORACLE to an installed typescript@7.1.0-beta package directory");
+    console.error("set TSRS_CODEC_ORACLE to the compiled SDK package directory (npm/tsrs)");
     process.exit(2);
 }
 const tsc = process.env.TSRS_CODEC_TSC;
@@ -105,8 +104,8 @@ for (const [name] of fixtures) {
     manifest.print[`${name}.client`] = printTo(`${name}.client`, fs.readFileSync(path.join(goldenDir, `${name}.client.bin`)));
 }
 const f = await imp("dist/ast/factory.generated.js");
-const { SyntaxKind: K } = await imp("dist/enums/syntaxKind.enum.js");
-const { TokenFlags } = await imp("dist/enums/tokenFlags.enum.js");
+const { SyntaxKind: K } = await imp("enums/syntaxKind.js");
+const { TokenFlags } = await imp("enums/tokenFlags.js");
 const id = t => f.createIdentifier(t);
 const kw = k => f.createKeywordTypeNode(k);
 const synthetic = {

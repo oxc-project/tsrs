@@ -88,6 +88,7 @@ pub struct DeclarationTransformer {
     pub(crate) cjs_export_assignment_name: Cell<Option<P<Node>>>, // tracks the name node used for `export =` in CJS module.exports assignments
     pub(crate) declare_stripping_visitor: OnceCell<ast::NodeVisitor>,
     pub(crate) in_class_expression_declaration: Cell<bool>, // true when serializing members of a class expression kept as a class declaration
+    pub(crate) shape_text: Cell<bool>, // tsrs-only: `DeclarationTransformer::emit_shape_text`
 }
 
 impl DeclarationTransformer {
@@ -139,6 +140,13 @@ impl DeclarationTransformer {
     }
 }
 
+// transform.go:547
+pub(crate) struct SavedDiagnosticContext {
+    pub(crate) diagnostic_context: SymbolAccessibilityDiagnosticContext,
+    pub(crate) error_name_node: Option<P<Node>>,
+    pub(crate) suppress_new_diagnostic_contexts: bool,
+}
+
 // transform.go:215
 pub(crate) const DECLARATION_EMIT_NODE_BUILDER_FLAGS: nodebuilder::Flags =
     nodebuilder::Flags::MultilineObjectLiterals
@@ -176,7 +184,7 @@ pub type GetIsolatedDeclarationError = Rc<dyn Fn(&mut Checker, P<Node>) -> P<Dia
 pub struct SymbolTrackerSharedState {
     pub(crate) late_marked_statements: RefCell<Vec<P<Node>>>,
     pub(crate) diagnostics: RefCell<Vec<P<Diagnostic>>>,
-    pub(crate) get_symbol_accessibility_diagnostic: RefCell<GetSymbolAccessibilityDiagnostic>,
+    pub(crate) diagnostic_context: RefCell<SymbolAccessibilityDiagnosticContext>,
     pub(crate) error_name_node: Cell<Option<P<Node>>>,
     pub(crate) isolated_declarations: bool,
     pub(crate) strip_internal: bool,
@@ -197,6 +205,17 @@ pub struct SymbolAccessibilityDiagnostic {
     pub(crate) error_node: Option<P<Node>>,
     pub(crate) diagnostic_message: &'static Message,
     pub(crate) type_name: Option<P<Node>>,
+}
+
+// diagnostics.go:738
+// symbolAccessibilityDiagnosticContext describes how to produce a symbol accessibility diagnostic
+// for the declaration currently being emitted. Diagnostics are rarely reported, so for the common
+// node-based contexts the selector closure is only created once a diagnostic is actually needed.
+#[derive(Clone, Default)]
+pub(crate) struct SymbolAccessibilityDiagnosticContext {
+    pub(crate) node: Option<P<Node>>,
+    pub(crate) for_node_name: bool,
+    pub(crate) custom: Option<GetSymbolAccessibilityDiagnostic>,
 }
 
 // supplementalreferences.go:12

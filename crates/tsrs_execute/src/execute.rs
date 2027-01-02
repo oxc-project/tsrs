@@ -4,12 +4,12 @@
 use std::sync::Arc;
 
 use tsrs_ast::new_compiler_diagnostic;
-use tsrs_compiler::{ProgramOptions, new_cached_fs_compiler_host, new_program};
+use tsrs_compiler::{Context, ProgramOptions, new_cached_fs_compiler_host, new_program};
 use tsrs_core::P;
 use tsrs_core::tspath;
 use tsrs_diagnostics as diagnostics;
 use tsrs_tsoptions::{self as tsoptions, CompilerOptionsValue, ParseConfigHost, ParsedCommandLine};
-use tsrs_vfs::FS;
+use tsrs_vfs::{FS, listingvfs};
 
 use crate::tsc::{
     self, CommandLineResult, CompileTimes, EmitInput, ExitStatus, ExtendedConfigCache, System,
@@ -21,11 +21,33 @@ use crate::tsc::{
 pub struct SysParseConfigHost {
     sys: &'static dyn System,
     fs: Arc<dyn FS>,
+    listings: Option<Arc<listingvfs::FS<Arc<dyn FS>>>>,
 }
 
 /// The config parse host for `sys` (leaked: tsoptions keeps it for the parsed command line's lifetime).
 pub fn parse_config_host(sys: &'static dyn System) -> &'static SysParseConfigHost {
-    Box::leak(Box::new(SysParseConfigHost { sys, fs: sys.fs() }))
+    Box::leak(Box::new(SysParseConfigHost { sys, fs: sys.fs(), listings: None }))
+}
+
+/// The config parse host of a command that is not a build.
+///
+/// tsrs-only (notes/perf-windows-directory-listings.md): on Windows, config parsing and program construction share the
+/// directories they read. Watch mode calls `stop_sharing_listings` before it starts.
+fn one_shot_parse_config_host(sys: &'static dyn System) -> &'static SysParseConfigHost {
+    if !cfg!(windows) {
+        return parse_config_host(sys);
+    }
+    let listings = Arc::new(listingvfs::from(sys.fs()));
+    let fs: Arc<dyn FS> = Arc::<listingvfs::FS<_>>::clone(&listings);
+    Box::leak(Box::new(SysParseConfigHost { sys, fs, listings: Some(listings) }))
+}
+
+impl SysParseConfigHost {
+    fn stop_sharing_listings(&self) {
+        if let Some(listings) = &self.listings {
+            listings.disable();
+        }
+    }
 }
 
 impl ParseConfigHost for SysParseConfigHost {
@@ -44,16 +66,24 @@ fn not_supported(sys: &dyn System, what: &str) -> CommandLineResult {
     CommandLineResult { watcher: None, status: ExitStatus::NotImplemented }
 }
 
-pub fn command_line(sys: &'static dyn System, command_line_args: Vec<String>) -> CommandLineResult {
-    command_line_with_testing(sys, command_line_args, None)
+pub fn command_line(
+    ctx: &Context,
+    sys: &'static dyn System,
+    command_line_args: Vec<String>,
+) -> CommandLineResult {
+    command_line_with_testing(ctx, sys, command_line_args, None)
 }
 
-// tsc.go:56 CommandLine(ctx, sys, commandLineArgs, testing)
+// tsc.go:53 CommandLine(ctx, sys, commandLineArgs, testing)
 pub fn command_line_with_testing(
+    ctx: &Context,
     sys: &'static dyn System,
     command_line_args: Vec<String>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
+    if ctx.is_canceled() {
+        return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
+    }
     if let Some(first) = command_line_args.first() {
         match tsrs_core::stringutil::go_strings_to_lower(first).as_str() {
             "-b" | "--b" | "-build" | "--build" => {
@@ -63,7 +93,7 @@ pub fn command_line_with_testing(
                 if tsrs_core::NO_THREADS {
                     command.compiler_options.single_threaded = tsrs_core::Tristate::True;
                 }
-                return tsc_build_compilation(sys, P::new(command), testing);
+                return tsc_build_compilation(ctx, sys, P::new(command), testing);
             }
             _ => {}
         }
@@ -125,13 +155,13 @@ pub fn command_line_with_testing(
         tsrs_compiler::set_max_memory_from_cli(bytes);
         args.drain(pos..pos + 2);
     }
-    let host = parse_config_host(sys);
+    let host = one_shot_parse_config_host(sys);
     let mut command = tsoptions::parse_command_line(&args, host);
     configure_performance(&command.raw);
     if tsrs_core::NO_THREADS {
         force_single_threaded(&mut command);
     }
-    tsc_compilation(sys, host, P::new(command), testing)
+    tsc_compilation(ctx, sys, host, P::new(command), testing)
 }
 
 fn configure_performance(raw: &CompilerOptionsValue) {
@@ -153,6 +183,7 @@ fn force_single_threaded(command: &mut ParsedCommandLine) {
 }
 
 fn tsc_compilation(
+    ctx: &Context,
     sys: &'static dyn System,
     host: &'static SysParseConfigHost,
     command_line: P<ParsedCommandLine>,
@@ -199,7 +230,7 @@ fn tsc_compilation(
         };
     }
 
-    let fs = sys.fs();
+    let fs = Arc::clone(&host.fs);
     if !command_line_options.project.is_empty() {
         if !command_line.file_names().is_empty() {
             report_diagnostic(new_compiler_diagnostic(
@@ -325,6 +356,15 @@ fn tsc_compilation(
     let config_options = config_for_compilation.compiler_options().unwrap();
     let report_error_summary = create_report_error_summary(sys, &config_options);
     if compiler_options_from_command_line.show_config.is_true() {
+        if !config_for_compilation.errors.is_empty() {
+            for &e in &config_for_compilation.errors {
+                report_diagnostic(e);
+            }
+            return CommandLineResult {
+                watcher: None,
+                status: ExitStatus::DiagnosticsPresentOutputsSkipped,
+            };
+        }
         show_config(sys, &config_for_compilation, &config_file_name);
         return CommandLineResult { watcher: None, status: ExitStatus::Success };
     }
@@ -333,7 +373,9 @@ fn tsc_compilation(
             return not_supported(sys, "watch mode (--watch) on this platform");
         }
         let backend = testing.and_then(crate::tsc::CommandLineTesting::watch_backend);
+        host.stop_sharing_listings();
         let watcher = crate::watcher::run_watcher(
+            ctx,
             sys,
             config_for_compilation,
             compiler_options_from_command_line,
@@ -343,15 +385,18 @@ fn tsc_compilation(
             testing,
             backend,
         );
-        return CommandLineResult {
-            status: ExitStatus::Success,
-            watcher: watcher.map(|w| w as Box<dyn tsc::Watcher>),
-        };
+        let watcher = watcher.map(|w| w as Box<dyn tsc::Watcher>);
+        if ctx.is_canceled() {
+            return CommandLineResult { status: ExitStatus::Cancelled, watcher };
+        }
+        return CommandLineResult { status: ExitStatus::Success, watcher };
     }
     // tsc.go:245
     if config_for_compilation.compiler_options().unwrap().is_incremental() {
         return perform_incremental_compilation(
+            ctx,
             sys,
+            fs,
             config_for_compilation,
             &report_diagnostic,
             format_diagnostic.as_ref(),
@@ -362,7 +407,9 @@ fn tsc_compilation(
         );
     }
     perform_compilation(
+        ctx,
         sys,
+        fs,
         config_for_compilation,
         &report_diagnostic,
         format_diagnostic.as_ref(),
@@ -404,8 +451,22 @@ fn start_tracing_if_needed(sys: &dyn System, config: &ParsedCommandLine) {
     sys.write("Warning: Failed to start tracing: --generateTrace is not supported by tsrs\n");
 }
 
+// The CLI can retire leaves only when nothing needs their trees after checking. Declaration
+// diagnostics, explainFiles and the test harness can all revisit them even with noEmit.
+fn leaf_freeing_allowed(
+    options: &tsrs_core::CompilerOptions,
+    testing: Option<&dyn tsc::CommandLineTesting>,
+) -> bool {
+    testing.is_none()
+        && options.no_emit.is_true()
+        && !options.get_emit_declarations()
+        && !options.explain_files.is_true()
+}
+
 fn perform_compilation(
+    ctx: &Context,
     sys: &'static dyn System,
+    fs: Arc<dyn FS>,
     config: P<ParsedCommandLine>,
     report_diagnostic: &tsc::DiagnosticReporter,
     format_diagnostic: Option<&tsc::DiagnosticFormatter>,
@@ -415,7 +476,7 @@ fn perform_compilation(
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
     let content_mapper_host =
-        tsc::new_content_mapper_host(sys, &config.compiler_options().unwrap());
+        tsc::new_content_mapper_host(ctx, sys, &config.compiler_options().unwrap());
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), config);
     let _close_content_mappers = tsc::ContentMapperCloser {
         host: content_mapper_host.clone(),
@@ -423,23 +484,18 @@ fn perform_compilation(
     };
     let host = new_cached_fs_compiler_host(
         sys.get_current_directory(),
-        sys.fs(),
+        fs,
         sys.default_library_path(),
         Some(extended_config_cache),
         Some(get_trace_from_sys(sys, testing)),
         content_mapper_project,
     );
 
-    // tsrs-only (notes/mem-free-leaf-files.md): a `--noEmit` check frees the tree of each file that nothing else
-    // refers to once it is checked. Not when anything reads the trees after the check pass: declaration
-    // diagnostics (`declaration`, `composite`), `--explainFiles` (the import nodes of each file), the tsctests harness,
-    // or Go's check history (`--checkerAssignment go`, a per-name cache that keeps another file's declarations).
     let options = config.compiler_options().unwrap();
-    let leaf_freeing_allowed = testing.is_none()
-        && options.no_emit.is_true()
-        && !options.get_emit_declarations()
-        && !options.explain_files.is_true()
-        && !tsrs_core::compat::go_compatible_history();
+    if testing.is_none() {
+        tsrs_core::allocator::enable_huge_heap_pages();
+    }
+    let leaf_freeing_allowed = leaf_freeing_allowed(&options, testing);
     let leaf_settings = if leaf_freeing_allowed {
         tsrs_compiler::leaf_settings_from_env(tsrs_compiler::checker_count_upper_bound(
             &options, false,
@@ -456,42 +512,63 @@ fn perform_compilation(
     {
         tsrs_compiler::enable_lazy_dts();
     }
+    // tsrs-only (notes/design-shared-results.md): a one-shot `--fast` compilation's checkers share finished top-level
+    // variable types, unless `TSRS_SHARED_RESULTS=0`.
+    if testing.is_none() && tsrs_core::fast::enabled() {
+        tsrs_compiler::Checker::enable_shared_results_by_default();
+    }
     let mut program_options = ProgramOptions::new(config, host);
+    program_options.suggestions = false;
     program_options.leaf_files = leaf_settings.mode;
-    program_options.checker_recycling = leaf_freeing_allowed;
+    program_options.borrow_import_names = testing.is_none();
+    // Retiring a checker under `--maxMemory` hands the rest of its queue to a fresh one, which changes what each
+    // checker has seen before a file: Go's check history keeps one checker per queue.
+    program_options.checker_recycling =
+        leaf_freeing_allowed && !tsrs_core::compat::go_compatible_history();
 
     start_tracing_if_needed(sys, &config);
     let parse_start =
         tsc::DiagnosticTimer::new(sys, config.compiler_options().unwrap().diagnostics_enabled());
-    let program = new_program(program_options);
+    let Ok(program) = new_program(ctx, program_options) else {
+        return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
+    };
     compile_times.parse_time = parse_start.elapsed();
     if let Some(content_mapper_host) = &content_mapper_host {
         compile_times.content_mapper_times = content_mapper_host.timings();
     }
-    let (result, _) = emit_and_report_statistics(&EmitInput {
-        sys,
-        program,
-        config,
-        report_diagnostic,
-        format_diagnostic,
-        report_error_summary,
-        compile_times,
-        incremental: None,
-        writer: None,
-        write_file: None,
-        testing,
-        testing_m_times_cache: None,
-    });
+    if testing.is_none() {
+        program.prepare_one_shot_js_emit();
+    }
+    let (result, _) = emit_and_report_statistics(
+        ctx,
+        &EmitInput {
+            sys,
+            program: &program,
+            config,
+            report_diagnostic,
+            format_diagnostic,
+            report_error_summary,
+            compile_times,
+            incremental: None,
+            writer: None,
+            write_file: None,
+            testing,
+            testing_m_times_cache: None,
+        },
+    );
     if let Some(line) = tsrs_compiler::leaf_stats_report() {
         eprint!("{line}");
     }
+    leave_to_exit(program, testing);
 
     CommandLineResult { watcher: None, status: result.status }
 }
 
 // tsc.go:308
 fn perform_incremental_compilation(
+    ctx: &Context,
     sys: &'static dyn System,
+    fs: Arc<dyn FS>,
     config: P<ParsedCommandLine>,
     report_diagnostic: &tsc::DiagnosticReporter,
     format_diagnostic: Option<&tsc::DiagnosticFormatter>,
@@ -501,7 +578,7 @@ fn perform_incremental_compilation(
     testing: Option<&'static dyn tsc::CommandLineTesting>,
 ) -> CommandLineResult {
     let content_mapper_host =
-        tsc::new_content_mapper_host(sys, &config.compiler_options().unwrap());
+        tsc::new_content_mapper_host(ctx, sys, &config.compiler_options().unwrap());
     let content_mapper_project = get_content_mapper_project(content_mapper_host.as_ref(), config);
     let _close_content_mappers = tsc::ContentMapperCloser {
         host: content_mapper_host.clone(),
@@ -509,26 +586,28 @@ fn perform_incremental_compilation(
     };
     let host = new_cached_fs_compiler_host(
         sys.get_current_directory(),
-        sys.fs(),
+        fs,
         sys.default_library_path(),
         Some(extended_config_cache),
         Some(get_trace_from_sys(sys, testing)),
         content_mapper_project,
     );
+    if testing.is_none() {
+        tsrs_core::allocator::enable_huge_heap_pages();
+    }
     // tsrs-only (notes/mem-lazy-dts-members.md): as in `perform_compilation`. The builder uses declaration files'
     // versions as their signatures; its tree readers force any member lists they visit through the usual accessors.
     if testing.is_none() && declaration_files_unchecked(config) && tsrs_compiler::lazy_dts_allowed()
     {
         tsrs_compiler::enable_lazy_dts();
     }
-    // Go reads the old program and then builds the new one. The two are independent (the read only uses the
-    // config and the host's file system, both thread-safe), so the read runs on its own thread while the program
-    // is built; "BuildInfo read time" is the read's own duration. `--singleThreaded` keeps Go's order.
+    // tsrs-only (notes/design-shared-results.md): as in `perform_compilation`.
+    if testing.is_none() && tsrs_core::fast::enabled() {
+        tsrs_compiler::Checker::enable_shared_results_by_default();
+    }
+    let options = config.compiler_options().unwrap();
     let read_build_info = || {
-        let start = tsc::DiagnosticTimer::new(
-            sys,
-            config.compiler_options().unwrap().diagnostics_enabled(),
-        );
+        let start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
         let old_program = tsrs_incremental::read_build_info_program(
             config,
             &*tsrs_incremental::new_build_info_reader(Arc::clone(&host)),
@@ -536,23 +615,46 @@ fn perform_incremental_compilation(
         );
         (old_program, start.elapsed())
     };
+    let leaf_settings = if leaf_freeing_allowed(&options, testing)
+        && !options.no_check.is_true()
+        && !options.list_files_only.is_true()
+        && !options.diagnostics_enabled()
+        && !options.trace_resolution.is_true()
+        && options.generate_trace.is_empty()
+        && content_mapper_host.is_none()
+        && config.content_mappers().is_empty()
+        && !tsrs_core::fast::enabled()
+        && tsrs_core::compat::go_compatible_history()
+    {
+        tsrs_compiler::leaf_settings_from_env(tsrs_compiler::checker_count_upper_bound(
+            &options, false,
+        ))
+    } else {
+        tsrs_compiler::LeafSettings::default()
+    };
+    // A warm run frees leaves too: its type-check pass covers the files without stored diagnostics, and a hub edit
+    // leaves few files with any. Whether a build info file exists therefore does not matter here.
     let build_program = || {
-        let start = tsc::DiagnosticTimer::new(
-            sys,
-            config.compiler_options().unwrap().diagnostics_enabled(),
-        );
-        let program = new_program(ProgramOptions::new(config, Arc::clone(&host)));
+        let start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
+        let mut program_options = ProgramOptions::new(config, Arc::clone(&host));
+        program_options.suggestions = false;
+        if leaf_settings.mode != tsrs_compiler::LeafMode::Off {
+            tsrs_compiler::enable_file_regions(leaf_settings, sys.get_current_directory());
+            program_options.leaf_files = leaf_settings.mode;
+        }
+        let program = new_program(ctx, program_options);
         (program, start.elapsed())
     };
     // Go starts tracing between the build info read and the program; nothing in between writes output.
     start_tracing_if_needed(sys, &config);
     let ((old_program, build_info_read_time), (program, parse_time)) =
-        if config.compiler_options().unwrap().single_threaded.is_true() {
+        if options.single_threaded.is_true() {
             let read = read_build_info();
-            (read, build_program())
+            let program = build_program();
+            (read, program)
         } else {
             // Rows print in first-recorded order; keep the read's rows ahead of the program's.
-            if config.compiler_options().unwrap().diagnostics_enabled() {
+            if options.diagnostics_enabled() {
                 tsrs_incremental::register_build_info_read_phases();
             }
             std::thread::scope(|scope| {
@@ -561,13 +663,15 @@ fn perform_incremental_compilation(
                 (read.join().unwrap(), program)
             })
         };
+    let Ok(program) = program else {
+        return CommandLineResult { watcher: None, status: ExitStatus::Cancelled };
+    };
     compile_times.build_info_read_time = build_info_read_time;
     compile_times.parse_time = parse_time;
-    let changes_compute_start =
-        tsc::DiagnosticTimer::new(sys, config.compiler_options().unwrap().diagnostics_enabled());
+    let changes_compute_start = tsc::DiagnosticTimer::new(sys, options.diagnostics_enabled());
     let incremental_program = tsrs_incremental::new_program(
         program,
-        old_program,
+        old_program.as_deref(),
         tsrs_incremental::create_host(host),
         Some(std::time::Instant::now),
         testing.is_some(),
@@ -576,25 +680,41 @@ fn perform_incremental_compilation(
     if let Some(content_mapper_host) = &content_mapper_host {
         compile_times.content_mapper_times = content_mapper_host.timings();
     }
-    let (result, _) = emit_and_report_statistics(&EmitInput {
-        sys,
-        program: incremental_program.get_program(),
-        config,
-        report_diagnostic,
-        format_diagnostic,
-        report_error_summary,
-        compile_times,
-        incremental: Some(incremental_program),
-        writer: None,
-        write_file: None,
-        testing,
-        testing_m_times_cache: None,
-    });
+    let (result, _) = emit_and_report_statistics(
+        ctx,
+        &EmitInput {
+            sys,
+            program: incremental_program.get_program(),
+            config,
+            report_diagnostic,
+            format_diagnostic,
+            report_error_summary,
+            compile_times,
+            incremental: Some(&incremental_program),
+            writer: None,
+            write_file: None,
+            testing,
+            testing_m_times_cache: None,
+        },
+    );
 
     if let Some(testing) = testing {
-        testing.on_program(incremental_program);
+        testing.on_program(&incremental_program);
     }
+    if let Some(line) = tsrs_compiler::leaf_stats_report() {
+        eprint!("{line}");
+    }
+    leave_to_exit(incremental_program, testing);
     CommandLineResult { watcher: None, status: result.status }
+}
+
+// tsrs-only: a one-shot compilation ends with the process, which gives its memory back faster than dropping a large
+// program and its checkers would. The test harness runs many compilations in one process, so there it is dropped.
+fn leave_to_exit<T>(program: Arc<T>, testing: Option<&'static dyn tsc::CommandLineTesting>) {
+    if testing.is_none() {
+        #[expect(clippy::mem_forget, reason = "the process exits next, which frees the program")]
+        std::mem::forget(program);
+    }
 }
 
 // tsrs-only (notes/mem-lazy-dts-members.md): no declaration file of this program is type-checked.
@@ -631,6 +751,7 @@ fn show_config(sys: &dyn System, config: &ParsedCommandLine, config_file_name: &
 
 // tsc.go:93
 fn tsc_build_compilation(
+    ctx: &Context,
     sys: &'static dyn System,
     build_command: P<tsoptions::ParsedBuildCommandLine>,
     testing: Option<&'static dyn tsc::CommandLineTesting>,
@@ -660,7 +781,7 @@ fn tsc_build_compilation(
         sys.write("Usage: tsrs -b [projects...] [options]\n  See `tsc -b --help` for options.\n  --fast  Enable tsrs performance modes that may differ from pinned TypeScript behavior.\n");
         return CommandLineResult { watcher: None, status: ExitStatus::Success };
     }
-    // tsrs-only: no file watching backend on this platform (Windows; Go has ReadDirectoryChangesW).
+    // tsrs-only: no file watching backend on this platform.
     if build_command.compiler_options.watch.is_true()
         && testing.is_none()
         && !tsrs_fswatch::default().available()
@@ -672,7 +793,7 @@ fn tsc_build_compilation(
         command: build_command,
         testing,
     });
-    orchestrator.start()
+    orchestrator.start(ctx)
 }
 
 // tsc.go getTraceFromSys / tsc.GetTraceWithWriterFromSys

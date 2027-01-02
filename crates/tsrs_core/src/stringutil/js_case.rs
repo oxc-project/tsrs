@@ -2,8 +2,8 @@ use super::js_case_generated::{
     SPECIAL_CASING_MAPPINGS, SpecialCasingCondition, SpecialCasingMapping,
     UNICODE_CASE_IGNORABLE_RANGES, UNICODE_CASED_RANGES,
 };
-use super::rangetable::{Rune, push_rune, unicode_is};
-use super::util::{decode_js_string_rune_bytes, encode_js_string_rune, is_surrogate};
+use super::rangetable::{Rune, unicode_is};
+use super::util::decode_js_string_rune_bytes;
 
 fn special_casing_mapping(r: Rune) -> Option<&'static SpecialCasingMapping> {
     SPECIAL_CASING_MAPPINGS
@@ -12,10 +12,8 @@ fn special_casing_mapping(r: Rune) -> Option<&'static SpecialCasingMapping> {
         .map(|i| &SPECIAL_CASING_MAPPINGS[i].1)
 }
 
-/// Appends raw bytes that are known to be (possibly WTF-8) slices of a string.
 fn push_bytes(builder: &mut String, bytes: &[u8]) {
-    // SAFETY: callers pass whole encoded runes taken from a string (or WTF-8 sentinels), matching Go byte strings.
-    unsafe { builder.as_mut_vec().extend_from_slice(bytes) }
+    builder.push_str(std::str::from_utf8(bytes).expect("generated casing tables are UTF-8"));
 }
 
 pub fn to_lower_js(str: &str) -> String {
@@ -33,12 +31,7 @@ pub fn to_lower_js(str: &str) -> String {
     while i < bytes.len() {
         let (r, size) = decode_js_string_rune_bytes(&bytes[i..]);
         i += size;
-        if is_surrogate(r) {
-            // A lone surrogate has no case mapping; preserve it verbatim, matching
-            // String.prototype.toLowerCase. EncodeJSStringRune restores the sentinel
-            // bytes because WriteRune would re-encode the surrogate as U+FFFD.
-            push_bytes(&mut builder, encode_js_string_rune(r).as_bytes());
-        } else if let Some(mapping) = special_casing_mapping(r) {
+        if let Some(mapping) = special_casing_mapping(r) {
             if mapping.condition == SpecialCasingCondition::FinalSigma
                 && is_final_sigma_context(cased_before, bytes, i)
             {
@@ -47,7 +40,7 @@ pub fn to_lower_js(str: &str) -> String {
                 push_bytes(&mut builder, mapping.lower());
             }
         } else {
-            push_rune(&mut builder, r);
+            builder.push_str(&str[i - size..i]);
         }
         if !is_unicode_case_ignorable(r) {
             cased_before = is_sigma_cased(r);
@@ -66,15 +59,10 @@ pub fn to_upper_js(str: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         let (r, size) = decode_js_string_rune_bytes(&bytes[i..]);
-        if is_surrogate(r) {
-            // A lone surrogate has no case mapping; preserve it verbatim, matching
-            // String.prototype.toUpperCase. Copy the sentinel bytes directly because
-            // WriteRune would re-encode the surrogate as U+FFFD.
-            push_bytes(&mut builder, &bytes[i..i + size]);
-        } else if let Some(mapping) = special_casing_mapping(r) {
+        if let Some(mapping) = special_casing_mapping(r) {
             push_bytes(&mut builder, mapping.upper());
         } else {
-            push_rune(&mut builder, r);
+            builder.push_str(&str[i..i + size]);
         }
         i += size;
     }

@@ -1,0 +1,1 @@
+error TS5033: Could not write file '<dir>/dist/main.js': mkdir <dir>/dist: not a directory.

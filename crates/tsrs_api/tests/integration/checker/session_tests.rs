@@ -1,15 +1,34 @@
 // Integrated regression tests through core's real `Session` (codec node handles, source-file
 // descriptors and leases, transport-independent request dispatch), compared with responses recorded
 // from the source-phase-import Go session (testdata/go_probe/go_shapes_2f9fd09a.jsonl).
-// Source31 tightens DocumentIdentifier decoding; its three changed responses are recorded
-// separately in go_shapes_ed4807212c_docid.jsonl, verified against exact-source Go.
+// Source31 (upstream ed4807212c) tightens DocumentIdentifier decoding and changes four responses; three are
+// recorded in go_shapes_ed4807212c_docid.jsonl from exact-source Go, and the fourth
+// (`getSymbolAtPosition` without `file`) keeps its earlier answer (see below). Upstream 6b2907c5
+// (project handles, exact-AST node handles, `omitzero` response fields) changes 23 responses; those are
+// in go_shapes_6b2907c5_handles.jsonl, the lines of an exact-source 6b2907c5 recording (regen.sh) that
+// differ from a recording at its parent. Upstream f0accfdf (member layouts in insertion order) moves the
+// late-bound `[Symbol.iterator]` member to the end of `String`'s properties; that one response, from an
+// exact-source f0accfdf recording, is in go_shapes_f0accfdf_layouts.jsonl and replaces the 6b2907c5 line.
+// Upstream ead7bcee (bundled lib text without the blank line after the copyright notice) changes the lib
+// files' content hashes in that response; an exact-source ead7bcee recording is in go_shapes_ead7bcee_libs.jsonl.
+// Upstream 01f1a759 (syntax kinds renumbered without the immediate keyword) changes the kind numbers in node
+// handles; go_shapes_01f1a759_kinds.jsonl holds the lines of an exact-source recording that differ from its
+// parent's. Upstream c4c1873e1 (`conditionalRootNode` on conditional type responses) changes one response;
+// go_shapes_c4c1873e_cond.jsonl holds it, the only line of an exact-source recording that differs from its parent's.
+//
+// The recordings are not all pinned Go's answers: 15 malformed requests keep tsrs's earlier, non-panicking answers on
+// purpose (docs/NODE_API.md, Session boundary, known differences). Pinned Go answers 14 of the `wrong:*` requests with
+// `panic: Invalid type cast` and `params:getSymbolAtPosition {<sp>,"position":0}` with
+// `panic: path must not be empty`; after the normalization below, a fresh recording at the pin differs from these
+// files only there.
 //
 // Compared as JSON values after one normalization: ids that are per-process or per-checker counters
-// (type / signature / symbol ids, source-file node ids) are renamed per line in order of first
-// appearance, so identity relations (e.g. `target == id`, `freshType == regularType`) are still
-// checked, but absolute counter values are not; the same applies to the symbol id embedded in the
-// escaped name of a well-known-symbol member (`__@iterator@<id>`). Node handles, content hashes, flags, names, values,
-// field presence (encoding/json v2 omitempty / nil-slice rules) and error texts are compared as is.
+// (type / signature / symbol ids, source-file node ids, also inside node handles, project handles) are
+// renamed per line in order of first appearance, so identity relations (e.g. `target == id`, `freshType == regularType`) are
+// still checked, but absolute counter values are not; the same applies to the symbol id embedded in the
+// escaped name of a well-known-symbol member (`__@iterator@<id>`). The rest of node handles, content hashes,
+// flags, names, values, field presence (encoding/json v2 omitempty / nil-slice rules) and error texts are
+// compared as is.
 
 use rustc_hash::FxHashMap;
 use std::sync::Arc;
@@ -44,6 +63,26 @@ const GO_SHAPES_SOURCE31_DOCID: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/src/checker/testdata/go_probe/go_shapes_ed4807212c_docid.jsonl"
 ));
+const GO_SHAPES_PROJECT_HANDLES: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/checker/testdata/go_probe/go_shapes_6b2907c5_handles.jsonl"
+));
+const GO_SHAPES_MEMBER_LAYOUTS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/checker/testdata/go_probe/go_shapes_f0accfdf_layouts.jsonl"
+));
+const GO_SHAPES_LIB_TEXT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/checker/testdata/go_probe/go_shapes_ead7bcee_libs.jsonl"
+));
+const GO_SHAPES_KIND_NUMBERS: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/checker/testdata/go_probe/go_shapes_01f1a759_kinds.jsonl"
+));
+const GO_SHAPES_CONDITIONAL_ROOT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/src/checker/testdata/go_probe/go_shapes_c4c1873e_cond.jsonl"
+));
 
 const ID_KEYS: &[&str] = &[
     "id",
@@ -73,6 +112,7 @@ struct Ids {
     numbers: FxHashMap<u64, usize>,
     symbols: FxHashMap<u64, usize>,
     strings: FxHashMap<String, usize>,
+    projects: FxHashMap<u64, usize>,
 }
 
 /// Keys whose object values are symbol references (their `id` is a symbol id, a separate counter).
@@ -99,6 +139,10 @@ impl Ids {
         let next = self.strings.len() + 1;
         Value::String(format!("@{}", self.strings.entry(s.to_string()).or_insert(next)))
     }
+    fn project(&mut self, n: f64) -> Value {
+        let next = self.projects.len() + 1;
+        Value::String(format!("%{}", self.projects.entry(n as u64).or_insert(next)))
+    }
 }
 
 fn normalize(v: &Value, ids: &mut Ids, in_symbol: bool) -> Value {
@@ -112,6 +156,7 @@ fn normalize(v: &Value, ids: &mut Ids, in_symbol: bool) -> Value {
                 let child = &o[k];
                 let nv = match (k, child) {
                     ("id", Value::Number(n)) if in_symbol => ids.sym(*n),
+                    ("project", Value::Number(n)) => ids.project(*n),
                     (key, Value::Number(n)) if ID_KEYS.contains(&key) => ids.num(*n),
                     (key, Value::Array(a)) if ID_ARRAY_KEYS.contains(&key) => Value::Array(
                         a.iter()
@@ -137,6 +182,18 @@ fn normalize(v: &Value, ids: &mut Ids, in_symbol: bool) -> Value {
             Value::Object(out)
         }
         Value::Array(a) => Value::Array(a.iter().map(|x| normalize(x, ids, in_symbol)).collect()),
+        // A response node handle, `index.kind.#sourceFileID.path`: the source-file id is the file's node id.
+        Value::String(s) => match s.splitn(4, '.').collect::<Vec<_>>()[..] {
+            [index, kind, file_key, path]
+                if file_key
+                    .strip_prefix('#')
+                    .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())) =>
+            {
+                let Value::String(id) = ids.str(&file_key[1..]) else { unreachable!() };
+                Value::String(format!("{index}.{kind}.#{id}.{path}"))
+            }
+            _ => v.clone(),
+        },
         other => other.clone(),
     }
 }
@@ -144,7 +201,7 @@ fn normalize(v: &Value, ids: &mut Ids, in_symbol: bool) -> Value {
 pub(super) struct S {
     pub(super) session: Arc<Session>,
     pub(super) snapshot: f64,
-    pub(super) project: String,
+    pub(super) project: f64,
     lines: Vec<(String, Value)>,
 }
 
@@ -180,7 +237,7 @@ impl S {
     fn sp(&self, extra: &[(&str, Value)]) -> Value {
         let mut o = JsonMap::new();
         o.insert("snapshot".to_string(), Value::Number(self.snapshot));
-        o.insert("project".to_string(), Value::String(self.project.clone()));
+        o.insert("project".to_string(), Value::Number(self.project));
         o.extend(extra.iter().map(|(k, v)| (k.to_string(), v.clone())));
         Value::Object(o)
     }
@@ -256,7 +313,7 @@ pub(super) fn session_with(extra: &[(&str, &str)], configs: &[&str]) -> S {
     )));
     let session =
         Session::new(SessionOptions::new("/".to_string(), bundled::lib_path(), fs, false));
-    let mut s = S { session, snapshot: 0.0, project: String::new(), lines: Vec::new() };
+    let mut s = S { session, snapshot: 0.0, project: 0.0, lines: Vec::new() };
     let open = Value::Array(configs.iter().map(|c| Value::String(c.to_string())).collect());
     let snap = s.call("createSnapshot", &obj(&[("openProjects", open)])).unwrap();
     s.snapshot = match get(&snap, "snapshot") {
@@ -266,8 +323,8 @@ pub(super) fn session_with(extra: &[(&str, &str)], configs: &[&str]) -> S {
     let Value::Array(projects) = get(&snap, "projects") else { panic!("no projects") };
     s.project = projects
         .iter()
-        .find_map(|p| match get(p, "id") {
-            Value::String(id) if id.starts_with("/p/") => Some(id),
+        .find_map(|p| match (get(p, "id"), get(p, "handle")) {
+            (Value::String(id), Value::Number(handle)) if id.starts_with("/p/") => Some(handle),
             _ => None,
         })
         .expect("/p project");
@@ -301,7 +358,7 @@ fn completion_symbols_require_preparation_in_the_same_snapshot() {
     )));
     let session =
         Session::new(SessionOptions::new("/".to_string(), bundled::lib_path(), fs, false));
-    let mut s = S { session, snapshot: 0.0, project: String::new(), lines: Vec::new() };
+    let mut s = S { session, snapshot: 0.0, project: 0.0, lines: Vec::new() };
     let unprepared = s
         .call(
             "createSnapshot",
@@ -321,25 +378,22 @@ fn completion_symbols_require_preparation_in_the_same_snapshot() {
             &obj(&[("snapshot", n(s.snapshot)), ("file", Value::String("/p/src/main.ts".into()))]),
         )
         .unwrap();
-    s.project = match get(&project, "id") {
-        Value::String(id) => id,
-        other => panic!("missing project ID: {other:?}"),
-    };
-    let completion_params = |snapshot: f64, project: &str, include_symbol: bool| {
+    s.project = number_value(&get(&project, "handle"));
+    let completion_params = |snapshot: f64, project: f64, include_symbol: bool| {
         obj(&[
             ("snapshot", n(snapshot)),
-            ("project", Value::String(project.into())),
+            ("project", n(project)),
             ("file", Value::String("/p/src/main.ts".into())),
             ("position", n(5.0)),
             ("includeSymbol", Value::Bool(include_symbol)),
         ])
     };
     let err = s
-        .call("getCompletionsAtPosition", &completion_params(s.snapshot, &s.project, true))
+        .call("getCompletionsAtPosition", &completion_params(s.snapshot, s.project, true))
         .unwrap_err();
     assert!(err.contains("snapshot is not prepared for auto-imports"), "{err}");
     let retried = s
-        .call("getCompletionsAtPosition", &completion_params(s.snapshot, &s.project, false))
+        .call("getCompletionsAtPosition", &completion_params(s.snapshot, s.project, false))
         .unwrap();
     assert!(
         array_value(&get(&retried, "entries"))
@@ -358,7 +412,7 @@ fn completion_symbols_require_preparation_in_the_same_snapshot() {
         .unwrap();
     let prepared_id = number_value(&get(&prepared, "snapshot"));
     let completions = s
-        .call("getCompletionsAtPosition", &completion_params(prepared_id, &s.project, true))
+        .call("getCompletionsAtPosition", &completion_params(prepared_id, s.project, true))
         .unwrap();
     assert!(
         array_value(&get(&completions, "entries"))
@@ -380,7 +434,7 @@ fn snapshot_preferences_control_auto_import_completions() {
     )));
     let session =
         Session::new(SessionOptions::new("/".to_string(), bundled::lib_path(), fs, false));
-    let s = S { session, snapshot: 0.0, project: String::new(), lines: Vec::new() };
+    let s = S { session, snapshot: 0.0, project: 0.0, lines: Vec::new() };
     let disabled = s
         .call(
             "createSnapshot",
@@ -400,16 +454,13 @@ fn snapshot_preferences_control_auto_import_completions() {
             &obj(&[("snapshot", n(disabled_id)), ("file", Value::String("/p/src/main.ts".into()))]),
         )
         .unwrap();
-    let project_id = match get(&project, "id") {
-        Value::String(id) => id,
-        other => panic!("missing project ID: {other:?}"),
-    };
+    let project_handle = number_value(&get(&project, "handle"));
     let completions = |snapshot| {
         s.call(
             "getCompletionsAtPosition",
             &obj(&[
                 ("snapshot", n(snapshot)),
-                ("project", Value::String(project_id.clone())),
+                ("project", n(project_handle)),
                 ("file", Value::String("/p/src/main.ts".into())),
                 ("position", n(5.0)),
                 ("includeSymbol", Value::Bool(true)),
@@ -473,7 +524,7 @@ fn fresh_snapshots_prepare_dependency_imports_while_creating_programs() {
         )));
         let session =
             Session::new(SessionOptions::new("/".to_string(), bundled::lib_path(), fs, false));
-        let s = S { session, snapshot: 0.0, project: String::new(), lines: Vec::new() };
+        let s = S { session, snapshot: 0.0, project: 0.0, lines: Vec::new() };
         let changes = obj(&[
             (
                 "openProjects",
@@ -517,7 +568,7 @@ fn fresh_snapshots_prepare_dependency_imports_while_creating_programs() {
                 "getCompletionsAtPosition",
                 &obj(&[
                     ("snapshot", snapshot_id),
-                    ("project", get(&project, "id")),
+                    ("project", get(&project, "handle")),
                     ("file", Value::String("/home/projects/MixedCase/index.ts".into())),
                     ("position", n(8.0)),
                     ("includeSymbol", Value::Bool(true)),
@@ -554,7 +605,7 @@ fn fresh_unprepared_snapshot_retries_dependency_imports_without_symbols() {
     )));
     let session =
         Session::new(SessionOptions::new("/".to_string(), bundled::lib_path(), fs, false));
-    let s = S { session, snapshot: 0.0, project: String::new(), lines: Vec::new() };
+    let s = S { session, snapshot: 0.0, project: 0.0, lines: Vec::new() };
     let created = s
         .call(
             "createSnapshot",
@@ -579,7 +630,7 @@ fn fresh_unprepared_snapshot_retries_dependency_imports_without_symbols() {
             "getCompletionsAtPosition",
             &obj(&[
                 ("snapshot", snapshot),
-                ("project", get(&project, "id")),
+                ("project", get(&project, "handle")),
                 ("file", Value::String("/home/projects/MixedCase/index.ts".into())),
                 ("position", n(8.0)),
                 ("includeSymbol", Value::Bool(false)),
@@ -712,8 +763,12 @@ fn shapes() -> Vec<(String, Value)> {
     };
     let box_decl = first_decl(&s, "box:");
     let red_decl = first_decl(&s, "Red =");
-    s.shape("constantValue.none", "getConstantValue", s.sp(&[("location", box_decl)]));
-    s.shape("constantValue.number", "getConstantValue", s.sp(&[("location", red_decl)]));
+    let request = |handle: &Value| match handle {
+        Value::String(h) => Value::String(crate::common::request_handle(h)),
+        other => panic!("{other:?}"),
+    };
+    s.shape("constantValue.none", "getConstantValue", s.sp(&[("location", request(&box_decl))]));
+    s.shape("constantValue.number", "getConstantValue", s.sp(&[("location", request(&red_decl))]));
     s.shape(
         "completions",
         "getCompletionsAtPosition",
@@ -814,7 +869,7 @@ fn shapes() -> Vec<(String, Value)> {
     let sp = format!(
         r#""snapshot":{},"project":{}"#,
         json::marshal(&n(s.snapshot)).unwrap(),
-        json::marshal_string(&s.project)
+        json::marshal(&n(s.project)).unwrap()
     );
     for (method, raw) in [
         ("getSymbolAtPosition", r#"{<sp>,"position":0}"#),
@@ -849,17 +904,26 @@ fn shapes() -> Vec<(String, Value)> {
 }
 
 #[test]
-fn session_responses_match_go_with_source31_document_identifiers() {
+fn session_responses_match_go_with_overrides() {
     let ours: FxHashMap<String, Value> = shapes().into_iter().collect();
-    let source31_docid: FxHashMap<String, Value> = GO_SHAPES_SOURCE31_DOCID
-        .lines()
-        .filter(|line| !line.is_empty())
-        .map(|line| {
-            let value = json::unmarshal(line).unwrap();
-            let Value::String(query) = get(&value, "q") else { panic!() };
-            (query, get(&value, "r"))
-        })
-        .collect();
+    // Later files win: each holds the responses a later upstream commit changed.
+    let overrides: FxHashMap<String, Value> = [
+        GO_SHAPES_SOURCE31_DOCID,
+        GO_SHAPES_PROJECT_HANDLES,
+        GO_SHAPES_MEMBER_LAYOUTS,
+        GO_SHAPES_LIB_TEXT,
+        GO_SHAPES_KIND_NUMBERS,
+        GO_SHAPES_CONDITIONAL_ROOT,
+    ]
+    .into_iter()
+    .flat_map(str::lines)
+    .filter(|line| !line.is_empty())
+    .map(|line| {
+        let value = json::unmarshal(line).unwrap();
+        let Value::String(query) = get(&value, "q") else { panic!() };
+        (query, get(&value, "r"))
+    })
+    .collect();
     if let Ok(out) = std::env::var("TSRS_CHECKER_SHAPES_OUT") {
         let mut text = String::new();
         text = ours.iter().fold(text, |mut text, (q, r)| {
@@ -874,13 +938,13 @@ fn session_responses_match_go_with_source31_document_identifiers() {
     }
     let mut diffs = Vec::new();
     let mut compared = 0;
-    let mut source31_overrides_compared = 0;
+    let mut overrides_compared = 0;
     for line in GO_SHAPES.lines().filter(|l| !l.is_empty()) {
         let v = json::unmarshal(line).unwrap();
         let Value::String(q) = get(&v, "q") else { panic!() };
-        let go = match source31_docid.get(&q) {
+        let go = match overrides.get(&q) {
             Some(response) => {
-                source31_overrides_compared += 1;
+                overrides_compared += 1;
                 response.clone()
             }
             None => get(&v, "r"),
@@ -910,10 +974,10 @@ fn session_responses_match_go_with_source31_document_identifiers() {
         }
     }
     assert_eq!(compared, GO_SHAPES.lines().filter(|l| !l.is_empty()).count());
-    assert_eq!(source31_overrides_compared, source31_docid.len());
+    assert_eq!(overrides_compared, overrides.len());
     assert!(
         diffs.is_empty(),
-        "{} of {compared} differ from pinned Go:\n{}",
+        "{} of {compared} differ from the Go recordings:\n{}",
         diffs.len(),
         diffs.join("\n")
     );
@@ -923,13 +987,67 @@ fn session_responses_match_go_with_source31_document_identifiers() {
 /// reports the exact number), and small handles keep working. Recorded against pinned Go with
 /// `testdata/node/numeric_ids_raw.mjs` over raw sync/async payloads.
 #[test]
+fn invalid_number_literal_values_keep_gos_handler_error() {
+    let s = session();
+    let sp = format!(
+        r#""snapshot":{},"project":{}"#,
+        json::marshal(&n(s.snapshot)).unwrap(),
+        json::marshal(&n(s.project)).unwrap()
+    );
+    // Go returns these from the handler, after the params decoded: no `failed to unmarshal` wrapping. The last
+    // is exactly between ...2 and ...3, and Go's %v takes the even digit.
+    let cases = [
+        (r#""Infinity""#, r#"invalid number literal value "Infinity""#),
+        ("true", "invalid number literal value true"),
+        ("[1000000000000000.25]", "invalid number literal value [1.0000000000000002e+15]"),
+    ];
+    for (value, message) in cases {
+        assert_eq!(
+            s.call_raw("getNumberLiteralType", &format!(r#"{{{sp},"value":{value}}}"#)),
+            Err(format!("api: invalid request: {message}")),
+            "{value}"
+        );
+    }
+    // The same inside a batch.
+    let items: Vec<String> = cases
+        .iter()
+        .map(|(value, _)| {
+            format!(r#"{{"method":"getNumberLiteralType","params":{{{sp},"value":{value}}}}}"#)
+        })
+        .collect();
+    let batch =
+        s.call_raw("batchRequests", &format!(r#"{{"requests":[{}]}}"#, items.join(","))).unwrap();
+    let errors: Vec<Value> = array_value(&get(&batch, "responses"))
+        .iter()
+        .map(|response| get(response, "error"))
+        .collect();
+    let expected: Vec<Value> = cases
+        .iter()
+        .map(|(_, message)| Value::String(format!("api: invalid request: {message}")))
+        .collect();
+    assert_eq!(errors, expected);
+    // A wrong-typed field is still an unmarshal error of the params struct.
+    let params = format!(
+        r#"{{"snapshot":"s","project":{},"value":1}}"#,
+        json::marshal(&n(s.project)).unwrap()
+    );
+    let e = s.call_raw("getNumberLiteralType", &params);
+    assert!(
+        e.as_ref().is_err_and(|e| e.starts_with(
+            "api: invalid request: failed to unmarshal *api.GetNumberLiteralTypeParams: "
+        )),
+        "{e:?}"
+    );
+}
+
+#[test]
 fn uint64_handles_above_2_pow_53_are_looked_up_exactly() {
     let s = session();
     let raw = |method: &str, params: String| s.call_raw(method, &params);
     let sp = format!(
         r#""snapshot":{},"project":{}"#,
         json::marshal(&n(s.snapshot)).unwrap(),
-        json::marshal_string(&s.project)
+        json::marshal(&n(s.project)).unwrap()
     );
     // Small handles are unaffected (and register the project's type/signature registries first).
     let t = s.call("getTypeAtPosition", &s.at("box:")).unwrap();
@@ -959,7 +1077,7 @@ fn uint64_handles_above_2_pow_53_are_looked_up_exactly() {
                 "getTypeAtPosition",
                 format!(
                     r#"{{"snapshot":{id},"project":{},"file":"/p/main.ts","position":0}}"#,
-                    json::marshal_string(&s.project)
+                    json::marshal(&n(s.project)).unwrap()
                 )
             ),
             Err(format!("api: client error: snapshot {id} not found"))
@@ -978,7 +1096,7 @@ fn uint64_handles_above_2_pow_53_are_looked_up_exactly() {
                 "getTypeAtPosition",
                 format!(
                     r#"{{"snap\u0073hot":{id},"project":{},"file":"/p/main.ts","position":0}}"#,
-                    json::marshal_string(&s.project)
+                    json::marshal(&n(s.project)).unwrap()
                 )
             ),
             Err(format!("api: client error: snapshot {id} not found"))
@@ -998,7 +1116,7 @@ fn uint64_handles_above_2_pow_53_are_looked_up_exactly() {
     // Nested symbol references (and import-adder actions) read their own exact literals, never a same-named
     // top-level field (core integration of predecode::exact_u64(object, key) at any depth).
     let snap = json::marshal(&n(s.snapshot)).unwrap();
-    let project = json::marshal_string(&s.project);
+    let project = json::marshal(&n(s.project)).unwrap();
     for id in ["9007199254740993", "18446744073709551615"] {
         let symbol = format!(r#"{{"kind":1,"snapshot":{snap},"project":{project},"id":{id}}}"#);
         let missing =
@@ -1043,7 +1161,7 @@ fn uint64_handles_above_2_pow_53_are_looked_up_exactly() {
 }
 
 /// Full type responses (objectFlags included) for the cases in `testdata/go_probe/flags/cases.txt`, compared
-/// with `go_flags_b85298b6.jsonl` recorded by `TestTsrsCheckerFlags` (same fixtures, same request order).
+/// with `go_flags_6b2907c5.jsonl` recorded by `TestTsrsCheckerFlags` (same fixtures, same request order).
 #[test]
 fn type_flags_and_tuple_targets_match_pinned_go() {
     const CASES: &str = include_str!(concat!(
@@ -1052,7 +1170,7 @@ fn type_flags_and_tuple_targets_match_pinned_go() {
     ));
     const GOLDEN: &str = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/src/checker/testdata/go_probe/go_flags_b85298b6.jsonl"
+        "/src/checker/testdata/go_probe/go_flags_6b2907c5.jsonl"
     ));
     let files = [
         (
@@ -1093,7 +1211,7 @@ fn type_flags_and_tuple_targets_match_pinned_go() {
     let s = S {
         session: std::sync::Arc::clone(&session),
         snapshot: 0.0,
-        project: String::new(),
+        project: 0.0,
         lines: Vec::new(),
     };
     let mut snaps = FxHashMap::default();
@@ -1109,18 +1227,18 @@ fn type_flags_and_tuple_targets_match_pinned_go() {
             .unwrap();
         let Value::Number(snap) = get(&r, "snapshot") else { panic!() };
         let Value::Array(projects) = get(&r, "projects") else { panic!() };
-        let Value::String(project) = get(&projects[0], "id") else { panic!() };
+        let Value::Number(project) = get(&projects[0], "handle") else { panic!() };
         (fx, (snap, project))
     }));
     let mut ours = Vec::new();
     for line in CASES.lines().filter(|l| !l.is_empty()) {
         let f: Vec<&str> = line.split('\t').collect();
         let (fx, file, needle, kind, method) = (f[0], f[1], f[2], f[3], f[4]);
-        let (snap, project) = snaps[fx].clone();
+        let (snap, project) = snaps[fx];
         let program = session
             .snapshot_data(snap as u64)
             .unwrap()
-            .get_program(&tsrs_project::ID(project.clone()))
+            .get_program(tsrs_project::Handle(project as u64))
             .unwrap();
         let sf = program.get_source_file(&format!("/{fx}/{file}")).unwrap();
         let text = sf.text();
@@ -1143,10 +1261,10 @@ fn type_flags_and_tuple_targets_match_pinned_go() {
             }
             node = n.parent();
         }
-        let handle = session.node_handle_from(node.unwrap()).unwrap();
-        let sp = |extra: (&str, Value)| {
-            obj(&[("snapshot", n(snap)), ("project", Value::String(project.clone())), extra])
-        };
+        let handle =
+            crate::common::request_handle(&session.node_handle_from(node.unwrap()).unwrap());
+        let sp =
+            |extra: (&str, Value)| obj(&[("snapshot", n(snap)), ("project", n(project)), extra]);
         let (method, prop) = match method.split_once("+prop:") {
             Some((m, p)) => (m, Some(p)),
             None => (method, None),
@@ -1158,7 +1276,7 @@ fn type_flags_and_tuple_targets_match_pinned_go() {
                 "getPropertyOfType",
                 &obj(&[
                     ("snapshot", n(snap)),
-                    ("project", Value::String(project.clone())),
+                    ("project", n(project)),
                     ("type", get(&r, "id")),
                     ("name", Value::String(prop.into())),
                 ]),

@@ -6,7 +6,41 @@ use tsrs_core::tspath;
 use tsrs_lsproto as lsproto;
 
 use crate::lsptestutil::{acknowledge_registrations, new_lsp_client, test_server_options};
-use tsrs_lsp::server::parse_content_mapper_contributions;
+use tsrs_lsp::server::{content_mapper_document_pattern, parse_content_mapper_contributions};
+use tsrs_project::client::ContentMapperSelector;
+
+// server_contentmapper_internal_test.go:15
+#[test]
+fn test_content_mapper_document_pattern() {
+    for (base, base_uri, pattern) in [
+        ("/project/local", "file:///project/local", "**/*.toml"),
+        ("c:/shared/src", "file:///c%3A/shared/src", "**/*.toml"),
+        ("/project", "file:///project", "file.toml"),
+        ("/", "file:///", "**/*.toml"),
+    ] {
+        let selector = ContentMapperSelector {
+            base: base.to_string(),
+            pattern: pattern.to_string(),
+            ..Default::default()
+        };
+        let got = content_mapper_document_pattern(&selector, true);
+        assert!(got.pattern.is_none(), "{base}");
+        let relative = got.relative_pattern.unwrap();
+        assert_eq!(relative.base_uri.uri.unwrap().0, base_uri, "{base}");
+        assert_eq!(relative.pattern, pattern, "{base}");
+        let got = content_mapper_document_pattern(&selector, false);
+        assert!(got.relative_pattern.is_none(), "{base}");
+        assert_eq!(got.pattern.unwrap(), tspath::combine_paths(base, &[pattern]), "{base}");
+    }
+    for supported in [false, true] {
+        let got = content_mapper_document_pattern(
+            &ContentMapperSelector { pattern: "**/*.toml".to_string(), ..Default::default() },
+            supported,
+        );
+        assert_eq!(got.pattern.as_deref(), Some("**/*.toml"));
+        assert!(got.relative_pattern.is_none());
+    }
+}
 
 #[test]
 fn set_content_mapper_contributions_accepts_empty_startup_handshake() {
@@ -49,7 +83,7 @@ fn contribution(
 ) -> Option<lsproto::ContentMapperContribution> {
     Some(lsproto::ContentMapperContribution {
         contributor_id: contributor_id.to_string(),
-        extensions: vec![extension.to_string()],
+        extensions: Some(vec![extension.to_string()]),
         inferred_project_contribution,
     })
 }
@@ -73,6 +107,7 @@ fn test_parse_content_mapper_contributions() {
                     exec: vec!["node".to_string(), "mapper.js".to_string()],
                     cwd: Some("/workspace/mapper".to_string()),
                     compiler_options: Some(vec!["strict".to_string()]),
+                    extensions: Some(vec![".toml".to_string()]),
                     output_extensions: Some(output_extensions),
                     ..Default::default()
                 },
@@ -86,6 +121,8 @@ fn test_parse_content_mapper_contributions() {
     let mapper = &mut contributions.mappers[0];
     assert_eq!(mapper.identity(), "publisher.extension[0] (Vue mapper@2.3.4)");
     assert_eq!(mapper.package_directory, "/workspace/mapper");
+    assert_eq!(mapper.manifest.default_extensions, Some(vec![".toml".to_string()]));
+    assert_eq!(mapper.definition.extensions, [".vue"]);
     let vue_to_js = std::iter::once((".vue".to_string(), ".js".to_string())).collect();
     assert_eq!(mapper.manifest.default_output_extensions, vue_to_js);
     assert_eq!(mapper.definition.output_extensions, vue_to_js);
@@ -132,7 +169,27 @@ fn test_parse_content_mapper_contributions_defaults_options_to_object() {
     assert_eq!(contributions.mappers[0].definition.options, "{}");
 }
 
-// server_contentmapper_internal_test.go:112
+// server_contentmapper_internal_test.go:145
+#[test]
+fn test_parse_content_mapper_contributions_uses_manifest_extensions() {
+    let mut inferred_project = inferred_project_contribution("mapper");
+    inferred_project.manifest.extensions = Some(vec![".toml".to_string()]);
+    let contributions =
+        parse_content_mapper_contributions(&[Some(lsproto::ContentMapperContribution {
+            contributor_id: "mapper".to_string(),
+            extensions: None,
+            inferred_project_contribution: Some(inferred_project),
+        })])
+        .unwrap();
+    assert_eq!(contributions.extensions, [".toml"]);
+    assert_eq!(contributions.mappers[0].definition.extensions, [".toml"]);
+    assert_eq!(
+        contributions.mappers[0].manifest.default_extensions,
+        Some(vec![".toml".to_string()])
+    );
+}
+
+// server_contentmapper_internal_test.go:161
 #[test]
 fn test_parse_content_mapper_contributions_compound_extensions() {
     for extension in [".y.z", ".component.tsx.vue"] {

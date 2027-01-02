@@ -8,7 +8,8 @@
 //! - **Checkpoints** (`checkpoint`, `rewind`): a speculative parse records the bump position and, when it is rolled
 //!   back, moves it back, discarding everything allocated since. This only happens when nothing could have kept a
 //!   pointer to that memory: same chunk, and no free or `pin` on this thread in between (`pin` is called by code
-//!   that stores freshly allocated data in a structure that outlives the speculation, e.g. a scanner cache).
+//!   that stores freshly allocated data in a structure that outlives the speculation, e.g. a scanner cache). In a
+//!   region it also takes that no value on the drop list (below) was allocated since.
 //!
 //! `TSRS_ARENA_POISON=1` never reuses memory: freed blocks and rewound ranges are filled with `POISON`
 //! so later uses of stale pointers can be detected.
@@ -20,7 +21,8 @@
 //! vectors and maps inside links and tables), so freeing it (dropping the last `Region` handle) also releases the
 //! heap memory those values own. Freeing is safe only if nothing that outlives the region points into it; the
 //! language server ties regions to the objects Go's GC would free together (a parsed file version, a checker, a
-//! program).
+//! program). Freeing a block of such a value inside a region takes its entry off the drop list and drops it then
+//! (`free_block`), so the block can be reused like any other.
 
 use std::alloc::Layout;
 use std::cell::{Cell, RefCell};
@@ -51,6 +53,9 @@ const MAX_CHUNK: usize = 64 << 20;
 const MAX_FREE_SIZE: usize = 512;
 const CLASSES: usize = MAX_FREE_SIZE / 8 + 1;
 
+/// How many of a region's latest drop-list entries a free looks through for the freed block's (`DropList::take`).
+const DROP_SCAN: usize = 1024;
+
 /// Fill byte for freed and rewound memory in poison mode (and in debug builds).
 const POISON: u8 = 0xA5;
 
@@ -72,13 +77,15 @@ pub struct Arena {
     /// Regions only (`None` for a thread's own arena): the region, for the chunk registry.
     region: Option<Weak<RegionInner>>,
     /// Regions only: values that need drop, dropped when the region is freed.
-    drops: RefCell<Vec<DropEntry>>,
+    drops: RefCell<DropList>,
     /// Regions only: the slab each chunk was carved from, in chunk order (retired chunks, then the current one).
     slabs: RefCell<Vec<*const Slab>>,
     /// Regions only: the chunks are in the registry (`Region::containing`); scratch regions are not.
     registered: bool,
     /// Regions only: chunks are carved from the thread's large slabs (`Region::new_scratch_in_large_slabs`).
     large_slabs: bool,
+    /// `TSRS_MEM_SPLIT`: frees of blocks that need drop that a region could not take back (count, bytes).
+    skipped_frees: Cell<(usize, usize)>,
 }
 
 pub(crate) struct Residency {
@@ -89,10 +96,63 @@ pub(crate) struct Residency {
     pub(crate) current_huge: bool,
 }
 
+/// A value on a region's drop list: `drop(ptr, 1)` drops it.
 struct DropEntry {
+    ptr: *mut u8,
+    drop: unsafe fn(*mut u8, usize),
+}
+
+/// `len` values on a region's drop list (an arena slice), dropped by `drop(ptr, len)`.
+struct SliceDropEntry {
     ptr: *mut u8,
     len: usize,
     drop: unsafe fn(*mut u8, usize),
+}
+
+/// A region's values that need drop, in allocation order. Nearly all are single values (a checker's region on
+/// t3code-server holds about 200,000 and a few dozen slices), which take 16 bytes each without the length.
+#[derive(Default)]
+struct DropList {
+    values: Vec<DropEntry>,
+    slices: Vec<SliceDropEntry>,
+}
+
+impl DropList {
+    fn push<T>(&mut self, ptr: *mut T, len: usize) {
+        if len == 1 {
+            self.values.push(DropEntry { ptr: ptr.cast(), drop: drop_slice::<T> });
+        } else {
+            self.slices.push(SliceDropEntry { ptr: ptr.cast(), len, drop: drop_slice::<T> });
+        }
+    }
+
+    fn len(&self) -> (usize, usize) {
+        (self.values.len(), self.slices.len())
+    }
+
+    /// Takes the entry of the values at `addr` off the list, if it is among the last `DROP_SCAN` entries of its kind:
+    /// (ptr, len, drop). Recycled blocks are short-lived (an inference context's candidate lists, a mapper): on
+    /// t3code-server 99.9% of the frees found their entry within the last 1,024.
+    fn take(&mut self, addr: usize) -> Option<(*mut u8, usize, unsafe fn(*mut u8, usize))> {
+        let from = self.values.len().saturating_sub(DROP_SCAN);
+        if let Some(i) = self.values[from..].iter().rposition(|d| d.ptr.addr() == addr) {
+            let d = self.values.remove(from + i);
+            return Some((d.ptr, 1, d.drop));
+        }
+        let from = self.slices.len().saturating_sub(DROP_SCAN);
+        let i = from + self.slices[from..].iter().rposition(|d| d.ptr.addr() == addr)?;
+        let d = self.slices.remove(i);
+        Some((d.ptr, d.len, d.drop))
+    }
+
+    fn entries(&self) -> usize {
+        self.values.len() + self.slices.len()
+    }
+
+    fn heap_bytes(&self) -> usize {
+        self.values.capacity() * std::mem::size_of::<DropEntry>()
+            + self.slices.capacity() * std::mem::size_of::<SliceDropEntry>()
+    }
 }
 
 /// # Safety
@@ -108,7 +168,7 @@ pub struct Checkpoint {
     ptr: *mut u8,
     start: *mut u8,
     epoch: u64,
-    drops: usize,
+    drops: (usize, usize),
 }
 
 impl Arena {
@@ -132,10 +192,11 @@ impl Arena {
             epoch: Cell::new(0),
             free: [const { Cell::new(std::ptr::null_mut()) }; CLASSES],
             region,
-            drops: RefCell::new(Vec::new()),
+            drops: RefCell::new(DropList::default()),
             slabs: RefCell::new(Vec::new()),
             registered,
             large_slabs,
+            skipped_frees: Cell::new((0, 0)),
         };
         a.new_chunk(first_chunk);
         a
@@ -151,7 +212,7 @@ impl Arena {
     #[inline]
     pub(crate) fn track_drop<T>(&self, ptr: *mut T, len: usize) {
         if std::mem::needs_drop::<T>() && self.is_region() && len != 0 {
-            self.drops.borrow_mut().push(DropEntry { ptr: ptr.cast(), len, drop: drop_slice::<T> });
+            self.drops.borrow_mut().push(ptr, len);
         }
     }
 
@@ -429,6 +490,25 @@ impl Arena {
         self.free[class].set(p);
     }
 
+    /// Bytes of the blocks on the free lists (`TSRS_MEM_SPLIT`).
+    pub(crate) fn free_listed_bytes(&self) -> usize {
+        let mut total = 0;
+        for (class, head) in self.free.iter().enumerate() {
+            let mut p = head.get();
+            while !p.is_null() {
+                total += class * 8;
+                #[expect(
+                    clippy::cast_ptr_alignment,
+                    reason = "free blocks are 8-aligned (push_free's contract)"
+                )]
+                let next = p.cast_const().cast::<*mut u8>();
+                // SAFETY: free blocks hold the next pointer in their first word.
+                p = unsafe { *next };
+            }
+        }
+        total
+    }
+
     #[inline]
     pub(crate) fn bump_epoch(&self) {
         self.epoch.set(self.epoch.get() + 1);
@@ -450,11 +530,15 @@ impl Arena {
         self.rewindable(cp).is_some()
     }
 
-    /// The range allocated since `cp` (lowest address, length) when it can be discarded: same chunk and no free or
-    /// pin since.
+    /// The range allocated since `cp` (lowest address, length) when it can be discarded: same chunk, no free or
+    /// pin since, and no destructor registered since. A region drops the values it tracks when it is freed;
+    /// discarding one would leak what it owns.
     #[inline]
     fn rewindable(&self, cp: &Checkpoint) -> Option<(*mut u8, usize)> {
-        if cp.start != self.start.get() || cp.epoch != self.epoch.get() {
+        if cp.start != self.start.get()
+            || cp.epoch != self.epoch.get()
+            || self.drops.borrow().len() != cp.drops
+        {
             return None;
         }
         let now = self.ptr.get();
@@ -712,10 +796,6 @@ pub(crate) unsafe fn free_block(
     if class == 0 || !addr.is_multiple_of(8) {
         return;
     }
-    // A region's drop list still names the block; it is dropped (not reused) when the region is freed.
-    if needs_drop && arena.is_region() {
-        return;
-    }
     // Free lists belong to the arena that allocated the block: a recycling site frees only what it made, while the
     // same allocation target (thread arena or region) is current.
     #[cfg(debug_assertions)]
@@ -723,9 +803,29 @@ pub(crate) unsafe fn free_block(
         arena.owns(addr),
         "arena: block {addr:#x} freed into an arena (or region) that did not allocate it"
     );
+    // A region's drop list names the block. Taking the entry off and dropping the value now, as freeing the region
+    // would have, lets the block be reused: a value is dropped once, by whichever comes first.
+    if needs_drop && arena.is_region() {
+        // The list's borrow ends before the drop, which may free (and so take entries) itself.
+        let taken = arena.drops.borrow_mut().take(addr);
+        let Some((ptr, len, drop)) = taken else {
+            // Too far back on the list to look for: the block stays named there and is dropped (not reused) when the
+            // region is freed.
+            let (n, b) = arena.skipped_frees.get();
+            arena.skipped_frees.set((n + 1, b + size));
+            return;
+        };
+        // Taking an entry off changes the list's length, which a checkpoint taken before compares: it must not rewind.
+        arena.bump_epoch();
+        // SAFETY: the entry's values were allocated at `addr` and never dropped: every free takes its entries off the
+        // list, no rewind discards a listed value, and the region drops only those that are still on it. Nothing uses
+        // them (this function's contract).
+        unsafe { drop(ptr, len) };
+    } else {
+        arena.bump_epoch();
+    }
     // Write access through the chunk's (exposed) provenance, not through the references the program held.
     let p = std::ptr::with_exposed_provenance_mut::<u8>(addr);
-    arena.bump_epoch();
     if poison_mode() {
         // SAFETY: the block is `size` dead bytes (this function's contract), written through the chunk's provenance.
         unsafe { std::ptr::write_bytes(p, POISON, size) };
@@ -744,8 +844,6 @@ pub(crate) fn rewind(arena: &Arena, cp: Checkpoint) {
     if len == 0 {
         return;
     }
-    // Values discarded by the rewind are not dropped (as in a thread arena); forget their drop entries.
-    arena.drops.borrow_mut().truncate(cp.drops);
     if poison_mode() {
         // SAFETY: `now .. now + len` is the range allocated since the checkpoint, in the current chunk.
         unsafe { std::ptr::write_bytes(now, POISON, len) };
@@ -840,8 +938,6 @@ pub(crate) struct RegionInner {
     arena: Box<Arena>,
     /// Held by the thread that has the region entered: a region's arena is used by one thread at a time.
     lock: OwnerLock,
-    /// Addresses of objects outside the region registered as owned by it (`adopt_owner`).
-    owners: Mutex<Vec<usize>>,
     /// Run when the region is freed, before anything else (`on_free`).
     on_free: Mutex<Vec<Box<dyn FnOnce() + Send>>>,
     /// `retire_on_free`.
@@ -894,6 +990,16 @@ impl Region {
         Region::new_in(first_chunk, true, true)
     }
 
+    /// Like `new_in_large_slabs`, for a region that usually stays much smaller than a large slab. On Windows a whole
+    /// slab is committed up front, so it uses standard slabs instead.
+    pub fn new_small_long_lived(first_chunk: usize) -> Region {
+        if cfg!(windows) {
+            Region::new(first_chunk)
+        } else {
+            Region::new_in_large_slabs(first_chunk)
+        }
+    }
+
     fn new_in(first_chunk: usize, registered: bool, large_slabs: bool) -> Region {
         Region(Arc::new_cyclic(|weak| RegionInner {
             arena: Box::new(Arena::with_first_chunk(
@@ -903,7 +1009,6 @@ impl Region {
                 large_slabs,
             )),
             lock: OwnerLock { state: Mutex::new((None, 0, 0)), released: Condvar::new() },
-            owners: Mutex::new(Vec::new()),
             on_free: Mutex::new(Vec::new()),
             retire: AtomicBool::new(false),
             escaped: AtomicBool::new(false),
@@ -962,16 +1067,6 @@ impl Region {
         self.0.on_free.lock().unwrap().push(f);
     }
 
-    /// Registers the object at `addr` (not in any region, e.g. a heap object shared by several region owners) as owned
-    /// by this region, so `enter_owner(addr)` routes to it while the region lives.
-    pub fn adopt_owner(&self, addr: usize) {
-        self.0.owners.lock().unwrap().push(addr);
-        REGISTRY
-            .write()
-            .unwrap()
-            .insert(reg_key(addr), (reg_key(addr + 1), Arc::downgrade(&self.0)));
-    }
-
     /// Total size of the region's chunks.
     pub fn allocated_bytes(&self) -> usize {
         self.0.arena.capacity()
@@ -999,7 +1094,7 @@ impl Region {
     /// tracked again.
     pub fn forget_drops(&self) {
         let _scope = self.enter();
-        *self.0.arena.drops.borrow_mut() = Vec::new();
+        *self.0.arena.drops.borrow_mut() = DropList::default();
     }
 
     pub fn ptr_eq(&self, other: &Region) -> bool {
@@ -1015,6 +1110,46 @@ impl Region {
     pub fn mark_escaped(&self) {
         self.0.escaped.store(true, Ordering::Release);
     }
+
+    pub(crate) fn downgrade(&self) -> Weak<RegionInner> {
+        Arc::downgrade(&self.0)
+    }
+
+    pub(crate) fn upgrade(weak: &Weak<RegionInner>) -> Option<Region> {
+        weak.upgrade().map(Region)
+    }
+
+    /// `TSRS_MEM_SPLIT`: how the region's memory is used. Call while no thread allocates in it.
+    pub fn split_stats(&self) -> RegionSplit {
+        let a = &*self.0.arena;
+        let used = a.used_ranges();
+        let drops = a.drops.borrow();
+        RegionSplit {
+            chunks: a.chunks().len(),
+            capacity: a.capacity(),
+            used: used.iter().map(|&(_, l)| l).sum(),
+            used_resident: used.iter().map(|&(s, l)| crate::memsplit::resident(s, l)).sum(),
+            drops: drops.entries(),
+            drops_capacity: drops.heap_bytes(),
+            free_listed: a.free_listed_bytes(),
+            skipped_frees: a.skipped_frees.get(),
+        }
+    }
+}
+
+/// `Region::split_stats`.
+pub struct RegionSplit {
+    pub chunks: usize,
+    pub capacity: usize,
+    pub used: usize,
+    pub used_resident: usize,
+    /// Entries on the drop list, and the bytes the list's heap buffer holds.
+    pub drops: usize,
+    pub drops_capacity: usize,
+    /// Bytes of the blocks on the free lists.
+    pub free_listed: usize,
+    /// Frees of blocks that need drop the region could not take back (count, bytes).
+    pub skipped_frees: (usize, usize),
 }
 
 impl std::fmt::Debug for Region {
@@ -1375,20 +1510,21 @@ impl Drop for RegionInner {
         }
         let arena = &*self.arena;
         let chunks = arena.chunks();
-        if arena.registered || !self.owners.get_mut().unwrap().is_empty() {
+        if arena.registered {
             let mut reg = REGISTRY.write().unwrap();
             for &(start, _) in &chunks {
                 reg.remove(&reg_key(start));
             }
-            for addr in self.owners.get_mut().unwrap().drain(..) {
-                reg.remove(&reg_key(addr));
-            }
         }
         let drops = std::mem::take(&mut *arena.drops.borrow_mut());
-        for d in drops {
+        let values = drops.values.into_iter().map(|d| (d.ptr, 1, d.drop));
+        for (ptr, len, drop) in
+            values.chain(drops.slices.into_iter().map(|d| (d.ptr, d.len, d.drop)))
+        {
             // SAFETY: `len` values of the entry's type were allocated at `ptr` in this region and never dropped (a
-            // freed block of a type that needs drop is not reused, a rewound one has no entry).
-            unsafe { (d.drop)(d.ptr, d.len) };
+            // freed block of a type that needs drop is dropped and its entry taken off, or it is not reused; a rewound
+            // one has no entry).
+            unsafe { drop(ptr, len) };
         }
         if poison_mode() {
             // Kept mapped and filled, so any later use through a stale pointer crashes.
@@ -1434,8 +1570,9 @@ pub mod retired {
     use std::collections::BTreeMap;
     use std::sync::Mutex;
 
-    /// Bytes retired before a batch is given back.
-    const BATCH: usize = 16 << 20;
+    /// Bytes retired before a batch is given back. They are still resident, and a check pass reaches its peak with a
+    /// batch almost full, so 16 MiB batches cost about 10 MiB of peak memory. Below 4 MiB nothing more is gained.
+    const BATCH: usize = 4 << 20;
 
     pub struct State {
         /// Retired spans, start -> end, coalesced (touching or overlapping ranges merge).

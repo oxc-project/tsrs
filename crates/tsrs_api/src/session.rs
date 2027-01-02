@@ -7,7 +7,7 @@
 //   away, so a `release` racing with a query never frees regions the query is still reading.
 // - Programs, source files, symbols and types are region-owned (`P<T>` / `&'static`): they may only be
 //   reached through a live `SnapshotData` and are never exposed as addresses. Wire handles are the
-//   pinned Go IDs (snapshot ids, project ids, symbol/type/signature ids, node handles).
+//   pinned Go IDs (snapshot ids, project handles, symbol/type/signature ids, node handles).
 
 use rustc_hash::FxHashMap;
 use std::sync::Weak;
@@ -18,7 +18,8 @@ use tsrs_api_transport::strictjson::DecodeError;
 use tsrs_compiler::Program;
 use tsrs_core::context::Context;
 use tsrs_core::json::{self, JsonMap, Value};
-use tsrs_project::{ID as ProjectID, Snapshot, SnapshotHost};
+use tsrs_project::dirty::Shared;
+use tsrs_project::{Handle as ProjectHandle, Project, Snapshot, SnapshotHost};
 use tsrs_vfs::FS;
 
 use crate::checker::{self, CheckerSnapshotState};
@@ -88,14 +89,18 @@ impl Drop for SnapshotData {
 }
 
 impl SnapshotData {
-    /// Go `snapshotData.getProject` / `getProgram`.
-    pub fn get_program(&self, project: &ProjectID) -> ApiResult<&'static Program> {
-        let proj = self
-            .snapshot
+    /// Go `snapshotData.getProgram`.
+    pub fn get_program(&self, project_handle: ProjectHandle) -> ApiResult<Arc<Program>> {
+        let proj = self.get_project(project_handle)?;
+        proj.get_program().cloned().ok_or_else(|| ApiError::client("project has no program"))
+    }
+
+    /// Go `snapshotData.getProject`.
+    pub fn get_project(&self, project_handle: ProjectHandle) -> ApiResult<Shared<Project>> {
+        self.snapshot
             .project_collection
-            .get_project(project)
-            .ok_or_else(|| ApiError::client(format!("project {} not found", project.0)))?;
-        proj.get_program().ok_or_else(|| ApiError::client("project has no program"))
+            .get_project_by_handle(project_handle)
+            .ok_or_else(|| ApiError::client(format!("project {} not found", project_handle.0)))
     }
 }
 
@@ -145,6 +150,8 @@ impl Session {
                 telemetry_enabled: false,
                 push_diagnostics_enabled: false,
                 run_external_code: options.run_external_code,
+                initial_workspace_roots: None,
+                initial_workspace_folders: Vec::new(),
                 debounce_delay: std::time::Duration::ZERO,
                 checker_pool_options: tsrs_project::CheckerPoolOptions::default(),
             }),
@@ -453,9 +460,11 @@ impl Session {
         let go_type = crate::methods::params_type(method);
         let typed = |e: ApiError| match (e.kind.clone(), go_type) {
             // Field-level decode errors are Go unmarshal errors of the params struct (the exact jsontext wording
-            // for nested type mismatches is not reproduced).
+            // for nested type mismatches is not reproduced). Go's handlers return a few invalid requests themselves,
+            // after the params decoded; those keep their own wording.
             (crate::handler::ErrorKind::InvalidRequest, Some(t))
-                if !e.message.starts_with("failed to unmarshal") =>
+                if !e.message.starts_with("failed to unmarshal")
+                    && !checker::json::is_handler_invalid_request(&e.message) =>
             {
                 ApiError::invalid_request(format!(
                     "failed to unmarshal *api.{t}: json: {}",
@@ -510,10 +519,16 @@ impl Session {
                 )
                 .set("currentDirectory", Value::String(self.current_directory().to_string()))
                 .build(),
+            "getDefaultFormatCodeSettings" => {
+                format_code_settings_response(&tsrs_ls::lsutil::get_default_format_code_settings())
+            }
             // Config requests allocate their parsed command lines in a scratch region freed once the response
             // value (owned JSON) is built.
             "parseCommandLine" => scratch(|| self.handle_parse_command_line(p))?,
             "readConfigFile" => scratch(|| self.handle_read_config_file(p))?,
+            "parseConfigFileTextToJson" => {
+                scratch(|| self.handle_parse_config_file_text_to_json(p))?
+            }
             "parseJsonConfigFileContent" => {
                 scratch(|| self.handle_parse_json_config_file_content(p))?
             }
@@ -568,6 +583,18 @@ impl Session {
                     self.handle_resolve_module_name(p)?
                 }
             }
+            // As resolveModuleName: a standalone resolver and its caches are request-scoped.
+            "resolveTypeReferenceDirective" => {
+                if p.u64("inProgressSnapshot")? == 0 {
+                    scratch(|| self.handle_resolve_type_reference_directive(p))?
+                } else {
+                    self.handle_resolve_type_reference_directive(p)?
+                }
+            }
+            "getEffectiveTypeRoots" => self.handle_get_effective_type_roots(p)?,
+            "getTsBuildInfoEmitOutputFilePath" => {
+                self.handle_get_ts_build_info_emit_output_file_path(p)?
+            }
             "createBuildOrchestrator" => self.handle_create_build_orchestrator(p)?,
             "disposeBuildOrchestrator" => self.handle_dispose_build_orchestrator(p)?,
             "build" => self.handle_build(p, false, false)?,
@@ -597,6 +624,19 @@ impl Session {
 }
 
 impl Handler for Session {
+    fn handle_nested_request(
+        &self,
+        method: &str,
+        params: &[u8],
+        depth: u32,
+    ) -> ApiResult<Response> {
+        // tsrs-only: a sync-mode request sent from a client callback runs on the thread of the request that made the
+        // callback, inside its arena region (`scratch`, a project's build). What this request stores in the session
+        // outlives that region.
+        let _outer = (depth > 0).then(tsrs_core::arena::enter_thread_arena);
+        self.handle_request(method, params)
+    }
+
     fn handle_request(&self, method: &str, params: &[u8]) -> ApiResult<Response> {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             self.dispatch(method, params)
@@ -624,6 +664,130 @@ impl Handler for Session {
         // Go `Session.HandleNotification` ignores all notifications.
         Ok(())
     }
+}
+
+// The context of the request this thread is handling (`with_request_context`).
+thread_local! {
+    static REQUEST_CONTEXT: std::cell::RefCell<Option<Context>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` as the handling of a request whose context is `ctx`.
+///
+/// The build, clean, emit and transpile handlers run under it, as Go's do under the request's context. A nested
+/// request (sync mode, from a client callback) has its own.
+pub fn with_request_context<R>(ctx: &Context, f: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Context>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            REQUEST_CONTEXT.with(|c| *c.borrow_mut() = previous);
+        }
+    }
+    let _restore = Restore(REQUEST_CONTEXT.with(|c| c.borrow_mut().replace(ctx.clone())));
+    f()
+}
+
+/// The context of the request being handled; a background context outside one.
+pub(crate) fn request_context() -> Context {
+    REQUEST_CONTEXT.with(|c| c.borrow().clone()).unwrap_or_default()
+}
+
+/// Go `json.Marshal` of an `lsutil.FormatCodeSettings` (session.go `handleGetDefaultFormatCodeSettings`): the
+/// embedded `EditorSettings` fields first, then the others in the generated struct's order. encoding/json/v2's
+/// `omitempty` drops an unknown Tristate (it marshals as `null`) and an empty string, but keeps a zero int.
+fn format_code_settings_response(settings: &tsrs_ls::lsutil::FormatCodeSettings) -> Value {
+    use tsrs_core::Tristate;
+    let tristate = |t: Tristate| match t {
+        Tristate::True => Value::Bool(true),
+        Tristate::False => Value::Bool(false),
+        Tristate::Unknown => Value::Null,
+    };
+    let int = |n: i32| Value::Number(f64::from(n));
+    let string = |s: &str| Value::String(s.to_string());
+    let e = &settings.editor_settings;
+    Obj::new()
+        .set("baseIndentSize", int(e.base_indent_size))
+        .set_omitempty("convertTabsToSpaces", tristate(e.convert_tabs_to_spaces))
+        .set("indentSize", int(e.indent_size))
+        .set_omitempty("indentStyle", string(e.indent_style.as_str()))
+        .set_omitempty("newLineCharacter", string(&e.new_line_character))
+        .set("tabSize", int(e.tab_size))
+        .set_omitempty("trimTrailingWhitespace", tristate(e.trim_trailing_whitespace))
+        .set_omitempty(
+            "indentMultiLineObjectLiteralBeginningOnBlankLine",
+            tristate(settings.indent_multi_line_object_literal_beginning_on_blank_line),
+        )
+        .set_omitempty("indentSwitchCase", tristate(settings.indent_switch_case))
+        .set_omitempty(
+            "insertSpaceAfterCommaDelimiter",
+            tristate(settings.insert_space_after_comma_delimiter),
+        )
+        .set_omitempty(
+            "insertSpaceAfterConstructor",
+            tristate(settings.insert_space_after_constructor),
+        )
+        .set_omitempty(
+            "insertSpaceAfterFunctionKeywordForAnonymousFunctions",
+            tristate(settings.insert_space_after_function_keyword_for_anonymous_functions),
+        )
+        .set_omitempty(
+            "insertSpaceAfterKeywordsInControlFlowStatements",
+            tristate(settings.insert_space_after_keywords_in_control_flow_statements),
+        )
+        .set_omitempty(
+            "insertSpaceAfterOpeningAndBeforeClosingEmptyBraces",
+            tristate(settings.insert_space_after_opening_and_before_closing_empty_braces),
+        )
+        .set_omitempty(
+            "insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces",
+            tristate(settings.insert_space_after_opening_and_before_closing_jsx_expression_braces),
+        )
+        .set_omitempty(
+            "insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces",
+            tristate(settings.insert_space_after_opening_and_before_closing_nonempty_braces),
+        )
+        .set_omitempty(
+            "insertSpaceAfterOpeningAndBeforeClosingNonemptyBrackets",
+            tristate(settings.insert_space_after_opening_and_before_closing_nonempty_brackets),
+        )
+        .set_omitempty(
+            "insertSpaceAfterOpeningAndBeforeClosingNonemptyParenthesis",
+            tristate(settings.insert_space_after_opening_and_before_closing_nonempty_parenthesis),
+        )
+        .set_omitempty(
+            "insertSpaceAfterOpeningAndBeforeClosingTemplateStringBraces",
+            tristate(settings.insert_space_after_opening_and_before_closing_template_string_braces),
+        )
+        .set_omitempty(
+            "insertSpaceAfterSemicolonInForStatements",
+            tristate(settings.insert_space_after_semicolon_in_for_statements),
+        )
+        .set_omitempty(
+            "insertSpaceAfterTypeAssertion",
+            tristate(settings.insert_space_after_type_assertion),
+        )
+        .set_omitempty(
+            "insertSpaceBeforeAndAfterBinaryOperators",
+            tristate(settings.insert_space_before_and_after_binary_operators),
+        )
+        .set_omitempty(
+            "insertSpaceBeforeFunctionParenthesis",
+            tristate(settings.insert_space_before_function_parenthesis),
+        )
+        .set_omitempty(
+            "insertSpaceBeforeTypeAnnotation",
+            tristate(settings.insert_space_before_type_annotation),
+        )
+        .set_omitempty(
+            "placeOpenBraceOnNewLineForControlBlocks",
+            tristate(settings.place_open_brace_on_new_line_for_control_blocks),
+        )
+        .set_omitempty(
+            "placeOpenBraceOnNewLineForFunctions",
+            tristate(settings.place_open_brace_on_new_line_for_functions),
+        )
+        .set_omitempty("semicolons", string(settings.semicolons.as_str()))
+        .build()
 }
 
 /// Runs `f` with a fresh arena region as the allocation target and frees the region afterwards. Only for

@@ -11,7 +11,7 @@ use tsrs_compiler::{EmitOnly, EmitOptions, EmitResult, Program, WriteFileData};
 use tsrs_core::P;
 use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
 use tsrs_core::json::Value;
-use tsrs_project::ID as ProjectID;
+use tsrs_project::Handle as ProjectHandle;
 
 use crate::diagnostics::diagnostic_responses;
 use crate::handler::{ApiError, ApiResult};
@@ -47,9 +47,9 @@ impl Session {
     fn program_of(
         &self,
         p: Params,
-    ) -> ApiResult<(std::sync::Arc<crate::session::SnapshotData>, &'static Program)> {
+    ) -> ApiResult<(std::sync::Arc<crate::session::SnapshotData>, std::sync::Arc<Program>)> {
         let sd = self.snapshot_data(p.u64("snapshot")?)?;
-        let program = sd.get_program(&ProjectID(p.str("project")?.to_string()))?;
+        let program = sd.get_program(ProjectHandle(p.u64("project")?))?;
         Ok((sd, program))
     }
 
@@ -75,7 +75,7 @@ impl Session {
             all = (DocumentIdentifier::parse_list(p.array("files")?, "files")?)
                 .into_iter()
                 .try_fold(all, |mut all, file| {
-                    let source_file = resolve_source_file(program, &file)?;
+                    let source_file = resolve_source_file(&program, &file)?;
                     all.extend(get(Some(source_file)));
                     Ok::<_, ApiError>(all)
                 })?;
@@ -96,12 +96,7 @@ impl Session {
 
     pub(crate) fn handle_get_global_diagnostics(&self, p: Params) -> ApiResult<Value> {
         let sd = self.snapshot_data(p.u64("snapshot")?)?;
-        let id = ProjectID(p.str("project")?.to_string());
-        let proj = sd
-            .snapshot
-            .project_collection
-            .get_project(&id)
-            .ok_or_else(|| ApiError::client(format!("project {} not found", id.0)))?;
+        let proj = sd.get_project(ProjectHandle(p.u64("project")?))?;
         let program =
             proj.get_program().ok_or_else(|| ApiError::client("project has no program"))?;
         let ctx = with_checker_lifetime(&Context::background(), CheckerLifetime::Diagnostics);
@@ -144,16 +139,18 @@ impl Session {
                     fs.write_file(file_name, text)
                 }
             };
-        let ctx = Context::background();
-        let result = program.emit(
+        let ctx = crate::session::request_context();
+        let result = emit_program(
             &ctx,
+            &program,
             &EmitOptions {
                 target_source_files: None,
                 emit_only,
                 force_emit: false,
                 write_file: Some(&write),
+                shape_text: false,
             },
-        );
+        )?;
         let outputs = outputs.into_inner().unwrap();
         let contents = if capture {
             result
@@ -175,7 +172,7 @@ impl Session {
     pub(crate) fn handle_emit_to_string(&self, p: Params) -> ApiResult<Value> {
         let (_sd, program) = self.program_of(p)?;
         let emit_only = Self::emit_only(p)?;
-        Ok(emit_to_output(program, None, emit_only, false))
+        emit_to_output(&program, None, emit_only, false)
     }
 
     pub(crate) fn handle_selected_files_emit(
@@ -191,36 +188,49 @@ impl Session {
         targets = (DocumentIdentifier::parse_list(p.array("files")?, "files")?)
             .into_iter()
             .try_fold(targets, |mut targets, file| {
-                targets.push(resolve_source_file(program, &file)?);
+                targets.push(resolve_source_file(&program, &file)?);
                 Ok::<_, ApiError>(targets)
             })?;
-        Ok(emit_to_output(program, Some(targets), emit_only, true))
+        emit_to_output(&program, Some(targets), emit_only, true)
     }
+}
+
+/// Go `emitProgram`: `Program::emit` gives no result only for a cancelled context.
+fn emit_program(ctx: &Context, program: &Program, options: &EmitOptions) -> ApiResult<EmitResult> {
+    if let Some(result) = program.emit(ctx, options) {
+        return Ok(result);
+    }
+    if let Some(err) = ctx.err() {
+        return Err(ApiError::internal(err.to_string()));
+    }
+    Err(ApiError::internal("compiler emit returned nil result"))
 }
 
 /// Go `emitToOutput`: captures outputs in memory, sorted by file name.
 fn emit_to_output(
-    program: &'static Program,
+    program: &Program,
     targets: Option<Vec<P<SourceFile>>>,
     emit_only: EmitOnly,
     force_emit: bool,
-) -> Value {
+) -> ApiResult<Value> {
     let outputs: Mutex<Vec<(String, String, Option<String>)>> = Mutex::new(Vec::new());
     let write = |file_name: &str, text: &str, data: &mut WriteFileData| -> Result<(), String> {
         let source = data.source_file.map(|f| f.file_name().to_string());
         outputs.lock().unwrap().push((file_name.to_string(), text.to_string(), source));
         Ok(())
     };
-    let ctx = Context::background();
-    let result: EmitResult = program.emit(
+    let ctx = crate::session::request_context();
+    let result: EmitResult = emit_program(
         &ctx,
+        program,
         &EmitOptions {
             target_source_files: targets,
             emit_only,
             force_emit,
             write_file: Some(&write),
+            shape_text: false,
         },
-    );
+    )?;
     let mut outputs = outputs.into_inner().unwrap();
     outputs.sort_by(|a, b| a.0.cmp(&b.0));
     let files = outputs
@@ -233,11 +243,11 @@ fn emit_to_output(
                 .build()
         })
         .collect();
-    Obj::new()
+    Ok(Obj::new()
         .set("emitSkipped", b(result.emit_skipped))
         .set("diagnostics", diagnostic_responses(&result.diagnostics))
         .set("outputFiles", Value::Array(files))
-        .build()
+        .build())
 }
 
 impl Session {

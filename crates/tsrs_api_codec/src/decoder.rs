@@ -7,9 +7,12 @@
 
 use tsrs_ast::*;
 use tsrs_core::arena::Region;
-use tsrs_core::{LanguageVariant, P, ScriptKind, TextPos, TextRange, alloc_str, tspath};
+use tsrs_core::{
+    LanguageVariant, P, ScriptKind, TextPos, TextRange, alloc_slice, alloc_str, tspath,
+};
 
 use crate::format::*;
+use crate::positionmap::PositionMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecodeError {
@@ -20,6 +23,15 @@ pub enum DecodeError {
     InvalidKind(u32),
     UnexpectedKind(Kind),
     InvalidTree(String),
+    /// Go `getString`: the index's offset pair lies outside the string offsets section.
+    InvalidStringIndex(u32),
+    /// Go `getString`: the offset pair is reversed or ends past the string data section.
+    InvalidStringOffsets {
+        index: u32,
+        start: u32,
+        end: u32,
+        len: usize,
+    },
     InvalidString(String),
     InvalidExtendedData(String),
     InvalidCommonData {
@@ -27,15 +39,14 @@ pub enum DecodeError {
         value: u32,
     },
     MissingChild,
+    InvalidSourceFilePath(String),
     InvalidSourceFileName(String),
     Unsupported(Kind),
-    /// Input on which the pinned Go decoder panics (the server recovers and returns `panic: <message>`); the
-    /// Rust decoder fails at the same point instead of decoding more than Go can.
-    GoDecoderPanic(String),
 }
 
+// Go reads positions as int32, so a position with the sign bit set is a negative (synthesized) one.
 fn decode_text_pos(pos: u32) -> TextPos {
-    if pos >= u32::MAX - 1 { TextPos::Synthetic } else { TextPos::source(pos) }
+    if i32::try_from(pos).is_err() { TextPos::Synthetic } else { TextPos::source(pos) }
 }
 
 impl std::fmt::Display for DecodeError {
@@ -50,15 +61,22 @@ impl std::fmt::Display for DecodeError {
             DecodeError::InvalidKind(k) => write!(f, "invalid node kind {k}"),
             DecodeError::UnexpectedKind(k) => write!(f, "unexpected node kind {k:?}"),
             DecodeError::InvalidTree(s) => write!(f, "invalid node tree: {s}"),
+            DecodeError::InvalidStringIndex(idx) => {
+                write!(f, "invalid string index {idx}: offset pair exceeds string offsets section")
+            }
+            DecodeError::InvalidStringOffsets { index, start, end, len } => write!(
+                f,
+                "invalid string offsets for index {index}: [{start}:{end}] exceeds string data length {len}"
+            ),
             DecodeError::InvalidString(s) => write!(f, "invalid string: {s}"),
             DecodeError::InvalidExtendedData(s) => write!(f, "invalid extended data: {s}"),
             DecodeError::InvalidCommonData { kind, value } => {
                 write!(f, "invalid common data {value} for {kind:?}")
             }
             DecodeError::MissingChild => write!(f, "missing required child"),
+            DecodeError::InvalidSourceFilePath(s) => write!(f, "invalid source file path {s:?}"),
             DecodeError::InvalidSourceFileName(s) => write!(f, "invalid source file name {s:?}"),
             DecodeError::Unsupported(k) => write!(f, "{k:?} cannot be decoded"),
-            DecodeError::GoDecoderPanic(m) => write!(f, "{m}"),
         }
     }
 }
@@ -84,10 +102,20 @@ impl DecodedNode {
 
 /// Go `DecodeNodes`, decoding into a fresh region owned by the result.
 pub fn decode_nodes(data: &[u8]) -> Result<DecodedNode, DecodeError> {
+    decode_nodes_with_callback(data, None)
+}
+
+/// Go `DecodeNodesWithCallback`.
+///
+/// `on_node_decoded` runs inside the result's region, so what it allocates lives as long as the decoded tree.
+pub fn decode_nodes_with_callback(
+    data: &[u8],
+    on_node_decoded: Option<&mut dyn FnMut(P<Node>, usize)>,
+) -> Result<DecodedNode, DecodeError> {
     let region = Region::new((data.len() * 4).clamp(4096, 64 << 20));
     let root = {
         let _scope = region.enter();
-        decode_nodes_in_current_region(data, &NodeFactory::default())?
+        decode_nodes_in_current_region(data, &NodeFactory::default(), on_node_decoded)?
     };
     Ok(DecodedNode { root, region })
 }
@@ -106,9 +134,10 @@ pub fn decode_source_file(data: &[u8]) -> Result<DecodedNode, DecodeError> {
 fn decode_nodes_in_current_region(
     data: &[u8],
     factory: &NodeFactory,
+    on_node_decoded: Option<&mut dyn FnMut(P<Node>, usize)>,
 ) -> Result<P<Node>, DecodeError> {
     let mut d = Decoder::new(data, factory.clone())?;
-    d.decode()
+    d.decode(on_node_decoded)
 }
 
 pub(crate) struct Decoder<'a> {
@@ -119,6 +148,8 @@ pub(crate) struct Decoder<'a> {
     node_off: u32,
     node_count: usize,
     pub(crate) factory: NodeFactory,
+    /// The string data section (`strData..extData`).
+    all_string_data: &'a [u8],
     nodes: Vec<Option<P<Node>>>,
     lists: Vec<Option<P<NodeList>>>,
     is_list: Vec<bool>,
@@ -135,30 +166,6 @@ fn read_le32(data: &[u8], offset: usize) -> Option<u32> {
 /// tools/gen-ast/gen-flags.ts, same order as Go's iota), so every value below `Count` is a variant.
 pub fn kind_from_u32(value: u32) -> Option<Kind> {
     if value < Kind::Count as u32 { Some(Kind::from_i16(value as i16)) } else { None }
-}
-
-/// Accepts UTF-8 plus WTF-8 encoded lone surrogates (`ED A0..BF xx`), the only non-UTF-8 byte strings the
-/// encoders produce (Go strings / JS strings with unpaired surrogates).
-fn is_wtf8(bytes: &[u8]) -> bool {
-    let mut rest = bytes;
-    loop {
-        match tsrs_core::utf8::compat::from_utf8(rest) {
-            Ok(_) => return true,
-            Err(e) => {
-                let i = e.valid_up_to();
-                let tail = &rest[i..];
-                if tail.len() >= 3
-                    && tail[0] == 0xED
-                    && (0xA0..=0xBF).contains(&tail[1])
-                    && (0x80..=0xBF).contains(&tail[2])
-                {
-                    rest = &tail[3..];
-                } else {
-                    return false;
-                }
-            }
-        }
-    }
 }
 
 impl<'a> Decoder<'a> {
@@ -197,6 +204,7 @@ impl<'a> Decoder<'a> {
             node_off,
             node_count,
             factory,
+            all_string_data: &data[str_data as usize..ext_data as usize],
             nodes: Vec::new(),
             lists: Vec::new(),
             is_list: Vec::new(),
@@ -219,32 +227,51 @@ impl<'a> Decoder<'a> {
     }
 
     pub(crate) fn get_string(&self, idx: u32) -> Result<&'static str, DecodeError> {
-        let base = self.str_table as usize + idx as usize * 4;
-        if base + 8 > self.str_data as usize {
-            return Err(DecodeError::InvalidString(format!("string index {idx} out of range")));
+        Ok(alloc_str(&self.string_at(idx, false)?))
+    }
+
+    fn cooked_string(&self, idx: u32) -> Result<&'static str, DecodeError> {
+        Ok(alloc_str(&self.string_at(idx, true)?))
+    }
+
+    // String and template values may contain lone surrogates. Raw text, file
+    // names and identifiers keep their original bytes whenever they are UTF-8.
+    fn string_at(&self, idx: u32, cooked: bool) -> Result<std::borrow::Cow<'a, str>, DecodeError> {
+        let off_base = u64::from(self.str_table) + u64::from(idx) * 4;
+        if off_base + 8 > u64::from(self.str_data) {
+            return Err(DecodeError::InvalidStringIndex(idx));
         }
-        let (start, end) = (
-            read_le32(self.raw, base).unwrap() as usize,
-            read_le32(self.raw, base + 4).unwrap() as usize,
-        );
-        let region_len = self.raw.len() - self.str_data as usize;
-        if start > end || end > region_len {
-            return Err(DecodeError::InvalidString(format!(
-                "string {idx} range {start}..{end} out of range"
-            )));
+        let start = read_le32(self.raw, off_base as usize).unwrap();
+        let end = read_le32(self.raw, off_base as usize + 4).unwrap();
+        if start > end || end as usize > self.all_string_data.len() {
+            return Err(DecodeError::InvalidStringOffsets {
+                index: idx,
+                start,
+                end,
+                len: self.all_string_data.len(),
+            });
         }
-        let bytes = &self.raw[self.str_data as usize + start..self.str_data as usize + end];
-        if !is_wtf8(bytes) {
-            return Err(DecodeError::InvalidString(format!("string {idx} is not UTF-8/WTF-8")));
+        let bytes = &self.all_string_data[start as usize..end as usize];
+        if !cooked && let Ok(raw) = tsrs_core::utf8::basic::from_utf8(bytes) {
+            return Ok(std::borrow::Cow::Borrowed(raw));
         }
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "WTF-8 lone surrogates are not UTF-8, so the checked from_utf8 would reject valid input; is_wtf8 checked the bytes above"
-        )]
-        // SAFETY: UTF-8 or WTF-8 (the tsrs convention for JS strings with lone surrogates, see
-        // tsrs_core::stringutil::encode_js_string_rune); `alloc_str` copies the bytes.
-        let text = unsafe { std::str::from_utf8_unchecked(bytes) };
-        Ok(alloc_str(text))
+        tsrs_core::stringutil::js_string_from_wtf8(bytes)
+            .ok_or_else(|| DecodeError::InvalidString(format!("string {idx} is not UTF-8/WTF-8")))
+    }
+
+    /// Go `rootPositionMap`: the position map of the root source file's text, or `None` if the root is not a
+    /// source file or its UTF-16 and UTF-8 offsets are identical.
+    fn root_position_map(&self) -> Result<Option<PositionMap>, DecodeError> {
+        if self.node_field(1, NODE_OFFSET_KIND) != Kind::SourceFile as u32 {
+            return Ok(None);
+        }
+        // Go `readLE32` reads 0 out of range; the source file's own decoding reports a bad offset.
+        let ext_off = self.ext_data as usize
+            + (self.node_field(1, NODE_OFFSET_DATA) & NODE_DATA_STRING_INDEX_MASK) as usize;
+        let text = self.string_at(read_le32(self.raw, ext_off).unwrap_or(0), false)?;
+        let position_map =
+            PositionMap::for_source(&text, matches!(text, std::borrow::Cow::Owned(_)));
+        Ok((!position_map.is_ascii_only()).then_some(position_map))
     }
 
     /// Go `collectChildren`, additionally requiring every sibling link to point forward to a record whose parent
@@ -279,13 +306,26 @@ impl<'a> Decoder<'a> {
         Ok(out)
     }
 
-    fn decode(&mut self) -> Result<P<Node>, DecodeError> {
+    /// Go stores `onNodeDecoded` on the decoder; it is only used here.
+    fn decode(
+        &mut self,
+        mut on_node_decoded: Option<&mut dyn FnMut(P<Node>, usize)>,
+    ) -> Result<P<Node>, DecodeError> {
         if self.node_count < 2 {
             return Err(DecodeError::NoNodes);
         }
         self.nodes = vec![None; self.node_count];
         self.lists = vec![None; self.node_count];
         self.is_list = vec![false; self.node_count];
+        // Encoded positions are UTF-16 offsets into the root source file's text.
+        let position_map = self.root_position_map()?;
+        let text_pos = |pos: u32| match (&position_map, decode_text_pos(pos)) {
+            // Go converts the mapped offset back to int32, so one past its range reads as negative.
+            (Some(map), TextPos::Source(_)) => {
+                decode_text_pos(map.utf16_to_utf8(i64::from(pos)) as u32)
+            }
+            (_, pos) => pos,
+        };
         for i in (1..self.node_count).rev() {
             let kind = self.node_field(i, NODE_OFFSET_KIND);
             let pos = self.node_field(i, NODE_OFFSET_POS);
@@ -297,7 +337,7 @@ impl<'a> Decoder<'a> {
             }
             let child_indices = self.collect_children(i)?;
             let trailing_comma = end == u32::MAX - 1;
-            let loc = TextRange::from_text_pos(decode_text_pos(pos), decode_text_pos(end));
+            let loc = TextRange::from_text_pos(text_pos(pos), text_pos(end));
             if kind == SYNTAX_KIND_NODE_LIST {
                 let nodes: Vec<P<Node>> =
                     child_indices.iter().filter_map(|&ci| self.nodes[ci]).collect();
@@ -323,6 +363,9 @@ impl<'a> Decoder<'a> {
                 node.as_source_file()
                     .is_declaration_file
                     .set(node.flags().intersects(NodeFlags::Ambient));
+            }
+            if let Some(on_node_decoded) = on_node_decoded.as_mut() {
+                on_node_decoded(node, i);
             }
             self.nodes[i] = Some(node);
         }
@@ -373,6 +416,19 @@ impl<'a> Decoder<'a> {
         self.lists[*child_indices.first()?]
     }
 
+    /// Go's generated decoder for a raw node list (`SyntaxList`, `JSDocTypeLiteral`): every child node in order. Go
+    /// appends a missing one as nil; it is a decode error here, as for other required children.
+    pub(crate) fn raw_node_list(
+        &self,
+        child_indices: &[usize],
+    ) -> Result<&'static [P<Node>], DecodeError> {
+        let nodes = child_indices
+            .iter()
+            .map(|&ci| from_node(self.nodes[ci]))
+            .collect::<Result<Vec<P<Node>>, DecodeError>>()?;
+        Ok(alloc_slice(&nodes))
+    }
+
     // ── hand-written extended data (Go decodeExtendedData_*) ──
 
     pub(crate) fn decode_extended_data_source_file(
@@ -382,7 +438,9 @@ impl<'a> Decoder<'a> {
         _: u32,
     ) -> Result<P<Node>, DecodeError> {
         let off = data & NODE_DATA_STRING_INDEX_MASK;
-        let text = self.get_string(self.read_ext(off, 0)?)?;
+        let text = self.string_at(self.read_ext(off, 0)?, false)?;
+        let text_has_lone_surrogates = matches!(text, std::borrow::Cow::Owned(_));
+        let text = alloc_str(&text);
         let file_name = self.get_string(self.read_ext(off, 4)?)?;
         let path = self.get_string(self.read_ext(off, 8)?)?;
         let language_variant = match self.read_ext(off, 12)? {
@@ -401,6 +459,10 @@ impl<'a> Decoder<'a> {
             6 => ScriptKind::JSON,
             v => return Err(DecodeError::InvalidExtendedData(format!("scriptKind {v}"))),
         };
+        // pathkey.go:31 `TryPathKeyFromCanonical`
+        if !path.is_empty() && !tspath::is_rooted_and_normalized(path) {
+            return Err(DecodeError::InvalidSourceFilePath(path.to_string()));
+        }
         if tspath::get_encoded_root_length(file_name) == tspath::EncodedRootLength::Relative
             || file_name != tspath::normalize_path(file_name)
         {
@@ -429,6 +491,7 @@ impl<'a> Decoder<'a> {
         let end_of_file = end_of_file.unwrap_or_else(|| self.factory.new_token(Kind::EndOfFile));
         let node = self.factory.new_source_file(opts, text, stmts, end_of_file);
         let sf = node.as_source_file();
+        sf.text_has_lone_surrogates.set(text_has_lone_surrogates);
         sf.language_variant.set(language_variant);
         sf.script_kind.set(script_kind);
         Ok(node)
@@ -440,16 +503,20 @@ impl<'a> Decoder<'a> {
     ) -> Result<(&'static str, &'static str, TokenFlags), DecodeError> {
         let off = data & NODE_DATA_STRING_INDEX_MASK;
         Ok((
-            self.get_string(self.read_ext(off, 0)?)?,
+            self.cooked_string(self.read_ext(off, 0)?)?,
             self.get_string(self.read_ext(off, 4)?)?,
             TokenFlags::from_bits_retain(self.read_ext(off, 8)?),
         ))
     }
 
-    fn ext_text_flags(&self, data: u32) -> Result<(&'static str, TokenFlags), DecodeError> {
+    fn ext_text_flags(
+        &self,
+        data: u32,
+        cooked: bool,
+    ) -> Result<(&'static str, TokenFlags), DecodeError> {
         let off = data & NODE_DATA_STRING_INDEX_MASK;
         Ok((
-            self.get_string(self.read_ext(off, 0)?)?,
+            alloc_str(&self.string_at(self.read_ext(off, 0)?, cooked)?),
             TokenFlags::from_bits_retain(self.read_ext(off, 4)?),
         ))
     }
@@ -490,7 +557,7 @@ impl<'a> Decoder<'a> {
         _: &[usize],
         _: u32,
     ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data)?;
+        let (t, f) = self.ext_text_flags(data, true)?;
         Ok(self.factory.new_string_literal(t, f))
     }
 
@@ -500,7 +567,7 @@ impl<'a> Decoder<'a> {
         _: &[usize],
         _: u32,
     ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data)?;
+        let (t, f) = self.ext_text_flags(data, false)?;
         Ok(self.factory.new_numeric_literal(t, f))
     }
 
@@ -510,7 +577,7 @@ impl<'a> Decoder<'a> {
         _: &[usize],
         _: u32,
     ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data)?;
+        let (t, f) = self.ext_text_flags(data, false)?;
         Ok(self.factory.new_big_int_literal(t, f))
     }
 
@@ -520,7 +587,7 @@ impl<'a> Decoder<'a> {
         _: &[usize],
         _: u32,
     ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data)?;
+        let (t, f) = self.ext_text_flags(data, false)?;
         Ok(self.factory.new_regular_expression_literal(t, f))
     }
 
@@ -530,7 +597,7 @@ impl<'a> Decoder<'a> {
         _: &[usize],
         _: u32,
     ) -> Result<P<Node>, DecodeError> {
-        let (t, f) = self.ext_text_flags(data)?;
+        let (t, f) = self.ext_text_flags(data, true)?;
         Ok(self.factory.new_no_substitution_template_literal(t, f))
     }
 }

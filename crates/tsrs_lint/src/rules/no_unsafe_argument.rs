@@ -1,6 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_unsafe_argument/no_unsafe_argument.go`.
 
-use tsrs_ast::{Kind, Node};
+use tsrs_ast::{self as ast, Kind, Node};
 use tsrs_checker::{CheckMode, ElementFlags, Type, TypeFlags};
 use tsrs_core::P;
 
@@ -33,14 +33,15 @@ impl FunctionSignature {
                 declaration.kind() == Kind::Parameter
                     && declaration.as_parameter_declaration().dot_dot_dot_token().is_some()
             }) {
+                let ty = ty.map(|ty| context.checker.get_base_constraint_of_type(ty).unwrap_or(ty));
                 rest_type = Some(match ty {
-                    Some(ty) if context.checker.is_array_type(ty) => {
-                        RestType::Single(Some(context.checker.get_type_arguments(ty)[0]))
-                    }
                     Some(ty) if ty.is_tuple_type() => {
                         RestType::Tuple { index, arguments: context.checker.get_type_arguments(ty) }
                     }
-                    _ => RestType::Single(ty),
+                    Some(ty) => RestType::Single(Some(
+                        context.checker.get_number_index_type(ty).unwrap_or(ty),
+                    )),
+                    None => RestType::Single(None),
                 });
                 break;
             }
@@ -136,6 +137,7 @@ fn check_arguments(
         signature.next_parameter_type();
     }
     for &argument in arguments {
+        let argument = ast::skip_parentheses(argument);
         if argument.kind() == Kind::SpreadElement {
             let spread_type = context.checker.get_type_at_location(argument.expression().unwrap());
             if spread_type.flags().intersects(TypeFlags::Any) {

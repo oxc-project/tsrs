@@ -3888,6 +3888,81 @@
               ]
             }
           ]
+        },
+        {
+          "Code": "\nimport { E } from './unsafe-enum-comparison-computed-member';\nE['x-y'] === 1;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "mismatchedCondition",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": [
+                {
+                  "MessageId": "replaceValueWithEnum",
+                  "Output": "\nimport { E } from './unsafe-enum-comparison-computed-member';\nE['x-y'] === E['x-y'];\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 63,
+                "end": 77
+              },
+              "labeled_ranges": [
+                {
+                  "label": "Left operand: E",
+                  "range": {
+                    "pos": 63,
+                    "end": 71
+                  }
+                },
+                {
+                  "label": "Right operand: 1",
+                  "range": {
+                    "pos": 76,
+                    "end": 77
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unsafe-enum-comparison",
+              "message": {
+                "id": "mismatchedCondition",
+                "description": "The two values in this comparison do not have a shared enum type.",
+                "help": "Compare enum values to members of the same enum, or convert both sides to the same primitive type before comparing them."
+              },
+              "file_path": "file.ts",
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "replaceValueWithEnum",
+                    "description": "Replace with an enum value comparison."
+                  },
+                  "fixes": [
+                    {
+                      "text": "E['x-y']",
+                      "range": {
+                        "pos": 76,
+                        "end": 77
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
         }
       ]
     }

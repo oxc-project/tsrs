@@ -59,7 +59,7 @@ impl TextPos {
     // source = offset + 1. Comparing enum discriminants separately adds work
     // to every position comparison.
     #[inline]
-    const fn order_key(self) -> u32 {
+    pub const fn order_key(self) -> u32 {
         match self {
             Self::Synthetic => 0,
             Self::Source(pos) => pos.0.get(),

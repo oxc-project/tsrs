@@ -1,0 +1,12 @@
+a.ts(7,11): error TS2310: Type 'B' recursively references itself as a base type.
+a.ts(8,24): error TS2313: Type parameter 'K' has a circular constraint.
+a.ts(9,11): error TS2310: Type 'C<T>' recursively references itself as a base type.
+a.ts(12,22): error TS2339: Property 'a' does not exist on type 'D<string>'.
+a.ts(13,20): error TS7053: Element implicitly has an 'any' type because expression of type '"anything"' can't be used to index type 'D<string>'.
+  Property 'anything' does not exist on type 'D<string>'.
+a.ts(15,22): error TS2339: Property 'a' does not exist on type 'M<B, string>'.
+a.ts(16,20): error TS7053: Element implicitly has an 'any' type because expression of type '"anything"' can't be used to index type 'M<B, string>'.
+  Property 'anything' does not exist on type 'M<B, string>'.
+a.ts(18,7): error TS2322: Type 'boolean' is not assignable to type 'number'.
+a.ts(19,7): error TS2322: Type 'boolean' is not assignable to type 'number'.
+a.ts(20,7): error TS2322: Type 'boolean' is not assignable to type 'number'.

@@ -16,7 +16,7 @@ pub struct FileLike {
 
 impl FileLike {
     pub fn new(file_name: String, text: String) -> Rc<FileLike> {
-        let line_map = compute_ecma_line_starts(&text);
+        let line_map = tsrs_core::compute_ecma_line_starts(&text);
         Rc::new(FileLike { file_name, text, line_map })
     }
 }
@@ -37,12 +37,6 @@ pub struct Diag {
     pub args: Vec<String>,
     pub chain: Vec<Diag>,
     pub related: Vec<Diag>,
-}
-
-impl Diag {
-    fn len(&self) -> Option<u32> {
-        Some(self.end?.saturating_sub(self.pos?))
-    }
 }
 
 fn diagnostic_path(d: &Diag) -> &str {
@@ -146,46 +140,6 @@ pub(crate) fn compare_diagnostics(d1: &Diag, d2: &Diag) -> Ordering {
     compare_related_info(&d1.related, &d2.related)
 }
 
-#[expect(
-    clippy::naive_bytecount,
-    reason = "a specialized search is a performance change that requires measurements"
-)]
-pub(crate) fn compute_ecma_line_starts(text: &str) -> Vec<u32> {
-    let bytes = text.as_bytes();
-    let mut result = Vec::with_capacity(bytes.iter().filter(|&&b| b == b'\n').count() + 1);
-    let mut pos = 0usize;
-    let mut line_start = 0usize;
-    while pos < bytes.len() {
-        let b = bytes[pos];
-        if b < 0x80 {
-            pos += 1;
-            match b {
-                b'\r' => {
-                    if pos < bytes.len() && bytes[pos] == b'\n' {
-                        pos += 1;
-                    }
-                    result.push(u32::try_from(line_start).expect("source position exceeds u32"));
-                    line_start = pos;
-                }
-                b'\n' => {
-                    result.push(u32::try_from(line_start).expect("source position exceeds u32"));
-                    line_start = pos;
-                }
-                _ => {}
-            }
-        } else {
-            let ch = text[pos..].chars().next().unwrap();
-            pos += ch.len_utf8();
-            if ch == '\u{2028}' || ch == '\u{2029}' {
-                result.push(u32::try_from(line_start).expect("source position exceeds u32"));
-                line_start = pos;
-            }
-        }
-    }
-    result.push(u32::try_from(line_start).expect("source position exceeds u32"));
-    result
-}
-
 fn utf16_len(s: &str) -> u32 {
     s.chars()
         .map(|c| u32::try_from(c.len_utf16()).expect("UTF-16 character length exceeds u32"))
@@ -217,7 +171,9 @@ fn byte_slice(text: &str, start: usize, end: usize) -> &str {
 fn get_ecma_line_and_utf16_character_of_position(file: &FileLike, pos: u32) -> (usize, u32) {
     let line = compute_line_of_position(&file.line_map, pos);
     let start = file.line_map[line] as usize;
-    let character = utf16_len(byte_slice(&file.text, start, pos as usize));
+    // Bytes, as Go slices them: `pos` can be inside a multi-byte character.
+    let end = (pos as usize).min(file.text.len()).max(start);
+    let character = tsrs_core::utf16_len_bytes(&file.text.as_bytes()[start..end]);
     (line, character)
 }
 
@@ -293,11 +249,12 @@ fn format_diagnostic_with_color_and_context(
         && diagnostic.code != file_appears_to_be_binary_code()
     {
         output.push_str(format_opts.new_line);
+        let pos = diagnostic.pos.unwrap_or(0);
         write_code_snippet(
             output,
             file,
-            diagnostic.pos.unwrap_or(0),
-            diagnostic.len().unwrap_or(0),
+            pos,
+            diagnostic.end.unwrap_or(pos),
             get_category_format(diagnostic.category),
             "",
             format_opts,
@@ -317,7 +274,7 @@ fn format_diagnostic_with_color_and_context(
                 output,
                 file,
                 pos,
-                related_information.len().unwrap_or(0),
+                related_information.end.unwrap_or(pos),
                 FOREGROUND_COLOR_ESCAPE_CYAN,
                 "    ",
                 format_opts,
@@ -331,7 +288,7 @@ fn write_code_snippet(
     writer: &mut String,
     source_file: &FileLike,
     start: u32,
-    length: u32,
+    end: u32,
     squiggle_color: &str,
     indent: &str,
     format_opts: &FormattingOptions,
@@ -339,9 +296,9 @@ fn write_code_snippet(
     let (first_line, first_line_char) =
         get_ecma_line_and_utf16_character_of_position(source_file, start);
     let (last_line, mut last_line_char) =
-        get_ecma_line_and_utf16_character_of_position(source_file, start + length);
-    if length == 0 {
-        last_line_char += 1; // When length is zero, squiggle the character right after the start position.
+        get_ecma_line_and_utf16_character_of_position(source_file, end);
+    if end == start {
+        last_line_char += 1; // When the range is empty, squiggle the character right after the start position.
     }
 
     let last_line_of_file = get_ecma_line_of_position(

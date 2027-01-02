@@ -15,40 +15,65 @@
 #
 # BOLT_TSRS_ONLY=1: only tsrs, whose BOLT training and byte comparison are the same as
 # above; <dist dir> then needs no tsrs-test or fourslash_server, and the suite gates (release.yml's job) are not run.
+# The musl builds need it: BOLT's profile writer (inst_flags below) keeps a tsrs-test worker's output pipe open, and the
+# instrumented conformance run hangs.
 set -euo pipefail
 
 dist=$(cd "$1" && pwd)
 mkdir -p "$2"
 work=$(cd "$2" && pwd)
 bench=$(cd "$3" && pwd)
+# -lite: rewrite only the functions the training profile reached. Without it BOLT copies every function, so the
+# unprofiled majority ships twice (the original .text stays for the functions it cannot move): on arm64 the stripped
+# tsrs is 44.7 MB without it and 31.9 MB with it, with the same output, instruction counts and wall time.
 flags=(-reorder-blocks=ext-tsp -reorder-functions=cdsort -split-functions -split-all-cold -split-eh -icf=1
-  -use-gnu-stack -update-debug-sections -dyno-stats)
+  -use-gnu-stack -update-debug-sections -dyno-stats -lite)
 # aarch64: rustc links aarch64-unknown-linux-gnu with -Wl,--fix-cortex-a53-843419 (its target spec; GNU ld 2.38 has no
 # --no- form), and llvm-bolt refuses a binary with the erratum veneers unless told to drop them. The BOLT-optimized
 # binaries therefore carry no 843419 workaround; it only matters on Cortex-A53 r0p0-r0p4 cores.
 arch_flags=()
 [ "$(uname -m)" = aarch64 ] && arch_flags=(--drop-cortex-a53-843419-veneers)
+# A static binary (musl) has no exit hook for BOLT's runtime. A forked process writes the profile instead: every
+# <sleep time> seconds, here longer than any run, and once more after the instrumented process has ended.
+inst_flags=()
+readelf -lW "$dist/tsrs" | grep INTERP > /dev/null \
+  || inst_flags=(-instrumentation-sleep-time=86400 -instrumentation-no-counters-clear)
 bins=(tsrs tsrs-test fourslash_server)
 [ "${BOLT_TSRS_ONLY:-}" = 1 ] && bins=(tsrs)
 
 for b in "${bins[@]}"; do
   rm -rf "${work:?}/$b.fdata.d"; mkdir -p "$work/$b.fdata.d"
   llvm-bolt "$dist/$b" -instrument -o "$work/$b.inst" --instrumentation-file="$work/$b.fdata.d/prof" \
-    --instrumentation-file-append-pid "${arch_flags[@]}" | tail -1
+    --instrumentation-file-append-pid "${inst_flags[@]}" "${arch_flags[@]}" | tail -1
 done
 
 check_exit() { # $1 = exit status, $2 = what ran; 0/1/2 are tsc exit codes, anything else is a crash
   if [ "$1" -gt 2 ]; then echo "::error::$2 exited with $1"; exit 1; fi
 }
-# tsrs ends with `exit`, so BOLT's exit handler writes the profile.
+# tsrs ends with `exit`, so BOLT's exit handler writes the profile. In a static binary the forked writer does; it holds
+# stdout open until it is done, so `| cat` waits for it. The writer spins forever if tsrs ended while one of its threads
+# held a counter table's lock, which is in memory the two share (notes/perf-musl-pgo-bolt.md). Such a run is killed and
+# repeated, with SIGKILL because the writer blocks other signals.
+train() { # $1 = project, $2... = more flags
+  local p=$1 status attempt
+  shift
+  for attempt in 1 2 3 4 5; do
+    rm -f "$work/tsrs.fdata.d"/prof*
+    (cd "$bench/solutions/$p" && timeout -s KILL 180 bash -o pipefail -c '"$@" | cat > /dev/null' train \
+      "$work/tsrs.inst" -p . --noEmit --incremental false --pretty false "$@" \
+      2>> "$work/tsrs-train-stderr.log") && status=0 || status=$?
+    [ "$status" = 137 ] || break
+    echo "instrumented tsrs -p $p $*: killed after 180 s (attempt $attempt)"
+  done
+  check_exit "$status" "instrumented tsrs -p $p $*"
+  mv "$work/tsrs.fdata.d"/prof* "$work/tsrs.fdata.done"
+}
+rm -rf "$work/tsrs.fdata.done"; mkdir "$work/tsrs.fdata.done"
 for p in xstate-main webpack; do
-  (cd "$bench/solutions/$p" && "$work/tsrs.inst" -p . --noEmit --incremental false --pretty false \
-    > /dev/null 2>> "$work/tsrs-train-stderr.log") && status=0 || status=$?
-  check_exit "$status" "instrumented tsrs -p $p"
-  (cd "$bench/solutions/$p" && "$work/tsrs.inst" -p . --noEmit --incremental false --pretty false --fast \
-    > /dev/null 2>> "$work/tsrs-train-stderr.log") && status=0 || status=$?
-  check_exit "$status" "instrumented tsrs -p $p --fast"
+  train "$p"
+  train "$p" --fast
 done
+mv "$work/tsrs.fdata.done"/prof* "$work/tsrs.fdata.d"
 if [ ${#bins[@]} -gt 1 ]; then
   TSRS_TEST_RESULTS="$work/train-test-results" "$work/tsrs-test.inst" run --suite all --timeout 300 > /dev/null \
     && status=0 || status=$?

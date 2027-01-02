@@ -3,6 +3,7 @@ mod conn;
 mod go_frames;
 mod node_roundtrip;
 mod reentrancy;
+mod stdio_test;
 mod strictjson_oracle;
 mod strictjson_test;
 #[cfg(unix)]

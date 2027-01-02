@@ -2,8 +2,8 @@
 
 Binary AST codec of the TypeScript native API (`--api`): a Rust port of
 `microsoft/TypeScript` `tsc/internal/api/encoder`. The workspace tracks source commit
-`3e9236361fa97a9e6c685f4833ac457ae2d8c50a`; the checked-in codec goldens were recorded during the
-upgrade at `2f9fd09a104ef14268944a0aeb9cdc4d80abb6a6`. The codec produces the reference Go server's bytes for
+`75280642094620aaa7fa01077be1f456d0178655`; the checked-in codec goldens were last recorded at
+`265968360de01b8a3d3a9789f7c9edd0d9cc628b`. The codec produces the reference Go server's bytes for
 `getSourceFile` / `createSourceFile` / `typeToTypeNode` / …, which the reference JavaScript client
 (`packages/typescript/src/api/node`, `RemoteSourceFile`/`RemoteNode`) decodes lazily, and decodes the bytes the
 client sends back (`printNode`, `formatNode`-style requests). It does not define a new format.
@@ -20,13 +20,15 @@ Derived from TypeScript (Apache-2.0, Copyright (c) Microsoft Corporation); see t
 | `NodeIndexTable::{node(i), get_index(n)}` | `NodeIndexTable.Nodes[i]`, `GetIndex` |
 | `set_source_file_id`, `set_source_file_lease`, `source_file_hash` | `SetSourceFileID`, `SetSourceFileLease`, `SourceFileHash` |
 | `decode_nodes(&[u8]) -> DecodedNode` (owns a fresh `Region`) | `DecodeNodes` |
+| `decode_nodes_with_callback(&[u8], Option<&mut dyn FnMut(P<Node>, usize)>) -> DecodedNode` (owns a fresh `Region`; the callback runs in it) | `DecodeNodesWithCallback` |
 | `decode_source_file(&[u8]) -> DecodedNode` | `DecodeSourceFile` |
-| `decode_nodes_in_current_region(&[u8], &NodeFactory) -> P<Node>` | `DecodeNodes` into the caller's region |
+| `decode_nodes_in_current_region(&[u8], &NodeFactory, Option<&mut dyn FnMut(P<Node>, usize)>) -> P<Node>` | `DecodeNodesWithCallback` into the caller's region |
 | `PositionMap` (WTF-8 aware UTF-8 ⇄ UTF-16) | `ast.PositionMap` |
 | `node_handle`, `parse_node_handle`, `resolve_node_index` | session.go `nodeHandleFrom`, `resolveNodeHandle` (parsing/index part) |
 
-Node handles on the wire are `"<index>.<kind>.<path>"` (session.go `nodeHandleFrom`); `index` is the
-`NodeIndexTable` index. The session owns building/caching the table per source file and must drop it together
+Node handles in responses are `"<index>.<kind>.#<sourceFileID>.<path>"` (session.go `nodeHandleFrom`) and in
+requests `"<index>.#<sourceFileID>"` (`resolveNodeHandle`); `index` is the `NodeIndexTable` index and
+`sourceFileID` the source file's node id, which names one exact AST. The session owns building/caching the table per source file and must drop it together
 with the snapshot/lease that keeps the file's region alive: the table holds raw `P<Node>` arena pointers and
 the codec never extends their lifetime. `DecodedNode::root()` is valid only while the `DecodedNode` lives.
 
@@ -34,18 +36,19 @@ the codec never extends their lifetime. `DecodedNode::root()` is valid only whil
 
 `node crates/tsrs_api_codec/gen/gen-codec.ts` regenerates `src/generated.rs` and `COVERAGE.generated.md` from
 `ts-ref/tools/scripts/tsc/ast.json` through `tools/gen-ast/schema.ts` (the same inputs as `tsrs_ast`), porting the
-classification of the reference `tools/scripts/tsc/generate-encoder.ts` (data type, children masks in visitor
+classification of the reference `tools/scripts/tsc/generate-encoder.ts` (data type, children masks in member
 order, 6-bit commonData layout incl. SyntaxKind-union indices, string/extended data, decoder factories with
-kind-alias deconfliction). `--check` fails if the checked-in files are stale. The traversal is tsrs_ast's
-port of Go's `NodeVisitor.VisitEachChild` with the encoder's `VisitNodes`/`VisitModifiers` hooks plus
+kind-alias deconfliction). `--check` fails if the checked-in files are stale. The traversal is Go's
+`visitChildrenInEncodingOrder`: tsrs_ast's port of `NodeVisitor.VisitEachChild`, except that a JSDoc `@param` or
+`@property` tag's children are visited in member order, with the encoder's `VisitNodes`/`VisitModifiers` hooks plus
 `node.jsdoc(file)`, so record order, NodeList records, empty-modifier elision and the unmasked
 `FullSignature` child match Go.
 
 ## Verification
 
-The checked-in goldens were recorded with `ts-ref` at source commit `2f9fd09a104ef14268944a0aeb9cdc4d80abb6a6`,
-the Go server built from that revision with Go 1.27.0, and the `npm/tsrs` JavaScript client compiled
-from source-24 SDK files. `tests/golden/manifest.json` records the source SHA, Go version, executable
+The checked-in goldens were recorded with `ts-ref` at source commit `75280642094620aaa7fa01077be1f456d0178655`,
+the Go server built from that revision with Go 1.27.4, and the `npm/tsrs` JavaScript client built from the SDK
+copy at that commit. `tests/golden/manifest.json` records the source SHA, Go version, executable
 sha256 and client package. To refresh them, verify and build the current Cargo-pinned Go reference using
 [the reference workflow](../../CONTRIBUTING.md#reference-compiler), build the matching local SDK, then run
 from the repository root:
@@ -55,8 +58,8 @@ TSRS_CODEC_TSC="$PWD/target/reference/tsgo" TSRS_CODEC_ORACLE=npm/tsrs vp run ge
 vp run gen:codec-probe
 ```
 
-`cargo test -p tsrs_api_codec` (`TSRS_CODEC_ORACLE=npm/tsrs` enables the Node test,
-`TSRS_CODEC_TSC=<reference tsc>` additionally its live printNode check):
+`cargo test -p tsrs_api_codec` (the Node test is ignored by default: run it with `TSRS_CODEC_ORACLE=npm/tsrs` and
+`-- --ignored`, and `TSRS_CODEC_TSC=<reference tsc>` additionally runs its live printNode check):
 
 * `golden_compat`: the Rust encoding of each of the 12 public fixtures (`tests/fixtures`: TS, TSX, `.d.ts`,
   checked JS with every JSDoc tag form, BOM + CRLF + astral identifiers, escapes producing WTF-8 lone
@@ -82,12 +85,13 @@ vp run gen:codec-probe
 
 * Positions on the wire are UTF-16 (the encoder converts; the client reads them as-is). Decoded nodes keep
   the wire positions, as in Go (a decoded SourceFile re-encoded converts them again, as Go does).
-* Synthesized positions: `0xFFFFFFFF` decodes to `-1` (tsrs positions are `i32`; Go keeps `int` 4294967295).
-  Both re-encode to `0xFFFFFFFF` and both printers treat the nodes identically on every tested input; the client
-  reads node `pos` with `getInt32` (-1) and NodeList `pos` with `getUint32` (4294967295) either way.
-* The reference Go decoder panics on a non-empty raw child list (`JSDocTypeLiteral`, `SyntaxList`) because it
-  indexes a zero-length slice; `decode_nodes` returns `DecodeError::GoDecoderPanic` with Go's message at the
-  same point (printNode of any file with `@typedef {Object}` + `@property` fails on both).
+* Synthesized positions: `0xFFFFFFFF` decodes to `-1` in both (Go reads positions as `int32` since upstream
+  `fb1d462f2`; tsrs treats every value with the sign bit set as synthesized, as that reading does). Both re-encode to
+  `0xFFFFFFFF` and both printers treat the nodes identically on every tested input; the client reads node and
+  NodeList `pos`/`end` with `getInt32` (-1), and its encoder sends negative positions as they are.
+* Raw child lists (`SyntaxList` children, `JSDocTypeLiteral` property tags) decode child by child in order, as
+  in Go since upstream `265968360` (before it, Go's decoder panicked on a non-empty one, and tsrs reproduced
+  the panic); a missing child is `DecodeError::MissingChild`, as for any other required child.
 * `get_index` assigns node ids lazily in sort-comparison order exactly like Go, so the session must keep one
   table per live source file and build it at the same point in the request flow as Go for handles of repeated
   JSDoc nodes to agree under arbitrary prior checker work.
@@ -99,9 +103,10 @@ vp run gen:codec-probe
   "absent" values for the span map, supplemental/canonical file names, content mapper, virtual file name and
   diagnostic directive fields; those are what the reference encoder writes for an ordinary file. Encoding content-mapper info is not implemented.
 * Binder data (header offset 60) is always 0, as in the reference encoder.
-* The decoder rejects malformed input that the Go decoder would panic on or misread (out-of-range offsets,
+* The decoder rejects malformed input that the Go decoder panics on or misreads (out-of-range offsets,
   non-forward sibling links, unknown kinds/enum values, invalid UTF-8 other than WTF-8 surrogates, missing
-  required children, the reserved data type); the server turns either into an error response.
+  required children, the reserved data type); the server turns either into an error response. A bad string
+  index or offset pair is an error in Go too since upstream `adbf95d2b`, and tsrs uses Go's text for it.
 * The reference server cannot accept source text with unpaired surrogates (its JSON request decoding rejects
   it), so lone surrogates are covered only through string-literal escapes; `PositionMap` follows Go's
   `DecodeJSStringRune` for them.

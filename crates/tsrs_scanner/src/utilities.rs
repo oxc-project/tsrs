@@ -3,7 +3,7 @@ use tsrs_ast::{Kind, Node, NodeFlags, NodeList, SourceFile, TokenFlags};
 use tsrs_core::{LanguageVariant, P, stringutil};
 
 use crate::scanner::{
-    decode_rune, is_identifier_part_ex, is_identifier_start, skip_trivia, text_to_keyword,
+    decode_rune, is_identifier_part_ex, is_identifier_start, lookup_keyword, skip_trivia,
 };
 
 pub(crate) fn token_is_identifier_or_keyword(token: Kind) -> bool {
@@ -11,7 +11,7 @@ pub(crate) fn token_is_identifier_or_keyword(token: Kind) -> bool {
 }
 
 pub fn identifier_to_keyword_kind(node: P<Node>) -> Kind {
-    text_to_keyword(node.as_identifier().text())
+    lookup_keyword(node.as_identifier().text())
 }
 
 pub fn get_source_text_of_node_from_source_file(
@@ -92,7 +92,7 @@ pub fn get_text_of_node_from_source_text(
         pos = skip_trivia(source_text, pos);
     }
     let end = node.end().expect_source("parsed nodes have source positions");
-    let mut text = source_text[pos as usize..end as usize].to_string();
+    let mut text = stringutil::slice_go_text(source_text, pos as usize, end as usize).into_owned();
     if is_jsdoc_type_expression_or_child(node) {
         text = normalize_jsdoc_type_source_text(&text);
     }

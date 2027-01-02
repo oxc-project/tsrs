@@ -1,11 +1,12 @@
 //! Port of tsgolint's `internal/rules/no_unnecessary_boolean_literal_compare/no_unnecessary_boolean_literal_compare.go`.
 
-use tsrs_ast::{self as ast, Kind, Node};
-use tsrs_checker::{Type, TypeFlags};
+use tsrs_ast::{self as ast, Kind, Node, NodeFlags, SourceFile};
+use tsrs_checker::{Checker, Type, TypeFlags};
 use tsrs_core::{P, json::Value};
 
 use crate::protocol::{Fix, Range, RuleMessage};
 use crate::rule::{Listener, Rule, RuleContext, replace_node, trim_node_range};
+use crate::utils;
 
 pub struct NoUnnecessaryBooleanLiteralCompare {
     allow_nullable_false: bool,
@@ -61,19 +62,222 @@ impl MessageId {
     }
 }
 
-fn is_nullable_boolean(t: P<Type>) -> bool {
-    if !t.flags().intersects(TypeFlags::Union) {
-        return false;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BooleanTypeKind {
+    None,
+    Boolean,
+    NullableBoolean,
+}
+
+/// Reports whether `t` (expanding unions and resolving constrained type
+/// parameters) contains only boolean types, only boolean and nullish types, or
+/// other types.
+fn classify_boolean_type(checker: &mut Checker, t: P<Type>) -> BooleanTypeKind {
+    let mut has_boolean = false;
+    let mut has_nullish = false;
+
+    for &part in utils::union_type_parts(&t) {
+        let constraint = if part.flags().intersects(TypeFlags::TypeParameter) {
+            let Some(constraint) = checker.get_base_constraint_of_type(part) else {
+                return BooleanTypeKind::None;
+            };
+            constraint
+        } else {
+            part
+        };
+        for &resolved in utils::union_type_parts(&constraint) {
+            if resolved.flags().intersects(TypeFlags::BooleanLike) {
+                has_boolean = true;
+            } else if resolved.flags().intersects(TypeFlags::Undefined | TypeFlags::Null) {
+                has_nullish = true;
+            } else if resolved.flags().intersects(TypeFlags::Never) {
+                // `never` contributes nothing to the union classification.
+            } else {
+                return BooleanTypeKind::None;
+            }
+        }
     }
-    let parts = t.types();
-    let is_nullish =
-        |part: &P<Type>| part.flags().intersects(TypeFlags::Undefined | TypeFlags::Null);
-    parts.iter().any(is_nullish)
-        && !parts.iter().all(is_nullish)
-        && parts
-            .iter()
-            .filter(|part| !is_nullish(part))
-            .all(|part| part.flags().intersects(TypeFlags::BooleanLike))
+
+    if !has_boolean {
+        BooleanTypeKind::None
+    } else if has_nullish {
+        BooleanTypeKind::NullableBoolean
+    } else {
+        BooleanTypeKind::Boolean
+    }
+}
+
+fn is_at_start_of_expression_statement(source_file: P<SourceFile>, node: P<Node>) -> bool {
+    let start = trim_node_range(source_file, node).pos;
+    let mut ancestor = node.parent();
+    while let Some(parent) = ancestor {
+        if trim_node_range(source_file, parent).pos != start {
+            break;
+        }
+        if parent.kind() == Kind::ExpressionStatement {
+            return true;
+        }
+        ancestor = parent.parent();
+    }
+    false
+}
+
+fn needs_parentheses_at_start_of_expression(
+    source_file: P<SourceFile>,
+    mutated_node: P<Node>,
+    expr: P<Node>,
+) -> bool {
+    let mut scanner = tsrs_scanner::get_scanner_for_source_file(
+        source_file,
+        expr.pos().expect_source("parsed lint node"),
+    );
+    let first_token = scanner.token();
+    if utils::is_start_of_arrow_function_body_needing_parentheses(
+        source_file,
+        mutated_node,
+        first_token,
+    ) {
+        return true;
+    }
+    match first_token {
+        Kind::OpenBraceToken | Kind::ClassKeyword | Kind::FunctionKeyword | Kind::AtToken => {
+            is_at_start_of_expression_statement(source_file, mutated_node)
+        }
+        Kind::AsyncKeyword => {
+            scanner.scan() == Kind::FunctionKeyword
+                && !scanner.has_preceding_line_break()
+                && is_at_start_of_expression_statement(source_file, mutated_node)
+        }
+        Kind::LetKeyword => {
+            scanner.scan() == Kind::OpenBracketToken
+                && is_at_start_of_expression_statement(source_file, mutated_node)
+        }
+        _ => false,
+    }
+}
+
+fn contains_unparenthesized_in_operator(node: P<Node>) -> bool {
+    match node.kind() {
+        Kind::BinaryExpression => {
+            let binary = node.as_binary_expression();
+            binary.operator_token.kind() == Kind::InKeyword
+                || contains_unparenthesized_in_operator(binary.left)
+                || contains_unparenthesized_in_operator(binary.right())
+        }
+        Kind::AsExpression | Kind::SatisfiesExpression => {
+            contains_unparenthesized_in_operator(node.expression().expect("assertion expression"))
+        }
+        _ => false,
+    }
+}
+
+fn needs_parentheses_for_parent(
+    source_file: P<SourceFile>,
+    mutated_node: P<Node>,
+    expr: P<Node>,
+) -> bool {
+    if mutated_node.flags().intersects(NodeFlags::DisallowInContext)
+        && contains_unparenthesized_in_operator(expr)
+    {
+        return true;
+    }
+
+    if needs_parentheses_at_start_of_expression(source_file, mutated_node, expr) {
+        return true;
+    }
+
+    let Some(parent) = mutated_node.parent() else {
+        return false;
+    };
+    let expr_prec = ast::get_expression_precedence(expr);
+    match parent.kind() {
+        Kind::BinaryExpression | Kind::AsExpression | Kind::SatisfiesExpression => {
+            expr_prec <= ast::get_expression_precedence(parent)
+        }
+        Kind::PrefixUnaryExpression
+        | Kind::TypeOfExpression
+        | Kind::VoidExpression
+        | Kind::DeleteExpression
+        | Kind::AwaitExpression
+        | Kind::TypeAssertionExpression => expr_prec < ast::get_expression_precedence(parent),
+        _ => false,
+    }
+}
+
+fn starts_with_asi_hazard(text: &str) -> bool {
+    matches!(text.as_bytes().first(), Some(b'(' | b'[' | b'+' | b'-' | b'/' | b'`' | b'<'))
+}
+
+// A leading token like `(`, `[`, `+`, `-`, `/`, template backtick, or `<` can
+// continue the previous statement across a newline. Only insert a separator
+// between sibling statements; inserting one inside an unbraced if/loop body
+// would turn that body into an empty statement.
+fn needs_preceding_semicolon(source_file: P<SourceFile>, node: P<Node>) -> bool {
+    let start = trim_node_range(source_file, node).pos;
+    let mut current = Some(node);
+    while let Some(statement) = current {
+        if trim_node_range(source_file, statement).pos != start {
+            break;
+        }
+        if statement.kind() == Kind::ExpressionStatement {
+            let Some(parent) = statement.parent().filter(|parent| parent.can_have_statements())
+            else {
+                return false;
+            };
+            let statements = parent.statements();
+            let Ok(index) = statements.binary_search_by_key(
+                &statement.pos().expect_source("parsed statement"),
+                |statement| statement.pos().expect_source("parsed statement"),
+            ) else {
+                return false;
+            };
+            if index == 0 {
+                return false;
+            }
+            let previous = statements[index - 1];
+            let end = previous.end().expect_source("parsed statement");
+            return end > previous.pos().expect_source("parsed statement")
+                && source_file.text().as_bytes()[end as usize - 1] != b';';
+        }
+        current = statement.parent();
+    }
+    false
+}
+
+fn ensure_leading_token_separation(
+    source_file: P<SourceFile>,
+    mutated_node: P<Node>,
+    replacement: String,
+) -> String {
+    let source_text = source_file.text();
+    let mutated_start = trim_node_range(source_file, mutated_node).pos as usize;
+    if let Some(prev_char) = source_text[..mutated_start].chars().next_back()
+        && let Some(first_char) = replacement.chars().next()
+        && ((tsrs_scanner::is_identifier_part(u32::from(prev_char))
+            && (tsrs_scanner::is_identifier_part(u32::from(first_char)) || first_char == '\\'))
+            || (prev_char == '/' && first_char == '/')
+            || (prev_char == '<' && replacement.starts_with("!--")))
+    {
+        return format!(" {replacement}");
+    }
+    replacement
+}
+
+fn ensure_trailing_token_separation(
+    source_file: P<SourceFile>,
+    mutated_node: P<Node>,
+    replacement: String,
+) -> String {
+    let source_text = source_file.text();
+    let mutated_end = mutated_node.end().expect_source("parsed lint node") as usize;
+    if let Some(last_char) = replacement.chars().next_back()
+        && let Some(next_char) = source_text.get(mutated_end..).and_then(|tail| tail.chars().next())
+        && tsrs_scanner::is_identifier_part(u32::from(last_char))
+        && tsrs_scanner::is_identifier_part(u32::from(next_char))
+    {
+        return format!("{replacement} ");
+    }
+    replacement
 }
 
 fn get_boolean_comparison(
@@ -94,17 +298,10 @@ fn get_boolean_comparison(
     let (expression, literal_boolean) = deconstruct(binary.right(), binary.left)
         .or_else(|| deconstruct(binary.left, binary.right()))?;
     let t = context.checker.get_type_at_location(expression);
-    let constraint = if t.flags().intersects(TypeFlags::TypeParameter) {
-        context.checker.get_base_constraint_of_type(t)?
-    } else {
-        t
-    };
-    let nullable = if constraint.flags().intersects(TypeFlags::BooleanLike) {
-        false
-    } else if is_nullable_boolean(constraint) {
-        true
-    } else {
-        return None;
+    let nullable = match classify_boolean_type(context.checker, t) {
+        BooleanTypeKind::Boolean => false,
+        BooleanTypeKind::NullableBoolean => true,
+        BooleanTypeKind::None => return None,
     };
     Some(BooleanComparison { expression, literal_boolean, negated, nullable })
 }
@@ -153,42 +350,102 @@ fn comparison_fixes(
     });
     let should_negate = comparison.negated != comparison.literal_boolean;
     let mutated_node = if is_unary_negation { parent.unwrap() } else { node };
-    let text =
-        &context.source_file.text()[comparison.expression.pos().expect_source("parsed lint node")
-            as usize
-            ..comparison.expression.end().expect_source("parsed lint node") as usize];
+
+    let expr_range = trim_node_range(context.source_file, comparison.expression);
+    let expr_text = &context.source_file.text()[expr_range.pos as usize..expr_range.end as usize];
+    let is_standalone_expression_statement =
+        mutated_node.parent().is_some_and(|parent| parent.kind() == Kind::ExpressionStatement);
+    let negate_result = should_negate == is_unary_negation;
+
     if comparison.nullable
         && comparison.literal_boolean
-        && should_negate != is_unary_negation
+        && !negate_result
         && !is_conditional_test(mutated_node)
     {
-        let text = text.trim();
-        let text = if crate::utils::is_strong_precedence_node(comparison.expression) {
-            text.to_owned()
+        let text = if utils::is_strong_precedence_node(comparison.expression) {
+            expr_text.to_owned()
         } else {
-            format!("({text})")
+            format!("({expr_text})")
         };
-        return vec![replace_node(context.source_file, mutated_node, format!("(!!{text})"))];
-    }
-    let mut fixes = vec![replace_node(context.source_file, mutated_node, text.into())];
-    let before = |text: &str| {
-        let pos = trim_node_range(context.source_file, mutated_node).pos;
-        Fix { range: Range { pos, end: pos }, text: text.into() }
-    };
-    let after = |text: &str| {
-        let end = mutated_node.end().expect_source("parsed lint node");
-        Fix { range: Range { pos: end, end }, text: text.into() }
-    };
-    if should_negate == is_unary_negation {
-        fixes.push(before("!"));
-        if !crate::utils::is_strong_precedence_node(comparison.expression) {
-            fixes.extend([before("("), after(")")]);
+        // Coercion preserves both the boolean result and TypeScript's narrowing.
+        let mut replacement = if is_standalone_expression_statement {
+            format!("!!{text}")
+        } else {
+            format!("(!!{text})")
+        };
+        if !is_standalone_expression_statement
+            && needs_preceding_semicolon(context.source_file, mutated_node)
+        {
+            replacement.insert(0, ';');
         }
+        return vec![replace_node(context.source_file, mutated_node, replacement)];
     }
+
     if comparison.nullable && !comparison.literal_boolean {
-        fixes.extend([before("("), after(" ?? true)")]);
+        if negate_result {
+            return vec![replace_node(
+                context.source_file,
+                mutated_node,
+                format!("!({expr_text} ?? true)"),
+            )];
+        }
+        let mut replacement = if is_standalone_expression_statement
+            && !needs_parentheses_at_start_of_expression(
+                context.source_file,
+                mutated_node,
+                comparison.expression,
+            ) {
+            format!("{expr_text} ?? true")
+        } else {
+            format!("({expr_text} ?? true)")
+        };
+        if starts_with_asi_hazard(&replacement)
+            && needs_preceding_semicolon(context.source_file, mutated_node)
+        {
+            replacement.insert(0, ';');
+        }
+        replacement =
+            ensure_leading_token_separation(context.source_file, mutated_node, replacement);
+        return vec![replace_node(context.source_file, mutated_node, replacement)];
     }
-    fixes
+
+    if negate_result {
+        if !utils::is_strong_precedence_node(comparison.expression) {
+            return vec![replace_node(
+                context.source_file,
+                mutated_node,
+                format!("!({expr_text})"),
+            )];
+        }
+        let pos = trim_node_range(context.source_file, mutated_node).pos;
+        return vec![
+            replace_node(
+                context.source_file,
+                mutated_node,
+                ensure_trailing_token_separation(
+                    context.source_file,
+                    mutated_node,
+                    expr_text.to_owned(),
+                ),
+            ),
+            Fix { range: Range { pos, end: pos }, text: "!".into() },
+        ];
+    }
+
+    let mut replacement =
+        if needs_parentheses_for_parent(context.source_file, mutated_node, comparison.expression) {
+            format!("({expr_text})")
+        } else {
+            expr_text.to_owned()
+        };
+    if starts_with_asi_hazard(&replacement)
+        && needs_preceding_semicolon(context.source_file, mutated_node)
+    {
+        replacement.insert(0, ';');
+    }
+    replacement = ensure_leading_token_separation(context.source_file, mutated_node, replacement);
+    replacement = ensure_trailing_token_separation(context.source_file, mutated_node, replacement);
+    vec![replace_node(context.source_file, mutated_node, replacement)]
 }
 
 impl NoUnnecessaryBooleanLiteralCompare {

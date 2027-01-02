@@ -1,9 +1,4 @@
-use tsrs_lsproto::ErrorCode;
-use tsrs_lsproto::IntegerOrString;
-use tsrs_lsproto::Location;
-use tsrs_lsproto::MarkupKind;
-use tsrs_lsproto::Position;
-use tsrs_lsproto::Range;
+use tsrs_core::collections::OrderedMap;
 use tsrs_lsproto::RequestMessage;
 use tsrs_lsproto::json::marshal;
 use tsrs_lsproto::json::unmarshal;
@@ -138,6 +133,87 @@ fn test_unmarshal_rejects_null_for_optional_non_nullable_fields() {
     }
 }
 
+// lsp_json_test.go:117
+#[test]
+fn test_unmarshal_uri() {
+    let tests = [
+        ("file", "file:///test.ts", "file:///test.ts", false),
+        ("single slash file", "file:/test.ts", "file:///test.ts", false),
+        ("escaped single slash file", "file:/file%20name.ts", "file:///file%20name.ts", false),
+        ("untitled", "untitled:Untitled-1", "untitled:Untitled-1", false),
+        ("empty file path", "file://", "file:///", false),
+        ("relative file path", "file:test.ts", "file:///test.ts", false),
+        (
+            "escaped opaque file path",
+            "file:workspace/file%20name.ts",
+            "file:///workspace/file%20name.ts",
+            false,
+        ),
+        (
+            "escaped percent in opaque file path",
+            "file:workspace/file%2520name.ts",
+            "file:///workspace/file%2520name.ts",
+            false,
+        ),
+        ("invalid opaque file escape", "file:workspace/file%xx.ts", "", true),
+        ("missing scheme", "/test.ts", "file:///test.ts", false),
+        ("invalid escape", "file:///test%xx.ts", "", true),
+        ("path without authority", "file:////server/share", "", true),
+    ];
+
+    for (name, uri, expected, want_err) in tests {
+        let input = tsrs_core::json::marshal_string(uri);
+        for (uri_type, result) in [
+            ("DocumentUri", unmarshal_str::<DocumentUri>(&input).map(|uri| uri.0)),
+            ("URI", unmarshal_str::<URI>(&input).map(|uri| uri.0)),
+        ] {
+            if want_err {
+                let err = result.unwrap_err().to_string();
+                assert!(err.contains("invalid URI"), "{uri_type}/{name}: {err}");
+            } else {
+                assert_eq!(result.unwrap(), expected, "{uri_type}/{name}");
+            }
+        }
+    }
+
+    let request = RequestMessage {
+        params: Some(
+            tsrs_core::json::unmarshal(
+                r#"{"textDocument":{"uri":"file:////server/share","languageId":"typescript","version":1,"text":""}}"#,
+            )
+            .unwrap(),
+        ),
+        ..Default::default()
+    };
+    let err = request.unmarshal_params::<DidOpenTextDocumentParams>().unwrap_err();
+    assert!(err.is_code(ErrorCode::INVALID_PARAMS), "{err}");
+    assert!(err.to_string().contains("invalid URI"), "{err}");
+}
+
+// lsp_json_test.go:165
+#[test]
+fn test_unmarshal_document_uri_map_key() {
+    let value = unmarshal_str::<OrderedMap<DocumentUri, i32>>(r#"{"file://":1}"#).unwrap();
+    assert_eq!(value, OrderedMap::from_iter([(DocumentUri::from("file:///"), 1)]));
+
+    let err = error_text::<OrderedMap<DocumentUri, i32>>(r#"{"file:////server/share":1}"#);
+    assert!(err.contains("invalid URI"), "{err}");
+}
+
+// Not a Go test; Go's answers are in the oracle (edge_cases.txt). Two keys that decode to one URI are duplicate names,
+// as json/v2 checks the decoded key, so one key's edits are not silently dropped.
+#[test]
+fn normalized_uri_map_keys_that_collide_are_duplicate_names() {
+    assert_eq!(
+        error_text::<WorkspaceEdit>(r#"{"changes":{"/a.ts":[],"file:///a.ts":[]}}"#),
+        r#"jsontext: duplicate object member name "file:///a.ts" within "/changes""#
+    );
+    assert_eq!(
+        error_text::<OrderedMap<DocumentUri, i32>>(r#"{"file://":1,"file:///":2}"#),
+        r#"jsontext: duplicate object member name "file:///""#
+    );
+}
+
 // lsp_json_test.go:116
 #[test]
 fn test_unmarshal_accepts_null_for_nullable_fields() {
@@ -205,7 +281,7 @@ fn test_unmarshal_rejects_incomplete_objects() {
         ),
         (
             "Location empty object",
-            error_text::<Location>(r"{}"),
+            error_text::<Location>("{}"),
             "missing required properties: uri, range",
         ),
     ];
@@ -325,22 +401,22 @@ fn test_unmarshal_ignores_unknown_fields() {
 // lsp_json_test.go:467
 #[test]
 fn test_unmarshal_rejects_wrong_types() {
-    assert!(unmarshal_str::<Location>("[]").is_err());
-    assert!(unmarshal_str::<Location>(r#""not an object""#).is_err());
-    assert!(unmarshal_str::<Location>("42").is_err());
-    assert!(unmarshal_str::<Location>("null").is_err());
-    assert!(unmarshal_str::<FoldingRange>("true").is_err());
+    unmarshal_str::<Location>("[]").unwrap_err();
+    unmarshal_str::<Location>(r#""not an object""#).unwrap_err();
+    unmarshal_str::<Location>("42").unwrap_err();
+    unmarshal_str::<Location>("null").unwrap_err();
+    unmarshal_str::<FoldingRange>("true").unwrap_err();
 }
 
 // lsp_json_test.go:511
 #[test]
 fn test_unmarshal_union_type_wrong_kind() {
-    assert!(unmarshal_str::<IntegerOrString>("true").is_err());
-    assert!(unmarshal_str::<IntegerOrString>("null").is_err());
-    assert!(unmarshal_str::<IntegerOrString>("{}").is_err());
-    assert!(unmarshal_str::<IntegerOrString>("[]").is_err());
-    assert!(unmarshal_str::<StringOrInlayHintLabelParts>("42").is_err());
-    assert!(unmarshal_str::<StringOrInlayHintLabelParts>("true").is_err());
+    unmarshal_str::<IntegerOrString>("true").unwrap_err();
+    unmarshal_str::<IntegerOrString>("null").unwrap_err();
+    unmarshal_str::<IntegerOrString>("{}").unwrap_err();
+    unmarshal_str::<IntegerOrString>("[]").unwrap_err();
+    unmarshal_str::<StringOrInlayHintLabelParts>("42").unwrap_err();
+    unmarshal_str::<StringOrInlayHintLabelParts>("true").unwrap_err();
 }
 
 // lsp_json_test.go:557
@@ -358,7 +434,7 @@ fn test_unmarshal_boolean_union_types() {
     assert!(v.boolean.is_none());
     assert!(v.hover_options.is_some());
 
-    assert!(unmarshal_str::<BooleanOrHoverOptions>(r#""nope""#).is_err());
+    unmarshal_str::<BooleanOrHoverOptions>(r#""nope""#).unwrap_err();
 }
 
 // lsp_json_test.go:597
@@ -451,10 +527,10 @@ fn test_unmarshal_discriminator_union() {
     assert_eq!(v.title, "Indexing");
 
     // invalid discriminator
-    assert!(unmarshal_str::<WorkDoneProgressBeginOrReportOrEnd>(r#"{"kind": "invalid"}"#).is_err());
+    unmarshal_str::<WorkDoneProgressBeginOrReportOrEnd>(r#"{"kind": "invalid"}"#).unwrap_err();
 
     // non-string discriminator
-    assert!(unmarshal_str::<WorkDoneProgressBeginOrReportOrEnd>(r#"{"kind": null}"#).is_err());
+    unmarshal_str::<WorkDoneProgressBeginOrReportOrEnd>(r#"{"kind": null}"#).unwrap_err();
 
     // missing discriminator
     let err = error_text::<WorkDoneProgressBeginOrReportOrEnd>(r#"{"message": "missing kind"}"#);
@@ -622,8 +698,8 @@ fn test_marshal_omits_zero_optional_fields() {
 fn test_literal_types() {
     assert_eq!(marshal(&StringLiteralCreate).unwrap(), r#""create""#);
     unmarshal_str::<StringLiteralCreate>(r#""create""#).unwrap();
-    assert!(unmarshal_str::<StringLiteralCreate>(r#""delete""#).is_err());
-    assert!(unmarshal_str::<StringLiteralCreate>("42").is_err());
+    unmarshal_str::<StringLiteralCreate>(r#""delete""#).unwrap_err();
+    unmarshal_str::<StringLiteralCreate>("42").unwrap_err();
 }
 
 // lsp_json_test.go:936

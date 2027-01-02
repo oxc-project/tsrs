@@ -291,6 +291,34 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Tag {\n  tag: true;\n}\ninterface TaggedPromise extends Promise<number>, Tag {}\nfunction explicit(p: TaggedPromise): TaggedPromise {\n  return p;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nconst obj = {\n  run() {\n    return Promise.resolve(1);\n  },\n};\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowAny": true,
+            "checkArrowFunctions": true,
+            "checkFunctionDeclarations": true,
+            "checkFunctionExpressions": false,
+            "checkMethodDeclarations": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -364,6 +392,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "promise-function-async",
               "message": {
                 "id": "missingAsync",
@@ -373,8 +402,7 @@
               "range": {
                 "pos": 1,
                 "end": 51
-              },
-              "kind": 0
+              }
             }
           ]
         },
@@ -410,8 +438,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 87,
-                "pos": 44
+                "pos": 44,
+                "end": 87
               },
               "fixes": [
                 {
@@ -449,7 +477,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "promise-function-async",
               "message": {
                 "id": "missingAsync",
@@ -468,7 +495,8 @@
                     "end": 44
                   }
                 }
-              ]
+              ],
+              "kind": 0
             }
           ]
         },
@@ -496,8 +524,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "promise-function-async",
               "message": {
                 "id": "missingAsync",
                 "description": "Functions that return promises must be async."
@@ -515,7 +541,9 @@
                     "end": 1
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "promise-function-async"
             }
           ]
         },
@@ -543,15 +571,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "fixes": [
-                {
-                  "text": " async ",
-                  "range": {
-                    "pos": 1,
-                    "end": 1
-                  }
-                }
-              ],
               "kind": 0,
               "rule": "promise-function-async",
               "message": {
@@ -562,7 +581,16 @@
               "range": {
                 "pos": 1,
                 "end": 81
-              }
+              },
+              "fixes": [
+                {
+                  "text": " async ",
+                  "range": {
+                    "pos": 1,
+                    "end": 1
+                  }
+                }
+              ]
             }
           ]
         },
@@ -590,12 +618,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "promise-function-async",
-              "message": {
-                "id": "missingAsync",
-                "description": "Functions that return promises must be async."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 1,
                 "end": 84
@@ -609,7 +631,13 @@
                   }
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsync",
+                "description": "Functions that return promises must be async."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -684,12 +712,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "promise-function-async",
-              "message": {
-                "id": "missingAsync",
-                "description": "Functions that return promises must be async."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 39,
@@ -703,7 +725,13 @@
                     "end": 39
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsync",
+                "description": "Functions that return promises must be async."
+              }
             }
           ]
         },
@@ -731,6 +759,10 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 39,
+                "end": 64
+              },
               "fixes": [
                 {
                   "text": " async ",
@@ -746,11 +778,7 @@
                 "id": "missingAsync",
                 "description": "Functions that return promises must be async."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 39,
-                "end": 64
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -786,8 +814,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 23,
-                "end": 83
+                "end": 83,
+                "pos": 23
               },
               "fixes": [
                 {
@@ -833,7 +861,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
               "range": {
                 "pos": 16,
                 "end": 83
@@ -852,20 +879,20 @@
               "message": {
                 "id": "missingAsync",
                 "description": "Functions that return promises must be async."
-              }
+              },
+              "file_path": "file.ts"
             },
             {
-              "file_path": "file.ts",
               "range": {
-                "end": 163,
-                "pos": 87
+                "pos": 87,
+                "end": 163
               },
               "fixes": [
                 {
                   "text": " async ",
                   "range": {
-                    "pos": 101,
-                    "end": 101
+                    "end": 101,
+                    "pos": 101
                   }
                 }
               ],
@@ -874,7 +901,8 @@
               "message": {
                 "id": "missingAsync",
                 "description": "Functions that return promises must be async."
-              }
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -924,7 +952,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "promise-function-async",
               "message": {
                 "id": "missingAsync",
@@ -943,7 +970,8 @@
                     "end": 43
                   }
                 }
-              ]
+              ],
+              "kind": 0
             },
             {
               "fixes": [
@@ -963,15 +991,11 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 89,
-                "end": 166
+                "end": 166,
+                "pos": 89
               }
             },
             {
-              "message": {
-                "id": "missingAsync",
-                "description": "Functions that return promises must be async."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 246,
@@ -987,7 +1011,11 @@
                 }
               ],
               "kind": 0,
-              "rule": "promise-function-async"
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsync",
+                "description": "Functions that return promises must be async."
+              }
             }
           ]
         },
@@ -1037,6 +1065,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "promise-function-async",
               "message": {
                 "id": "missingAsync",
@@ -1044,8 +1073,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 86,
-                "pos": 43
+                "pos": 43,
+                "end": 86
               },
               "fixes": [
                 {
@@ -1055,8 +1084,7 @@
                     "end": 43
                   }
                 }
-              ],
-              "kind": 0
+              ]
             },
             {
               "kind": 0,
@@ -1074,19 +1102,13 @@
                 {
                   "text": " async ",
                   "range": {
-                    "end": 205,
-                    "pos": 205
+                    "pos": 205,
+                    "end": 205
                   }
                 }
               ]
             },
             {
-              "kind": 0,
-              "rule": "promise-function-async",
-              "message": {
-                "id": "missingAsync",
-                "description": "Functions that return promises must be async."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 246,
@@ -1100,7 +1122,13 @@
                     "end": 253
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsync",
+                "description": "Functions that return promises must be async."
+              }
             }
           ]
         },
@@ -1158,22 +1186,20 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 166,
-                "pos": 89
+                "pos": 89,
+                "end": 166
               },
               "fixes": [
                 {
                   "text": " async ",
                   "range": {
-                    "end": 89,
-                    "pos": 89
+                    "pos": 89,
+                    "end": 89
                   }
                 }
               ]
             },
             {
-              "kind": 0,
-              "rule": "promise-function-async",
               "message": {
                 "id": "missingAsync",
                 "description": "Functions that return promises must be async."
@@ -1191,7 +1217,9 @@
                     "end": 205
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "promise-function-async"
             },
             {
               "kind": 0,
@@ -1263,28 +1291,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "missingAsync",
-                "description": "Functions that return promises must be async."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "end": 86,
-                "pos": 43
-              },
               "fixes": [
                 {
                   "text": " async ",
                   "range": {
-                    "pos": 43,
-                    "end": 43
+                    "end": 43,
+                    "pos": 43
                   }
                 }
               ],
               "kind": 0,
-              "rule": "promise-function-async"
-            },
-            {
               "rule": "promise-function-async",
               "message": {
                 "id": "missingAsync",
@@ -1292,8 +1308,15 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 166,
-                "pos": 89
+                "pos": 43,
+                "end": 86
+              }
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 89,
+                "end": 166
               },
               "fixes": [
                 {
@@ -1304,15 +1327,14 @@
                   }
                 }
               ],
-              "kind": 0
-            },
-            {
               "kind": 0,
               "rule": "promise-function-async",
               "message": {
                 "id": "missingAsync",
                 "description": "Functions that return promises must be async."
-              },
+              }
+            },
+            {
               "file_path": "file.ts",
               "range": {
                 "pos": 205,
@@ -1326,7 +1348,13 @@
                     "end": 205
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsync",
+                "description": "Functions that return promises must be async."
+              }
             }
           ]
         },
@@ -1372,8 +1400,8 @@
                 {
                   "text": " async ",
                   "range": {
-                    "end": 49,
-                    "pos": 49
+                    "pos": 49,
+                    "end": 49
                   }
                 }
               ],
@@ -1419,10 +1447,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 45,
-                "end": 190
-              },
               "fixes": [
                 {
                   "text": " async ",
@@ -1438,7 +1462,11 @@
                 "id": "missingAsync",
                 "description": "Functions that return promises must be async."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 45,
+                "end": 190
+              }
             }
           ]
         },
@@ -1544,8 +1572,8 @@
                 {
                   "text": " async ",
                   "range": {
-                    "end": 61,
-                    "pos": 61
+                    "pos": 61,
+                    "end": 61
                   }
                 }
               ]
@@ -1560,8 +1588,8 @@
                 {
                   "text": " async ",
                   "range": {
-                    "end": 114,
-                    "pos": 114
+                    "pos": 114,
+                    "end": 114
                   }
                 }
               ],
@@ -1573,7 +1601,6 @@
               }
             },
             {
-              "kind": 0,
               "rule": "promise-function-async",
               "message": {
                 "id": "missingAsync",
@@ -1592,7 +1619,8 @@
                     "end": 168
                   }
                 }
-              ]
+              ],
+              "kind": 0
             }
           ]
         },
@@ -1636,6 +1664,11 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 15,
+                "end": 59
+              },
               "fixes": [
                 {
                   "text": " async ",
@@ -1650,21 +1683,9 @@
               "message": {
                 "id": "missingAsync",
                 "description": "Functions that return promises must be async."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 15,
-                "end": 59
               }
             },
             {
-              "kind": 0,
-              "rule": "promise-function-async",
-              "message": {
-                "id": "missingAsync",
-                "description": "Functions that return promises must be async."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 63,
                 "end": 116
@@ -1673,18 +1694,20 @@
                 {
                   "text": " async ",
                   "range": {
-                    "end": 70,
-                    "pos": 70
+                    "pos": 70,
+                    "end": 70
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsync",
+                "description": "Functions that return promises must be async."
+              },
+              "file_path": "file.ts"
             },
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 120,
-                "end": 187
-              },
               "fixes": [
                 {
                   "text": " async ",
@@ -1699,6 +1722,11 @@
               "message": {
                 "id": "missingAsync",
                 "description": "Functions that return promises must be async."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 120,
+                "end": 187
               }
             }
           ]
@@ -1727,10 +1755,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 17,
-                "end": 61
-              },
               "fixes": [
                 {
                   "text": " async ",
@@ -1746,7 +1770,11 @@
                 "id": "missingAsync",
                 "description": "Functions that return promises must be async."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 17,
+                "end": 61
+              }
             }
           ]
         },
@@ -1777,9 +1805,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsyncHybridReturn",
+                "description": "Functions that return promises must be async.",
+                "help": "Consider adding an explicit return type annotation if the function is intended to return a union of promise and non-promise types."
+              },
+              "file_path": "file.ts",
               "range": {
-                "end": 102,
-                "pos": 1
+                "pos": 1,
+                "end": 102
               },
               "suggestions": [
                 {
@@ -1797,15 +1833,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0,
-              "rule": "promise-function-async",
-              "message": {
-                "id": "missingAsyncHybridReturn",
-                "description": "Functions that return promises must be async.",
-                "help": "Consider adding an explicit return type annotation if the function is intended to return a union of promise and non-promise types."
-              },
-              "file_path": "file.ts"
+              ]
             }
           ]
         },
@@ -1836,13 +1864,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "promise-function-async",
-              "message": {
-                "id": "missingAsyncHybridReturn",
-                "description": "Functions that return promises must be async.",
-                "help": "Consider adding an explicit return type annotation if the function is intended to return a union of promise and non-promise types."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 1,
                 "end": 117
@@ -1864,7 +1885,14 @@
                   ]
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsyncHybridReturn",
+                "description": "Functions that return promises must be async.",
+                "help": "Consider adding an explicit return type annotation if the function is intended to return a union of promise and non-promise types."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1895,13 +1923,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "promise-function-async",
-              "message": {
-                "id": "missingAsyncHybridReturn",
-                "description": "Functions that return promises must be async.",
-                "help": "Consider adding an explicit return type annotation if the function is intended to return a union of promise and non-promise types."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 87,
@@ -1923,7 +1944,14 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsyncHybridReturn",
+                "description": "Functions that return promises must be async.",
+                "help": "Consider adding an explicit return type annotation if the function is intended to return a union of promise and non-promise types."
+              }
             }
           ]
         },
@@ -1972,8 +2000,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 138,
-                "pos": 38
+                "pos": 38,
+                "end": 138
               },
               "suggestions": [
                 {
@@ -2019,12 +2047,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "promise-function-async",
-              "message": {
-                "id": "missingAsync",
-                "description": "Functions that return promises must be async."
-              },
               "file_path": "file.ts",
               "range": {
                 "end": 250,
@@ -2038,7 +2060,13 @@
                     "end": 133
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsync",
+                "description": "Functions that return promises must be async."
+              }
             }
           ]
         },
@@ -2070,17 +2098,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 100,
-                "end": 194
-              },
               "kind": 0,
               "rule": "promise-function-async",
               "message": {
                 "id": "missingAsync",
                 "description": "Functions that return promises must be async."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 100,
+                "end": 194
+              }
             }
           ]
         },
@@ -2112,17 +2140,117 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "missingAsync",
-                "description": "Functions that return promises must be async."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 112,
                 "end": 214
               },
               "kind": 0,
-              "rule": "promise-function-async"
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsync",
+                "description": "Functions that return promises must be async."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Tag {\n  tag: true;\n}\ninterface TaggedPromise extends Promise<number>, Tag {}\nfunction inferred(p: TaggedPromise) {\n  return p;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ninterface Tag {\n  tag: true;\n}\ninterface TaggedPromise extends Promise<number>, Tag {}\n async function inferred(p: TaggedPromise) {\n  return p;\n}\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "missingAsync",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsync",
+                "description": "Functions that return promises must be async."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 88,
+                "end": 139
+              },
+              "fixes": [
+                {
+                  "text": " async ",
+                  "range": {
+                    "pos": 88,
+                    "end": 88
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\nconst obj = {\n  run() {\n    return Promise.resolve(1);\n  },\n};\nclass Test {\n  run() {\n    return Promise.resolve(1);\n  }\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\nconst obj = {\n   async run() {\n    return Promise.resolve(1);\n  },\n};\nclass Test {\n  run() {\n    return Promise.resolve(1);\n  }\n}\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "missingAsync",
+              "Line": 3,
+              "Column": 3,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowAny": true,
+            "checkArrowFunctions": true,
+            "checkFunctionDeclarations": true,
+            "checkFunctionExpressions": true,
+            "checkMethodDeclarations": false
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "promise-function-async",
+              "message": {
+                "id": "missingAsync",
+                "description": "Functions that return promises must be async."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 59,
+                "pos": 17
+              },
+              "fixes": [
+                {
+                  "text": " async ",
+                  "range": {
+                    "pos": 17,
+                    "end": 17
+                  }
+                }
+              ]
             }
           ]
         }

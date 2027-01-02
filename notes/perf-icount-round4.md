@@ -1,5 +1,8 @@
 # Instruction-count hill climb, round 4: a large private monorepo at 8 checkers, five territories at once
 
+Status (2026-12-02): `TSRS_LAZY_UNAFFECTED` below was removed with the lazy member tables it checked
+(notes/lazy-members.md).
+
 Goal (owner, 2026-10-11): continue notes/perf-icount-hillclimb.md on a large private monorepo at `--checkers 8`,
 with six agents working separate parts of the profile in parallel (allocation churn, the type-instantiation path,
 table lookups, the relater, checker assignment, and a census of what the checkers repeat); a change was kept only if

@@ -126,7 +126,11 @@ fn open_project(name: &str) -> (ApiServer, PathBuf, String) {
     let config = format!(r#"{{"openProjects":["{root}/tsconfig.json"]}}"#);
     let snapshot = server.call("createSnapshot", Some(&config));
     assert!(snapshot.contains(r#""snapshot":1"#), "{snapshot}");
-    let base = format!(r#""snapshot":1,"project":"{root}/tsconfig.json""#);
+    let handle = snapshot
+        .split_once(r#""handle":"#)
+        .and_then(|(_, rest)| rest.split(|c: char| !c.is_ascii_digit()).next())
+        .unwrap_or_else(|| panic!("no project handle: {snapshot}"));
+    let base = format!(r#""snapshot":1,"project":{handle}"#);
     (server, dir, base)
 }
 

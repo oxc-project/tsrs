@@ -1,7 +1,7 @@
 use bitflags::bitflags;
 use tsrs_core::{OwnedCell, P, PKey};
 
-use crate::ast::{Node, NodeFactoryHooks, new_node};
+use crate::ast::{Node, new_node};
 use crate::kind::Kind;
 
 // FlowFlags
@@ -130,8 +130,7 @@ pub fn new_flow_switch_clause_data(
     clause_start: usize,
     clause_end: usize,
 ) -> P<Node> {
-    let data = FlowSwitchClauseData { switch_statement, clause_start, clause_end };
-    new_node(Kind::Unknown, data, &NodeFactoryHooks::default())
+    new_node(Kind::Unknown, FlowSwitchClauseData { switch_statement, clause_start, clause_end })
 }
 
 impl FlowSwitchClauseData {
@@ -151,9 +150,5 @@ pub fn new_flow_reduce_label_data(
     target: P<FlowLabel>,
     antecedents: Option<P<FlowList>>,
 ) -> P<Node> {
-    new_node(
-        Kind::Unknown,
-        FlowReduceLabelData { target, antecedents },
-        &NodeFactoryHooks::default(),
-    )
+    new_node(Kind::Unknown, FlowReduceLabelData { target, antecedents })
 }

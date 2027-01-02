@@ -7,6 +7,12 @@ use crate::stringutil;
 pub struct ExtensionRewrite {
     pub source: String,
     pub target: String,
+    // Runtime permits this rewrite in helpers for non-literal imports.
+    pub runtime: bool,
+}
+
+pub fn has_runtime_extension_rewrites(rewrites: &[ExtensionRewrite]) -> bool {
+    rewrites.iter().any(|rewrite| rewrite.runtime && rewrite.source != rewrite.target)
 }
 
 pub fn get_extension_rewrite<'a>(

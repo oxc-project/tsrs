@@ -1,6 +1,6 @@
 [package]
 name = "tsrs_incremental"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -9,7 +9,7 @@ categories.workspace = true
 keywords.workspace = true
 repository.workspace = true
 readme.workspace = true
-include = ["/src", "/build.rs", "/LICENSE", "/NOTICE"]
+include = ["/src", "/build", "/build.rs", "/LICENSE", "/NOTICE"]
 description = "Incremental compilation for the tsrs TypeScript compiler"
 
 [lints]

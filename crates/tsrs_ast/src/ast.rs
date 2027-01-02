@@ -1,7 +1,7 @@
 use std::cell::Cell;
 use std::collections::hash_map::Entry;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Once, OnceLock, RwLock};
 
 use rustc_hash::FxHashMap;
@@ -101,9 +101,6 @@ pub struct NodeFactory {
     /// while the checker has escaped from it: the factory of a per-file emit context, whose nodes die with the file
     /// (notes/mem-emit-regions.md).
     scratch: bool,
-    /// The common allocation path has neither a create hook nor scratch routing. Keeping that fact beside the
-    /// factory folds the allocation-route and create-hook tests into one branch for every node it creates.
-    plain_create: bool,
 }
 
 impl Default for NodeFactory {
@@ -118,14 +115,7 @@ pub fn new_node_factory(hooks: NodeFactoryHooks) -> NodeFactory {
 
 /// `new_node_factory`; `scratch`: see `NodeFactory::scratch`.
 pub fn new_node_factory_ex(hooks: NodeFactoryHooks, scratch: bool) -> NodeFactory {
-    let plain_create = !scratch && hooks.on_create.is_none();
-    NodeFactory {
-        hooks,
-        node_count: Rc::default(),
-        text_count: Rc::default(),
-        scratch,
-        plain_create,
-    }
+    NodeFactory { hooks, node_count: Rc::default(), text_count: Rc::default(), scratch }
 }
 
 fn node_header(kind: Kind, data_tag: NodeDataTag) -> Node {
@@ -137,85 +127,9 @@ fn node_header(kind: Kind, data_tag: NodeDataTag) -> Node {
     }
 }
 
-/// Creates a node whose data struct is `data` (Go: the data struct embeds `NodeBase`, one allocation).
-pub(crate) fn new_node<T: NodePayload>(kind: Kind, data: T, hooks: &NodeFactoryHooks) -> P<Node> {
-    new_node_hooked(kind, data, hooks)
-}
-
-#[inline]
-fn new_node_plain<T: NodePayload>(kind: Kind, data: T) -> P<Node> {
-    // SAFETY: `NodeAlloc` is `repr(C)` with the header first, so the pointer to the allocation is a pointer to
-    // its header; the header is never moved or freed (leak arena).
-    unsafe { P::new(NodeAlloc { node: node_header(kind, T::TAG), data }).cast::<Node>() }
-}
-
-#[inline]
-fn new_node_hooked<T: NodePayload>(kind: Kind, data: T, hooks: &NodeFactoryHooks) -> P<Node> {
-    // SAFETY: `NodeAlloc` is `repr(C)` with the header first, so the pointer to the allocation is a pointer to
-    // its header; the header is never moved or freed (leak arena).
-    let n = unsafe { P::new(NodeAlloc { node: node_header(kind, T::TAG), data }).cast::<Node>() };
-    if let Some(on_create) = &hooks.on_create {
-        on_create(n);
-    }
-    n
-}
-
-#[inline]
-fn new_node_scratch<T: NodePayload>(kind: Kind, data: T, hooks: &NodeFactoryHooks) -> P<Node> {
-    // SAFETY: as in `new_node_hooked`, but this allocation is owned by the active scratch region.
-    let n = unsafe {
-        P::new_scratch(NodeAlloc { node: node_header(kind, T::TAG), data }).cast::<Node>()
-    };
-    if let Some(on_create) = &hooks.on_create {
-        on_create(n);
-    }
-    n
-}
-
-/// Creates a node whose data struct `data` is followed by its rare tail `rare` (`NodeAllocRare`; the header's
-/// rare bit says the tail is there). The factory uses it when one of the struct's rare fields is set.
-fn new_node_with_rare_hooked<T: NodeRareTail>(
-    kind: Kind,
-    data: T,
-    rare: T::Rare,
-    hooks: &NodeFactoryHooks,
-) -> P<Node> {
-    let () = T::SAME_OFFSET;
-    let mut header = node_header(kind, T::TAG);
-    header.header = OwnedCell::new(header.header.get().with_rare_tail());
-    // SAFETY: as in `new_node` (`NodeAllocRare` is `repr(C)` with the header first).
-    let n = unsafe { P::new(NodeAllocRare { node: header, data, rare }).cast::<Node>() };
-    if let Some(on_create) = &hooks.on_create {
-        on_create(n);
-    }
-    n
-}
-
-#[inline]
-fn new_node_with_rare_scratch<T: NodeRareTail>(
-    kind: Kind,
-    data: T,
-    rare: T::Rare,
-    hooks: &NodeFactoryHooks,
-) -> P<Node> {
-    let () = T::SAME_OFFSET;
-    let mut header = node_header(kind, T::TAG);
-    header.header = OwnedCell::new(header.header.get().with_rare_tail());
-    // SAFETY: as in `new_node_with_rare_hooked`, but this allocation is owned by the active scratch region.
-    let n = unsafe { P::new_scratch(NodeAllocRare { node: header, data, rare }).cast::<Node>() };
-    if let Some(on_create) = &hooks.on_create {
-        on_create(n);
-    }
-    n
-}
-
-#[inline]
-fn new_node_with_rare_plain<T: NodeRareTail>(kind: Kind, data: T, rare: T::Rare) -> P<Node> {
-    let () = T::SAME_OFFSET;
-    let mut header = node_header(kind, T::TAG);
-    header.header = OwnedCell::new(header.header.get().with_rare_tail());
-    // SAFETY: as in `new_node_plain` (`NodeAllocRare` is `repr(C)` with the header first).
-    unsafe { P::new(NodeAllocRare { node: header, data, rare }).cast::<Node>() }
+/// Creates a node that no factory makes (flow data), whose data struct is `data`.
+pub(crate) fn new_node<T: NodePayload>(kind: Kind, data: T) -> P<Node> {
+    P::new(NodeAlloc { node: node_header(kind, T::TAG), data }).get().node.as_p()
 }
 
 /// The rare tail of the node whose data struct is `data`, if it was allocated with one.
@@ -236,46 +150,38 @@ pub(crate) fn rare_tail<T: NodeRareTail>(data: &T) -> Option<&'static T::Rare> {
     Some(unsafe { tsrs_core::ptr::arena_neighbor(data, off as isize) })
 }
 
-/// Creates a node whose data struct has no fields (`Token`, `KeywordTypeNode`, ...): just the header.
-fn new_empty_node_hooked(kind: Kind, data_tag: NodeDataTag, hooks: &NodeFactoryHooks) -> P<Node> {
-    let n = P::new(node_header(kind, data_tag));
-    if let Some(on_create) = &hooks.on_create {
-        on_create(n);
-    }
-    n
-}
-
-#[inline]
-fn new_empty_node_scratch(kind: Kind, data_tag: NodeDataTag, hooks: &NodeFactoryHooks) -> P<Node> {
-    let n = P::new_scratch(node_header(kind, data_tag));
-    if let Some(on_create) = &hooks.on_create {
-        on_create(n);
-    }
-    n
-}
-
-#[inline]
-fn new_empty_node_plain(kind: Kind, data_tag: NodeDataTag) -> P<Node> {
-    P::new(node_header(kind, data_tag))
-}
-
 impl NodeFactory {
     pub fn new(hooks: NodeFactoryHooks) -> NodeFactory {
         new_node_factory(hooks)
     }
 
+    /// Allocates what one node consists of (its header alone, or a struct that starts with the header) where this
+    /// factory's nodes live.
     #[inline]
-    pub(crate) fn new_node<T: NodePayload>(&self, kind: Kind, data: T) -> P<Node> {
+    fn alloc<A>(&self, allocation: A) -> &'static A {
         self.node_count.set(self.node_count.get() + 1);
-        if self.plain_create {
-            new_node_plain(kind, data)
-        } else if self.scratch {
-            new_node_scratch(kind, data, &self.hooks)
-        } else {
-            new_node_hooked(kind, data, &self.hooks)
-        }
+        P::new_in(self.scratch, allocation).get()
     }
 
+    /// The node whose header `alloc` made, reported to the create hook.
+    #[inline]
+    fn created(&self, header: &'static Node) -> P<Node> {
+        let node = header.as_p();
+        if let Some(on_create) = &self.hooks.on_create {
+            on_create(node);
+        }
+        node
+    }
+
+    /// Creates a node whose data struct is `data` (Go: the data struct embeds `NodeBase`, one allocation).
+    #[inline]
+    pub(crate) fn new_node<T: NodePayload>(&self, kind: Kind, data: T) -> P<Node> {
+        self.created(&self.alloc(NodeAlloc { node: node_header(kind, T::TAG), data }).node)
+    }
+
+    /// Creates a node whose data struct `data` is followed by its rare tail `rare` (`NodeAllocRare`; the header's
+    /// rare bit says the tail is there). The generated constructors use it when one of the struct's rare fields is
+    /// set.
     #[inline]
     pub(crate) fn new_node_with_rare<T: NodeRareTail>(
         &self,
@@ -283,26 +189,16 @@ impl NodeFactory {
         data: T,
         rare: T::Rare,
     ) -> P<Node> {
-        self.node_count.set(self.node_count.get() + 1);
-        if self.plain_create {
-            new_node_with_rare_plain(kind, data, rare)
-        } else if self.scratch {
-            new_node_with_rare_scratch(kind, data, rare, &self.hooks)
-        } else {
-            new_node_with_rare_hooked(kind, data, rare, &self.hooks)
-        }
+        let () = T::SAME_OFFSET;
+        let mut node = node_header(kind, T::TAG);
+        node.header = OwnedCell::new(node.header.get().with_rare_tail());
+        self.created(&self.alloc(NodeAllocRare { node, data, rare }).node)
     }
 
+    /// Creates a node whose data struct has no fields (`Token`, `KeywordTypeNode`, ...): just the header.
     #[inline]
     pub(crate) fn new_empty_node(&self, kind: Kind, data_tag: NodeDataTag) -> P<Node> {
-        self.node_count.set(self.node_count.get() + 1);
-        if self.plain_create {
-            new_empty_node_plain(kind, data_tag)
-        } else if self.scratch {
-            new_empty_node_scratch(kind, data_tag, &self.hooks)
-        } else {
-            new_empty_node_hooked(kind, data_tag, &self.hooks)
-        }
+        self.created(self.alloc(node_header(kind, data_tag)))
     }
 
     pub fn node_count(&self) -> usize {
@@ -842,8 +738,8 @@ impl Node {
     /// (most calls) inline; the other kinds out of line.
     #[inline]
     pub fn text(&self) -> &'static str {
-        if self.kind() == Kind::Identifier {
-            return self.as_identifier().text();
+        if self.data_tag() == NodeDataTag::Identifier {
+            return self.payload::<Identifier>().text();
         }
         self.text_of_non_identifier()
     }
@@ -918,9 +814,7 @@ impl Node {
                 Some(self.as_for_in_or_of_statement().expression)
             }
             NodeDataTag::SwitchStatement => Some(self.as_switch_statement().expression),
-            NodeDataTag::CaseOrDefaultClause if self.kind() == Kind::CaseClause => {
-                self.as_case_or_default_clause().expression
-            }
+            NodeDataTag::CaseClause => Some(self.as_case_clause().expression),
             NodeDataTag::ExpressionStatement => Some(self.as_expression_statement().expression),
             NodeDataTag::ReturnStatement => self.as_return_statement().expression.get(),
             NodeDataTag::ThrowStatement => Some(self.as_throw_statement().expression),
@@ -1050,7 +944,7 @@ impl Node {
             Kind::Block => Some(self.as_block().statements),
             Kind::ModuleBlock => Some(self.as_module_block().statements),
             Kind::CaseClause | Kind::DefaultClause => {
-                Some(self.as_case_or_default_clause().statements)
+                Some(self.case_or_default_clause_data().unwrap().statements)
             }
             _ => panic!("Unhandled case in Node.StatementList: {:?}", self.kind()),
         }
@@ -1560,10 +1454,12 @@ fn join_texts(texts: &[&'static str]) -> &'static str {
     alloc_str(&texts.concat())
 }
 
+#[inline]
 pub fn is_write_only_access(node: P<Node>) -> bool {
     access_kind(node) == AccessKind::Write
 }
 
+#[inline]
 pub fn is_write_access(node: P<Node>) -> bool {
     access_kind(node) != AccessKind::Read
 }
@@ -1720,11 +1616,33 @@ pub fn is_array_literal_or_object_literal_destructuring_pattern(node: Option<P<N
     is_array_literal_or_object_literal_destructuring_pattern(Some(parent))
 }
 
+#[inline]
 fn access_kind(node: P<Node>) -> AccessKind {
     let Some(parent) = node.parent() else {
         return AccessKind::Read;
     };
-    match parent.kind() {
+    let parent_kind = parent.kind();
+    if !matches!(
+        parent_kind,
+        Kind::PrefixUnaryExpression
+            | Kind::PostfixUnaryExpression
+            | Kind::BinaryExpression
+            | Kind::PropertyAccessExpression
+            | Kind::PropertyAssignment
+            | Kind::ShorthandPropertyAssignment
+            | Kind::ParenthesizedExpression
+            | Kind::ArrayLiteralExpression
+            | Kind::ForInStatement
+            | Kind::ForOfStatement
+    ) {
+        return AccessKind::Read;
+    }
+    access_kind_slow(node, parent, parent_kind)
+}
+
+#[inline(never)]
+fn access_kind_slow(node: P<Node>, parent: P<Node>, parent_kind: Kind) -> AccessKind {
+    match parent_kind {
         Kind::PrefixUnaryExpression => {
             let operator = parent.as_prefix_unary_expression().operator;
             if operator == Kind::PlusPlusToken || operator == Kind::MinusMinusToken {
@@ -1922,6 +1840,10 @@ pub trait HasFileName {
     fn path(&self) -> &Path;
 }
 
+// `SourceFile::check_leaf` states.
+const CHECK_LEAF: u8 = 1;
+const CHECK_LEAF_EXPORTS: u8 = 2;
+
 pub struct SourceFile {
     node: OwnedCell<Option<P<Node>>>, // back pointer to the SourceFile node, set by the factory
     pub(crate) declaration_base: DeclarationBase,
@@ -1930,6 +1852,9 @@ pub struct SourceFile {
     // Fields set by NewSourceFile
     parse_options: SourceFileParseOptions,
     text: &'static str,
+    /// API source with unpaired surrogates uses the cooked JS representation.
+    /// Ordinary source text always retains its original UTF-8 bytes.
+    pub text_has_lone_surrogates: OwnedCell<bool>,
     // Written once by the file loader (SetContentMapperInfo) before the file is published.
     content_mapper_info: OwnedCell<Option<P<ContentMapperSourceFileInfo>>>,
     pub statements: P<NodeList>,    // NodeList[*Statement]
@@ -1982,10 +1907,14 @@ pub struct SourceFile {
     pub symbol_count: OwnedCell<usize>,
     pub pattern_ambient_modules: OwnedCell<&'static [P<PatternAmbientModule>]>,
     pub global_exports: OwnedCell<Option<P<SymbolTable>>>,
+    // tsrs-only: whether the binder gave an assignment such as `f.x = 1` a symbol. Without one, the declaration
+    // transformer skips its search for them, except in a CommonJS file.
+    pub has_expando_assignments: OwnedCell<bool>,
 
     // tsrs-only: set before the type-check pass when the CLI frees this file's tree once it is checked
-    // (`tsrs_compiler` fileregions.rs); see `is_check_leaf`.
-    check_leaf: AtomicBool,
+    // (`tsrs_compiler` fileregions.rs): `CHECK_LEAF`, with `CHECK_LEAF_EXPORTS` added when its export table has an
+    // entry, else 0. See `is_check_leaf`.
+    check_leaf: AtomicU8,
 
     // Fields set by ECMALineMap
     ecma_line_map: OnceLock<&'static [u32]>,
@@ -2034,6 +1963,7 @@ impl NodeFactory {
                 },
                 parse_options: opts,
                 text,
+                text_has_lone_surrogates: OwnedCell::new(false),
                 content_mapper_info: OwnedCell::new(None),
                 statements,
                 end_of_file_token,
@@ -2073,7 +2003,8 @@ impl NodeFactory {
                 symbol_count: OwnedCell::new(0),
                 pattern_ambient_modules: OwnedCell::new(&[]),
                 global_exports: OwnedCell::new(None),
-                check_leaf: AtomicBool::new(false),
+                has_expando_assignments: OwnedCell::new(false),
+                check_leaf: AtomicU8::new(0),
                 ecma_line_map: OnceLock::new(),
                 position_map: OnceLock::new(),
                 token_cache: std::sync::Mutex::new(FxHashMap::default()),
@@ -2422,8 +2353,8 @@ impl SourceFile {
     }
 
     pub(crate) fn visit_each_child(&self, node: P<Node>, v: &mut NodeVisitor) -> P<Node> {
-        let statements = v.visit_top_level_statements_hooked(Some(self.statements)).unwrap();
-        let end_of_file_token = v.visit_token_hooked(Some(self.end_of_file_token)).unwrap();
+        let statements = required_child(v.visit_top_level_statements_hooked(Some(self.statements)));
+        let end_of_file_token = required_child(v.visit_token_hooked(Some(self.end_of_file_token)));
         v.factory.update_source_file(node, statements, end_of_file_token)
     }
 
@@ -2436,6 +2367,7 @@ impl SourceFile {
         if let Some(info) = other.content_mapper_info.get() {
             self.set_content_mapper_info(ContentMapperSourceFileInfo::clone(&info));
         }
+        self.text_has_lone_surrogates.set(other.text_has_lone_surrogates.get());
         self.language_variant.set(other.language_variant.get());
         self.script_kind.set(other.script_kind.get());
         self.is_declaration_file.set(other.is_declaration_file.get());
@@ -2492,12 +2424,24 @@ impl SourceFile {
     /// fileregions.rs). Only that checker, while checking it, may read its tree; whole-program scans skip it otherwise.
     pub fn is_check_leaf(&self) -> bool {
         // Relaxed: written before the checker threads of the pass are spawned, which orders it before their reads.
-        self.check_leaf.load(Ordering::Relaxed)
+        self.check_leaf.load(Ordering::Relaxed) != 0
     }
 
-    pub fn set_check_leaf(&self, leaf: bool) {
+    /// tsrs-only: whether this check leaf's export table had an entry when it was classified (it cannot change after
+    /// binding). Scans that skip the leaf read this instead of the table, which may be freed by then.
+    pub fn check_leaf_has_exports(&self) -> bool {
         // Relaxed: see `is_check_leaf`.
-        self.check_leaf.store(leaf, Ordering::Relaxed);
+        self.check_leaf.load(Ordering::Relaxed) == CHECK_LEAF | CHECK_LEAF_EXPORTS
+    }
+
+    pub fn set_check_leaf(&self, leaf: bool, has_exports: bool) {
+        let state = match (leaf, has_exports) {
+            (false, _) => 0,
+            (true, false) => CHECK_LEAF,
+            (true, true) => CHECK_LEAF | CHECK_LEAF_EXPORTS,
+        };
+        // Relaxed: see `is_check_leaf`.
+        self.check_leaf.store(state, Ordering::Relaxed);
     }
 
     // GetPositionMap returns the PositionMap for this source file, computing it lazily.
@@ -2506,7 +2450,13 @@ impl SourceFile {
             return m;
         }
         let _region = self.owner_region();
-        *self.position_map.get_or_init(|| P::new(compute_position_map(self.text)))
+        *self.position_map.get_or_init(|| {
+            P::new(if self.text_has_lone_surrogates.get() {
+                compute_js_string_position_map(self.text)
+            } else {
+                compute_position_map(self.text)
+            })
+        })
     }
 
     pub fn bind_once(&self, bind: impl FnOnce()) {
@@ -2863,7 +2813,7 @@ impl SourceFile {
 // carries no state that tokens observe, so each call uses a fresh default factory.
 fn create_token(kind: Kind, file: &SourceFile, pos: u32, end: u32, flags: TokenFlags) -> P<Node> {
     let token_factory = NodeFactory::default();
-    let text: &'static str = &file.text[pos as usize..end as usize];
+    let text = tsrs_core::stringutil::slice_go_text_static(file.text, pos as usize, end as usize);
     match kind {
         Kind::NumericLiteral => token_factory.new_numeric_literal(text, flags),
         Kind::BigIntLiteral => token_factory.new_big_int_literal(text, flags),
@@ -2982,9 +2932,17 @@ pub(crate) fn visit_each_child_jsdoc_parameter_or_property_tag(
     n: P<Node>,
     v: &mut NodeVisitor,
 ) -> P<Node> {
-    let tag_name = v.visit_node_hooked(Some(node.tag_name())).unwrap();
-    let name = v.visit_node_hooked(Some(node.name)).unwrap();
-    let type_expression = v.visit_node_hooked(node.type_expression);
+    let tag_name = v.visit_node_hooked(Some(node.tag_name()));
+    let (name, type_expression);
+    if node.is_name_first {
+        name = v.visit_node_hooked(Some(node.name));
+        type_expression = v.visit_node_hooked(node.type_expression);
+    } else {
+        type_expression = v.visit_node_hooked(node.type_expression);
+        name = v.visit_node_hooked(Some(node.name));
+    }
+    let tag_name = required_child(tag_name);
+    let name = required_child(name);
     let comment = v.visit_nodes_hooked(node.comment());
     v.factory.update_jsdoc_parameter_or_property_tag(
         n,

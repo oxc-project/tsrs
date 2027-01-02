@@ -77,16 +77,13 @@ pub struct Statistics {
 fn memory_used_bytes() -> u64 {
     let statm = tsrs_core::utf8::read_to_string("/proc/self/statm").unwrap_or_default();
     let pages = statm.split_whitespace().nth(1).and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-    // SAFETY: sysconf has no preconditions.
-    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-    pages * page_size.max(0) as u64
+    pages * rustix::param::page_size() as u64
 }
 
 // macOS `ps` reports the task's resident size from proc_pidinfo(PROC_PIDTASKINFO), in KiB.
 #[cfg(target_os = "macos")]
 fn memory_used_bytes() -> u64 {
-    // SAFETY: proc_taskinfo is plain integers, for which all zeroes is a valid value.
-    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let mut info = libc::proc_taskinfo::default();
     let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
     // SAFETY: `info` is a writable proc_taskinfo of `size` bytes, as PROC_PIDTASKINFO requires.
     let n = unsafe {
@@ -113,8 +110,9 @@ fn memory_used_bytes() -> u64 {
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_family = "wasm")))]
 fn memory_used_bytes() -> u64 {
     let pid = std::process::id().to_string();
-    std::process::Command::new("ps")
-        .args(["-o", "rss=", "-p", &pid])
+    let mut ps = std::process::Command::new("ps");
+    tsrs_core::sigmask::restore_in_child(&mut ps);
+    ps.args(["-o", "rss=", "-p", &pid])
         .output()
         .ok()
         .and_then(|o| tsrs_core::utf8::into_string(o.stdout).ok())

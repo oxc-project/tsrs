@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use tsrs_compiler::{CompilerHost, Program, ProgramOptions, new_compiler_host, new_program};
+use tsrs_compiler::{CompilerHost, ProgramOptions, new_compiler_host, new_program};
 use tsrs_core::P;
 use tsrs_core::context::Context;
 use tsrs_lsproto as lsproto;
@@ -31,6 +31,9 @@ impl Host for TestHost {
     }
     fn get_preferences(&self, _active_file: &str) -> UserPreferences {
         new_default_user_preferences()
+    }
+    fn get_workspace_folders(&self) -> &[tsrs_ls::WorkspaceFolder] {
+        &[]
     }
     fn get_ecma_line_info(&self, _file_name: &str) -> Option<Arc<ECMALineInfo>> {
         None
@@ -125,8 +128,11 @@ fn test_implementations_worklist_does_not_blow_up() {
             None,
             None,
         );
-        let program: &'static Program =
-            new_program(ProgramOptions::new(P::new(parsed.unwrap()), host));
+        let program = new_program(
+            &tsrs_compiler::Context::default(),
+            ProgramOptions::new(P::new(parsed.unwrap()), host),
+        )
+        .unwrap();
         program.bind_source_files();
         let ctx = Context::background();
         program.get_semantic_diagnostics(&ctx, program.get_source_file("/repro.ts"));

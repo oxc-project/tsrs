@@ -1,6 +1,9 @@
 // tsrs-oracle-nilfields parses the test corpus and lib files with the Go parser (as .ts, .tsx and .js)
 // and reports, for every AST node struct field of pointer type, whether it was ever observed nil.
 // Output: JSON {"Owner.Field": {"seen": n, "nil": m}, ...}; Owner is the Go struct declaring the field.
+//
+// Build: copy this file and tools/oracle/ast/kinds_gen.go to ts-ref/tsc/cmd/tsrs-oracle-nilfields/ and run
+// GOTOOLCHAIN=auto go build ./cmd/tsrs-oracle-nilfields from ts-ref/tsc.
 package main
 
 import (
@@ -10,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"unsafe"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
@@ -56,13 +60,9 @@ func record(owner string, v reflect.Value) {
 }
 
 func visitNode(file *ast.SourceFile, n *ast.Node) {
-	data := reflect.ValueOf(n).Elem().FieldByName("data")
-	if data.IsValid() && !data.IsNil() {
-		ptr := data.Elem()
-		if ptr.Kind() == reflect.Pointer && !ptr.IsNil() {
-			st := ptr.Elem()
-			record(st.Type().Name(), st)
-		}
+	if typ, ok := kindType[n.Kind]; ok {
+		st := reflect.NewAt(typ, unsafe.Pointer(n)).Elem()
+		record(st.Type().Name(), st)
 	}
 	for _, jsdoc := range n.JSDoc(file) {
 		visitNode(file, jsdoc)
@@ -79,7 +79,7 @@ func parse(fileName string, text string, kind core.ScriptKind) {
 			fmt.Fprintf(os.Stderr, "panic parsing %s: %v\n", fileName, r)
 		}
 	}()
-	opts := ast.SourceFileParseOptions{FileName: fileName, Path: tspath.Path(fileName)}
+	opts := ast.SourceFileParseOptions{FileName: rfp(fileName), PathKey: tspath.PathKey(fileName)}
 	file := parser.ParseSourceFile(opts, text, kind)
 	visitNode(file, file.AsNode())
 	for _, c := range file.ReparsedClones {
@@ -121,4 +121,8 @@ func main() {
 	fmt.Fprintf(os.Stderr, "parsed %d files\n", count)
 	out, _ := json.MarshalIndent(stats, "", "  ")
 	os.Stdout.Write(out)
+}
+
+func rfp(p string) tspath.RootedFilePath {
+	return tspath.RootedFilePath(tspath.RootedPathFromAbsolute(p))
 }

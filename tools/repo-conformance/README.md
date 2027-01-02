@@ -4,8 +4,9 @@ The [GitHub Actions workflow](../../.github/workflows/repo-conformance.yml) comp
 TypeScript commit pinned in `Cargo.toml`, following TypeScript's
 [`test top400`](https://github.com/microsoft/TypeScript/wiki/Triggering-TypeScript-Bot).
 It selects 1,000 TypeScript repos by stars after compiler changes merge into `main`, and 20 for harness PRs, excluding
-forks and archived repos. Manual dispatch accepts 1-1,000. Both compilers are built once; the default 10 shards run at
-most eight at a time. Pushes share one concurrency group: a run already in progress finishes, and only the newest
+forks and archived repos. Manual dispatch accepts 1-1,000. Both compilers are built once, tsrs with the optimized `ci`
+profile (an unoptimized build runs out of the time limits below on large projects); the default 10 shards run at most
+eight at a time. Pushes share one concurrency group: a run already in progress finishes, and only the newest
 pending push waits.
 
 The plan pins each repo's default-branch commit, and shards check out exactly that commit. Root dependencies are
@@ -95,7 +96,7 @@ TSRS_CONFORMANCE_SANDBOX_IMAGE=tsrs-repo-conformance \
   node --test tools/repo-conformance/test_sandbox.mjs
 vp run repo-conformance plan --count 20 --shards 1 --out /tmp/top-repos/manifest.json
 vp run repo-conformance run --manifest /tmp/top-repos/manifest.json --shard 0 \
-  --tsrs target/debug/tsrs --tsgo /path/to/pinned/tsgo --out /tmp/top-repos/results --cache /tmp/top-repos/cache
+  --tsrs target/ci/tsrs --tsgo /path/to/pinned/tsgo --out /tmp/top-repos/results --cache /tmp/top-repos/cache
 vp run repo-conformance report --manifest /tmp/top-repos/manifest.json \
   --results /tmp/top-repos/results --out /tmp/top-repos/report.md
 ```
@@ -103,6 +104,6 @@ vp run repo-conformance report --manifest /tmp/top-repos/manifest.json \
 Run the harness tests with real compilers:
 
 ```sh
-TSRS_CONFORMANCE_TSRS="$PWD/target/debug/tsrs" TSRS_CONFORMANCE_TSGO=/path/to/pinned/tsgo \
+TSRS_CONFORMANCE_TSRS="$PWD/target/ci/tsrs" TSRS_CONFORMANCE_TSGO=/path/to/pinned/tsgo \
   node --test tools/repo-conformance/test_*.mjs
 ```

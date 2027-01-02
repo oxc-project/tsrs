@@ -400,40 +400,40 @@
           "Diagnostics": []
         },
         {
+          "Code": "\ndeclare function getValue(): any;\nexport const plain = { value: getValue() } satisfies Record<string, unknown>;\nexport const quoted = { \"value\": getValue() } satisfies Record<string, unknown>;\nexport const dotted = { \"example.key\": getValue() } satisfies Record<string, unknown>;\nexport const annotated: Record<string, unknown> = { \"example.key\": getValue() };\nconst opaque: unknown = getValue();\nexport const held = { \"example.key\": opaque };\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare function getValue(): any;\nconst quoted: { \"value\": unknown } = { \"value\": getValue() };\nconst numeric: { 0: unknown } = { 0: getValue() };\nconst computed = { [\"example.key\"]: getValue() } satisfies Record<string, unknown>;\nconst parenthesized = { \"example.key\": (getValue()) } satisfies Record<string, unknown>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const value: any;\ndeclare const source: { value: any };\nconst identifier = { \"example.key\": value } satisfies Record<string, unknown>;\nconst member = { \"example.key\": source.value } satisfies Record<string, unknown>;\nconst assertion = { \"example.key\": 1 as any } satisfies Record<string, unknown>;\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "\ndeclare const foo: any;\nlet a = 1;\n\na+= foo;\n\t\t",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Options": null,
-          "TSConfig": "",
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": []
-        },
-        {
-          "Code": "\ndeclare function getValue(): any;\nexport const plain = { value: getValue() } satisfies Record<string, unknown>;\nexport const quoted = { \"value\": getValue() } satisfies Record<string, unknown>;\nexport const dotted = { \"example.key\": getValue() } satisfies Record<string, unknown>;\nexport const annotated: Record<string, unknown> = { \"example.key\": getValue() };\nconst opaque: unknown = getValue();\nexport const held = { \"example.key\": opaque };\n",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Options": null,
-          "TSConfig": "",
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": []
-        },
-        {
-          "Code": "\ndeclare function getValue(): any;\nconst quoted: { \"value\": unknown } = { \"value\": getValue() };\nconst numeric: { 0: unknown } = { 0: getValue() };\nconst computed = { [\"example.key\"]: getValue() } satisfies Record<string, unknown>;\nconst parenthesized = { \"example.key\": (getValue()) } satisfies Record<string, unknown>;\n",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Options": null,
-          "TSConfig": "",
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": []
-        },
-        {
-          "Code": "\ndeclare const value: any;\ndeclare const source: { value: any };\nconst identifier = { \"example.key\": value } satisfies Record<string, unknown>;\nconst member = { \"example.key\": source.value } satisfies Record<string, unknown>;\nconst assertion = { \"example.key\": 1 as any } satisfies Record<string, unknown>;\n",
           "Only": false,
           "Skip": false,
           "FileName": "",
@@ -489,6 +489,39 @@
         },
         {
           "Code": "\ndeclare const value: any;\nconst x: { p: unknown } = { ['p']: value };\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nlet tail: any[];\nconst src: [number[]?] = [];\n[[...tail] = []] = src;\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nlet tail: any[];\nfor ([...tail] of [[1, 2]]) {\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const source: { row: [any, number] };\nlet kept = 0;\n({ row: [, kept] } = source);\n",
           "Only": false,
           "Skip": false,
           "FileName": "",
@@ -620,10 +653,10 @@
           "Errors": [
             {
               "MessageId": "anyAssignment",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
+              "Line": 3,
+              "Column": 23,
+              "EndLine": 3,
+              "EndColumn": 35,
               "Suggestions": []
             }
           ],
@@ -633,18 +666,18 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "range": {
-                "pos": 27,
+                "pos": 35,
                 "end": 47
               },
+              "kind": 0,
+              "rule": "no-unsafe-assignment",
               "message": {
                 "id": "anyAssignment",
                 "description": "Unsafe assignment of an any value.",
                 "help": "Assigned value has type `any`; the target has type `any`. Use a safely typed value or `unknown`, and narrow it before use."
               },
-              "file_path": "file.ts",
-              "rule": "no-unsafe-assignment"
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2604,7 +2637,7 @@
             {
               "MessageId": "anyAssignment",
               "Line": 9,
-              "Column": 5,
+              "Column": 22,
               "EndLine": 0,
               "EndColumn": 54,
               "Suggestions": []
@@ -2617,17 +2650,17 @@
           "Diagnostics": [
             {
               "kind": 0,
-              "range": {
-                "pos": 89,
-                "end": 138
-              },
+              "rule": "no-unsafe-assignment",
               "message": {
                 "id": "anyAssignment",
                 "description": "Unsafe assignment of an any value.",
                 "help": "Assigned value has type `any`; the target has type `Bar`. Use a safely typed value or `unknown`, and narrow it before use."
               },
               "file_path": "file.ts",
-              "rule": "no-unsafe-assignment"
+              "range": {
+                "pos": 106,
+                "end": 138
+              }
             }
           ]
         },
@@ -3145,6 +3178,213 @@
               },
               "kind": 0,
               "rule": "no-unsafe-assignment"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const unsafe: any;\nlet tail: any[];\nconst src: [number[]?] = [];\n[[...tail] = [...unsafe]] = src;\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unsafeArrayPattern",
+              "Line": 5,
+              "Column": 2,
+              "EndLine": 0,
+              "EndColumn": 11,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "unsafeArraySpread",
+              "Line": 5,
+              "Column": 15,
+              "EndLine": 0,
+              "EndColumn": 24,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "range": {
+                "pos": 75,
+                "end": 84
+              },
+              "message": {
+                "id": "unsafeArrayPattern",
+                "description": "Unsafe array destructuring of an any array value.",
+                "help": "The destructured value has type `any[]`, and this binding receives `any`. Use a safely typed source or narrow the value before destructuring it."
+              },
+              "file_path": "file.ts",
+              "rule": "no-unsafe-assignment"
+            },
+            {
+              "kind": 0,
+              "range": {
+                "pos": 88,
+                "end": 97
+              },
+              "message": {
+                "id": "unsafeArraySpread",
+                "description": "Unsafe spread of an any value in an array.",
+                "help": "The spread value has type `any`. Use a safely typed array or narrow the value before spreading it."
+              },
+              "file_path": "file.ts",
+              "rule": "no-unsafe-assignment"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const unsafe: any;\nlet tail: any[];\nfor ([...tail] of [[...unsafe]]) {\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "unsafeArraySpread",
+              "Line": 4,
+              "Column": 21,
+              "EndLine": 0,
+              "EndColumn": 30,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "range": {
+                "pos": 65,
+                "end": 74
+              },
+              "message": {
+                "id": "unsafeArraySpread",
+                "description": "Unsafe spread of an any value in an array.",
+                "help": "The spread value has type `any`. Use a safely typed array or narrow the value before spreading it."
+              },
+              "file_path": "file.ts",
+              "rule": "no-unsafe-assignment"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const input: any;\nconst { source:\n  alias = input } = {} as { source?: number };\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "anyAssignment",
+              "Line": 4,
+              "Column": 3,
+              "EndLine": 4,
+              "EndColumn": 16,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unsafe-assignment",
+              "message": {
+                "id": "anyAssignment",
+                "description": "Unsafe assignment of an any value.",
+                "help": "Assigned value has type `any`; the target has type `any`. Use a safely typed value or `unknown`, and narrow it before use."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 45,
+                "end": 58
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const input: any;\nclass Example {\n  constructor(public value:\n    number = input) {}\n}\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "anyAssignment",
+              "Line": 4,
+              "Column": 22,
+              "EndLine": 5,
+              "EndColumn": 19,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unsafe-assignment",
+              "message": {
+                "id": "anyAssignment",
+                "description": "Unsafe assignment of an any value.",
+                "help": "Assigned value has type `any`; the target has type `number`. Use a safely typed value or `unknown`, and narrow it before use."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 64,
+                "end": 89
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const input: any;\nlet counter = 0;\nconst output = { first: (counter = 1), second: input };\n",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "anyAssignment",
+              "Line": 4,
+              "Column": 40,
+              "EndLine": 0,
+              "EndColumn": 53,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 83,
+                "end": 96
+              },
+              "kind": 0,
+              "rule": "no-unsafe-assignment",
+              "message": {
+                "id": "anyAssignment",
+                "description": "Unsafe assignment of an any value.",
+                "help": "Assigned value has type `any`; the target has type `any`. Use a safely typed value or `unknown`, and narrow it before use."
+              }
             }
           ]
         }

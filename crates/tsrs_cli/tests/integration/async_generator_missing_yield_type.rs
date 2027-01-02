@@ -1,4 +1,5 @@
-// Pinned tsgo panics on this input, so EXPECTED is tsrs output rather than tsgo output.
+// EXPECTED was tsrs output while tsgo panicked on this input; tsgo built at microsoft/TypeScript 8a8b103d5 (the 7.1
+// RC's pick of #65398, which stopped the panic) prints it byte for byte.
 
 use std::process::Command;
 

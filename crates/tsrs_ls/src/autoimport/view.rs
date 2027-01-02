@@ -6,7 +6,7 @@ use std::sync::Arc;
 use rustc_hash::FxHashMap;
 use tsrs_ast::SourceFile;
 use tsrs_checker::Checker;
-use tsrs_compiler::Program;
+use tsrs_compiler::{Program, ProgramCore};
 use tsrs_core::collections::{Set, new_set_from_items};
 use tsrs_core::tspath::Path;
 use tsrs_core::{LanguageVariant, P, Tristate};
@@ -25,7 +25,7 @@ pub struct View {
     registry: Option<Arc<Registry>>,
     pub(crate) importing_file: P<SourceFile>,
     pub(crate) importing_file_path: Path,
-    pub(crate) program: &'static Program,
+    pub(crate) program: Arc<ProgramCore>,
     // Go shares the `*checker.Checker` between the caller, the view and the import adder built from it. The caller
     // holds the checker's pool lease for the whole request and keeps using it while the view is alive, so the view
     // keeps the checker's address (see `checker()`).
@@ -45,7 +45,7 @@ pub fn new_view(
     registry: Option<Arc<Registry>>,
     importing_file: P<SourceFile>,
     project_id: ProjectID,
-    program: &'static Program,
+    program: &Program,
     type_checker: &mut Checker,
     preferences: modulespecifiers::UserPreferences,
 ) -> View {
@@ -57,7 +57,7 @@ pub fn new_view(
         registry,
         importing_file,
         importing_file_path,
-        program,
+        program: Arc::clone(program.core()),
         checker: NonNull::from(type_checker),
         project_id,
         preferences,
@@ -100,7 +100,7 @@ impl View {
                 self.program.get_default_resolution_mode_for_file(self.importing_file);
             modulespecifiers::get_allowed_endings_in_preferred_order(
                 &self.preferences,
-                self.program,
+                &*self.program,
                 &self.program.options(),
                 self.importing_file,
                 "",
@@ -149,7 +149,7 @@ impl View {
             let exports = search_fn(bucket);
             results.reserve(exports.len());
             results.extend(exports.into_iter().filter_map(|e| {
-                if e.module_id.as_file() == Some(self.importing_file.path().as_str()) {
+                if e.module_id.is_file(self.importing_file.path().as_str()) {
                     // Don't auto-import from the importing file itself
                     return None;
                 }
@@ -246,10 +246,7 @@ impl View {
             if !scanner::is_identifier_text(&name, LanguageVariant::Standard) {
                 continue;
             }
-            if for_jsx
-                && !(tsrs_core::stringutil::unicode_is_upper(u32::from(name.as_bytes()[0]))
-                    || e.is_renameable())
-            {
+            if for_jsx && scanner::is_intrinsic_jsx_name(&name) && !e.is_renameable() {
                 continue;
             }
             let mut target = e.export_id.clone();

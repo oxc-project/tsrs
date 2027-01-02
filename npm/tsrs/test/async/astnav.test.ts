@@ -2,16 +2,16 @@ import { API } from "tsrs/async"; // @sync-skip
 // @sync-only-start
 // import { API } from "tsrs/sync";
 // @sync-only-end
+import type {
+    Node,
+    SourceFile,
+} from "tsrs/ast";
 import {
     findNextToken,
     findPrecedingToken,
     formatSyntaxKind,
     getTokenAtPosition,
     getTouchingPropertyName,
-} from "tsrs/ast";
-import type {
-    Node,
-    SourceFile,
 } from "tsrs/ast";
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
@@ -71,7 +71,7 @@ function toTokenInfo(node: Node): { kind: string; pos: number; end: number; } {
 // Test configuration
 // ---------------------------------------------------------------------------
 
-const repoRoot = resolve(import.meta.dirname!, "..", "..", "..", "..", "ts-ref");
+const repoRoot = resolve(import.meta.dirname, "..", "..", "..", "..", "ts-ref");
 const testFile = resolve(repoRoot, "tsc/testdata/fixtures/services/mapCode.ts");
 const baselineDir = resolve(repoRoot, "tsc/testdata/baselines/reference/astnav");
 

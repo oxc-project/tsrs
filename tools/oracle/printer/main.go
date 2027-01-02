@@ -63,12 +63,12 @@ func options(mode string) printer.PrinterOptions {
 
 // Returns (text, "") or ("", "SKIP"/"PANIC"/"UNREADABLE").
 func printFile(mode string, path string, flags string) (text string, status string) {
-	content, ok := osvfs.FS().ReadFile(path)
+	content, ok := osvfs.FS().ReadFile(rfp(path))
 	if !ok {
 		return "", "UNREADABLE"
 	}
-	opts := ast.SourceFileParseOptions{FileName: path, Path: tspath.Path(path), ExternalModuleIndicatorOptions: parseFlags(flags)}
-	file := parser.ParseSourceFile(opts, content, core.EnsureScriptKindFromFileName(path))
+	opts := ast.SourceFileParseOptions{FileName: rfp(path), PathKey: tspath.PathKey(path), ExternalModuleIndicatorOptions: parseFlags(flags)}
+	file := parser.ParseSourceFile(opts, content, core.EnsureScriptKindFromFileName(rfp(path)))
 	if len(file.Diagnostics()) > 0 {
 		return "", "SKIP"
 	}
@@ -154,4 +154,8 @@ func main() {
 	default:
 		panic("unknown command " + os.Args[1])
 	}
+}
+
+func rfp(p string) tspath.RootedFilePath {
+	return tspath.RootedFilePath(tspath.RootedPathFromAbsolute(p))
 }

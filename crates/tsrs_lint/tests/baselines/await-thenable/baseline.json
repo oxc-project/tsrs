@@ -985,6 +985,19 @@
           "Diagnostics": []
         },
         {
+          "Code": "\nPromise.all('abc');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowMixedPromiseArrays": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
           "Code": "\nPromise.all(1);\n      ",
           "Only": false,
           "Skip": false,
@@ -1109,6 +1122,28 @@
           "Options": {
             "allowMixedPromiseArrays": true
           },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const method: 'all';\nPromise[method]([1]);\nenum Method {\n  All = 'all',\n}\nPromise[Method.All]([2]);\nlet mutable = 'all';\nmutable = 'race';\nPromise[mutable]([3]);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Indexed<T> extends Iterable<T> {\n  readonly [n: number]: number;\n}\ndeclare const input: Indexed<Promise<number>>;\nPromise.all(input);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
           "TSConfig": "",
           "Tsx": false,
           "Files": {},
@@ -3803,54 +3838,6 @@
           ]
         },
         {
-          "Code": "\nPromise.all('abc');\n      ",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Output": [],
-          "Errors": [
-            {
-              "MessageId": "invalidPromiseAggregatorInput",
-              "Line": 0,
-              "Column": 0,
-              "EndLine": 0,
-              "EndColumn": 0,
-              "Suggestions": []
-            }
-          ],
-          "TSConfig": "",
-          "Options": {
-            "allowMixedPromiseArrays": true
-          },
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": [
-            {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 13,
-                "end": 18
-              },
-              "labeled_ranges": [
-                {
-                  "label": "This expression is not Promise-like",
-                  "range": {
-                    "pos": 13,
-                    "end": 18
-                  }
-                }
-              ],
-              "kind": 0,
-              "rule": "await-thenable",
-              "message": {
-                "id": "invalidPromiseAggregatorInput",
-                "description": "Unexpected iterable of non-Promise (non-\"Thenable\") values passed to promise aggregator.",
-                "help": "Pass an iterable of Promise-like values, or wrap each synchronous value in `Promise.resolve(...)` before calling the aggregator."
-              }
-            }
-          ]
-        },
-        {
           "Code": "\ndeclare const numbers: Set<number>;\nPromise.all(numbers);\n      ",
           "Only": false,
           "Skip": false,
@@ -4117,6 +4104,332 @@
                   "range": {
                     "pos": 51,
                     "end": 52
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\nPromise.all(([\n  1,\n  2,\n]));\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "invalidPromiseAggregatorInput",
+              "Line": 3,
+              "Column": 3,
+              "EndLine": 3,
+              "EndColumn": 4,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "invalidPromiseAggregatorInput",
+              "Line": 4,
+              "Column": 3,
+              "EndLine": 4,
+              "EndColumn": 4,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "await-thenable",
+              "message": {
+                "id": "invalidPromiseAggregatorInput",
+                "description": "Unexpected iterable of non-Promise (non-\"Thenable\") values passed to promise aggregator.",
+                "help": "Pass an iterable of Promise-like values, or wrap each synchronous value in `Promise.resolve(...)` before calling the aggregator."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 18,
+                "end": 19
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression is not Promise-like",
+                  "range": {
+                    "pos": 18,
+                    "end": 19
+                  }
+                },
+                {
+                  "label": "Promise aggregator input",
+                  "range": {
+                    "pos": 14,
+                    "end": 27
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "rule": "await-thenable",
+              "message": {
+                "id": "invalidPromiseAggregatorInput",
+                "description": "Unexpected iterable of non-Promise (non-\"Thenable\") values passed to promise aggregator.",
+                "help": "Pass an iterable of Promise-like values, or wrap each synchronous value in `Promise.resolve(...)` before calling the aggregator."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 23,
+                "end": 24
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression is not Promise-like",
+                  "range": {
+                    "pos": 23,
+                    "end": 24
+                  }
+                },
+                {
+                  "label": "Promise aggregator input",
+                  "range": {
+                    "pos": 14,
+                    "end": 27
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const value: Disposable;\nasync function f() {\n  await using d = (\n    value\n  );\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "awaitUsingOfNonAsyncDisposable",
+              "Line": 5,
+              "Column": 5,
+              "EndLine": 5,
+              "EndColumn": 10,
+              "Suggestions": [
+                {
+                  "MessageId": "removeAwait",
+                  "Output": "\ndeclare const value: Disposable;\nasync function f() {\n  using d = (\n    value\n  );\n}\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "await-thenable",
+              "message": {
+                "id": "awaitUsingOfNonAsyncDisposable",
+                "description": "Unexpected `await using` of a value that is not async disposable.",
+                "help": "Use plain `using` for synchronous disposables, or change the value to implement `Symbol.asyncDispose`."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 79,
+                "end": 84
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "removeAwait",
+                    "description": "Remove unnecessary `await`."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 57,
+                        "end": 63
+                      }
+                    }
+                  ]
+                }
+              ],
+              "labeled_ranges": [
+                {
+                  "label": "This value is not async disposable",
+                  "range": {
+                    "pos": 79,
+                    "end": 84
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\nPromise[('all')]([1]);\nconst method = 'al';\nPromise[method + 'l']([2]);\nPromise[`${method}l`]([3]);\nPromise['all' as const]([4]);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "invalidPromiseAggregatorInput",
+              "Line": 2,
+              "Column": 19,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "invalidPromiseAggregatorInput",
+              "Line": 4,
+              "Column": 24,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "invalidPromiseAggregatorInput",
+              "Line": 5,
+              "Column": 24,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "invalidPromiseAggregatorInput",
+              "Line": 6,
+              "Column": 26,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "await-thenable",
+              "message": {
+                "id": "invalidPromiseAggregatorInput",
+                "description": "Unexpected iterable of non-Promise (non-\"Thenable\") values passed to promise aggregator.",
+                "help": "Pass an iterable of Promise-like values, or wrap each synchronous value in `Promise.resolve(...)` before calling the aggregator."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 19,
+                "end": 20
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression is not Promise-like",
+                  "range": {
+                    "pos": 19,
+                    "end": 20
+                  }
+                },
+                {
+                  "label": "Promise aggregator input",
+                  "range": {
+                    "pos": 18,
+                    "end": 21
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "rule": "await-thenable",
+              "message": {
+                "id": "invalidPromiseAggregatorInput",
+                "description": "Unexpected iterable of non-Promise (non-\"Thenable\") values passed to promise aggregator.",
+                "help": "Pass an iterable of Promise-like values, or wrap each synchronous value in `Promise.resolve(...)` before calling the aggregator."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 68,
+                "end": 69
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression is not Promise-like",
+                  "range": {
+                    "pos": 68,
+                    "end": 69
+                  }
+                },
+                {
+                  "label": "Promise aggregator input",
+                  "range": {
+                    "pos": 67,
+                    "end": 70
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "rule": "await-thenable",
+              "message": {
+                "id": "invalidPromiseAggregatorInput",
+                "description": "Unexpected iterable of non-Promise (non-\"Thenable\") values passed to promise aggregator.",
+                "help": "Pass an iterable of Promise-like values, or wrap each synchronous value in `Promise.resolve(...)` before calling the aggregator."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 96,
+                "end": 97
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression is not Promise-like",
+                  "range": {
+                    "pos": 96,
+                    "end": 97
+                  }
+                },
+                {
+                  "label": "Promise aggregator input",
+                  "range": {
+                    "pos": 95,
+                    "end": 98
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "rule": "await-thenable",
+              "message": {
+                "id": "invalidPromiseAggregatorInput",
+                "description": "Unexpected iterable of non-Promise (non-\"Thenable\") values passed to promise aggregator.",
+                "help": "Pass an iterable of Promise-like values, or wrap each synchronous value in `Promise.resolve(...)` before calling the aggregator."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 126,
+                "end": 127
+              },
+              "labeled_ranges": [
+                {
+                  "label": "This expression is not Promise-like",
+                  "range": {
+                    "pos": 126,
+                    "end": 127
+                  }
+                },
+                {
+                  "label": "Promise aggregator input",
+                  "range": {
+                    "pos": 125,
+                    "end": 128
                   }
                 }
               ],

@@ -2,8 +2,6 @@ use crate::*;
 use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
-use tsrs_core::stringutil;
-use tsrs_core::tspath;
 use tsrs_core::*;
 use tsrs_module::packagejson::{self, JSONData, JSONValueType};
 use tsrs_tsoptions::outputpaths;
@@ -256,10 +254,11 @@ fn get_all_module_paths_worker(
     let mut sorted_paths: Vec<ModulePath> = Vec::with_capacity(paths.len());
     let mut directory = info.source_directory.clone();
     while !all_file_names.is_empty() {
-        let directory_start = tspath::ensure_trailing_directory_separator(&directory);
         let keys_in_directory: Vec<String> = all_file_names
             .keys()
-            .filter(|file_name| file_name.starts_with(&directory_start))
+            .filter(|file_name| {
+                tspath::starts_with_directory(file_name, &directory, use_case_sensitive_file_names)
+            })
             .cloned()
             .collect();
         let mut paths_in_directory: Vec<ModulePath> = Vec::new();
@@ -663,15 +662,24 @@ fn get_local_module_specifier(
 
     let mut from_paths = String::new();
     if let Some(paths) = paths.filter(|_| paths_only || from_package_json_imports.is_empty()) {
-        from_paths = try_get_module_name_from_paths(
-            &relative_to_base_url,
-            module_file_name,
-            paths,
-            &allowed_endings,
-            &base_directory,
-            host,
-            compiler_options,
-        );
+        let compute = || {
+            try_get_module_name_from_paths(
+                &relative_to_base_url,
+                module_file_name,
+                paths,
+                &allowed_endings,
+                &base_directory,
+                host,
+                compiler_options,
+            )
+        };
+        from_paths = match host.module_name_cache(compiler_options) {
+            // the importing file affects the name only through the endings it allows
+            Some(cache) => {
+                cache.get_or_compute(format!("{module_file_name}\0{allowed_endings:?}"), compute)
+            }
+            None => compute(),
+        };
     }
 
     if paths_only {
@@ -1115,7 +1123,7 @@ fn try_directory_with_package_json(
                     &conditions,
                 )
             };
-            from_exports = match host.exports_module_name_cache(options) {
+            from_exports = match host.module_name_cache(options) {
                 Some(cache) => {
                     // the exports map is the one of `package_root_path`'s package.json
                     let mut key =

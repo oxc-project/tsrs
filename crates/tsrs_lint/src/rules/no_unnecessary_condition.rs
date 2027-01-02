@@ -2,8 +2,8 @@
 
 use tsrs_ast::{self as ast, Kind, Node, SymbolFlags};
 use tsrs_checker::{
-    self as checker, AccessFlags, AliasArg, CheckMode, LiteralValue, MappedTypeModifiers,
-    ObjectFlags, SignatureKind, Type, TypeData, TypeFlags, TypePredicateKind,
+    self as checker, AccessFlags, AliasArg, CheckMode, LiteralValue, SignatureKind, Type, TypeData,
+    TypeFlags, TypePredicateKind,
 };
 use tsrs_core::{P, json::Value};
 
@@ -165,12 +165,6 @@ fn guard_message(
     Some(result)
 }
 
-fn is_indeterminate_type(t: P<Type>) -> bool {
-    t.flags().intersects(
-        TypeFlags::Any | TypeFlags::Unknown | TypeFlags::TypeParameter | TypeFlags::Index,
-    )
-}
-
 fn is_true_literal_type_value(t: P<Type>) -> Option<bool> {
     if !t.flags().intersects(TypeFlags::BooleanLiteral) {
         return None;
@@ -249,7 +243,8 @@ fn check_type_condition(t: P<Type>) -> (bool, bool) {
         TypeFlags::Object
             | TypeFlags::NonPrimitive
             | TypeFlags::ESSymbol
-            | TypeFlags::UniqueESSymbol,
+            | TypeFlags::UniqueESSymbol
+            | TypeFlags::TemplateLiteral,
     ) {
         return (true, false);
     }
@@ -284,11 +279,16 @@ fn is_nullish_type(t: P<Type>) -> bool {
     t.flags().intersects(TypeFlags::Null | TypeFlags::Undefined | TypeFlags::Void)
 }
 
-fn remove_nullish_from_type(t: P<Type>) -> Option<P<Type>> {
-    if !t.flags().intersects(TypeFlags::Union) {
-        return (!is_nullish_type(t)).then_some(t);
-    }
-    t.types().iter().copied().find(|&part| !is_nullish_type(part))
+fn is_nullable_type(t: P<Type>) -> bool {
+    union_type_parts(&t).iter().any(|part| {
+        part.flags().intersects(
+            TypeFlags::Any
+                | TypeFlags::Unknown
+                | TypeFlags::Null
+                | TypeFlags::Undefined
+                | TypeFlags::Void,
+        )
+    })
 }
 
 fn resolve_indexed_access_type(context: &mut RuleContext<'_>, t: P<Type>) -> P<Type> {
@@ -331,17 +331,12 @@ fn string_index_type(context: &mut RuleContext<'_>, t: P<Type>) -> Option<P<Type
 }
 
 fn get_resolved_type(context: &mut RuleContext<'_>, node: P<Node>) -> Option<P<Type>> {
-    let mut t = context.checker.get_type_at_location(node);
-    if t.flags().intersects(TypeFlags::TypeParameter) {
-        let constraint = context.checker.get_base_constraint_of_type(t)?;
-        return Some(resolve_indexed_access_type(context, constraint));
+    let t = context.checker.get_type_at_location(node);
+    let constraint = context.checker.get_base_constraint_of_type(t);
+    if constraint.is_none() && t.flags().intersects(TypeFlags::TypeParameter) {
+        return None;
     }
-    if t.flags().intersects(TypeFlags::Conditional)
-        && let Some(constraint) = context.checker.get_base_constraint_of_type(t)
-    {
-        t = constraint;
-    }
-    Some(resolve_indexed_access_type(context, t))
+    Some(resolve_indexed_access_type(context, constraint.unwrap_or(t)))
 }
 
 fn node_is_array_type(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
@@ -425,7 +420,7 @@ fn is_nullable_property_type(
     if let Some(name) = get_property_name_from_literal_type(property)
         && let Some(t) = context.checker.get_type_of_property_of_type_exported(object, &name)
     {
-        return is_nullish_type(t);
+        return is_nullable_type(t);
     }
     let name = utils::get_type_name(context.checker, property);
     context
@@ -441,83 +436,6 @@ fn is_nullable_element_access_expression(context: &mut RuleContext<'_>, node: P<
     let object = context.checker.get_type_at_location(access.expression);
     let property = context.checker.get_type_at_location(argument);
     is_nullable_property_type(context, object, property)
-}
-
-fn get_call_return_type(context: &mut RuleContext<'_>, node: P<Node>) -> Option<P<Type>> {
-    if node.kind() != Kind::CallExpression {
-        return None;
-    }
-    let call = node.as_call_expression();
-    if call.question_dot_token().is_none()
-        && !has_optional_chain(call.expression)
-        && let Some(t) = get_resolved_type(context, node)
-    {
-        return Some(t);
-    }
-    let signature = context.checker.get_resolved_signature(node, None, CheckMode::Normal);
-    Some(context.checker.get_return_type_of_signature(signature))
-}
-
-fn get_property_type_from_base(
-    context: &mut RuleContext<'_>,
-    base: P<Type>,
-    node: P<Node>,
-) -> Option<P<Type>> {
-    if node.kind() != Kind::PropertyAccessExpression {
-        return None;
-    }
-    let base = remove_nullish_from_type(base)?;
-    let Some(name_node) = node.name() else {
-        return Some(context.checker.get_type_at_location(node));
-    };
-    let name = ast::get_text_of_property_name(name_node);
-    if name.is_empty() {
-        return Some(context.checker.get_type_at_location(node));
-    }
-    if let Some(property) = context.checker.get_property_of_type(base, &name) {
-        return Some(context.checker.get_type_of_symbol_exported(property));
-    }
-    let apparent = context.checker.get_apparent_type(base);
-    if apparent != base
-        && let Some(property) = context.checker.get_property_of_type(apparent, &name)
-    {
-        return Some(context.checker.get_type_of_symbol_exported(property));
-    }
-    let mut index = string_index_type(context, base);
-    if index.is_none() {
-        index = string_index_type(context, apparent);
-    }
-    if index.is_none() && base.object_flags().intersects(ObjectFlags::Mapped) {
-        for &property in context.checker.get_properties_of_type(base) {
-            if property.name() == name {
-                return (!property.flags().intersects(SymbolFlags::Optional))
-                    .then(|| context.checker.get_type_of_symbol_exported(property));
-            }
-        }
-        return None;
-    }
-    if let Some(index) = index {
-        if context.program.options().no_unchecked_indexed_access.is_true() {
-            return None;
-        }
-        return Some(index);
-    }
-    Some(context.checker.get_type_at_location(node))
-}
-
-fn get_type_from_call_property(
-    context: &mut RuleContext<'_>,
-    call: P<Node>,
-    access: P<Node>,
-) -> Option<P<Type>> {
-    let return_type = get_call_return_type(context, call)
-        .unwrap_or_else(|| context.checker.get_type_at_location(call));
-    let return_type = remove_nullish_from_type(return_type)?;
-    if access.kind() == Kind::PropertyAccessExpression {
-        get_property_type_from_base(context, return_type, access)
-    } else {
-        Some(context.checker.get_type_at_location(access))
-    }
 }
 
 fn is_call_expression_nullable_origin_from_callee(
@@ -545,7 +463,7 @@ fn is_member_expression_nullable_origin_from_object(
     let node = ast::skip_parentheses(node);
     let (object, property_type, property_name) = match node.kind() {
         Kind::PropertyAccessExpression => {
-            let Some(name) = node.name() else {
+            let Some(name) = node.name().filter(|name| name.kind() == Kind::Identifier) else {
                 return false;
             };
             (
@@ -557,6 +475,9 @@ fn is_member_expression_nullable_origin_from_object(
         Kind::ElementAccessExpression => {
             let access = node.as_element_access_expression();
             let argument = access.argument_expression();
+            if ast::skip_parentheses(argument).kind() != Kind::Identifier {
+                return false;
+            }
             (access.expression, get_resolved_type(context, argument), String::new())
         }
         _ => return false,
@@ -629,225 +550,60 @@ fn is_optionable_expression(context: &mut RuleContext<'_>, node: P<Node>) -> boo
     own_nullable && is_nullish_type(t)
 }
 
-fn is_safe_tuple_access(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
-    let access = node.as_element_access_expression();
-    let argument = access.argument_expression();
-    let argument = ast::skip_parentheses(argument);
-    argument.kind() == Kind::NumericLiteral
-        && get_resolved_type(context, access.expression)
-            .is_some_and(checker::is_tuple_type_exported)
-}
-
-fn has_unsafe_element_access(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
-    let node = ast::skip_parentheses(node);
-    if node.kind() == Kind::ElementAccessExpression
-        && !has_question_dot(node)
-        && !context.program.options().no_unchecked_indexed_access.is_true()
-        && !is_safe_tuple_access(context, node)
-    {
-        return true;
-    }
-    chain_expression(node).is_some_and(|inner| has_unsafe_element_access(context, inner))
-}
-
-fn chained_element_type(
-    context: &mut RuleContext<'_>,
-    base: P<Type>,
-    expression: P<Node>,
-) -> (P<Type>, Option<Vec<u8>>) {
-    let argument = expression.as_element_access_expression().argument_expression();
-    let key_type = context.checker.get_type_at_location(argument);
-    let mut names = Vec::new();
-    let mut representative = None;
-    for &part in union_type_parts(&key_type) {
-        let Some(name) =
-            literal_string(part).filter(|_| part.flags().intersects(TypeFlags::StringLiteral))
-        else {
-            return (context.checker.get_type_at_location(expression), None);
-        };
-        let Some(property) = context.checker.get_property_of_type(base, &name) else {
-            return (context.checker.get_type_at_location(expression), None);
-        };
-        let ty = context.checker.get_type_of_symbol_exported(property);
-        if is_nullish_type(ty) {
-            return (context.checker.get_type_at_location(expression), None);
-        }
-        representative.get_or_insert(ty);
-        let name = context.checker.type_to_string_bytes_exported(ty);
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    }
-    if let Some(ty) = representative {
-        let name = names.join(&b" | "[..]);
-        (ty, Some(name))
-    } else {
-        (context.checker.get_type_at_location(expression), None)
-    }
-}
-
 fn check_optional_chain(context: &mut RuleContext<'_>, node: P<Node>) {
     if !has_question_dot(node) {
         return;
     }
     let expression = chain_expression(node).expect("optional chain expression");
-    let skipped = ast::skip_parentheses(expression);
-    if skipped.kind() == Kind::ElementAccessExpression
-        && !context.program.options().no_unchecked_indexed_access.is_true()
-        && !has_question_dot(skipped)
-        && !is_safe_tuple_access(context, skipped)
-    {
-        return;
-    }
-    if has_question_dot(ast::skip_parentheses(expression))
-        && has_unsafe_element_access(context, expression)
+    if !context.program.options().no_unchecked_indexed_access.is_true()
+        && option_chain_contains_option_array_index(context, node)
     {
         return;
     }
     if is_optionable_expression(context, expression) {
         return;
     }
-    let chained = has_question_dot(expression);
-    let mut effective_type_name = None;
-    let mut expression_type = if chained {
-        let base_expression = chain_expression(expression).expect("chained expression");
-        let Some(base_type) = get_resolved_type(context, base_expression) else {
-            return;
-        };
-        let Some(base_type) = remove_nullish_from_type(base_type) else {
-            return;
-        };
-        match expression.kind() {
-            Kind::PropertyAccessExpression => {
-                if let Some(t) = get_property_type_from_base(context, base_type, expression) {
-                    Some(t)
+    let Some(expression_type) = get_resolved_type(context, expression) else {
+        return;
+    };
+    let expression_type = context.checker.get_non_nullable_type(expression_type);
+    let Some(message) =
+        typed_message(context, expression_type, expression, MessageId::NeverOptionalChain, false)
+    else {
+        return;
+    };
+    let token = match node.kind() {
+        Kind::PropertyAccessExpression => node.as_property_access_expression().question_dot_token(),
+        Kind::ElementAccessExpression => node.as_element_access_expression().question_dot_token(),
+        Kind::CallExpression => node.as_call_expression().question_dot_token(),
+        _ => None,
+    }
+    .expect("optional chain token");
+    let suggestions = if context.options.fix_suggestions {
+        vec![Suggestion {
+            message: RuleMessage {
+                id: "suggestRemoveOptionalChain".into(),
+                description: "Remove unnecessary optional chain".into(),
+                ..Default::default()
+            },
+            fixes: vec![Fix {
+                range: trim_node_range(context.source_file, token),
+                text: if node.kind() == Kind::PropertyAccessExpression {
+                    ".".into()
                 } else {
-                    let t = context.checker.get_type_at_location(expression);
-                    if !context.program.options().no_unchecked_indexed_access.is_true()
-                        && base_type.object_flags().intersects(ObjectFlags::Mapped)
-                        && !checker::get_mapped_type_modifiers(base_type)
-                            .intersects(MappedTypeModifiers::IncludeOptional)
-                    {
-                        remove_nullish_from_type(t)
-                    } else {
-                        Some(t)
-                    }
-                }
-            }
-            Kind::ElementAccessExpression => {
-                let (ty, name) = chained_element_type(context, base_type, expression);
-                effective_type_name = name;
-                Some(ty)
-            }
-            Kind::CallExpression => get_call_return_type(context, expression)
-                .or_else(|| get_resolved_type(context, expression)),
-            _ => Some(context.checker.get_type_at_location(expression)),
-        }
-    } else if matches!(
-        expression.kind(),
-        Kind::PropertyAccessExpression | Kind::ElementAccessExpression
-    ) {
-        let inner = chain_expression(expression).unwrap();
-        if inner.kind() == Kind::CallExpression {
-            get_type_from_call_property(context, inner, expression)
-        } else {
-            get_resolved_type(context, expression)
-        }
-    } else if expression.kind() == Kind::CallExpression {
-        get_call_return_type(context, expression).or_else(|| get_resolved_type(context, expression))
-    } else {
-        get_resolved_type(context, expression)
-    };
-    if expression.kind() == Kind::CallExpression
-        && is_call_expression_nullable_origin_from_callee(context, expression)
-    {
-        expression_type = expression_type.and_then(remove_nullish_from_type);
-    }
-    let Some(expression_type) = expression_type else {
-        return;
-    };
-    if expression.kind() == Kind::CallExpression
-        && let Some(function_type) =
-            get_resolved_type(context, expression.as_call_expression().expression)
-        && function_type.flags().intersects(TypeFlags::Union)
-    {
-        for &part in function_type.types() {
-            if part.flags().intersects(TypeFlags::Null | TypeFlags::Undefined | TypeFlags::Void) {
-                continue;
-            }
-            if let Some(&signature) =
-                context.checker.get_signatures_of_type(part, SignatureKind::Call).first()
-                && is_nullish_type(context.checker.get_return_type_of_signature(signature))
-            {
-                return;
-            }
-        }
-    }
-    if is_indeterminate_type(expression_type)
-        || expression_type.flags().intersects(TypeFlags::Union)
-            && expression_type.types().iter().any(|&part| is_indeterminate_type(part))
-    {
-        return;
-    }
-    if !is_nullish_type(expression_type) {
-        let message = if let Some(bytes) = effective_type_name {
-            let Some(name) = truncate_type_name(bytes) else {
-                return;
-            };
-            let mut result = MessageId::NeverOptionalChain.message();
-            result.help = format!(
-                "The checked value has type `{name}`. Remove the optional chain; the value cannot be `null` or `undefined`."
-            );
-            result
-        } else {
-            let Some(message) = typed_message(
-                context,
-                expression_type,
-                expression,
-                MessageId::NeverOptionalChain,
-                false,
-            ) else {
-                return;
-            };
-            message
-        };
-        let token = match node.kind() {
-            Kind::PropertyAccessExpression => {
-                node.as_property_access_expression().question_dot_token()
-            }
-            Kind::ElementAccessExpression => {
-                node.as_element_access_expression().question_dot_token()
-            }
-            Kind::CallExpression => node.as_call_expression().question_dot_token(),
-            _ => None,
-        }
-        .expect("optional chain token");
-        let suggestions = if context.options.fix_suggestions {
-            vec![Suggestion {
-                message: RuleMessage {
-                    id: "suggestRemoveOptionalChain".into(),
-                    description: "Remove unnecessary optional chain".into(),
-                    ..Default::default()
+                    String::new()
                 },
-                fixes: vec![Fix {
-                    range: trim_node_range(context.source_file, token),
-                    text: if node.kind() == Kind::PropertyAccessExpression {
-                        ".".into()
-                    } else {
-                        String::new()
-                    },
-                }],
-            }]
-        } else {
-            Vec::new()
-        };
-        context.report_diagnostic(Diagnostic {
-            range: Some(trim_node_range(context.source_file, node)),
-            message,
-            suggestions,
-            ..Default::default()
-        });
-    }
+            }],
+        }]
+    } else {
+        Vec::new()
+    };
+    context.report_diagnostic(Diagnostic {
+        range: Some(trim_node_range(context.source_file, node)),
+        message,
+        suggestions,
+        ..Default::default()
+    });
 }
 
 fn is_nullable_member_expression(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
@@ -891,11 +647,7 @@ fn option_chain_contains_option_array_index(context: &mut RuleContext<'_>, node:
     if has_question_dot(node) && is_array_index_expression(context, lhs) {
         return true;
     }
-    if chain_expression(lhs).is_some() {
-        option_chain_contains_option_array_index(context, lhs)
-    } else {
-        false
-    }
+    chain_expression(lhs).is_some() && option_chain_contains_option_array_index(context, lhs)
 }
 
 fn is_assertion_argument(context: &mut RuleContext<'_>, argument: P<Node>, enabled: bool) -> bool {
@@ -1054,8 +806,8 @@ fn check_node(
     unary_not: bool,
     report_node: Option<P<Node>>,
 ) {
-    let report_node = report_node.unwrap_or(expression);
     let expression = ast::skip_parentheses(expression);
+    let report_node = report_node.unwrap_or(expression);
     if expression.kind() == Kind::PrefixUnaryExpression {
         let unary = expression.as_prefix_unary_expression();
         if unary.operator == Kind::ExclamationToken {
@@ -1247,32 +999,12 @@ fn check_if_bool_expression_is_necessary_conditional(
     }
 }
 
-fn check_predicate_function(context: &mut RuleContext<'_>, node: P<Node>, check_guards: bool) {
+fn check_predicate_function(context: &mut RuleContext<'_>, node: P<Node>) {
     let function_type = context.checker.get_type_at_location(node);
+    let mut report_type = None;
+    let mut has_truthy_return = false;
+    let mut has_falsy_return = false;
     for &signature in context.checker.get_signatures_of_type(function_type, SignatureKind::Call) {
-        if let Some(predicate) = context.checker.get_type_predicate_of_signature_exported(signature)
-            && check_guards
-            && let Some(index) = predicate.parameter_index()
-            && let Some(&parameter) = signature.parameters().get(index)
-        {
-            let parameter_type = context.checker.get_type_of_symbol_exported(parameter);
-            if matches!(predicate.kind(), TypePredicateKind::Identifier | TypePredicateKind::This)
-                && let Some(predicate_type) = predicate.type_()
-                && context.checker.is_type_assignable_to_exported(parameter_type, predicate_type)
-            {
-                let Some(message) = guard_message(context, parameter_type, predicate_type) else {
-                    return;
-                };
-                let report = parameter
-                    .value_declaration()
-                    .filter(|&declaration| {
-                        ast::get_source_file_of_node(declaration) == Some(context.source_file)
-                    })
-                    .unwrap_or(node);
-                context.report_node(report, message);
-                return;
-            }
-        }
         let mut return_type = context.checker.get_return_type_of_signature(signature);
         if return_type.flags().intersects(TypeFlags::TypeParameter) {
             return_type = context
@@ -1280,15 +1012,23 @@ fn check_predicate_function(context: &mut RuleContext<'_>, node: P<Node>, check_
                 .get_constraint_of_type_parameter_exported(return_type)
                 .unwrap_or(return_type);
         }
+        report_type.get_or_insert(return_type);
         let (truthy, falsy) = check_type_condition(return_type);
-        if truthy || falsy {
-            let id = if truthy { MessageId::AlwaysTruthyFunc } else { MessageId::AlwaysFalsyFunc };
-            let Some(message) = typed_message(context, return_type, node, id, true) else {
-                return;
-            };
-            context.report_node(node, message);
+        has_falsy_return |= !truthy;
+        has_truthy_return |= !falsy;
+        if has_truthy_return && has_falsy_return {
+            return;
         }
     }
+    let Some(report_type) = report_type else {
+        return;
+    };
+    let id =
+        if has_falsy_return { MessageId::AlwaysFalsyFunc } else { MessageId::AlwaysTruthyFunc };
+    let Some(message) = typed_message(context, report_type, node, id, true) else {
+        return;
+    };
+    context.report_node(node, message);
 }
 
 fn inline_predicate_return_expression(node: P<Node>) -> Option<P<Node>> {
@@ -1373,35 +1113,26 @@ impl NoUnnecessaryCondition {
         let Some(&argument) = arguments.get(index) else {
             return;
         };
-        match predicate.kind() {
-            TypePredicateKind::AssertsIdentifier => {
-                if predicate.type_().is_none() {
-                    check_node(context, argument, self.check_type_predicates, false, None);
-                    return;
-                }
-                if Some(utils::get_constrained_type_at_location(context.checker, argument))
-                    == predicate.type_()
-                {
-                    let ty = utils::get_constrained_type_at_location(context.checker, argument);
-                    let Some(message) = guard_message(context, ty, predicate.type_().unwrap())
-                    else {
-                        return;
-                    };
-                    context.report_node(argument, message);
-                }
+        let predicate_type = match (predicate.kind(), predicate.type_()) {
+            (TypePredicateKind::AssertsIdentifier, None) => {
+                check_node(context, argument, self.check_type_predicates, false, None);
+                return;
             }
-            TypePredicateKind::Identifier
-                if Some(utils::get_constrained_type_at_location(context.checker, argument))
-                    == predicate.type_() =>
-            {
-                let ty = utils::get_constrained_type_at_location(context.checker, argument);
-                let Some(message) = guard_message(context, ty, predicate.type_().unwrap()) else {
-                    return;
-                };
-                context.report_node(argument, message);
-            }
-            _ => {}
+            (TypePredicateKind::AssertsIdentifier | TypePredicateKind::Identifier, Some(ty)) => ty,
+            _ => return,
+        };
+        let argument_type = utils::get_constrained_type_at_location(context.checker, argument);
+        if argument_type.flags().intersects(TypeFlags::Any | TypeFlags::Unknown)
+            || !context.checker.is_type_assignable_to(argument_type, predicate_type)
+            || !(context.checker.is_type_assignable_to(predicate_type, argument_type)
+                || predicate_type.flags().intersects(TypeFlags::Union))
+        {
+            return;
         }
+        let Some(message) = guard_message(context, argument_type, predicate_type) else {
+            return;
+        };
+        context.report_node(argument, message);
     }
 }
 
@@ -1500,7 +1231,7 @@ impl Rule for NoUnnecessaryCondition {
                     if let Some(returned) = inline_predicate_return_expression(argument) {
                         check_node(context, returned, self.check_type_predicates, false, None);
                     } else {
-                        check_predicate_function(context, argument, self.check_type_predicates);
+                        check_predicate_function(context, argument);
                     }
                 }
                 self.check_type_predicate_call_expression(context, node);

@@ -1,0 +1,14 @@
+import { extraValue as e5 } from "./hub-cancels";
+import { alpha as ca, Gamma as cg } from "./cancelled-a";
+import { alpha as cba, Gamma as cbg } from "./cancelled-b";
+import { extraValue as tw, Delta as TwDelta } from "./type-wrapper";
+import { extraValue as dv } from "./diamond";
+import { deepValue as dm, omega as dmo } from "./diamond-mid";
+import { alpha as saa, beta as sab } from "./sibling-after";
+import { alpha as sba, beta as sbb } from "./sibling-before";
+export const v5 = e5 + ca + cba + dv;
+export const g5 = [new cg(), new cbg()];
+export const t5 = tw;
+export const td5: TwDelta = { d: 5 };
+export const m5 = dm + dmo;
+export const s5 = saa + sab() + sba + sbb();

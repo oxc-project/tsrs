@@ -47,6 +47,7 @@ Rust cannot mirror Go's package graph exactly: `tsrs_api_transport` (Go `api` tr
 | `contentmapper/host.go`, `hostimpl.go`, `transform.go` | new crate `crates/tsrs_contentmapper` (`host.rs`, `hostimpl.rs`, `transform.rs`, `process.rs`) | deps: `tsrs_core`, `tsrs_diagnostics`, `tsrs_ast`, `tsrs_parser`, `tsrs_spanmap`, `tsrs_tsoptions`, `tsrs_ipc`. `process.rs` is `cmd/tsc/sys.go` `spawnProcess`/`childProcess` (std::process) |
 | `testutil/contentmappertest/*.go` | new crate `crates/tsrs_contentmappertest` | the in-process test mappers and spawner, used by `tsrs_execute`'s tsctests harness, the `tsrs_project` tests and the Fourslash task server |
 | `ast/ast.go` content-mapper fields and methods, `ast/diagnostic.go` `displayMessageArgs` | `crates/tsrs_ast` | `tsrs_ast` depends on `tsrs_spanmap` |
+| `contentmapper/filematcher.go` | `crates/tsrs_tsoptions/src/filematcher.rs` | module resolution reads the matcher (Go `ResolverOptions.ContentMapperFileMatcher`) through the `tsrs_module::ContentMapperFileMatcher` trait, which this matcher implements, because `tsrs_tsoptions` depends on `tsrs_module`; its `resolution_inputs_key` keeps resolvers with different includes from sharing resolutions |
 | compiler hooks | `crates/tsrs_compiler` | `host.rs` (`CompilerHost` methods), `fileloader.rs`, `filesparser.rs`, `file_include.rs`, `program.rs`, `emitter.rs` |
 | `diagnosticwriter/diagnosticwriter.go` `resolve`, `MessageChain` note | `crates/tsrs_diagnostics` (the writer port) | |
 | `execute/tsc.go`, `tsc/compile.go`, `tsc/statistics.go`, `build/*.go`, `incremental/*.go` | `crates/tsrs_execute`, `crates/tsrs_incremental` | |
@@ -81,6 +82,15 @@ the other parser-set fields); span maps are arena objects (`P<SpanMap>`), origin
   messages and compares the tag exactly would notice. tsrs has no BCP 47 canonicalization (and no localized messages;
   README `--locale`).
 - Go's `context` cancellation: the host is closed explicitly (`Host::close`, also on drop of the owning session).
+- 12 of the 16 tests in `execute/tsctests/contentmapper_watch_test.go` have no Rust port yet:
+  `TestContentMapperBuildLifecycle`, `TestContentMapperSupplementalDiagnosticUsesOriginalFileName`,
+  `TestContentMapperBuildDetectsNewPhysicalSupplementalFile`, `TestContentMapperBuildIdentityFailureExitStatus`,
+  `TestContentMapperSupplementalCollisionWatch`, `TestDynamicContentMapperWatchDependency`,
+  `TestContentMapperMixedWatchBatchForcesFullRebuild`, `TestDynamicContentMapperBuildWatchDependency`,
+  `TestContentMapperBuildWatchSymlinkedManifestChange`, `TestContentMapperWatchManifestChangeIgnoresCase`,
+  `TestContentMapperBuildWatchSymlinkedManifestDelete`, `TestContentMapperBuildWatchSharedLifecycle`. Nothing known
+  stands in the way: the scenario harness counts mapper spawns and closes as Go's recording spawner does, and
+  `tsrs_contentmappertest` has Go's test mappers. The other four have counterparts in `tsctests/watch_test.rs`.
 
 ## Cost when no mapper is configured
 
@@ -264,7 +274,7 @@ Wave 3 (the compiler and CLI integration, the scenario tests) is done. What wave
     `content_mapper_project_error_diagnostic`, `Program::{content_mapper_project, get_content_mapper,
     content_mapper_extensions}`.
   - The diagnostic writer takes `P<Diagnostic>` and reads it through Go's `ASTDiagnostic` (`diagnostic_file`,
-    `diagnostic_pos`, `diagnostic_len`, `diagnostic_message_chain`); `FileLike` keeps Go's identity, so each
+    `diagnostic_pos`, `diagnostic_end`, `diagnostic_message_chain`); `FileLike` keeps Go's identity, so each
     original-text or renamed wrapper is its own file in the error summary, as in Go.
 - `tsrs_incremental::content_mapper_identities(Option<&dyn Project>) -> Result<Option<Vec<String>>, Error>`.
 - `tsrs_execute`:

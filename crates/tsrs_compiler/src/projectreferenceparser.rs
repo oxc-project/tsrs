@@ -5,6 +5,7 @@ use tsrs_core::P;
 use tsrs_core::tspath::{self, Path};
 use tsrs_tsoptions::ParsedCommandLine;
 
+use crate::checkerpool::Context;
 use crate::host::CompilerHost;
 use crate::projectreferencefilemapper::ProjectReferenceFileMapper;
 
@@ -38,8 +39,8 @@ impl<'a> ProjectReferenceParser<'a> {
         )
     }
 
-    // projectreferenceparser.go:19
-    fn parse_task(&mut self, task: TaskId) {
+    // projectreferenceparser.go:20
+    fn parse_task(&mut self, ctx: &Context, task: TaskId) {
         let config_name = self.tasks[task].config_name.clone();
         let path = self.to_path(&config_name);
         let resolved = self.host.get_resolved_project_reference(&config_name, path);
@@ -47,6 +48,9 @@ impl<'a> ProjectReferenceParser<'a> {
         let Some(resolved) = resolved else {
             return;
         };
+        if ctx.is_canceled() {
+            return;
+        }
         ParsedCommandLine::parse_input_output_names(resolved);
         let sub_references = resolved.resolved_project_reference_paths();
         if !sub_references.is_empty() {
@@ -74,14 +78,25 @@ impl<'a> ProjectReferenceParser<'a> {
 
     // projectreferenceparser.go:48 (Go parses the tasks on a work group; here they are parsed in queue order on the
     // calling thread, which gives the same deduplication and mapper contents)
-    pub(crate) fn parse(&mut self, tasks: &mut [TaskId], mapper: &mut ProjectReferenceFileMapper) {
-        self.start(tasks);
-        self.init_mapper(tasks, mapper);
+    pub(crate) fn parse(
+        &mut self,
+        ctx: &Context,
+        tasks: &mut [TaskId],
+        mapper: &mut ProjectReferenceFileMapper,
+    ) {
+        self.start(ctx, tasks);
+        if ctx.is_canceled() {
+            return;
+        }
+        self.init_mapper(ctx, tasks, mapper);
     }
 
-    // projectreferenceparser.go:54
-    fn start(&mut self, tasks: &mut [TaskId]) {
+    // projectreferenceparser.go:58
+    fn start(&mut self, ctx: &Context, tasks: &mut [TaskId]) {
         for task_slot in tasks.iter_mut() {
+            if ctx.is_canceled() {
+                return;
+            }
             let task = *task_slot;
             let path = self.to_path(&self.tasks[task].config_name);
             match self.tasks_by_file_name.entry(path) {
@@ -94,15 +109,24 @@ impl<'a> ProjectReferenceParser<'a> {
                     entry.insert(task);
                 }
             }
-            self.parse_task(task);
+            // Go's queued task returns at once when ctx is cancelled.
+            if ctx.is_canceled() {
+                continue;
+            }
+            self.parse_task(ctx, task);
             let mut sub_tasks = std::mem::take(&mut self.tasks[task].sub_tasks);
-            self.start(&mut sub_tasks);
+            self.start(ctx, &mut sub_tasks);
             self.tasks[task].sub_tasks = sub_tasks;
         }
     }
 
     // projectreferenceparser.go:68
-    fn init_mapper(&self, tasks: &[TaskId], mapper: &mut ProjectReferenceFileMapper) {
+    fn init_mapper(
+        &self,
+        ctx: &Context,
+        tasks: &[TaskId],
+        mapper: &mut ProjectReferenceFileMapper,
+    ) {
         let total_references = self.tasks_by_file_name.len() + 1;
         mapper.config_to_project_reference =
             FxHashMap::with_capacity_and_hasher(total_references, rustc_hash::FxBuildHasher);
@@ -110,13 +134,14 @@ impl<'a> ProjectReferenceParser<'a> {
             FxHashMap::with_capacity_and_hasher(total_references, rustc_hash::FxBuildHasher);
         mapper.source_to_project_reference = FxHashMap::default();
         mapper.output_dts_to_project_reference = FxHashMap::default();
-        let root = self.init_mapper_worker(tasks, &mut FxHashSet::default(), mapper);
+        let root = self.init_mapper_worker(ctx, tasks, &mut FxHashSet::default(), mapper);
         mapper.references_in_config_file.insert(mapper.root_config_path(), root);
     }
 
     // projectreferenceparser.go:78
     fn init_mapper_worker(
         &self,
+        ctx: &Context,
         tasks: &[TaskId],
         seen: &mut FxHashSet<TaskId>,
         mapper: &mut ProjectReferenceFileMapper,
@@ -126,6 +151,9 @@ impl<'a> ProjectReferenceParser<'a> {
         }
         let mut results = Vec::with_capacity(tasks.len());
         for &task in tasks {
+            if ctx.is_canceled() {
+                return results;
+            }
             let t = &self.tasks[task];
             let path = self.to_path(&t.config_name);
             results.push(path.clone());
@@ -161,7 +189,7 @@ impl<'a> ProjectReferenceParser<'a> {
                     }
                 }
             }
-            let references_in_config = self.init_mapper_worker(&t.sub_tasks, seen, mapper);
+            let references_in_config = self.init_mapper_worker(ctx, &t.sub_tasks, seen, mapper);
             mapper.references_in_config_file.insert(path, references_in_config);
         }
         results

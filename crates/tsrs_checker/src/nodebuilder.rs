@@ -1,5 +1,4 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 
@@ -37,7 +36,7 @@ impl NodeBuilder {
             max_truncation_length: Cell::new(max_truncation_length),
             enclosing_declaration: Cell::new(enclosing_declaration),
             enclosing_file: Cell::new(ast::get_source_file_of_node(enclosing_declaration)),
-            ..NodeBuilderContext::new(self.host)
+            ..NodeBuilderContext::new()
         });
         self.impl_.ctx.set(Some(ctx));
         let tracker = new_symbol_tracker_impl(ctx, tracker);
@@ -72,6 +71,19 @@ impl NodeBuilder {
         self.propagate_verbosity_out();
         self.exit_context_check();
         let encountered_error = self.impl_.ctx().encountered_error.get();
+        // tsrs-only: the caller prints `any` without a word for a missing result.
+        if encountered_error
+            && let Some(node) = result
+            && self.impl_.prints_shape_text()
+        {
+            self.pop_context();
+            return Some(self.impl_.e.add_synthetic_leading_comment(
+                node,
+                Kind::MultiLineCommentTrivia,
+                "elided",
+                false, /*hasTrailingNewLine*/
+            ));
+        }
         self.pop_context();
         if encountered_error {
             return None;
@@ -172,6 +184,7 @@ impl NodeBuilder {
         self.enter_context(enclosing_declaration, flags, internal_flags, tracker);
         let result =
             self.impl_.serialize_type_for_declaration(c, Some(declaration), None, symbol, true);
+        self.impl_.mark_constant(c, result, declaration);
         self.exit_context(Some(result))
     }
 
@@ -395,7 +408,7 @@ impl NodeBuilder {
 
     // SymbolToTypeParameterDeclarations implements NodeBuilderInterface.
     // nodebuilder.go:249
-    fn symbol_to_type_parameter_declarations(
+    pub(crate) fn symbol_to_type_parameter_declarations(
         &self,
         c: &mut Checker,
         symbol: P<Symbol>,
@@ -505,7 +518,6 @@ pub fn new_node_builder_with_symbol_map(
         NodeBuilder {
             impl_,
             ctx_stack: RefCell::new(Vec::with_capacity(1)),
-            host: ch.program.as_module_specifier_generation_host(),
             verbosity: Cell::new(None),
         },
     )
@@ -516,6 +528,10 @@ impl Checker {
     pub(crate) fn get_node_builder(&mut self) -> (P<NodeBuilder>, Box<dyn FnMut(&mut Checker)>) {
         let release_nodes: Box<dyn FnMut(&mut Checker)> = Box::new(|c: &mut Checker| {
             c.type_to_string_nodebuilder.unwrap().emit_context().factory.release_arenas(); // Allow any allocated nodes to be freed if they're no longer in a cache
+            if c.type_to_string_nodebuilder.unwrap().impl_.ctx.get().is_none() {
+                // Nested operations return during the outermost operation, so only the outermost one clears.
+                c.type_to_string_nodebuilder.unwrap().emit_context().clear_display_type_arguments();
+            }
         });
         if let Some(node_builder) = self.type_to_string_nodebuilder {
             return (node_builder, release_nodes);

@@ -4,6 +4,8 @@ use std::time::SystemTime;
 use bitflags::bitflags;
 use rustc_hash::FxHashSet;
 
+use crate::listingvfs::DirectoryListing;
+
 // FS is a file system abstraction.
 pub trait FS: Send + Sync {
     // UseCaseSensitiveFileNames returns true if the file system is case-sensitive.
@@ -15,6 +17,13 @@ pub trait FS: Send + Sync {
     // ReadFile reads the file specified by path and returns the content.
     // If the file fails to be read, the result is None.
     fn read_file(&self, path: &str) -> Option<String>;
+
+    // ReadFileBytes reads the file specified by path and returns its decoded bytes without replacing invalid
+    // UTF-8, matching Go's `vfs/internal.decodeBytes`. It exists because Rust strings cannot hold the invalid
+    // bytes a Go string can; file systems that only have text use `read_file`.
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        self.read_file(path).map(String::into_bytes)
+    }
 
     fn write_file(&self, path: &str, data: &str) -> Result<(), String>;
 
@@ -39,6 +48,18 @@ pub trait FS: Send + Sync {
     // Realpath returns the "real path" of the specified path,
     // following symlinks and correcting filename casing.
     fn realpath(&self, path: &str) -> String;
+
+    // The real path of `name` in a directory whose real path `real_directory` returns, for cachedvfs (tsrs-only): None when
+    // only `realpath` of the whole path can tell, and from a file system for which that is as cheap.
+    fn realpath_in(&self, _real_directory: &dyn Fn() -> String, _name: &str) -> Option<String> {
+        None
+    }
+
+    // Every entry of a directory, for listingvfs (tsrs-only): Unknown when there are more than `limit`, when the
+    // directory cannot be read, and from a file system that does not support it.
+    fn list_directory(&self, _path: &str, _limit: usize) -> DirectoryListing {
+        DirectoryListing::Unknown
+    }
 }
 
 macro_rules! forward_fs {
@@ -51,6 +72,9 @@ macro_rules! forward_fs {
         }
         fn read_file(&self, path: &str) -> Option<String> {
             (**self).read_file(path)
+        }
+        fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+            (**self).read_file_bytes(path)
         }
         fn write_file(&self, path: &str, data: &str) -> Result<(), String> {
             (**self).write_file(path, data)
@@ -80,6 +104,12 @@ macro_rules! forward_fs {
         }
         fn realpath(&self, path: &str) -> String {
             (**self).realpath(path)
+        }
+        fn realpath_in(&self, real_directory: &dyn Fn() -> String, name: &str) -> Option<String> {
+            (**self).realpath_in(real_directory, name)
+        }
+        fn list_directory(&self, path: &str, limit: usize) -> DirectoryListing {
+            (**self).list_directory(path, limit)
         }
     };
 }

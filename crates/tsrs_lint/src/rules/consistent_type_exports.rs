@@ -170,7 +170,10 @@ impl ConsistentTypeExports {
 
     fn check_star_export(node: P<Node>, context: &mut RuleContext<'_>) {
         let declaration = node.as_export_declaration();
-        let Some(module) = declaration.module_specifier else {
+        // After a parse error, the specifier can be any expression (`export * from foo;`).
+        let Some(module) =
+            declaration.module_specifier.filter(|&module| ast::is_string_literal_like(module))
+        else {
             return;
         };
         if declaration.is_type_only
@@ -180,7 +183,19 @@ impl ConsistentTypeExports {
         {
             return;
         }
-        let Some(symbol) = context.checker.get_symbol_at_location_exported(module) else {
+        let Some(resolved) =
+            context.program.get_resolved_module_from_module_specifier(context.source_file, module)
+        else {
+            return;
+        };
+        if !resolved.is_resolved() {
+            return;
+        }
+        let Some(module_file) = context.program.get_source_file(resolved.resolved_file_name) else {
+            return;
+        };
+        let Some(symbol) = context.checker.get_symbol_at_location_exported(module_file.as_node())
+        else {
             return;
         };
         let t = context.checker.get_type_of_symbol(symbol);

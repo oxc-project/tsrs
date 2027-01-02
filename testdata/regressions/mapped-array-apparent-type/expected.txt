@@ -1,0 +1,10 @@
+index.ts(9,11): error TS2339: Property 'missing' does not exist on type 'Boxes<T>'.
+index.ts(10,11): error TS2339: Property 'absent' does not exist on type 'Boxes<T>'.
+index.ts(13,11): error TS2322: Type 'Boxes<T>' is not assignable to type '{ length: string; }'.
+  Types of property 'length' are incompatible.
+    Type 'number' is not assignable to type 'string'.
+index.ts(23,11): error TS2339: Property 'push' does not exist on type 'Boxes<T>'.
+index.ts(32,11): error TS2339: Property 'b' does not exist on type 'Boxes<T>'.
+index.ts(33,11): error TS2339: Property 'length' does not exist on type 'Boxes<T>'.
+index.ts(39,11): error TS2322: Type 'string' is not assignable to type 'number'.
+index.ts(42,11): error TS2322: Type 'Boxes<T>[number][]' is not assignable to type 'number'.

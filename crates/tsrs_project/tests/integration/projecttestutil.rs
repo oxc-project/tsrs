@@ -10,7 +10,7 @@ use tsrs_diagnostics::Message;
 use tsrs_lsproto as lsproto;
 use tsrs_vfs::{FS, bundled, vfstest};
 
-use tsrs_project::client::Client;
+use tsrs_project::client::{Client, ContentMapperSelector};
 use tsrs_project::logging::{LogCollector, Logger, new_test_logger};
 use tsrs_project::session::{Session, SessionInit, SessionOptions, new_session};
 use tsrs_project::watch::WatcherID;
@@ -41,7 +41,7 @@ pub struct ClientMock {
     get_locale_calls: Mutex<usize>,
     // Go's SetLocaleFunc: when set, `set_locale` also stores the locale `get_locale` returns.
     pub(crate) set_locale_updates_locale: std::sync::atomic::AtomicBool,
-    register_content_mapper_extensions_calls: Mutex<Vec<Vec<String>>>,
+    register_content_mapper_selectors_calls: Mutex<Vec<Vec<ContentMapperSelector>>>,
     pub(crate) refresh_code_lens_func: Mutex<Option<Box<dyn Fn(&Context) + Send + Sync>>>,
     watch_files_func:
         Mutex<Option<Box<dyn Fn(&WatcherID) -> Result<(), lsproto::Error> + Send + Sync>>>,
@@ -61,8 +61,10 @@ impl ClientMock {
     pub(crate) fn refresh_diagnostics_calls(&self) -> usize {
         *self.refresh_diagnostics_calls.lock().unwrap()
     }
-    pub(crate) fn register_content_mapper_extensions_calls(&self) -> Vec<Vec<String>> {
-        self.register_content_mapper_extensions_calls.lock().unwrap().clone()
+    pub(crate) fn register_content_mapper_selectors_calls(
+        &self,
+    ) -> Vec<Vec<ContentMapperSelector>> {
+        self.register_content_mapper_selectors_calls.lock().unwrap().clone()
     }
     pub(crate) fn get_locale_calls(&self) -> usize {
         *self.get_locale_calls.lock().unwrap()
@@ -93,12 +95,12 @@ impl Client for ClientMock {
         self.unwatch_files_calls.lock().unwrap().push(id);
         Ok(())
     }
-    fn register_content_mapper_extensions(
+    fn register_content_mapper_selectors(
         &self,
         _ctx: &Context,
-        extensions: Vec<String>,
+        selectors: Vec<ContentMapperSelector>,
     ) -> Result<(), lsproto::Error> {
-        self.register_content_mapper_extensions_calls.lock().unwrap().push(extensions);
+        self.register_content_mapper_selectors_calls.lock().unwrap().push(selectors);
         Ok(())
     }
     fn refresh_diagnostics(&self, _ctx: &Context) -> Result<(), lsproto::Error> {
@@ -157,10 +159,6 @@ pub struct SessionUtils {
     fs_from_file_map: Arc<tsrs_vfs::iovfs::IoVFS<vfstest::MapFS>>,
     fs: Arc<dyn FS>,
     client: Arc<ClientMock>,
-    #[expect(
-        dead_code,
-        reason = "Retained with the Go test helper record; the currently ported tests do not inspect this field."
-    )]
     logger: Arc<dyn LogCollector>,
 }
 
@@ -222,11 +220,7 @@ impl SessionUtils {
         &self.fs
     }
 
-    #[expect(
-        dead_code,
-        reason = "Part of the Go project-test helper API; the currently ported cases do not call this accessor."
-    )]
-    fn logs(&self) -> String {
+    pub(crate) fn logs(&self) -> String {
         self.logger.string()
     }
 }
@@ -251,7 +245,7 @@ pub fn setup(files: &[(&str, &str)]) -> (Arc<Session>, SessionUtils) {
 
 // projecttestutil.go:265
 pub fn setup_with_options(
-    files: &[(&str, &str)],
+    files: &[(&str, impl AsRef<[u8]>)],
     options: Option<SessionOptions>,
 ) -> (Arc<Session>, SessionUtils) {
     let (init, session_utils) = get_session_init_options(files, options);
@@ -260,13 +254,13 @@ pub fn setup_with_options(
 
 // projecttestutil.go:285
 pub fn get_session_init_options(
-    files: &[(&str, &str)],
+    files: &[(&str, impl AsRef<[u8]>)],
     options: Option<SessionOptions>,
 ) -> (SessionInit, SessionUtils) {
     let fs_from_file_map = Arc::new(vfstest::from_map(
-        files.iter().map(|(k, v)| match v.strip_prefix("symlink:") {
-            Some(target) => (k.to_string(), vfstest::symlink(target)),
-            None => (k.to_string(), vfstest::MapFile::from(v.to_string())),
+        files.iter().map(|(k, v)| match v.as_ref().strip_prefix(b"symlink:") {
+            Some(target) => (k.to_string(), vfstest::symlink(std::str::from_utf8(target).unwrap())),
+            None => (k.to_string(), vfstest::MapFile::from(v.as_ref())),
         }),
         false, /*useCaseSensitiveFileNames*/
     ));

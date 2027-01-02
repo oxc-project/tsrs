@@ -1,6 +1,6 @@
 [package]
 name = "tsrs_cli"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -28,7 +28,13 @@ tsrs_lint.workspace = true
 mimalloc-safe.workspace = true
 libc.workspace = true
 
-[target.'cfg(unix)'.dev-dependencies]
+[dev-dependencies]
+tsrs_incremental.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[target.'cfg(unix)'.dependencies]
 rustix.workspace = true
 
 [features]

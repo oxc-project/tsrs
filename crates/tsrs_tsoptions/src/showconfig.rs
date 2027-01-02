@@ -503,6 +503,7 @@ pub fn serialize_compiler_options(
         resolve_package_json_exports: "resolvePackageJsonExports",
         resolve_package_json_imports: "resolvePackageJsonImports",
         remove_comments: "removeComments",
+        disable_dynamic_import_extension_rewriting: "disableDynamicImportExtensionRewriting",
         rewrite_relative_import_extensions: "rewriteRelativeImportExtensions",
     }
     string!(react_namespace: "reactNamespace");

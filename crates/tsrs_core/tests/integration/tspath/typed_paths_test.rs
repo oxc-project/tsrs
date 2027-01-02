@@ -1,7 +1,9 @@
 // Ports of the typed relative-path assertions of Go's tspath/typed_paths_test.go (CaseSensitivity.RelativePathFromPath,
-// RelativePathFromDirectory and RelativePathFromFile).
+// RelativePathFromDirectory and RelativePathFromFile) and of its TryResolveDirectory test.
 
-use tsrs_core::tspath::{relative_path_from_file_to_path, relative_path_from_path};
+use tsrs_core::tspath::{
+    relative_path_from_file_to_path, relative_path_from_path, try_resolve_directory,
+};
 
 const CASE_SENSITIVE: bool = true;
 const CASE_INSENSITIVE: bool = false;
@@ -91,5 +93,30 @@ fn relative_paths_from_typed_paths() {
         relative_path_from_path("/PROJECT/src", "/project/lib/util.ts", CASE_INSENSITIVE)
             .as_deref(),
         Some("../lib/util.ts")
+    );
+}
+
+// typed_paths_test.go:781
+#[test]
+fn try_resolve_directory_rejects_url_query_or_fragment() {
+    let disk_directory = "/project/src";
+    let url_directory = "http://server/base";
+    for (directory, path) in [
+        (disk_directory, "https://example.com/a?b/"),
+        (disk_directory, "http://localhost/#/routes/"),
+        (disk_directory, "./foo https://example.com/?x/"),
+        (url_directory, "./dir?query/"),
+        (url_directory, "dir#fragment/"),
+    ] {
+        assert_eq!(try_resolve_directory(directory, path), None, "{directory} + {path}");
+    }
+
+    assert_eq!(
+        try_resolve_directory(disk_directory, "./dir?query/").as_deref(),
+        Some("/project/src/dir?query")
+    );
+    assert_eq!(
+        try_resolve_directory(url_directory, "../other/").as_deref(),
+        Some("http://server/other")
     );
 }

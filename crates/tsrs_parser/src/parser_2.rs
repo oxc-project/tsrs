@@ -421,6 +421,17 @@ impl Parser {
     }
 
     fn parse_type_operator_or_higher(&mut self) -> P<Node> {
+        // A dot after a contextual type prefix starts a qualified name.
+        if is_contextual_type_prefix_keyword(self.token)
+            && self.look_ahead(Parser::next_token_is_dot)
+        {
+            return self.do_in_context(
+                NodeFlags::DisallowConditionalTypesContext,
+                false,
+                Parser::parse_postfix_type_or_higher,
+            );
+        }
+
         let operator = self.token;
         match operator {
             Kind::KeyOfKeyword | Kind::UniqueKeyword | Kind::ReadonlyKeyword => {
@@ -612,7 +623,7 @@ impl Parser {
         let pos = self.node_pos();
         let result = self.factory.new_keyword_type_node(self.token);
         self.next_token();
-        self.finish_node(result, pos)
+        self.finish_leaf_node(result, pos)
     }
 
     fn parse_this_type_node(&mut self) -> P<Node> {
@@ -819,9 +830,13 @@ impl Parser {
     }
 
     pub(crate) fn create_missing_identifier(&mut self) -> P<Node> {
-        let node = self.new_identifier("");
         let pos = self.node_pos();
-        self.finish_node(node, pos)
+        self.create_missing_identifier_at(pos)
+    }
+
+    pub(crate) fn create_missing_identifier_at(&mut self, pos: u32) -> P<Node> {
+        let node = self.new_identifier("");
+        self.finish_node_with_end(node, pos, pos)
     }
 
     pub(crate) fn parse_private_identifier(&mut self) -> P<Node> {
@@ -2012,6 +2027,8 @@ impl Parser {
         stop_on_start_of_class_static_block: bool,
     ) -> Option<P<ModifierList>> {
         if !(ast::is_modifier_kind(self.token) || allow_decorators && self.token == Kind::AtToken) {
+            // Go marks and rewinds in `parseAnyContextualModifier`.
+            self.sync_token();
             return None;
         }
         self.parse_modifiers_worker(
@@ -2132,8 +2149,9 @@ impl Parser {
 
     #[inline]
     pub(crate) fn parse_contextual_modifier(&mut self, t: Kind) -> bool {
-        // A nonmatching token would only mark and rewind unchanged parser state.
+        // For a nonmatching token Go only marks and rewinds.
         if self.token != t {
+            self.sync_token();
             return false;
         }
         self.parse_contextual_modifier_worker()
@@ -2150,8 +2168,18 @@ impl Parser {
     }
 
     fn parse_any_contextual_modifier(&mut self) -> bool {
-        // Not a modifier: Go marks and rewinds an unchanged state (a no-op) before returning false.
+        // Not a modifier: Go only marks and rewinds before returning false.
         if !ast::is_modifier_kind(self.token) {
+            self.sync_token();
+            return false;
+        }
+        // `const` is a modifier only before `enum`; a name, `{` or `[` that cannot start `enum` decides it.
+        if self.token == Kind::ConstKeyword
+            && self.scanner.byte_after_token_and_space().is_some_and(|b| {
+                b != b'e' && scanner::is_ascii_identifier_start(b) || matches!(b, b'{' | b'[')
+            })
+        {
+            self.sync_token();
             return false;
         }
         let state = self.mark();
@@ -2292,4 +2320,12 @@ impl Parser {
     pub(crate) fn parse_expression_allow_in(&mut self) -> P<Node> {
         self.do_in_context(NodeFlags::DisallowInContext, false, Parser::parse_expression)
     }
+}
+
+// parser.go:2806
+fn is_contextual_type_prefix_keyword(token: Kind) -> bool {
+    matches!(
+        token,
+        Kind::KeyOfKeyword | Kind::UniqueKeyword | Kind::ReadonlyKeyword | Kind::InferKeyword
+    )
 }

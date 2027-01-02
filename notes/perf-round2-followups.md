@@ -46,7 +46,10 @@ is type-checked, CI runs on pull requests, and the workspace is at 0.11.0. The i
 
 - **The 32 GiB reservation outside macOS and GitHub runners: verified.** main ran in a Linux x86-64 dev sandbox
   (gVisor-style microVM, `ulimit -v` unlimited, overcommit 1): check, emit and incremental all work. It still needs
-  a 47-bit address space and no `ulimit -v` below 32 GiB.
+  a 47-bit address space on Linux x86-64 and macOS (on Linux arm64 it uses 4-32 GiB = 28 GiB usable with
+  `BASE_ADDR = 0`, previously 68-100 GiB in #1134) and enough virtual address space under `ulimit -v` (on Linux arm64, real
+  builds need 2 to 4 GiB less than before, e.g. 35/37/45 GiB vs 39/41/48 GiB for 1/4/16 checkers; `tsrs --version`
+  runs at 29 GiB).
 - **x86-64 cost of compression: 0-1.5% wall, once both builds have huge pages** (notes/linux-x86-round.md). The
   earlier figures (`--release` +6.6% wall, `dist` +4.4% with four checkers and +2.3% with one, Intel Xeon 8259CL)
   compared a compressed build whose arena had silently lost its transparent huge pages (the 32 GiB reservation never
@@ -122,8 +125,8 @@ is type-checked, CI runs on pull requests, and the workspace is at 0.11.0. The i
 
 ## Round 3, union and inference work (#100, landed; notes/perf-union-inference.md)
 
-- **Union front cache** (`TSRS_UNION_CACHE`, crates/tsrs_checker/src/unioncache.rs; on by default and off under
-  Go-compatible history, `--checkerAssignment go`; its shadow mode is in docs/DEBUGGING.md). It is a direct-mapped table in front of `getUnionType` for calls without an origin. It stores
+- **Union front cache** (`TSRS_UNION_CACHE`, crates/tsrs_checker/src/unioncache.rs; on by default, and since
+  2026-12-26 under Go-compatible history too, notes/perf-union-cache-default.md; its shadow mode is in docs/DEBUGGING.md). It is a direct-mapped table in front of `getUnionType` for calls without an origin. It stores
   a call only if that call created nothing but the union it returns, instantiated nothing, took no state-dependent
   reduction and did not return `errorType`.
   - Instructions: -0.5% to -1.1% on four corpora, with 1, 4 and 8 checkers.
@@ -149,6 +152,12 @@ Read each rejection's reason before retrying it. Under the
 does not prevent a new trial. Correctness defects, regressions and stated prerequisites still need new evidence
 or a changed constraint before revisiting the approach.
 
+- **Declaration diagnostics during the type check** in fast mode (2026-12-30, notes/perf-small-projects.md): 11% faster
+  on date-fns and 3-4% on opencode-core, with wrong output. Writing declarations can raise global diagnostics that
+  TypeScript never prints; raised that early they were printed and kept the pass that reports the real declaration
+  errors from running. Every suite passed; the note has a program that shows it.
+- Links of a checker's own symbols, 2026-12-31 (`notes/perf-links-beside-symbols.md`): the literal type of a property's name in its
+  links, plain fields for mappers.
 - Collection redesign trials on `f9a7c8d6` (`notes/data-structure-redesigns.md`): papaya 0.2.5 and scc 3.8.8
   adapters do not preserve vacant-insertion Clone-panic/lock-poisoning behavior. Papaya also regresses the
   seven-project instruction/RSS screen. A poisoning-compatible parking_lot 0.12.5 adapter adds no consistent
@@ -275,7 +284,19 @@ or a changed constraint before revisiting the approach.
   such a memo could skip is 1.3% of one checker's check time on the 38k-file codebase, 2.2% on vscode and 0.3-0.4% on
   webpack and xstate, which fails the 1.5%-on-two-corpora bar. Those figures are upper bounds that ignore the memo's
   own cost. The census's ~8% for repeated inferences is mostly checking the argument expressions, which has to run
-  at every call site.
+  at every call site. Re-measured 2026-12-07 because a census of every config of the 400 most-starred TypeScript
+  repositories put repeats at 52% of `inferTypeArguments` calls and 21-46% of the check on some configs (elysia,
+  paseo, teable, t3code's evals). Those figures price every repeat at its key's mean, and the first call of a key
+  (which does the real work: i18next's `TFunctionReturn`, elysia's nested `use` chain) is far more expensive than
+  the repeats. Timing the inference itself (the split patch above, per call, minus argument checking and nested
+  calls), single-threaded on an m8g.4xlarge: repeats were 0.1% (elysia), 0.9% (paseo), 2.8% (opencode), 3.1%
+  (teable), 3.4% (vscode, NemoClaw), 3.7% (rea) and 9.5% (t3code evals, nearly all under an outer inference
+  context) of the check; the calls a memo could take (no outer context, a fresh context, no context-sensitive
+  argument, nothing created) 0.1-2.7%, and under `--fast`, where the walk memo below already takes the long walks,
+  at most 2.1%. That includes about 0.4 µs a call of the patch's own timing, and a memo also pays for its key on
+  every call. Not exact either: like the walk memo it can skip lazily created member symbols, and a call that
+  instantiates moves the TS2589 counters. Not built; the long repeated walks inside these calls are what pays, and
+  the inference walk memo now takes them in every mode (notes/perf-heavy-files-infer-memo.md, "On in every mode").
 - A larger union front cache (2^12 slots or more; notes/perf-union-inference.md): 0.03% fewer instructions, but about
   2 MiB of RSS per checker.
 - A full unit-property index for relations to union targets: would skip at most 0.2% (big) / 0.1% (vscode) of failed
@@ -286,12 +307,22 @@ or a changed constraint before revisiting the approach.
   -0.056% to +0.339% default RSS. Retained for maintenance at the user's request, with no
   qualifying performance gain or speedup claim.
 
-- Zero-based handles on Linux (reserve 4-32 GiB so a dereference needs no base; #62, notes/mem-pointer-compression.md
-  section 6 on that branch): removes 2.7 of the 7 points of extra x86 instructions, but wall and cycles move by 0.7-2%,
-  inside the host's drift, and it adds low-address-space failure modes. The rest of the cost is the 32-bit handle
-  itself. Re-measured once the compressed arena had huge pages again (notes/linux-x86-round.md part 2): -2.2%
-  instructions, wall -0.4% / -2.2% and cycles -0.4% / -3.2% with one / four checkers; still not worth the failure
-  modes.
+- Zero-based handles on Linux x86-64 (and macOS) (reserve 4-32 GiB so a dereference needs no base; #62,
+  notes/mem-pointer-compression.md section 6 on that branch): **rejection stands for Linux x86-64 and macOS.**
+  On x86-64, #62 removed 2.7 of the 7 points of extra instructions, with wall and cycles moving 0.7-2% inside the
+  host's drift, and re-measuring with huge pages (notes/linux-x86-round.md part 2) gave -2.2% instructions, wall
+  -0.4% / -2.2% and cycles -0.4% / -3.2% with one / four checkers; a later Zen 5 check across 7 catalog projects
+  showed -2.0% instructions and roughly flat overall wall (+0.08% at 16 cores, -0.74% at 1 core, lobehub +1.2-1.4%
+  slower) while raising dTLB misses +42-52% (+362-637% on lobehub). That does not pay for x86-64's low-address-space
+  failure modes (non-PIE executables and their brk heap, `MAP_32BIT` users, AddressSanitizer).
+  **Revisited and landed on Linux arm64 only** (4-32 GiB, 28 GiB usable, `BASE_ADDR = 0`): on Linux arm64
+  `MAP_32BIT` does not exist, static musl/non-PIE with unlimited stack, AddressSanitizer, 39/42-bit VA, and real
+  builds need 2 to 4 GiB less address space under `ulimit -v` (35/37/45 GiB vs 39/41/48 GiB for 1/4/16 checkers;
+  ASan failed at 68 GiB), with no measurable dTLB miss increase.
+  Removing `movz #0x1100000000` + `add ..., uxtw #3` shrinks BOLT hot `.text` by 128 KiB (-3.49%) and cuts PGO+BOLT
+  wall time across all 22 catalog projects on Graviton4 by -1.13% (`--fast`, 16 cores, 18/22 faster), -0.91%
+  (default, 16 cores, 20/22), and -1.23% (`--fast`, 1 core, 22/22), and -2.05% on 1 core with THP on a large
+  private monorepo (16-core `--fast` on that repo was within run-to-run noise), with ~0% peak RSS change.
 - `-C target-cpu=x86-64-v2` / `-v3` for the Linux x64 release (notes/linux-x86-round.md part 2): v3 retires 0.6% fewer
   instructions and takes 1-2% more cycles, v2 changes nothing. Nothing to ship.
 - mimalloc purge delay (never, 10 s) and eager arena commit on Linux (same note): page faults -54..-77% but no
@@ -408,7 +439,8 @@ or a changed constraint before revisiting the approach.
   instructions; the 128-id groups save the same at 64 and more at 4-16 for no instructions, and the sparse form is
   removed.
 - A symbol-table position index in 8/16 bits (change 6 of notes/mem-checker-heap.md): -1.4% to -1.5% peak for +0.39%
-  instructions, above the 0.3% bar.
+  instructions, above the 0.3% bar. Superseded: notes/mem-symbol-table-index.md landed 16-bit positions with fewer
+  instructions; its 8-bit variant was dropped.
 - Pre-faulting whole arena chunks on Linux (notes/linux-perf.md): peak RSS +1.2-2.2 GiB (+16% to +36%) and no wall
   gain (the faults it removes were ~25 K 2 MiB faults); with THP off it removes two thirds of the faults, but sys time
   still goes up.

@@ -1,6 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_unnecessary_template_expression/no_unnecessary_template_expression.go`.
 
-use tsrs_ast::{self as ast, Kind, Node};
+use tsrs_ast::{self as ast, Kind, Node, SourceFile};
 use tsrs_checker::{Type, TypeFlags};
 use tsrs_core::{P, jsnum};
 
@@ -126,10 +126,14 @@ fn report_single_interpolation(
     literal: P<Node>,
     fix: bool,
 ) {
-    let range = Range {
-        pos: expression.pos().expect_source("parsed lint node") - 2,
-        end: literal.pos().expect_source("parsed lint node") + 1,
-    };
+    let interpolation_start = trim_node_range(context.source_file, expression).pos as usize;
+    let start = context.source_file.text()[..interpolation_start]
+        .char_indices()
+        .rev()
+        .nth(1)
+        .map_or(0, |(index, _)| index);
+    let range =
+        Range { pos: start as u32, end: literal.pos().expect_source("parsed lint node") + 1 };
     let build_fixes = |context: &RuleContext<'_>| {
         let mut text = node_text(context, expression).to_string();
         let needs_parentheses = template.parent().is_some_and(|parent| {
@@ -176,29 +180,90 @@ fn report_single_interpolation(
     });
 }
 
+fn has_comments_between_tokens(file: P<SourceFile>, mut pos: u32, end: u32) -> bool {
+    if pos >= end {
+        return false;
+    }
+    let mut scanner = tsrs_scanner::get_scanner_for_source_file(file, pos);
+    loop {
+        if utils::has_comments_in_range(file, Range { pos, end }) {
+            return true;
+        }
+        if scanner.token_start() >= end || scanner.token() == Kind::EndOfFile {
+            return false;
+        }
+        pos = scanner.token_end();
+        scanner.scan();
+    }
+}
+
+fn has_comments_in_node(file: P<SourceFile>, node: P<Node>) -> bool {
+    let mut pos = node.pos().expect_source("parsed lint node");
+    let end = node.end().expect_source("parsed lint node");
+    let mut has_children = false;
+    if node.for_each_child(&mut |child| {
+        has_children = true;
+        if has_comments_between_tokens(file, pos, child.pos().expect_source("parsed lint node"))
+            || has_comments_in_node(file, child)
+        {
+            return true;
+        }
+        pos = child.end().expect_source("parsed lint node");
+        false
+    }) {
+        return true;
+    }
+    if !has_children && ast::is_token_kind(node.kind()) {
+        return node.kind() != Kind::JsxText
+            && utils::has_comments_in_range(file, Range { pos, end });
+    }
+    has_comments_between_tokens(file, pos, end)
+}
+
+fn has_comments_in_interpolation(
+    context: &RuleContext<'_>,
+    expression: P<Node>,
+    literal: P<Node>,
+) -> bool {
+    let file = context.source_file;
+    let literal_start = trim_node_range(file, literal).pos;
+    let expression_pos = expression.pos().expect_source("parsed lint node");
+    let text = &file.text()[expression_pos as usize..literal_start as usize];
+    if !text.contains("//") && !text.contains("/*") {
+        return false;
+    }
+    has_comments_in_node(file, expression)
+        || utils::has_comments_in_range(
+            file,
+            Range { pos: literal.pos().expect_source("parsed lint node"), end: literal_start },
+        )
+}
+
 fn is_unnecessary_value_interpolation(
     context: &RuleContext<'_>,
     expression: P<Node>,
-    prev_quasi_end: u32,
     literal: P<Node>,
 ) -> bool {
-    let pos = literal.pos().expect_source("parsed lint node");
-    if utils::has_comments_in_range(context.source_file, Range { pos: prev_quasi_end, end: pos })
-        || utils::has_comments_in_range(
-            context.source_file,
-            Range { pos, end: trim_node_range(context.source_file, literal).pos },
-        )
-    {
+    if has_comments_in_interpolation(context, expression, literal) {
         return false;
     }
-    let expression = unwrap_literal_type(expression);
+    let expression =
+        unwrap_literal_type(ast::skip_type_parentheses(ast::skip_parentheses(expression)));
     if is_fixable_identifier(expression) {
         return true;
     }
     if ast::is_string_literal_like(expression) {
-        let raw = raw_text(literal);
-        return !(raw.starts_with('\n') || raw.starts_with("\r\n"))
-            || !expression.text().chars().all(utils::is_str_white_space);
+        // allow trailing whitespace literal
+        if !raw_text(literal).starts_with(['\n', '\r', '\u{2028}', '\u{2029}']) {
+            return true;
+        }
+        let value = if expression.kind() == Kind::NoSubstitutionTemplateLiteral {
+            let text = node_text(context, expression);
+            &text[1..text.len() - 1]
+        } else {
+            expression.text()
+        };
+        return !value.chars().all(utils::is_str_white_space);
     }
     is_any_literal(expression) || expression.kind() == Kind::TemplateExpression
 }
@@ -236,20 +301,13 @@ fn is_trivial_interpolation(
     context: &RuleContext<'_>,
     spans: &[P<Node>],
     head: P<Node>,
+    expression: P<Node>,
     literal: P<Node>,
 ) -> bool {
-    let pos = literal.pos().expect_source("parsed lint node");
     spans.len() == 1
-        && head.text().is_empty()
-        && literal.text().is_empty()
-        && !utils::has_comments_in_range(
-            context.source_file,
-            Range { pos: head.end().expect_source("parsed lint node"), end: pos },
-        )
-        && !utils::has_comments_in_range(
-            context.source_file,
-            Range { pos, end: trim_node_range(context.source_file, literal).pos },
-        )
+        && raw_text(head).is_empty()
+        && raw_text(literal).is_empty()
+        && !has_comments_in_interpolation(context, expression, literal)
 }
 
 fn is_enum_member_type(t: P<Type>) -> bool {
@@ -266,9 +324,10 @@ fn check_template_spans(context: &mut RuleContext<'_>, spans: &[P<Node>], head: 
         let prev_quasi_end = if index == 0 { head.end() } else { spans[index - 1].end() }
             .expect_source("parsed lint node");
         let (expression, literal) = interpolation(spans[index]);
-        if !is_unnecessary_value_interpolation(context, expression, prev_quasi_end, literal) {
+        if !is_unnecessary_value_interpolation(context, expression, literal) {
             continue;
         }
+        let expression = ast::skip_type_parentheses(ast::skip_parentheses(expression));
         let raw = raw_text(literal);
         if !raw.is_empty() {
             next_is_curly = raw.starts_with('{');
@@ -345,7 +404,7 @@ impl Rule for NoUnnecessaryTemplateExpression {
             (template.template_spans.nodes(), template.head)
         };
         let (expression, literal) = interpolation(spans[0]);
-        if is_trivial_interpolation(context, spans, head, literal) {
+        if is_trivial_interpolation(context, spans, head, expression, literal) {
             let t = context.checker.get_type_at_location(expression);
             let parameter = t.flags().intersects(TypeFlags::TypeParameter);
             let constraint =

@@ -638,6 +638,8 @@ impl BuildInfoResolvedRoot {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuildInfo {
     pub version: String,
+    // tsrs: the build that wrote the file (`TSRS_VERSION`). tsgo never writes it.
+    pub tsrs_version: String,
 
     // Common between incremental and tsc -b buildinfo for non incremental programs
     pub errors: bool,
@@ -675,13 +677,47 @@ pub struct BuildInfo {
     pub semantic_errors: bool,
 }
 
+// This tsrs build: its release, the TypeScript commit it ports and the tsrs commit (build.rs). Build info written by
+// any other build, or by tsgo, is not reused.
+pub const TSRS_VERSION: &str = env!("TSRS_BUILD_VERSION");
+
+// Ends the identity of a build that cannot name its tsrs commit (build/identity.rs).
+const UNKNOWN_BUILD: &str = ".unknown";
+
+// Why a build rejects a build info's version (`BuildInfo::version_mismatch`).
+#[derive(Debug, PartialEq, Eq)]
+pub enum VersionMismatch<'a> {
+    // The written and current versions: TypeScript's, as in Go, or the tsrs builds when only those differ. A file
+    // without `tsrsVersion` (tsgo's, or one from a release before it) gives its TypeScript version and the tsrs build.
+    Differs(&'a str, &'a str),
+    // The build names no tsrs commit and wrote the file itself. It reuses no build info, not even its own
+    // (`BuildInfo::written_by`), so both versions would be its own identity.
+    NamesNoCommit,
+}
+
+// Whether this build reuses build info it wrote itself. A build that cannot name its tsrs commit, such as one from a
+// source archive, reuses none, so a test of reuse from a file expects a fresh check from it.
+pub fn reuses_own_build_info() -> bool {
+    !TSRS_VERSION.ends_with(UNKNOWN_BUILD)
+}
+
 impl BuildInfo {
     pub(crate) fn performance_mode(canonical: bool) -> &'static str {
-        match (canonical, tsrs_core::lazymembers::enabled()) {
-            (false, false) => "",
-            (false, true) => "lazy",
-            (true, false) => "canonical",
-            (true, true) => "canonical,lazy",
+        // Explicit assignment and lazy-member overrides can match the fast preset
+        // while leaving union traversal in Go's order.
+        match (
+            canonical,
+            tsrs_core::lazymembers::enabled(),
+            tsrs_core::compat::fast_union_traversal(),
+        ) {
+            (false, false, false) => "",
+            (false, true, false) => "lazy",
+            (true, false, false) => "canonical",
+            (true, true, false) => "canonical,lazy",
+            (false, false, true) => "fast-union",
+            (false, true, true) => "lazy,fast-union",
+            (true, false, true) => "canonical,fast-union",
+            (true, true, true) => "canonical,lazy,fast-union",
         }
     }
 
@@ -689,6 +725,7 @@ impl BuildInfo {
     pub fn marshal_json(&self) -> Value {
         let mut o = Obj::default();
         o.str("version", &self.version);
+        o.str("tsrsVersion", &self.tsrs_version);
         o.bool("errors", self.errors);
         o.bool("checkPending", self.check_pending);
         if self.root_non_nil || !self.root.is_empty() {
@@ -767,6 +804,7 @@ impl BuildInfo {
         Ok(BuildInfo {
             tsrs_performance,
             version: get_string(o, "version")?,
+            tsrs_version: get_string(o, "tsrsVersion")?,
             errors: get_bool(o, "errors")?,
             check_pending: get_bool(o, "checkPending")?,
             root: get_array(o, "root", BuildInfoRoot::unmarshal_json)?,
@@ -844,6 +882,7 @@ impl BuildInfo {
         let mut w = ObjWriter { out: &mut out, first: true };
         w.out.push('{');
         w.str("version", &self.version);
+        w.str("tsrsVersion", &self.tsrs_version);
         w.bool("errors", self.errors);
         w.bool("checkPending", self.check_pending);
         if self.root_non_nil || !self.root.is_empty() {
@@ -922,7 +961,7 @@ impl BuildInfo {
         BuildInfo::unmarshal_json(&tsrs_core::json::unmarshal(text)?)
     }
 
-    pub(crate) fn unmarshal_with_canonical_diagnostics(
+    pub fn unmarshal_with_canonical_diagnostics(
         text: &str,
         canonical_diagnostics: bool,
     ) -> Result<BuildInfo, String> {
@@ -932,9 +971,29 @@ impl BuildInfo {
         )
     }
 
-    // buildInfo.go:500
+    // buildInfo.go:500. tsrs also requires its own build: another one on the same TypeScript version can report
+    // different diagnostics for unchanged files, so its cached diagnostics are not reused.
     pub fn is_valid_version(&self) -> bool {
-        self.version == tsrs_core::version()
+        self.version == tsrs_core::version() && self.written_by(TSRS_VERSION)
+    }
+
+    // Whether the tsrs build `build` wrote this file. A build whose identity ends in `.unknown` could not name its tsrs
+    // commit (build/identity.rs), so another build of the same release has the same identity: it matches no file.
+    pub fn written_by(&self, build: &str) -> bool {
+        self.tsrs_version == build && !build.ends_with(UNKNOWN_BUILD)
+    }
+
+    // What `--build --verbose` reports when `is_valid_version` fails for the tsrs build `build` (`TSRS_VERSION`).
+    pub fn version_mismatch<'a>(&'a self, build: &'a str) -> VersionMismatch<'a> {
+        if self.version != tsrs_core::version() {
+            VersionMismatch::Differs(&self.version, tsrs_core::version())
+        } else if self.tsrs_version.is_empty() {
+            VersionMismatch::Differs(&self.version, build)
+        } else if self.tsrs_version == build && build.ends_with(UNKNOWN_BUILD) {
+            VersionMismatch::NamesNoCommit
+        } else {
+            VersionMismatch::Differs(&self.tsrs_version, build)
+        }
     }
 
     // ContentMapperIdentitiesMatch reports whether the content mapper identities recorded in this build info
@@ -969,6 +1028,16 @@ impl BuildInfo {
         let mut options = tsrs_core::CompilerOptions::default();
         if let Some(entries) = &self.options {
             for (option, value) in entries {
+                if option == "pathsBasePath" {
+                    if let Value::String(path) = value
+                        && !path.is_empty()
+                        && !build_info_directory.is_empty()
+                    {
+                        options.paths_base_path =
+                            tspath::get_normalized_absolute_path(path, build_info_directory);
+                    }
+                    continue;
+                }
                 let value = json_to_option_value(value);
                 if !build_info_directory.is_empty()
                     && let Some(result) = tsoptions::convert_option_to_absolute_path(
@@ -1132,6 +1201,11 @@ impl BuildInfoRootInfoReader {
     // buildInfo.go:650
     pub fn roots(&self) -> impl Iterator<Item = &Path> {
         self.root_to_resolved.keys()
+    }
+
+    // buildInfo.go:690
+    pub fn has_root(&self, path: &str) -> bool {
+        self.root_to_resolved.contains_key(path)
     }
 }
 

@@ -46,21 +46,19 @@ fn show_config_prints_implied_options() {
     );
 }
 
+// Errors in the config are reported instead of the config, with a non-zero exit status.
 #[test]
-fn show_config_omits_unknown_options() {
+fn show_config_reports_unknown_options() {
     let out = show_config(
         "unknown",
         r#"{"files":["src/index.ts"],"compilerOptions":{"notAnOption":true}}"#,
     );
-    assert_shows(
-        &out,
-        r#"{
-    "compilerOptions": {},
-    "files": [
-        "./src/index.ts"
-    ]
-}"#,
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "tsconfig.json(1,46): error TS5023: Unknown compiler option 'notAnOption'.\n"
     );
+    assert_eq!(out.status.code(), Some(1));
 }
 
 // The working directory keeps the $PWD spelling of a directory reached through a symlink, as Go's os.Getwd does.

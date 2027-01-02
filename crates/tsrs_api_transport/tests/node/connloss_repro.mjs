@@ -15,7 +15,7 @@ async function child(exe, name) {
     const events = [];
     process.on("uncaughtException", e => events.push("uncaughtException: " + e.message));
     process.on("unhandledRejection", e => events.push("unhandledRejection: " + (e?.message ?? e)));
-    const { Client } = await import(`${api}/async/client.ts`);
+    const { createClient } = await import(`${api}/async/client.ts`);
     const { serverFS } = await import(`${api}/fs.ts`);
     const root = mkdtempSync(join(tmpdir(), "tsrs-connloss-"));
     const dir = join(root, "p");
@@ -30,7 +30,7 @@ async function child(exe, name) {
         readFile: p => p, fileExists: serverFS.useOS, directoryExists: serverFS.useOS, getAccessibleEntries: serverFS.useOS,
         realpath: serverFS.useOS, stat: serverFS.useOS, writeFile: serverFS.useOS, removeFile: serverFS.useOS,
     };
-    const client = new Client({ tsserverPath: exe, cwd: root, fs });
+    const client = createClient({ tsserverPath: exe, cwd: root, fs });
     await client.connect();
     const blockCallback = name.endsWith("DuringCallback");
     client.registerCallback("readFile", async p => {

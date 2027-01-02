@@ -10,9 +10,10 @@ use crate::conn_async::AsyncConn;
 use crate::conn_sync::{ConnOptions, SyncConn};
 use crate::handler::{Caller, CancellationToken, Handler};
 use crate::jsonrpc::{FrameReader, FrameWriter};
+use crate::message::Message;
 use crate::message::{DEFAULT_MAX_FRAME_BYTES, TransportError};
 use crate::msgpack::{MessagePackReader, MessagePackWriter};
-use crate::protocol::WireProtocol;
+use crate::protocol::{ProtocolReader, WireProtocol};
 
 #[cfg(unix)]
 #[path = "transport_unix.rs"]
@@ -58,18 +59,53 @@ mod pipe_os {
 pub struct Stream {
     pub reader: Box<dyn Read + Send>,
     pub writer: Box<dyn Write + Send>,
-    /// Shuts the stream down so a blocked reader wakes (sockets). None for stdio.
+    /// Shuts the stream down: a blocked reader wakes (sockets, pipes) and later writes fail.
     pub closer: Option<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Stream {
-    /// `StdioTransport`. Stdout is the wire: nothing else in the process may write to it.
+    /// `StdioTransport`. Stdout is the wire: nothing else in the process may write to it. Its Close closes stdin and
+    /// stdout; here closing makes later writes fail, and the connection's reads end through `CancellableReader`.
     fn stdio() -> Stream {
+        let closed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         Stream {
             reader: Box::new(std::io::stdin()),
-            writer: Box::new(std::io::stdout()),
-            closer: None,
+            writer: Box::new(StdoutWire { closed: Arc::clone(&closed) }),
+            closer: Some(Box::new(move || {
+                // Read by `StdoutWire::check_open`: a later write fails; nothing else is ordered by the flag.
+                closed.store(true, std::sync::atomic::Ordering::Release);
+            })),
         }
+    }
+}
+
+/// Stdout once the stdio transport may be closed: a write after the close fails, as one to Go's closed `os.Stdout`.
+struct StdoutWire {
+    closed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl StdoutWire {
+    fn check_open(&self) -> std::io::Result<()> {
+        // Set by the stream's closer (`Stream::stdio`).
+        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "write /dev/stdout: file already closed",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl Write for StdoutWire {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.check_open()?;
+        std::io::stdout().write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.check_open()?;
+        std::io::stdout().flush()
     }
 }
 
@@ -176,15 +212,22 @@ impl Connection {
             reentrancy_grace: options.reentrancy_grace,
             shutdown: options.shutdown,
         };
+        let shutdown = conn_options.shutdown.clone();
         let conn = match options.protocol {
             WireProtocol::MessagePack => Connection::Sync(SyncConn::new(
-                Box::new(MessagePackReader::with_limit(stream.reader, options.max_frame_bytes)),
+                CancellableReader::wrap(
+                    &shutdown,
+                    Box::new(MessagePackReader::with_limit(stream.reader, options.max_frame_bytes)),
+                ),
                 Box::new(MessagePackWriter::new(stream.writer)),
                 handler,
                 conn_options,
             )),
             WireProtocol::JsonRpc => Connection::Async(AsyncConn::new(
-                Box::new(FrameReader::with_limit(stream.reader, options.max_frame_bytes)),
+                CancellableReader::wrap(
+                    &shutdown,
+                    Box::new(FrameReader::with_limit(stream.reader, options.max_frame_bytes)),
+                ),
                 Box::new(FrameWriter::new(stream.writer)),
                 handler,
                 conn_options,
@@ -214,7 +257,9 @@ impl Connection {
 }
 
 /// Convenience for the CLI: accept on stdio or `pipe_path`, then run until the client disconnects.
-/// `make_handler` receives the caller for filesystem callbacks before the connection exists.
+///
+/// It also stops once `options.shutdown` is cancelled. `make_handler` receives the caller for filesystem callbacks
+/// before the connection exists.
 pub fn serve(
     pipe_path: Option<&Path>,
     options: ServeOptions,
@@ -222,7 +267,8 @@ pub fn serve(
 ) -> Result<(), TransportError> {
     let late = LateCaller::new();
     let handler = make_handler(Arc::<LateCaller>::clone(&late));
-    let (_listener, stream) = match pipe_path {
+    let shutdown = options.shutdown.clone();
+    let (_listener, mut stream) = match pipe_path {
         Some(path) => {
             let listener = PipeListener::bind(path).map_err(|e| {
                 TransportError::Io(std::io::Error::new(
@@ -230,17 +276,30 @@ pub fn serve(
                     format!("failed to create pipe transport: {e}"),
                 ))
             })?;
+            // Go closes the transport once the context is cancelled, so a blocked Accept returns; here a
+            // connection of our own wakes it (a Unix socket or a Windows named pipe).
+            let path = listener.path().to_path_buf();
+            shutdown.after_cancel(move || wake_accept(&path));
             let stream = listener.accept().map_err(|e| {
                 TransportError::Io(std::io::Error::new(
                     e.kind(),
                     format!("failed to accept connection: {e}"),
                 ))
-            })?;
-            (Some(listener), stream)
+            });
+            if shutdown.is_cancelled() {
+                return Ok(());
+            }
+            (Some(listener), stream?)
         }
         None => (None, Stream::stdio()),
     };
-    let shutdown = options.shutdown.clone();
+    // Go closes the accepted connection once the context is cancelled, which wakes a blocked read.
+    if let Some(closer) = stream.closer.take() {
+        let closer: Arc<dyn Fn() + Send + Sync> = Arc::from(closer);
+        let on_cancel = Arc::clone(&closer);
+        shutdown.after_cancel(move || on_cancel());
+        stream.closer = Some(Box::new(move || closer()));
+    }
     let conn = Connection::new(stream, handler, options, Some(&late));
     let result = conn.run();
     // serverRunError: once the server context is cancelled, how the connection ended is not an error.
@@ -248,4 +307,69 @@ pub fn serve(
         return Ok(());
     }
     result
+}
+
+fn wake_accept(path: &Path) {
+    #[cfg(unix)]
+    let _ = std::os::unix::net::UnixStream::connect(path);
+    #[cfg(windows)]
+    let _ = std::fs::OpenOptions::new().read(true).write(true).open(path);
+    #[cfg(not(any(unix, windows)))]
+    let _ = path;
+}
+
+enum ReadEvent {
+    Read(Result<Message, TransportError>),
+    Cancelled,
+}
+
+/// server.go `cancellableProtocol`: stdin reads may remain blocked even after Close. Keep that read separate from
+/// request handling so cancellation can finish handlers and close the session. Reads are demand-driven because
+/// synchronous callbacks also read responses.
+struct CancellableReader {
+    shutdown: CancellationToken,
+    requests: std::sync::mpsc::Sender<()>,
+    results: std::sync::mpsc::Receiver<ReadEvent>,
+}
+
+impl CancellableReader {
+    fn wrap(
+        shutdown: &CancellationToken,
+        mut protocol: Box<dyn ProtocolReader>,
+    ) -> Box<dyn ProtocolReader> {
+        let (requests, request_rx) = std::sync::mpsc::channel::<()>();
+        let (result_tx, results) = std::sync::mpsc::channel();
+        let cancelled = result_tx.clone();
+        shutdown.after_cancel(move || {
+            let _ = cancelled.send(ReadEvent::Cancelled);
+        });
+        std::thread::Builder::new()
+            .name("api-reader".to_string())
+            .spawn(move || {
+                // Ends when the connection drops its reader (`requests` closes) or stops taking results.
+                while request_rx.recv().is_ok() {
+                    if result_tx.send(ReadEvent::Read(protocol.read_message())).is_err() {
+                        return;
+                    }
+                }
+            })
+            .expect("failed to spawn the API reader thread");
+        Box::new(CancellableReader { shutdown: shutdown.clone(), requests, results })
+    }
+
+    fn cancelled() -> TransportError {
+        TransportError::Closed(Some("context canceled".to_string()))
+    }
+}
+
+impl ProtocolReader for CancellableReader {
+    fn read_message(&mut self) -> Result<Message, TransportError> {
+        if self.shutdown.is_cancelled() || self.requests.send(()).is_err() {
+            return Err(Self::cancelled());
+        }
+        match self.results.recv() {
+            Ok(ReadEvent::Read(result)) => result,
+            Ok(ReadEvent::Cancelled) | Err(_) => Err(Self::cancelled()),
+        }
+    }
 }

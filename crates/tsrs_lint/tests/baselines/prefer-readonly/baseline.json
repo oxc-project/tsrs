@@ -891,6 +891,28 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nclass Test1 {\n  // should not report\n  private prop = 7;\n\n  foo() {\n    this['prop'] = 10;\n  }\n}\n\nclass Test3 {\n  // should not report\n  private 'prop' = 7;\n\n  foo() {\n    this.prop = 10;\n  }\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nconst key = 'prop';\nclass Test {\n  private prop = 1;\n  private static staticProp = 1;\n\n  foo() {\n    this[key] += 1;\n    Test['staticProp'] = 2;\n  }\n}\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -4937,6 +4959,61 @@
                   "range": {
                     "pos": 40,
                     "end": 40
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        class Test {\n          private prop = 'a';\n          constructor() {\n            this['prop'] = 'b';\n          }\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n        class Test {\n          private readonly prop: string = 'a';\n          constructor() {\n            this['prop'] = 'b';\n          }\n        }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "preferReadonly",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 3,
+              "EndColumn": 23,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "range": {
+                "pos": 32,
+                "end": 44
+              },
+              "message": {
+                "id": "preferReadonly",
+                "description": "Member 'prop' is never reassigned.",
+                "help": "Mark it as `readonly`."
+              },
+              "file_path": "file.ts",
+              "rule": "prefer-readonly",
+              "fixes": [
+                {
+                  "text": "readonly ",
+                  "range": {
+                    "pos": 40,
+                    "end": 40
+                  }
+                },
+                {
+                  "text": ": string",
+                  "range": {
+                    "pos": 44,
+                    "end": 44
                   }
                 }
               ]

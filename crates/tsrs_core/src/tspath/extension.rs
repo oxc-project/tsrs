@@ -1,4 +1,7 @@
-use super::path::{file_extension_is, get_any_extension_from_path, get_base_file_name_cow};
+use super::path::{
+    file_extension_is, get_any_extension_from_path, get_base_file_name_cow,
+    remove_trailing_directory_separator,
+};
 
 pub const EXTENSION_TS: &str = ".ts";
 pub const EXTENSION_TSX: &str = ".tsx";
@@ -178,6 +181,44 @@ pub fn extension_is_one_of(ext: &str, extensions: &[&str]) -> bool {
 /// `.d.ts`, `.d.mts`, `.d.cts` or a custom `.d.x.ts`. Borrowed because every module-resolution probe asks
 /// `is_declaration_file_name` (notes/perf-reparse-cloner.md).
 pub fn get_declaration_file_extension(file_name: &str) -> &str {
+    let trimmed = remove_trailing_directory_separator(file_name);
+    let bytes = trimmed.as_bytes();
+    if bytes.len() < 5 || bytes[bytes.len() - 1] != b's' || bytes[bytes.len() - 2] != b't' {
+        return "";
+    }
+    let known_len = match bytes[bytes.len() - 3] {
+        b'.' => {
+            if bytes[bytes.len() - 4] == b'd' && bytes[bytes.len() - 5] == b'.' {
+                5
+            } else {
+                0
+            }
+        }
+        b'm' | b'c'
+            if bytes.len() >= 6
+                && bytes[bytes.len() - 4] == b'.'
+                && bytes[bytes.len() - 5] == b'd'
+                && bytes[bytes.len() - 6] == b'.' =>
+        {
+            6
+        }
+        _ => return "",
+    };
+    if known_len != 0 {
+        if bytes[0] == b'/' && bytes[1] != b'/' && bytes[1] != b'\\' {
+            return &trimmed[bytes.len() - known_len..];
+        }
+        return get_declaration_file_extension_slow(file_name);
+    }
+    let seg_start = memchr::memrchr2(b'/', b'\\', bytes).map_or(0, |index| index + 1);
+    if !bytes[seg_start..bytes.len() - 3].windows(3).any(|w| w == b".d.") {
+        return "";
+    }
+    get_declaration_file_extension_slow(file_name)
+}
+
+#[inline(never)]
+fn get_declaration_file_extension_slow(file_name: &str) -> &str {
     let base = get_base_file_name_cow(file_name);
     let len = if let Some(ext) =
         SUPPORTED_DECLARATION_EXTENSIONS.iter().find(|ext| base.ends_with(*ext))

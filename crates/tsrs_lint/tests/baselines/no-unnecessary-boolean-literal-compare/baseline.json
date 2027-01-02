@@ -260,6 +260,223 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T extends boolean | string>(x: T | undefined) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T extends boolean | string>(x: T | undefined) {\n  return x === false;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": false,
+            "allowComparingNullableBooleansToTrue": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T>(x: T | undefined) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T extends unknown>(x: T | undefined) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T extends never>(x: T | undefined) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T extends boolean>(x: T | undefined) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T extends boolean>(x: T | undefined) {\n  return x === false;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T extends boolean>(x: T | undefined) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": false,
+            "allowComparingNullableBooleansToTrue": true
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T extends boolean>(x: T | undefined) {\n  return x === false;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T>(x: T | boolean) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T extends any>(x: T | boolean) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T extends unknown>(x: T | boolean) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\nfunction f<T extends never>(x: T) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const x: boolean | void;\nx === true;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\ninterface Box<T> {\n  v: T;\n}\nfunction f<T extends Box<T>>(x: T | boolean) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n// @ts-expect-error circular constraint\nfunction f<T extends U, U extends T>(x: T | undefined) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
+        },
+        {
+          "Code": "\n// @ts-expect-error circular constraint\nfunction f<T extends T | boolean>(x: T | undefined) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -334,13 +551,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare",
-              "message": {
-                "id": "negated",
-                "description": "This expression unnecessarily compares a boolean value to a boolean instead of negating it."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 0,
                 "end": 14
@@ -360,7 +570,14 @@
                     "end": 0
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "negated",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of negating it."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -388,6 +605,13 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "negated",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of negating it."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 56,
                 "end": 76
@@ -400,14 +624,7 @@
                     "end": 76
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare",
-              "message": {
-                "id": "negated",
-                "description": "This expression unnecessarily compares a boolean value to a boolean instead of negating it."
-              },
-              "file_path": "file.ts"
+              ]
             }
           ]
         },
@@ -435,16 +652,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
               "range": {
-                "end": 66,
-                "pos": 50
+                "pos": 50,
+                "end": 66
               },
               "fixes": [
                 {
                   "text": "varTrue",
                   "range": {
-                    "end": 66,
-                    "pos": 50
+                    "pos": 50,
+                    "end": 66
                   }
                 },
                 {
@@ -460,8 +678,7 @@
               "message": {
                 "id": "negated",
                 "description": "This expression unnecessarily compares a boolean value to a boolean instead of negating it."
-              },
-              "file_path": "file.ts"
+              }
             }
           ]
         },
@@ -550,8 +767,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 88,
-                "pos": 65
+                "pos": 65,
+                "end": 88
               },
               "fixes": [
                 {
@@ -607,35 +824,14 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 140,
-                "pos": 114
+                "pos": 114,
+                "end": 140
               },
               "fixes": [
                 {
-                  "text": "varBooleanOrNull",
+                  "text": "!(varBooleanOrNull ?? true)",
                   "range": {
                     "pos": 114,
-                    "end": 140
-                  }
-                },
-                {
-                  "text": "!",
-                  "range": {
-                    "pos": 114,
-                    "end": 114
-                  }
-                },
-                {
-                  "text": "(",
-                  "range": {
-                    "pos": 114,
-                    "end": 114
-                  }
-                },
-                {
-                  "text": " ?? true)",
-                  "range": {
-                    "pos": 140,
                     "end": 140
                   }
                 }
@@ -678,28 +874,14 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 142,
-                "pos": 116
+                "pos": 116,
+                "end": 142
               },
               "fixes": [
                 {
-                  "text": "varBooleanOrNull",
-                  "range": {
-                    "end": 143,
-                    "pos": 114
-                  }
-                },
-                {
-                  "text": "(",
+                  "text": "(varBooleanOrNull ?? true)",
                   "range": {
                     "pos": 114,
-                    "end": 114
-                  }
-                },
-                {
-                  "text": " ?? true)",
-                  "range": {
-                    "pos": 143,
                     "end": 143
                   }
                 }
@@ -734,8 +916,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare",
               "message": {
                 "id": "comparingNullableToFalse",
                 "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
@@ -747,27 +927,15 @@
               },
               "fixes": [
                 {
-                  "text": "varTrueOrFalseOrUndefined",
-                  "range": {
-                    "end": 168,
-                    "pos": 133
-                  }
-                },
-                {
-                  "text": "(",
+                  "text": "(varTrueOrFalseOrUndefined ?? true)",
                   "range": {
                     "pos": 133,
-                    "end": 133
-                  }
-                },
-                {
-                  "text": " ?? true)",
-                  "range": {
-                    "pos": 168,
                     "end": 168
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
             }
           ]
         },
@@ -777,7 +945,7 @@
           "Skip": false,
           "FileName": "",
           "Output": [
-            "\n        declare const varBoolean: boolean;\n        if ( varBoolean) {\n        }\n      "
+            "\n        declare const varBoolean: boolean;\n        if (varBoolean) {\n        }\n      "
           ],
           "Errors": [
             {
@@ -795,7 +963,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-unnecessary-boolean-literal-compare",
               "message": {
                 "id": "negated",
@@ -808,13 +975,14 @@
               },
               "fixes": [
                 {
-                  "text": " varBoolean",
+                  "text": "varBoolean",
                   "range": {
                     "pos": 56,
                     "end": 76
                   }
                 }
-              ]
+              ],
+              "kind": 0
             }
           ]
         },
@@ -824,7 +992,7 @@
           "Skip": false,
           "FileName": "",
           "Output": [
-            "\n        declare const varBoolean: boolean;\n        if (! varBoolean) {\n        }\n      "
+            "\n        declare const varBoolean: boolean;\n        if (!varBoolean) {\n        }\n      "
           ],
           "Errors": [
             {
@@ -855,7 +1023,7 @@
               },
               "fixes": [
                 {
-                  "text": " varBoolean",
+                  "text": "varBoolean",
                   "range": {
                     "pos": 56,
                     "end": 75
@@ -896,6 +1064,13 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 38,
                 "end": 68
@@ -911,18 +1086,11 @@
                 {
                   "text": "!",
                   "range": {
-                    "pos": 38,
-                    "end": 38
+                    "end": 38,
+                    "pos": 38
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare",
-              "message": {
-                "id": "direct",
-                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
-              },
-              "file_path": "file.ts"
+              ]
             }
           ]
         },
@@ -932,7 +1100,7 @@
           "Skip": false,
           "FileName": "",
           "Output": [
-            "\n        declare const x;\n        if (! (x instanceof Error)) {\n        }\n      "
+            "\n        declare const x;\n        if (!(x instanceof Error)) {\n        }\n      "
           ],
           "Errors": [
             {
@@ -963,10 +1131,10 @@
               },
               "fixes": [
                 {
-                  "text": " (x instanceof Error)",
+                  "text": "(x instanceof Error)",
                   "range": {
-                    "pos": 38,
-                    "end": 68
+                    "end": 68,
+                    "pos": 38
                   }
                 },
                 {
@@ -1004,6 +1172,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-unnecessary-boolean-literal-compare",
               "message": {
                 "id": "direct",
                 "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
@@ -1015,36 +1184,14 @@
               },
               "fixes": [
                 {
-                  "text": "x instanceof Error",
+                  "text": "!(x instanceof Error)",
                   "range": {
                     "pos": 38,
-                    "end": 66
-                  }
-                },
-                {
-                  "text": "!",
-                  "range": {
-                    "pos": 38,
-                    "end": 38
-                  }
-                },
-                {
-                  "text": "(",
-                  "range": {
-                    "pos": 38,
-                    "end": 38
-                  }
-                },
-                {
-                  "text": ")",
-                  "range": {
-                    "pos": 66,
                     "end": 66
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare"
+              "kind": 0
             }
           ]
         },
@@ -1078,31 +1225,10 @@
               },
               "fixes": [
                 {
-                  "text": "typeof x === 'string'",
+                  "text": "!(typeof x === 'string')",
                   "range": {
                     "pos": 38,
                     "end": 69
-                  }
-                },
-                {
-                  "text": "!",
-                  "range": {
-                    "pos": 38,
-                    "end": 38
-                  }
-                },
-                {
-                  "text": "(",
-                  "range": {
-                    "pos": 38,
-                    "end": 38
-                  }
-                },
-                {
-                  "text": ")",
-                  "range": {
-                    "end": 69,
-                    "pos": 69
                   }
                 }
               ],
@@ -1140,47 +1266,26 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
+              "range": {
+                "end": 68,
+                "pos": 38
+              },
+              "fixes": [
+                {
+                  "text": "!(x instanceof Error)",
+                  "range": {
+                    "pos": 38,
+                    "end": 68
+                  }
+                }
+              ],
               "kind": 0,
               "rule": "no-unnecessary-boolean-literal-compare",
               "message": {
                 "id": "direct",
                 "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 38,
-                "end": 68
-              },
-              "fixes": [
-                {
-                  "text": "x instanceof Error",
-                  "range": {
-                    "pos": 38,
-                    "end": 68
-                  }
-                },
-                {
-                  "text": "!",
-                  "range": {
-                    "pos": 38,
-                    "end": 38
-                  }
-                },
-                {
-                  "text": "(",
-                  "range": {
-                    "pos": 38,
-                    "end": 38
-                  }
-                },
-                {
-                  "text": ")",
-                  "range": {
-                    "pos": 68,
-                    "end": 68
-                  }
-                }
-              ]
+              }
             }
           ]
         },
@@ -1190,7 +1295,7 @@
           "Skip": false,
           "FileName": "",
           "Output": [
-            "\n        declare const x;\n        if (!( x instanceof Error)) {\n        }\n      "
+            "\n        declare const x;\n        if (!(x instanceof Error)) {\n        }\n      "
           ],
           "Errors": [
             {
@@ -1208,6 +1313,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-unnecessary-boolean-literal-compare",
               "message": {
                 "id": "direct",
                 "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
@@ -1219,36 +1325,14 @@
               },
               "fixes": [
                 {
-                  "text": " x instanceof Error",
+                  "text": "!(x instanceof Error)",
                   "range": {
                     "pos": 38,
-                    "end": 68
-                  }
-                },
-                {
-                  "text": "!",
-                  "range": {
-                    "pos": 38,
-                    "end": 38
-                  }
-                },
-                {
-                  "text": "(",
-                  "range": {
-                    "end": 38,
-                    "pos": 38
-                  }
-                },
-                {
-                  "text": ")",
-                  "range": {
-                    "pos": 68,
                     "end": 68
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare"
+              "kind": 0
             }
           ]
         },
@@ -1276,17 +1360,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare",
-              "message": {
-                "id": "negated",
-                "description": "This expression unnecessarily compares a boolean value to a boolean instead of negating it."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 58,
-                "end": 78
-              },
               "fixes": [
                 {
                   "text": "varBoolean",
@@ -1302,7 +1375,18 @@
                     "end": 56
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "negated",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of negating it."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 78,
+                "pos": 58
+              }
             }
           ]
         },
@@ -1330,6 +1414,13 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 58,
                 "end": 78
@@ -1342,14 +1433,7 @@
                     "end": 79
                   }
                 }
-              ],
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare",
-              "message": {
-                "id": "direct",
-                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
-              },
-              "file_path": "file.ts"
+              ]
             }
           ]
         },
@@ -1377,8 +1461,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare",
               "message": {
                 "id": "direct",
                 "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
@@ -1396,7 +1478,9 @@
                     "end": 95
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
             }
           ]
         },
@@ -1424,32 +1508,15 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 56,
+                "end": 92
+              },
               "fixes": [
                 {
-                  "text": "varBoolean instanceof Event",
+                  "text": "!(varBoolean instanceof Event)",
                   "range": {
                     "pos": 56,
-                    "end": 92
-                  }
-                },
-                {
-                  "text": "!",
-                  "range": {
-                    "pos": 56,
-                    "end": 56
-                  }
-                },
-                {
-                  "text": "(",
-                  "range": {
-                    "pos": 56,
-                    "end": 56
-                  }
-                },
-                {
-                  "text": ")",
-                  "range": {
-                    "pos": 92,
                     "end": 92
                   }
                 }
@@ -1460,11 +1527,7 @@
                 "id": "direct",
                 "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 56,
-                "end": 92
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1492,8 +1555,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare",
               "message": {
                 "id": "negated",
                 "description": "This expression unnecessarily compares a boolean value to a boolean instead of negating it."
@@ -1518,7 +1579,9 @@
                     "end": 56
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
             }
           ]
         },
@@ -1546,14 +1609,15 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-unnecessary-boolean-literal-compare",
               "message": {
                 "id": "direct",
                 "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
               },
               "file_path": "file.ts",
               "range": {
-                "end": 89,
-                "pos": 58
+                "pos": 58,
+                "end": 89
               },
               "fixes": [
                 {
@@ -1564,8 +1628,7 @@
                   }
                 }
               ],
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare"
+              "kind": 0
             }
           ]
         },
@@ -1647,6 +1710,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-unnecessary-boolean-literal-compare",
               "message": {
                 "id": "direct",
@@ -1665,8 +1729,7 @@
                     "end": 124
                   }
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -1694,13 +1757,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare",
-              "message": {
-                "id": "negated",
-                "description": "This expression unnecessarily compares a boolean value to a boolean instead of negating it."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 104,
                 "end": 127
@@ -1709,8 +1765,8 @@
                 {
                   "text": "someCondition",
                   "range": {
-                    "pos": 102,
-                    "end": 128
+                    "end": 128,
+                    "pos": 102
                   }
                 },
                 {
@@ -1720,7 +1776,14 @@
                     "end": 102
                   }
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "negated",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of negating it."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1748,7 +1811,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
               "range": {
                 "pos": 104,
                 "end": 137
@@ -1764,8 +1826,8 @@
                 {
                   "text": "!",
                   "range": {
-                    "end": 102,
-                    "pos": 102
+                    "pos": 102,
+                    "end": 102
                   }
                 }
               ],
@@ -1774,7 +1836,8 @@
               "message": {
                 "id": "negated",
                 "description": "This expression unnecessarily compares a boolean value to a boolean instead of negating it."
-              }
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1800,6 +1863,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
               "message": {
                 "id": "noStrictNullCheck",
                 "description": "This rule requires the `strictNullChecks` compiler option to be turned on to function correctly."
@@ -1808,9 +1873,7 @@
               "range": {
                 "pos": 0,
                 "end": 0
-              },
-              "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare"
+              }
             }
           ]
         },
@@ -1820,7 +1883,7 @@
           "Skip": false,
           "FileName": "",
           "Output": [
-            "\n        function check(foo: boolean | null | undefined, func: (value?: true) => boolean): boolean {\n          if (func() ||  foo) {}\n          const conjunction = (!!foo) && func(foo);\n          const negated = (!!foo);\n          if (((!!foo)) ?? func()) {}\n          return (!!foo);\n        }\n      "
+            "\n        function check(foo: boolean | null | undefined, func: (value?: true) => boolean): boolean {\n          if (func() || foo) {}\n          const conjunction = (!!foo) && func(foo);\n          const negated = (!!foo);\n          if (((!!foo)) ?? func()) {}\n          return (!!foo);\n        }\n      "
           ],
           "Errors": [
             {
@@ -1873,18 +1936,13 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "comparingNullableToTrueDirect",
-                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 125,
                 "end": 137
               },
               "fixes": [
                 {
-                  "text": " foo",
+                  "text": "foo",
                   "range": {
                     "pos": 125,
                     "end": 137
@@ -1892,14 +1950,14 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare"
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts"
             },
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 172,
-                "end": 184
-              },
               "fixes": [
                 {
                   "text": "(!!foo)",
@@ -1914,13 +1972,14 @@
               "message": {
                 "id": "comparingNullableToTrueDirect",
                 "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 172,
+                "end": 184
               }
             },
             {
-              "message": {
-                "id": "comparingNullableToTrueNegated",
-                "description": "This expression unnecessarily compares a nullable boolean value to true instead of negating it."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 227,
@@ -1936,9 +1995,18 @@
                 }
               ],
               "kind": 0,
-              "rule": "no-unnecessary-boolean-literal-compare"
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueNegated",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of negating it."
+              }
             },
             {
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 257,
                 "end": 269
@@ -1949,6 +2017,3951 @@
                   "range": {
                     "pos": 257,
                     "end": 269
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 314,
+                "pos": 302
+              },
+              "fixes": [
+                {
+                  "text": "(!!foo)",
+                  "range": {
+                    "end": 314,
+                    "pos": 302
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: boolean;\n// @ts-expect-error intentional\na === true ? undeclaredVar : 0;\n\n// hello\na === false;\n\nfunction f(b: boolean) { return /* keep once */ b === true; }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: boolean;\n// @ts-expect-error intentional\na ? undeclaredVar : 0;\n\n// hello\n!a;\n\nfunction f(b: boolean) { return /* keep once */ b; }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 59,
+                "end": 69
+              },
+              "fixes": [
+                {
+                  "text": "a",
+                  "range": {
+                    "pos": 59,
+                    "end": 69
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 101,
+                "end": 112
+              },
+              "fixes": [
+                {
+                  "text": "a",
+                  "range": {
+                    "pos": 101,
+                    "end": 112
+                  }
+                },
+                {
+                  "text": "!",
+                  "range": {
+                    "pos": 101,
+                    "end": 101
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 163,
+                "end": 173
+              },
+              "fixes": [
+                {
+                  "text": "b",
+                  "range": {
+                    "pos": 163,
+                    "end": 173
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: boolean | undefined;\n// @ts-expect-error intentional\nconst x: number = a === true;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: boolean | undefined;\n// @ts-expect-error intentional\nconst x: number = (!!a);\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 89,
+                "end": 99
+              },
+              "fixes": [
+                {
+                  "text": "(!!a)",
+                  "range": {
+                    "pos": 89,
+                    "end": 99
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: boolean | undefined;\n// hello\nconst x = a !== false;\n// world\nconst y = a === false;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: boolean | undefined;\n// hello\nconst x = (a ?? true);\n// world\nconst y = !(a ?? true);\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": false,
+            "allowComparingNullableBooleansToTrue": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 58,
+                "end": 69
+              },
+              "fixes": [
+                {
+                  "text": "(a ?? true)",
+                  "range": {
+                    "pos": 58,
+                    "end": 69
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              }
+            },
+            {
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 101,
+                "pos": 90
+              },
+              "fixes": [
+                {
+                  "text": "!(a ?? true)",
+                  "range": {
+                    "pos": 90,
+                    "end": 101
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: number, b: number, c: boolean;\nconst r1 = c === !(a == b === false);\nconst r2 = typeof !(a < b === false);\nconst r3 = +!(a < b === false);\nconst r4 = void !(a < b === false);\nconst r5 = !(a == b === false) as unknown;\ndeclare const o: unknown;\nconst r6 = typeof !(o instanceof Date === false);\nasync function f(x: number, y: number) { return await !(x < y === false); }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: number, b: number, c: boolean;\nconst r1 = c === (a == b);\nconst r2 = typeof (a < b);\nconst r3 = +(a < b);\nconst r4 = void (a < b);\nconst r5 = (a == b) as unknown;\ndeclare const o: unknown;\nconst r6 = typeof (o instanceof Date);\nasync function f(x: number, y: number) { return await (x < y); }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 68,
+                "end": 84
+              },
+              "fixes": [
+                {
+                  "text": "(a == b)",
+                  "range": {
+                    "pos": 66,
+                    "end": 85
+                  }
+                }
+              ]
+            },
+            {
+              "range": {
+                "pos": 107,
+                "end": 122
+              },
+              "fixes": [
+                {
+                  "text": "(a < b)",
+                  "range": {
+                    "pos": 105,
+                    "end": 123
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 139,
+                "end": 154
+              },
+              "fixes": [
+                {
+                  "text": "(a < b)",
+                  "range": {
+                    "pos": 137,
+                    "end": 155
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 175,
+                "end": 190
+              },
+              "fixes": [
+                {
+                  "text": "(a < b)",
+                  "range": {
+                    "pos": 173,
+                    "end": 191
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              }
+            },
+            {
+              "fixes": [
+                {
+                  "text": "(a == b)",
+                  "range": {
+                    "pos": 204,
+                    "end": 223
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 206,
+                "end": 222
+              }
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 282,
+                "end": 309
+              },
+              "fixes": [
+                {
+                  "text": "(o instanceof Date)",
+                  "range": {
+                    "pos": 280,
+                    "end": 310
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              }
+            },
+            {
+              "fixes": [
+                {
+                  "text": "(x < y)",
+                  "range": {
+                    "pos": 366,
+                    "end": 384
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 368,
+                "end": 383
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: number, b: number, c: boolean, obj: object, u: unknown;\nconst r1 = !(a == b === false) satisfies unknown;\nconst r2 = !!(a < b === false);\n// @ts-expect-error testing exponentiation precedence\nconst r3 = 2 ** !(a < b === false);\nconst r4 = '' + !(a < b === false);\nconst r5 = <unknown>!(a < b === false);\nconst r6 = typeof !(u as boolean === false);\nconst r7 = !(a < b === false) && c;\nconst r8 = typeof !(c === false);\nconst r9 = typeof!(c === false);\nconst r10 = !(c === false)as unknown;\nconst r11 = !(c !== false)as unknown;\nfor (let x = !('a' in obj === false); ;) {}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: number, b: number, c: boolean, obj: object, u: unknown;\nconst r1 = (a == b) satisfies unknown;\nconst r2 = !(a < b);\n// @ts-expect-error testing exponentiation precedence\nconst r3 = 2 ** (a < b);\nconst r4 = '' + (a < b);\nconst r5 = <unknown>(a < b);\nconst r6 = typeof (u as boolean);\nconst r7 = a < b && c;\nconst r8 = typeof c;\nconst r9 = typeof c;\nconst r10 = c as unknown;\nconst r11 = !c as unknown;\nfor (let x = ('a' in obj); ;) {}\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "negated",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "(a == b)",
+                  "range": {
+                    "pos": 85,
+                    "end": 104
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 87,
+                "end": 103
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 138,
+                "end": 153
+              },
+              "fixes": [
+                {
+                  "text": "(a < b)",
+                  "range": {
+                    "pos": 136,
+                    "end": 154
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 228,
+                "end": 243
+              },
+              "fixes": [
+                {
+                  "text": "(a < b)",
+                  "range": {
+                    "pos": 226,
+                    "end": 244
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 264,
+                "end": 279
+              },
+              "fixes": [
+                {
+                  "text": "(a < b)",
+                  "range": {
+                    "pos": 262,
+                    "end": 280
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 304,
+                "end": 319
+              },
+              "fixes": [
+                {
+                  "text": "(a < b)",
+                  "range": {
+                    "pos": 302,
+                    "end": 320
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 342,
+                "end": 364
+              },
+              "fixes": [
+                {
+                  "text": "(u as boolean)",
+                  "range": {
+                    "pos": 340,
+                    "end": 365
+                  }
+                }
+              ]
+            },
+            {
+              "fixes": [
+                {
+                  "text": "a < b",
+                  "range": {
+                    "end": 396,
+                    "pos": 378
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 395,
+                "pos": 380
+              }
+            },
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 423,
+                "end": 434
+              },
+              "fixes": [
+                {
+                  "text": "c",
+                  "range": {
+                    "pos": 421,
+                    "end": 435
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 456,
+                "end": 467
+              },
+              "fixes": [
+                {
+                  "text": " c",
+                  "range": {
+                    "pos": 454,
+                    "end": 468
+                  }
+                }
+              ]
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 484,
+                "end": 495
+              },
+              "fixes": [
+                {
+                  "text": "c ",
+                  "range": {
+                    "pos": 482,
+                    "end": 496
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              }
+            },
+            {
+              "range": {
+                "pos": 522,
+                "end": 533
+              },
+              "fixes": [
+                {
+                  "text": "c ",
+                  "range": {
+                    "pos": 520,
+                    "end": 534
+                  }
+                },
+                {
+                  "text": "!",
+                  "range": {
+                    "pos": 520,
+                    "end": 520
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "negated",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of negating it."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 581,
+                "pos": 561
+              },
+              "fixes": [
+                {
+                  "text": "('a' in obj)",
+                  "range": {
+                    "pos": 559,
+                    "end": 582
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: boolean | undefined;\nconst x = 1\na === true\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: boolean | undefined;\nconst x = 1\n!!a\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 51,
+                "end": 61
+              },
+              "fixes": [
+                {
+                  "text": "!!a",
+                  "range": {
+                    "pos": 51,
+                    "end": 61
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: boolean | undefined;\nconst x = 1\n!(a !== true)\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: boolean | undefined;\nconst x = 1\n!!a\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToTrueNegated",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 53,
+                "end": 63
+              },
+              "fixes": [
+                {
+                  "text": "!!a",
+                  "range": {
+                    "pos": 51,
+                    "end": 64
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueNegated",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of negating it."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: boolean | undefined;\nconst x = 1\na !== false\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: boolean | undefined;\nconst x = 1\na ?? true\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": false,
+            "allowComparingNullableBooleansToTrue": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "a ?? true",
+                  "range": {
+                    "pos": 51,
+                    "end": 62
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 51,
+                "end": 62
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: boolean | undefined;\ndeclare function bar(): void;\nconst x = 1\na === true && bar()\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: boolean | undefined;\ndeclare function bar(): void;\nconst x = 1\n;(!!a) && bar()\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 81,
+                "end": 91
+              },
+              "fixes": [
+                {
+                  "text": ";(!!a)",
+                  "range": {
+                    "pos": 81,
+                    "end": 91
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: boolean | undefined;\ndeclare function bar(): void;\nconst x = 1\na !== false && bar()\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: boolean | undefined;\ndeclare function bar(): void;\nconst x = 1\n;(a ?? true) && bar()\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": false,
+            "allowComparingNullableBooleansToTrue": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 81,
+                "end": 92
+              },
+              "fixes": [
+                {
+                  "text": ";(a ?? true)",
+                  "range": {
+                    "pos": 81,
+                    "end": 92
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: boolean | undefined;\ndeclare function bar(): void;\nconst x = 1;\na !== false && bar()\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: boolean | undefined;\ndeclare function bar(): void;\nconst x = 1;\n(a ?? true) && bar()\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": false,
+            "allowComparingNullableBooleansToTrue": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 82,
+                "end": 93
+              },
+              "fixes": [
+                {
+                  "text": "(a ?? true)",
+                  "range": {
+                    "pos": 82,
+                    "end": 93
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const cond: boolean, a: boolean | undefined;\ndeclare function bar(): void;\nconst x = 1\nif (cond)\n  a !== false && bar()\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const cond: boolean, a: boolean | undefined;\ndeclare function bar(): void;\nconst x = 1\nif (cond)\n  (a ?? true) && bar()\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": false,
+            "allowComparingNullableBooleansToTrue": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 108,
+                "end": 119
+              },
+              "fixes": [
+                {
+                  "text": "(a ?? true)",
+                  "range": {
+                    "pos": 108,
+                    "end": 119
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: number, b: number, flag: boolean;\nconst x = 1\n!(a == b === false) as unknown\nconst y = 2\ntrue === (flag)\nconst z = 3\ntrue === +a < 0\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: number, b: number, flag: boolean;\nconst x = 1\n;(a == b) as unknown\nconst y = 2\n;(flag)\nconst z = 3\n;+a < 0\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": ";(a == b)",
+                  "range": {
+                    "pos": 64,
+                    "end": 83
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 66,
+                "end": 82
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 122,
+                "pos": 107
+              },
+              "fixes": [
+                {
+                  "text": ";(flag)",
+                  "range": {
+                    "pos": 107,
+                    "end": 122
+                  }
+                }
+              ]
+            },
+            {
+              "range": {
+                "pos": 135,
+                "end": 150
+              },
+              "fixes": [
+                {
+                  "text": ";+a < 0",
+                  "range": {
+                    "pos": 135,
+                    "end": 150
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction f1<T extends boolean>(x: T | undefined) {\n  return x === true;\n}\nfunction f2<T extends boolean>(x: T | null) {\n  if (x !== true) {}\n}\nfunction f3<T extends boolean | undefined>(x: T | null) {\n  return x === true;\n}\nfunction f4<T extends boolean, U extends T>(x: U | undefined) {\n  if (x === true) {}\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\nfunction f1<T extends boolean>(x: T | undefined) {\n  return (!!x);\n}\nfunction f2<T extends boolean>(x: T | null) {\n  if (!x) {}\n}\nfunction f3<T extends boolean | undefined>(x: T | null) {\n  return (!!x);\n}\nfunction f4<T extends boolean, U extends T>(x: U | undefined) {\n  if (x) {}\n}\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToTrueNegated",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 61,
+                "end": 71
+              },
+              "fixes": [
+                {
+                  "text": "(!!x)",
+                  "range": {
+                    "pos": 61,
+                    "end": 71
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueNegated",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of negating it."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 127,
+                "end": 137
+              },
+              "fixes": [
+                {
+                  "text": "x",
+                  "range": {
+                    "pos": 127,
+                    "end": 137
+                  }
+                },
+                {
+                  "text": "!",
+                  "range": {
+                    "pos": 127,
+                    "end": 127
+                  }
+                }
+              ]
+            },
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 211,
+                "end": 221
+              },
+              "fixes": [
+                {
+                  "text": "(!!x)",
+                  "range": {
+                    "pos": 211,
+                    "end": 221
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 295,
+                "end": 305
+              },
+              "fixes": [
+                {
+                  "text": "x",
+                  "range": {
+                    "end": 305,
+                    "pos": 295
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction f1<T extends boolean>(x: T | undefined) {\n  return x === false;\n}\nfunction f2<T extends boolean>(x: T | null) {\n  return x !== false;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\nfunction f1<T extends boolean>(x: T | undefined) {\n  return !(x ?? true);\n}\nfunction f2<T extends boolean>(x: T | null) {\n  return (x ?? true);\n}\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": false,
+            "allowComparingNullableBooleansToTrue": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 61,
+                "end": 72
+              },
+              "fixes": [
+                {
+                  "text": "!(x ?? true)",
+                  "range": {
+                    "pos": 61,
+                    "end": 72
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            },
+            {
+              "range": {
+                "pos": 131,
+                "end": 142
+              },
+              "fixes": [
+                {
+                  "text": "(x ?? true)",
+                  "range": {
+                    "pos": 131,
+                    "end": 142
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction f<T extends boolean, U extends boolean>(x: T | U) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\nfunction f<T extends boolean, U extends boolean>(x: T | U) {\n  return x;\n}\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "x",
+                  "range": {
+                    "pos": 71,
+                    "end": 81
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 71,
+                "end": 81
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction f<T extends never>(x: T | boolean) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\nfunction f<T extends never>(x: T | boolean) {\n  return x;\n}\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 56,
+                "end": 66
+              },
+              "fixes": [
+                {
+                  "text": "x",
+                  "range": {
+                    "pos": 56,
+                    "end": 66
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction f1<T extends boolean>(x: T | null | undefined) {\n  return x === true;\n}\nfunction f2<T extends true>(x: T | undefined) {\n  return x === true;\n}\nfunction f3<T extends boolean, U extends T | null>(x: U | undefined) {\n  return x === true;\n}\nfunction f4<T extends undefined>(x: T | boolean) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\nfunction f1<T extends boolean>(x: T | null | undefined) {\n  return (!!x);\n}\nfunction f2<T extends true>(x: T | undefined) {\n  return (!!x);\n}\nfunction f3<T extends boolean, U extends T | null>(x: U | undefined) {\n  return (!!x);\n}\nfunction f4<T extends undefined>(x: T | boolean) {\n  return (!!x);\n}\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 68,
+                "end": 78
+              },
+              "fixes": [
+                {
+                  "text": "(!!x)",
+                  "range": {
+                    "end": 78,
+                    "pos": 68
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            },
+            {
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 139,
+                "end": 149
+              },
+              "fixes": [
+                {
+                  "text": "(!!x)",
+                  "range": {
+                    "pos": 139,
+                    "end": 149
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 233,
+                "end": 243
+              },
+              "fixes": [
+                {
+                  "text": "(!!x)",
+                  "range": {
+                    "pos": 233,
+                    "end": 243
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 317,
+                "pos": 307
+              },
+              "fixes": [
+                {
+                  "text": "(!!x)",
+                  "range": {
+                    "pos": 307,
+                    "end": 317
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\nfunction f<T extends boolean>(x: T | undefined) {\n  return x === true;\n}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\nfunction f<T extends boolean>(x: T | undefined) {\n  return x;\n}\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "noStrictNullCheck",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "tsconfig.unstrict.json",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "noStrictNullCheck",
+                "description": "This rule requires the `strictNullChecks` compiler option to be turned on to function correctly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 0,
+                "end": 0
+              },
+              "kind": 0
+            },
+            {
+              "range": {
+                "pos": 60,
+                "end": 70
+              },
+              "fixes": [
+                {
+                  "text": "x",
+                  "range": {
+                    "pos": 60,
+                    "end": 70
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: number, b: number, c: boolean, cond: boolean, maybeBool: boolean | undefined;\ndeclare const obj: { a?: boolean };\ndeclare const p: Promise<boolean>;\ndeclare function sideEffect(): void;\nlet assigned: boolean;\nassigned = !(a < b === false);\nconst r1 = maybeBool ?? !(a < b === false);\nconst r2 = !(a < b === false) || c;\nconst r3 = !(a < b === false) ? 1 : 2;\nconst r4 = cond ? !(a < b === false) : false;\nconst r5 = (sideEffect(), !(a < b === false));\nconst r6 = (!(c === false))?.toString();\nconst r7 = new Boolean(!(a < b === false));\n// @ts-expect-error testing delete operand precedence\nconst r8 = delete !(a < b === false);\nconst r9 = typeof !(!c === false);\nconst r10 = typeof !(delete obj.a === false);\n// @ts-expect-error testing exponentiation precedence\nconst r11 = (!(c === false)) ** 2;\nfunction* gen(x: number, y: number) { yield !(x < y === false); }\nasync function af() { return typeof !(await p === false); }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: number, b: number, c: boolean, cond: boolean, maybeBool: boolean | undefined;\ndeclare const obj: { a?: boolean };\ndeclare const p: Promise<boolean>;\ndeclare function sideEffect(): void;\nlet assigned: boolean;\nassigned = a < b;\nconst r1 = maybeBool ?? a < b;\nconst r2 = a < b || c;\nconst r3 = a < b ? 1 : 2;\nconst r4 = cond ? a < b : false;\nconst r5 = (sideEffect(), a < b);\nconst r6 = (c)?.toString();\nconst r7 = new Boolean(a < b);\n// @ts-expect-error testing delete operand precedence\nconst r8 = delete (a < b);\nconst r9 = typeof !c;\nconst r10 = typeof delete obj.a;\n// @ts-expect-error testing exponentiation precedence\nconst r11 = (c) ** 2;\nfunction* gen(x: number, y: number) { yield x < y; }\nasync function af() { return typeof await p; }\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 240,
+                "end": 255
+              },
+              "fixes": [
+                {
+                  "text": "a < b",
+                  "range": {
+                    "pos": 238,
+                    "end": 256
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 284,
+                "end": 299
+              },
+              "fixes": [
+                {
+                  "text": "a < b",
+                  "range": {
+                    "pos": 282,
+                    "end": 300
+                  }
+                }
+              ]
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 315,
+                "end": 330
+              },
+              "fixes": [
+                {
+                  "text": "a < b",
+                  "range": {
+                    "pos": 313,
+                    "end": 331
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              }
+            },
+            {
+              "fixes": [
+                {
+                  "text": "a < b",
+                  "range": {
+                    "pos": 349,
+                    "end": 367
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 351,
+                "end": 366
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 397,
+                "end": 412
+              },
+              "fixes": [
+                {
+                  "text": "a < b",
+                  "range": {
+                    "pos": 395,
+                    "end": 413
+                  }
+                }
+              ]
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 451,
+                "end": 466
+              },
+              "fixes": [
+                {
+                  "text": "a < b",
+                  "range": {
+                    "pos": 449,
+                    "end": 467
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 484,
+                "end": 495
+              },
+              "fixes": [
+                {
+                  "text": "c",
+                  "range": {
+                    "pos": 482,
+                    "end": 496
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 536,
+                "end": 551
+              },
+              "fixes": [
+                {
+                  "text": "a < b",
+                  "range": {
+                    "end": 552,
+                    "pos": 534
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 629,
+                "end": 644
+              },
+              "fixes": [
+                {
+                  "text": "(a < b)",
+                  "range": {
+                    "pos": 627,
+                    "end": 645
+                  }
+                }
+              ]
+            },
+            {
+              "range": {
+                "pos": 667,
+                "end": 679
+              },
+              "fixes": [
+                {
+                  "text": "!c",
+                  "range": {
+                    "end": 680,
+                    "pos": 665
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "fixes": [
+                {
+                  "text": "delete obj.a",
+                  "range": {
+                    "pos": 701,
+                    "end": 726
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 703,
+                "end": 725
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 797,
+                "end": 808
+              },
+              "fixes": [
+                {
+                  "text": "c",
+                  "range": {
+                    "pos": 795,
+                    "end": 809
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 863,
+                "end": 878
+              },
+              "fixes": [
+                {
+                  "text": "x < y",
+                  "range": {
+                    "pos": 861,
+                    "end": 879
+                  }
+                }
+              ]
+            },
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 938,
+                "pos": 921
+              },
+              "fixes": [
+                {
+                  "text": "await p",
+                  "range": {
+                    "pos": 919,
+                    "end": 939
+                  }
+                }
+              ],
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const c: boolean, obj: object;\ndeclare function fn(x: boolean): boolean;\nfor (const k = !('a' in obj === false); ;) {}\nfor (!('a' in obj === false); ;) {}\nfor (let x = !('a' in obj === c === false); ;) {}\nfor (let x = !(c === 'a' in obj === false); ;) {}\nfor (let x = !('a' in obj as boolean === false); ;) {}\nfor (let x = !('a' in obj satisfies boolean === false); ;) {}\nfor (let f = () => !('a' in obj === false); ;) {}\nfor (let x = [!('a' in obj === false)]; ;) {}\nfor (let x = c ? false : !('a' in obj === false); ;) {}\nfor (let x = !(('a' in obj) === false); ;) {}\nfor (let x = !(c === false); ;) {}\nfor (; !('a' in obj === false); ) {}\nfor (let x = fn(!('a' in obj === false)); ;) {}\nfor (let x = { k: !('a' in obj === false) }; ;) {}\nfor (let x = c ? !('a' in obj === false) : false; ;) {}\nfor (let f = () => { return !('a' in obj === false); }; ;) {}\nfor (let s = `${!('a' in obj === false)}`; ;) {}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const c: boolean, obj: object;\ndeclare function fn(x: boolean): boolean;\nfor (const k = ('a' in obj); ;) {}\nfor (('a' in obj); ;) {}\nfor (let x = ('a' in obj === c); ;) {}\nfor (let x = (c === 'a' in obj); ;) {}\nfor (let x = ('a' in obj as boolean); ;) {}\nfor (let x = ('a' in obj satisfies boolean); ;) {}\nfor (let f = () => ('a' in obj); ;) {}\nfor (let x = [('a' in obj)]; ;) {}\nfor (let x = c ? false : ('a' in obj); ;) {}\nfor (let x = ('a' in obj); ;) {}\nfor (let x = c; ;) {}\nfor (; 'a' in obj; ) {}\nfor (let x = fn('a' in obj); ;) {}\nfor (let x = { k: 'a' in obj }; ;) {}\nfor (let x = c ? 'a' in obj : false; ;) {}\nfor (let f = () => { return 'a' in obj; }; ;) {}\nfor (let s = `${'a' in obj}`; ;) {}\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 99,
+                "end": 119
+              },
+              "fixes": [
+                {
+                  "text": "('a' in obj)",
+                  "range": {
+                    "pos": 97,
+                    "end": 120
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            },
+            {
+              "range": {
+                "pos": 135,
+                "end": 155
+              },
+              "fixes": [
+                {
+                  "text": "('a' in obj)",
+                  "range": {
+                    "pos": 133,
+                    "end": 156
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "end": 205,
+                "pos": 179
+              },
+              "fixes": [
+                {
+                  "text": "('a' in obj === c)",
+                  "range": {
+                    "pos": 177,
+                    "end": 206
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              }
+            },
+            {
+              "fixes": [
+                {
+                  "text": "(c === 'a' in obj)",
+                  "range": {
+                    "pos": 227,
+                    "end": 256
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 229,
+                "end": 255
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 279,
+                "end": 310
+              },
+              "fixes": [
+                {
+                  "text": "('a' in obj as boolean)",
+                  "range": {
+                    "end": 311,
+                    "pos": 277
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 334,
+                "end": 372
+              },
+              "fixes": [
+                {
+                  "text": "('a' in obj satisfies boolean)",
+                  "range": {
+                    "pos": 332,
+                    "end": 373
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 402,
+                "end": 422
+              },
+              "fixes": [
+                {
+                  "text": "('a' in obj)",
+                  "range": {
+                    "pos": 400,
+                    "end": 423
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 447,
+                "end": 467
+              },
+              "fixes": [
+                {
+                  "text": "('a' in obj)",
+                  "range": {
+                    "pos": 445,
+                    "end": 468
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 504,
+                "end": 524
+              },
+              "fixes": [
+                {
+                  "text": "('a' in obj)",
+                  "range": {
+                    "pos": 502,
+                    "end": 525
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 548,
+                "end": 570
+              },
+              "fixes": [
+                {
+                  "text": "('a' in obj)",
+                  "range": {
+                    "pos": 546,
+                    "end": 571
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 594,
+                "end": 605
+              },
+              "fixes": [
+                {
+                  "text": "c",
+                  "range": {
+                    "pos": 592,
+                    "end": 606
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 643,
+                "pos": 623
+              },
+              "fixes": [
+                {
+                  "text": "'a' in obj",
+                  "range": {
+                    "pos": 621,
+                    "end": 644
+                  }
+                }
+              ]
+            },
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 669,
+                "end": 689
+              },
+              "fixes": [
+                {
+                  "text": "'a' in obj",
+                  "range": {
+                    "pos": 667,
+                    "end": 690
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 739,
+                "pos": 719
+              },
+              "fixes": [
+                {
+                  "text": "'a' in obj",
+                  "range": {
+                    "pos": 717,
+                    "end": 740
+                  }
+                }
+              ]
+            },
+            {
+              "fixes": [
+                {
+                  "text": "'a' in obj",
+                  "range": {
+                    "pos": 767,
+                    "end": 790
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 769,
+                "end": 789
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 836,
+                "end": 856
+              },
+              "fixes": [
+                {
+                  "text": "'a' in obj",
+                  "range": {
+                    "end": 857,
+                    "pos": 834
+                  }
+                }
+              ]
+            },
+            {
+              "range": {
+                "end": 906,
+                "pos": 886
+              },
+              "fixes": [
+                {
+                  "text": "'a' in obj",
+                  "range": {
+                    "pos": 884,
+                    "end": 907
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const c: boolean, s: string, obj: object;\ndeclare let n: number;\ndeclare const \\u0061: boolean;\ndeclare function keep(x: boolean): void;\nfunction f1() { return!(c === false); }\nfunction f2() {\n  return\n  c === false;\n}\nfunction* g() { yield!(c === false); }\nconst r1 = void!(c === false);\n// @ts-expect-error testing in token separation\nconst r2 = !(c === false)in obj;\n// @ts-expect-error testing instanceof token separation\nconst r3 = !(c === false)instanceof Object;\nconst r4 = typeof!(\\u0061 === false);\n// @ts-expect-error testing slash token separation\nconst r5 = 1/!(/a/.test(s) === false);\nkeep(c<!(!--n === false));\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const c: boolean, s: string, obj: object;\ndeclare let n: number;\ndeclare const \\u0061: boolean;\ndeclare function keep(x: boolean): void;\nfunction f1() { return c; }\nfunction f2() {\n  return\n  !c;\n}\nfunction* g() { yield c; }\nconst r1 = void c;\n// @ts-expect-error testing in token separation\nconst r2 = c in obj;\n// @ts-expect-error testing instanceof token separation\nconst r3 = c instanceof Object;\nconst r4 = typeof \\u0061;\n// @ts-expect-error testing slash token separation\nconst r5 = 1/ /a/.test(s);\nkeep(c< !--n);\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 170,
+                "end": 181
+              },
+              "fixes": [
+                {
+                  "text": " c",
+                  "range": {
+                    "end": 182,
+                    "pos": 168
+                  }
+                }
+              ]
+            },
+            {
+              "range": {
+                "pos": 213,
+                "end": 224
+              },
+              "fixes": [
+                {
+                  "text": "c",
+                  "range": {
+                    "pos": 213,
+                    "end": 224
+                  }
+                },
+                {
+                  "text": "!",
+                  "range": {
+                    "pos": 213,
+                    "end": 213
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "range": {
+                "pos": 251,
+                "end": 262
+              },
+              "fixes": [
+                {
+                  "text": " c",
+                  "range": {
+                    "pos": 249,
+                    "end": 263
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 284,
+                "end": 295
+              },
+              "fixes": [
+                {
+                  "text": " c",
+                  "range": {
+                    "pos": 282,
+                    "end": 296
+                  }
+                }
+              ]
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 359,
+                "end": 370
+              },
+              "fixes": [
+                {
+                  "text": "c ",
+                  "range": {
+                    "pos": 357,
+                    "end": 371
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 448,
+                "end": 459
+              },
+              "fixes": [
+                {
+                  "text": "c ",
+                  "range": {
+                    "pos": 446,
+                    "end": 460
+                  }
+                }
+              ]
+            },
+            {
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 498,
+                "end": 514
+              },
+              "fixes": [
+                {
+                  "text": " \\u0061",
+                  "range": {
+                    "pos": 496,
+                    "end": 515
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 583,
+                "end": 604
+              },
+              "fixes": [
+                {
+                  "text": " /a/.test(s)",
+                  "range": {
+                    "pos": 581,
+                    "end": 605
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 616,
+                "end": 630
+              },
+              "fixes": [
+                {
+                  "text": " !--n",
+                  "range": {
+                    "pos": 614,
+                    "end": 631
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "declare const a: boolean;\na === true",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "declare const a: boolean;\na"
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 26,
+                "end": 36
+              },
+              "fixes": [
+                {
+                  "text": "a",
+                  "range": {
+                    "pos": 26,
+                    "end": 36
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare function dec(target: unknown, ctx: unknown): void;\nconst objBool = !({ a: true }.a === false);\n!({ a: true }.a === false);\nconst fn1 = () => !({ a: true }.a === false);\nconst fn2 = () => !({ a: true }.a === false) && true;\ntrue === function () { return true; }();\n!(async function f() {}.length === 0 === false);\ntrue === class { static a = true; }.a;\ntrue === @dec class { static a = true; }.a;\nconst x = 1\n!({ a: true }.a === false)\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare function dec(target: unknown, ctx: unknown): void;\nconst objBool = { a: true }.a;\n({ a: true }.a);\nconst fn1 = () => ({ a: true }.a);\nconst fn2 = () => ({ a: true }.a) && true;\n(function () { return true; }());\n(async function f() {}.length === 0);\n(class { static a = true; }.a);\n(@dec class { static a = true; }.a);\nconst x = 1\n;({ a: true }.a)\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 78,
+                "end": 101
+              },
+              "fixes": [
+                {
+                  "text": "{ a: true }.a",
+                  "range": {
+                    "pos": 76,
+                    "end": 102
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "range": {
+                "pos": 106,
+                "end": 129
+              },
+              "fixes": [
+                {
+                  "text": "({ a: true }.a)",
+                  "range": {
+                    "pos": 104,
+                    "end": 130
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 152,
+                "end": 175
+              },
+              "fixes": [
+                {
+                  "text": "({ a: true }.a)",
+                  "range": {
+                    "pos": 150,
+                    "end": 176
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 198,
+                "end": 221
+              },
+              "fixes": [
+                {
+                  "text": "({ a: true }.a)",
+                  "range": {
+                    "pos": 196,
+                    "end": 222
+                  }
+                }
+              ]
+            },
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 232,
+                "end": 271
+              },
+              "fixes": [
+                {
+                  "text": "(function () { return true; }())",
+                  "range": {
+                    "pos": 232,
+                    "end": 271
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 275,
+                "end": 319
+              },
+              "fixes": [
+                {
+                  "text": "(async function f() {}.length === 0)",
+                  "range": {
+                    "pos": 273,
+                    "end": 320
+                  }
+                }
+              ]
+            },
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 322,
+                "end": 359
+              },
+              "fixes": [
+                {
+                  "text": "(class { static a = true; }.a)",
+                  "range": {
+                    "pos": 322,
+                    "end": 359
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 361,
+                "end": 403
+              },
+              "fixes": [
+                {
+                  "text": "(@dec class { static a = true; }.a)",
+                  "range": {
+                    "pos": 361,
+                    "end": 403
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 419,
+                "end": 442
+              },
+              "fixes": [
+                {
+                  "text": ";({ a: true }.a)",
+                  "range": {
+                    "pos": 417,
+                    "end": 443
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const async: boolean;\ntrue === async\nfunction afterAsync() {}\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const async: boolean;\nasync\nfunction afterAsync() {}\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 31,
+                "end": 45
+              },
+              "fixes": [
+                {
+                  "text": "async",
+                  "range": {
+                    "pos": 31,
+                    "end": 45
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n// @ts-expect-error sloppy-mode identifier\ndeclare const let: boolean[];\n// @ts-expect-error sloppy-mode identifier\ntrue === let[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n// @ts-expect-error sloppy-mode identifier\ndeclare const let: boolean[];\n// @ts-expect-error sloppy-mode identifier\n(let[0]);\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "fixes": [
+                {
+                  "text": "(let[0])",
+                  "range": {
+                    "pos": 117,
+                    "end": 132
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 117,
+                "end": 132
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n// @ts-expect-error sloppy-mode identifier\ndeclare const let: (boolean | undefined)[];\n// @ts-expect-error sloppy-mode identifier\nfalse !== let[0];\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\n// @ts-expect-error sloppy-mode identifier\ndeclare const let: (boolean | undefined)[];\n// @ts-expect-error sloppy-mode identifier\n(let[0] ?? true);\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": false,
+            "allowComparingNullableBooleansToTrue": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 131,
+                "end": 147
+              },
+              "fixes": [
+                {
+                  "text": "(let[0] ?? true)",
+                  "range": {
+                    "pos": 131,
+                    "end": 147
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const cond: boolean, a: boolean | undefined;\nif (cond) {} else!(a === false)\nconst x = 1\nfalse !== { a }.a\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const cond: boolean, a: boolean | undefined;\nif (cond) {} else a ?? true\nconst x = 1\n;({ a }.a ?? true)\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": false,
+            "allowComparingNullableBooleansToTrue": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 73,
+                "end": 84
+              },
+              "fixes": [
+                {
+                  "text": " a ?? true",
+                  "range": {
+                    "pos": 71,
+                    "end": 85
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            },
+            {
+              "range": {
+                "pos": 98,
+                "end": 115
+              },
+              "fixes": [
+                {
+                  "text": ";({ a }.a ?? true)",
+                  "range": {
+                    "pos": 98,
+                    "end": 115
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const n: number, s: string, u: unknown, flag: boolean;\nfunction firstInBlock() {\n  true === (flag)\n}\nconst x1 = 1\ntrue === [0].includes(n)\nconst x2 = 2\ntrue === -n < 0\nconst x3 = 3\ntrue === /a/.test(s)\nconst x4 = 4\ntrue === `a`.includes('a')\nconst x5 = 5\ntrue === <boolean>u\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const n: number, s: string, u: unknown, flag: boolean;\nfunction firstInBlock() {\n  (flag)\n}\nconst x1 = 1\n;[0].includes(n)\nconst x2 = 2\n;-n < 0\nconst x3 = 3\n;/a/.test(s)\nconst x4 = 4\n;`a`.includes('a')\nconst x5 = 5\n;<boolean>u\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 92,
+                "end": 107
+              },
+              "fixes": [
+                {
+                  "text": "(flag)",
+                  "range": {
+                    "pos": 92,
+                    "end": 107
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 123,
+                "end": 147
+              },
+              "fixes": [
+                {
+                  "text": ";[0].includes(n)",
+                  "range": {
+                    "pos": 123,
+                    "end": 147
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 161,
+                "end": 176
+              },
+              "fixes": [
+                {
+                  "text": ";-n < 0",
+                  "range": {
+                    "pos": 161,
+                    "end": 176
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 190,
+                "end": 210
+              },
+              "fixes": [
+                {
+                  "text": ";/a/.test(s)",
+                  "range": {
+                    "end": 210,
+                    "pos": 190
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 224,
+                "end": 250
+              },
+              "fixes": [
+                {
+                  "text": ";`a`.includes('a')",
+                  "range": {
+                    "pos": 224,
+                    "end": 250
+                  }
+                }
+              ]
+            },
+            {
+              "fixes": [
+                {
+                  "text": ";<boolean>u",
+                  "range": {
+                    "pos": 264,
+                    "end": 283
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 264,
+                "end": 283
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const cond: boolean, a: boolean | undefined, u: unknown;\ndeclare function bar(): void;\nconst x = 1;\n(a === true)\nif (cond)\n  a === true && bar()\nlabel: a === true && bar()\nconst r = u as boolean | undefined === true;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const cond: boolean, a: boolean | undefined, u: unknown;\ndeclare function bar(): void;\nconst x = 1;\n((!!a))\nif (cond)\n  (!!a) && bar()\nlabel: (!!a) && bar()\nconst r = (!!(u as boolean | undefined));\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToTrueDirect",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": true,
+            "allowComparingNullableBooleansToTrue": false
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 110,
+                "end": 120
+              },
+              "fixes": [
+                {
+                  "text": "(!!a)",
+                  "range": {
+                    "pos": 110,
+                    "end": 120
                   }
                 }
               ],
@@ -1969,18 +5982,309 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 314,
-                "pos": 302
+                "pos": 134,
+                "end": 144
               },
               "fixes": [
                 {
-                  "text": "(!!foo)",
+                  "text": "(!!a)",
                   "range": {
-                    "pos": 302,
-                    "end": 314
+                    "pos": 134,
+                    "end": 144
                   }
                 }
               ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 161,
+                "end": 171
+              },
+              "fixes": [
+                {
+                  "text": "(!!a)",
+                  "range": {
+                    "pos": 161,
+                    "end": 171
+                  }
+                }
+              ]
+            },
+            {
+              "fixes": [
+                {
+                  "text": "(!!(u as boolean | undefined))",
+                  "range": {
+                    "pos": 191,
+                    "end": 224
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToTrueDirect",
+                "description": "This expression unnecessarily compares a nullable boolean value to true instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 191,
+                "end": 224
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const cond: boolean, a: boolean | undefined;\ndeclare function bar(): void;\nwhile (cond)\n  a !== false && bar()\nlabel: a !== false && bar()\nconst x = 1\n/* comment */\na !== false && bar()\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const cond: boolean, a: boolean | undefined;\ndeclare function bar(): void;\nwhile (cond)\n  (a ?? true) && bar()\nlabel: (a ?? true) && bar()\nconst x = 1\n/* comment */\n;(a ?? true) && bar()\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "comparingNullableToFalse",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": {
+            "allowComparingNullableBooleansToFalse": false,
+            "allowComparingNullableBooleansToTrue": true
+          },
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 110,
+                "pos": 99
+              },
+              "fixes": [
+                {
+                  "text": "(a ?? true)",
+                  "range": {
+                    "pos": 99,
+                    "end": 110
+                  }
+                }
+              ],
+              "kind": 0
+            },
+            {
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 127,
+                "end": 138
+              },
+              "fixes": [
+                {
+                  "text": "(a ?? true)",
+                  "range": {
+                    "pos": 127,
+                    "end": 138
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare"
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "comparingNullableToFalse",
+                "description": "This expression unnecessarily compares a nullable boolean value to false instead of using the ?? operator to provide a default."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 174,
+                "end": 185
+              },
+              "fixes": [
+                {
+                  "text": ";(a ?? true)",
+                  "range": {
+                    "pos": 174,
+                    "end": 185
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const a: boolean;\nconst x1 =\n  a // trailing comment\n  === true;\nconst x2 = a /* c */ === true;\nconst x3 = (\n  // c\n  a\n) === true;\n// keep once\n!(a === false);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const a: boolean;\nconst x1 =\n  a;\nconst x2 = a;\nconst x3 = (\n  // c\n  a\n);\n// keep once\na;\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "direct",
+              "Line": 0,
+              "Column": 0,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 40,
+                "end": 72
+              },
+              "fixes": [
+                {
+                  "text": "a",
+                  "range": {
+                    "pos": 40,
+                    "end": 72
+                  }
+                }
+              ]
+            },
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 85,
+                "end": 103
+              },
+              "fixes": [
+                {
+                  "text": "a",
+                  "range": {
+                    "pos": 85,
+                    "end": 103
+                  }
+                }
+              ]
+            },
+            {
+              "range": {
+                "pos": 116,
+                "end": 139
+              },
+              "fixes": [
+                {
+                  "text": "(\n  // c\n  a\n)",
+                  "range": {
+                    "pos": 116,
+                    "end": 139
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 156,
+                "end": 167
+              },
+              "fixes": [
+                {
+                  "text": "a",
+                  "range": {
+                    "pos": 154,
+                    "end": 168
+                  }
+                }
+              ],
+              "kind": 0,
+              "rule": "no-unnecessary-boolean-literal-compare",
+              "message": {
+                "id": "direct",
+                "description": "This expression unnecessarily compares a boolean value to a boolean instead of using it directly."
+              }
             }
           ]
         }

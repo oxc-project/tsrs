@@ -63,11 +63,12 @@ var (
 
 type host struct {
 	fs  vfs.FS
-	cwd string
+	cwd tspath.RootedDirectoryPath
 }
 
 func (h *host) FS() vfs.FS                  { return h.fs }
-func (h *host) GetCurrentDirectory() string { return h.cwd }
+func (h *host) GetCurrentDirectory() tspath.RootedDirectoryPath { return h.cwd }
+func (h *host) IsContentMapperPackageAllowed(tspath.RootedDirectoryPath) bool { return true }
 
 func main() {
 	mode := flag.String("mode", "types", "types|symbols|both")
@@ -80,19 +81,23 @@ func main() {
 	}
 
 	cwd, _ := os.Getwd()
-	h := &host{fs: bundled.WrapFS(osvfs.FS()), cwd: tspath.NormalizePath(cwd)}
+	h := &host{fs: bundled.WrapFS(osvfs.FS()), cwd: tspath.RootedDirectoryPath(tspath.RootedPathFromAbsolute(cwd))}
 	ecc := &tsc.ExtendedConfigCache{}
 	configPath := tspath.GetNormalizedAbsolutePath(flag.Arg(0), h.cwd)
-	cfg, errs := tsoptions.GetParsedCommandLineOfConfigFile(configPath, &core.CompilerOptions{}, nil, h, ecc)
+	cfg, errs := tsoptions.GetParsedCommandLineOfConfigFile(tspath.RootedFilePath(tspath.RootedPathFromAbsolute(configPath)), &core.CompilerOptions{}, nil, h, ecc)
 	if len(errs) > 0 {
 		fmt.Fprintln(os.Stderr, "config errors:", len(errs))
 		os.Exit(1)
 	}
-	ch := compiler.NewCachedFSCompilerHost(h.cwd, h.fs, bundled.LibPath(), ecc, nil, nil)
-	program := compiler.NewProgram(compiler.ProgramOptions{
+	ch := compiler.NewCachedFSCompilerHost(h.fs, bundled.LibPath(), ecc, nil, nil)
+	program, err := compiler.NewProgram(context.Background(), compiler.ProgramOptions{
 		ProgramConfig: compiler.ProgramConfig{Config: cfg, SingleThreaded: core.TSTrue},
 		ProgramHosts:  compiler.ProgramHosts{Host: ch},
 	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	ctx := context.Background()
 	diags := compiler.GetDiagnosticsOfAnyProgram(ctx, program, nil, false, program.GetBindDiagnostics, program.GetSemanticDiagnostics)
 	fmt.Fprintf(os.Stderr, "diagnostics: %d\n", len(diags))
@@ -101,11 +106,11 @@ func main() {
 	var files []*ast.SourceFile
 	var rels []string
 	for _, f := range program.SourceFiles() {
-		if strings.Contains(f.FileName(), "/node_modules/") || program.IsSourceFileDefaultLibrary(f.Path()) {
+		if strings.Contains(string(f.FileName()), "/node_modules/") || program.IsSourceFileDefaultLibrary(f.PathKey()) {
 			continue
 		}
 		files = append(files, f)
-		rels = append(rels, relName(configDir, f.FileName()))
+		rels = append(rels, relName(configDir, string(f.FileName())))
 	}
 
 	var wanted map[string]bool
@@ -181,7 +186,7 @@ func main() {
 }
 
 func relName(dir string, fileName string) string {
-	rel := tspath.GetRelativePathFromDirectory(dir, fileName, tspath.ComparePathsOptions{UseCaseSensitiveFileNames: true})
+	rel := tspath.GetRelativePathFromDirectory(dir, fileName, tspath.CaseSensitive)
 	parts := strings.Split(rel, "/")
 	for i, p := range parts {
 		if p == ".." {
@@ -306,8 +311,7 @@ func (walker *typeWriterWalker) writeTypeOrSymbol(node *ast.Node, isSymbolWalk b
 	fileChecker, done := walker.program.GetTypeCheckerForFile(context.Background(), walker.currentSourceFile)
 	defer done()
 
-	ctx, putCtx := printer.GetEmitContext()
-	defer putCtx()
+	ctx := printer.NewEmitContext()
 
 	if !isSymbolWalk {
 		if ast.IsPartOfTypeNode(node) ||
@@ -342,7 +346,6 @@ func (walker *typeWriterWalker) writeTypeOrSymbol(node *ast.Node, isSymbolWalk b
 			!isIntrinsicJsxTag(node, walker.currentSourceFile) {
 			typeString = t.AsIntrinsicType().IntrinsicName()
 		} else {
-			ctx.Reset()
 			builder := checker.NewNodeBuilder(fileChecker, ctx)
 			typeFormatFlags := checker.TypeFormatFlagsNoTruncation | checker.TypeFormatFlagsAllowUniqueESSymbolType | checker.TypeFormatFlagsGenerateNamesForShadowedTypeParams
 			typeNode := builder.TypeToTypeNode(t, node.Parent, nodebuilder.Flags(typeFormatFlags&checker.TypeFormatFlagsNodeBuilderFlagsMask)|nodebuilder.FlagsIgnoreErrors, nodebuilder.InternalFlagsAllowUnresolvedNames, nil)
@@ -368,16 +371,16 @@ func (walker *typeWriterWalker) writeTypeOrSymbol(node *ast.Node, isSymbolWalk b
 	symbolString.WriteString("Symbol(")
 	symbolString.WriteString(ast.EscapeAllInternalSymbolNames(fileChecker.SymbolToStringEx(symbol, node.Parent, ast.SymbolFlagsNone, checker.SymbolFormatFlagsAllowAnyNodeKind)))
 	count := 0
-	for _, declaration := range symbol.Declarations {
+	for _, declaration := range symbol.Declarations() {
 		if count >= 5 {
-			fmt.Fprintf(&symbolString, " ... and %d more", len(symbol.Declarations)-count)
+			fmt.Fprintf(&symbolString, " ... and %d more", len(symbol.Declarations())-count)
 			break
 		}
 		count++
 		symbolString.WriteString(", ")
 		declSourceFile := ast.GetSourceFileOfNode(declaration)
 		declLine, declChar := scanner.GetECMALineAndUTF16CharacterOfPosition(declSourceFile, declaration.Pos())
-		fileName := tspath.GetBaseFileName(declSourceFile.FileName())
+		fileName := tspath.GetBaseFileName(string(declSourceFile.FileName()))
 		symbolString.WriteString("Decl(")
 		symbolString.WriteString(fileName)
 		symbolString.WriteString(", ")

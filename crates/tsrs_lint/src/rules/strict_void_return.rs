@@ -4,7 +4,7 @@ use tsrs_core::{P, json::Value};
 
 use crate::protocol::RuleMessage;
 use crate::rule::{Listener, Rule, RuleContext};
-use crate::utils::{get_heritage_clauses, union_type_parts};
+use crate::utils::{get_heritage_clauses, union_type_parts, visit_function_type_parts};
 
 pub struct StrictVoidReturn {
     allowed_return_type_flags: TypeFlags,
@@ -235,7 +235,7 @@ impl StrictVoidReturn {
                     .checker
                     .get_type_of_symbol_at_location(parameter, Some(callee))
                     .expect("parameter type");
-                for &part in union_type_parts(&parameter_type) {
+                visit_function_type_parts(context, parameter_type, &mut |context, part| {
                     for &parameter_signature in
                         context.checker.get_signatures_of_type(part, SignatureKind::Call)
                     {
@@ -243,7 +243,8 @@ impl StrictVoidReturn {
                             context.checker.get_return_type_of_signature(parameter_signature),
                         );
                     }
-                }
+                    true
+                });
             }
             let all_return_void = expected_returns.iter().all(|&t| {
                 t.flags().intersects(TypeFlags::Void | TypeFlags::TypeParameter)

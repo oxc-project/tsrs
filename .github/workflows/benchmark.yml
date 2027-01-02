@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
-  # Manual dispatch also lets CodSpeed backfill main.
+  # Manual dispatch also lets Seabed backfill main.
   workflow_dispatch:
 
 concurrency:
@@ -31,7 +31,6 @@ jobs:
       run: ${{ steps.clef.outputs.run }}
       reason: ${{ steps.clef.outputs.reason }}
       projects: ${{ steps.plan.outputs.projects }}
-      codspeed-modes: ${{ steps.plan.outputs.codspeed-modes }}
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
 
@@ -48,21 +47,12 @@ jobs:
       - name: Plan benchmark shards
         if: steps.clef.outputs.run == 'true'
         id: plan
-        env:
-          WALLTIME_ENABLED: ${{ vars.CODSPEED_WALLTIME_ENABLED }}
-        run: |
-          echo "projects=$(node bench/bench.mjs plan --projects all | jq -c .projects)" >> "$GITHUB_OUTPUT"
-          if [ "$WALLTIME_ENABLED" = true ]; then
-            echo 'codspeed-modes=["simulation","memory","walltime"]' >> "$GITHUB_OUTPUT"
-          else
-            echo 'codspeed-modes=["simulation","memory"]' >> "$GITHUB_OUTPUT"
-          fi
+        run: echo "projects=$(node bench/bench.mjs plan --projects all | jq -c .projects)" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build release benchmarks
     needs: decide
     if: needs.decide.outputs.run == 'true'
-    # Ubuntu 22.04 keeps optional arm64 artifacts compatible with the Graviton runner's glibc.
     runs-on: ubuntu-22.04
     timeout-minutes: 240
     permissions:
@@ -83,7 +73,6 @@ jobs:
         with:
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           cache-key: benchmark-release
-          tools: cargo-codspeed@6.0.0
 
       - name: Check out PR base
         if: github.event_name == 'pull_request'
@@ -106,7 +95,10 @@ jobs:
         if: github.event_name == 'pull_request' && steps.base-cli.outputs.cache-hit != 'true'
         working-directory: benchmark-base
         env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          # Not the head's target: Cargo hashes workspace crates by path relative to the workspace root, so both
+          # checkouts share artifact names, and the base's newer mtimes would make stale base crates look fresh to
+          # the head build (and the head's to the base lint build).
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target-base
         run: |
           cargo build --release --locked -p tsrs_cli
           mkdir -p "$GITHUB_WORKSPACE/bench/.work/cli"
@@ -159,7 +151,7 @@ jobs:
         if: github.event_name == 'pull_request' && steps.base-lint.outputs.cache-hit != 'true'
         working-directory: benchmark-base
         env:
-          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+          CARGO_TARGET_DIR: ${{ runner.temp }}/target-base
         run: |
           cargo build --release --locked -p tsrs_lint --bin tsrs-lint
           cp "$CARGO_TARGET_DIR/release/tsrs-lint" "$GITHUB_WORKSPACE/bench/.work/cli/tsrs-lint"
@@ -206,35 +198,30 @@ jobs:
           compression-level: 0
           retention-days: 14
 
-      # Simulation and memory both use CodSpeed's analysis build. Build both harnesses together.
-      - name: Build CodSpeed simulation and memory benchmarks
-        run: cargo codspeed build -p tsrs_bench --bench compiler --bench compiler_default --features codspeed --profile release --locked -m simulation,memory
-
-      - name: Install optional arm64 cross compiler
-        if: vars.CODSPEED_WALLTIME_ENABLED == 'true'
+      - name: Build Seabed benchmark
         run: |
-          sudo apt-get update
-          sudo apt-get install -y gcc-aarch64-linux-gnu
-          rustup target add aarch64-unknown-linux-gnu
+          # criterion2's `callgrind` feature marks the measured routine, so Seabed counts only the routine.
+          bench=$(cargo build -p tsrs_bench --bench compiler --features seabed --release --locked --message-format=json |
+            jq -r 'select(.reason == "compiler-artifact" and .target.kind == ["bench"]) | .executable')
+          [[ -x $bench ]]
+          mkdir -p seabed-benchmark
+          cp "$bench" seabed-benchmark/compiler
 
-      - name: Build optional CodSpeed walltime benchmarks
-        if: vars.CODSPEED_WALLTIME_ENABLED == 'true'
-        env:
-          CARGO_BUILD_TARGET: aarch64-unknown-linux-gnu
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
-          CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
-        # Graviton cannot execute mimalloc's default ARMv8.1 LSE atomics; retain portable allocator code.
-        run: cargo codspeed build -p tsrs_bench --bench compiler_default --features codspeed,mimalloc-safe/no_opt_arch --profile release --locked -m walltime
-
-      - name: Package CodSpeed benchmarks
-        run: tar -czf codspeed-benchmarks.tar.gz -C target codspeed
+      # Seabed's memory tool (Valgrind DHAT) sees only malloc: mimalloc's heap and the compressed pointers' mmap
+      # reservation (tsrs_core::reserve) are invisible to it. This build keeps the system allocator and allocates arena
+      # chunks through it (`plain-ptrs`), as the ThreadSanitizer job in ci.yml does, so its peak covers the arenas.
+      - name: Build Seabed memory benchmark
+        run: |
+          bench=$(cargo build -p tsrs_bench --bench compiler --features seabed,system-alloc,tsrs_core/plain-ptrs --release --locked --message-format=json |
+            jq -r 'select(.reason == "compiler-artifact" and .target.kind == ["bench"]) | .executable')
+          [[ -x $bench ]]
+          cp "$bench" seabed-benchmark/compiler-memory
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: codspeed-benchmarks
-          path: codspeed-benchmarks.tar.gz
+          name: seabed-benchmark
+          path: seabed-benchmark
           if-no-files-found: error
-          compression-level: 0
           retention-days: 7
 
       - name: Pin comparison compiler versions
@@ -244,19 +231,19 @@ jobs:
           nightly=$(npm view typescript@next version)
           echo "typescript=$nightly 7.0.2" >> "$GITHUB_OUTPUT"
 
-  codspeed:
-    name: CodSpeed (${{ matrix.mode }}, ${{ matrix.project }})
+  seabed:
+    name: Seabed (${{ matrix.project }})
     needs: [decide, build]
+    # Fork PRs run too: the Seabed action saves their counts as an artifact that Seabed reads from GitHub.
     if: needs.decide.outputs.run == 'true'
-    runs-on: ${{ matrix.mode == 'walltime' && 'codspeed-macro-arm64-graviton-ubuntu-22-04' || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
-      id-token: write
+      id-token: write # Authenticates the Seabed upload.
     strategy:
       fail-fast: false
       matrix:
-        mode: ${{ fromJSON(needs.decide.outputs.codspeed-modes || '[]') }}
         project: [Compiler-Unions, xstate-main, webpack, drizzle-orm]
     env:
       TSRS_BENCH_PROJECT: ${{ matrix.project }}
@@ -277,50 +264,40 @@ jobs:
             bench/.work/suite
             bench/.work/tsgo
             bench/.work/solutions/${{ matrix.project }}
-          key: codspeed-work-${{ runner.os }}-${{ runner.arch }}-${{ matrix.project }}-${{ steps.keys.outputs.work }}
+          key: seabed-work-${{ runner.os }}-${{ runner.arch }}-${{ matrix.project }}-${{ steps.keys.outputs.work }}
 
       - name: Set up the bench project
         run: node bench/bench.mjs prepare --projects "$TSRS_BENCH_PROJECT"
 
-      - name: Set up Rust
-        uses: oxc-project/setup-rust@3d6fb132fbe7cdcb66bf8ec193911c2945369d12 # v1.0.17
-        with:
-          restore-cache: false
-          tools: cargo-codspeed@6.0.0
-
-      - name: Download benchmarks
+      - name: Download benchmark
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: codspeed-benchmarks
+          name: seabed-benchmark
+          path: ${{ runner.temp }}/seabed-benchmark
 
-      - name: Unpack benchmarks
-        run: |
-          mkdir -p target
-          tar -xzf codspeed-benchmarks.tar.gz -C target
+      - name: Restore executable permission
+        run: chmod +x "$RUNNER_TEMP/seabed-benchmark/compiler" "$RUNNER_TEMP/seabed-benchmark/compiler-memory"
 
-      - name: Run simulation
-        if: matrix.mode == 'simulation'
-        uses: CodSpeedHQ/action@78102a468f96d8e0ccb92d0ec49425753fc42062 # v5.6.0
+      - name: Measure with Seabed
+        uses: oxc-project/seabed/actions/criterion@e8d7d26903d4ddd5146af05fa7adb3f4125132e8
         env:
           MIMALLOC_ARENA_PURGE_MULT: "-1"
           RAYON_NUM_THREADS: "1"
         with:
-          mode: simulation
-          run: cargo codspeed run -p tsrs_bench --bench compiler -m simulation
+          benchmarks: ${{ runner.temp }}/seabed-benchmark/compiler
+          tools: inscount valgrind size
 
-      - name: Run memory
-        if: matrix.mode == 'memory'
-        uses: CodSpeedHQ/action@78102a468f96d8e0ccb92d0ec49425753fc42062 # v5.6.0
+      # Peak heap bytes and allocations, on the system-allocator build. A second run uploads its metrics on its own;
+      # on fork PRs it saves them to an artifact of its own.
+      - name: Measure memory with Seabed
+        # webpack's memory run takes about 13 minutes under DHAT, more than the rest of the stage, so it's left out.
+        if: matrix.project != 'webpack'
+        uses: oxc-project/seabed/actions/criterion@e8d7d26903d4ddd5146af05fa7adb3f4125132e8
+        env:
+          RAYON_NUM_THREADS: "1"
         with:
-          mode: memory
-          run: cargo codspeed run -p tsrs_bench --bench compiler_default -m memory
-
-      - name: Run walltime
-        if: matrix.mode == 'walltime'
-        uses: CodSpeedHQ/action@78102a468f96d8e0ccb92d0ec49425753fc42062 # v5.6.0
-        with:
-          mode: walltime
-          run: cargo codspeed run -p tsrs_bench --bench compiler_default -m walltime
+          benchmarks: ${{ runner.temp }}/seabed-benchmark/compiler-memory
+          tools: memory
 
       - name: Save benchmark project on main
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.project-cache.outputs.cache-hit != 'true'
@@ -378,25 +355,6 @@ jobs:
 
       - uses: ./.github/actions/setup-node-tools
 
-      - name: Cache keys
-        id: keys
-        run: node bench/bench.mjs plan --format keys --projects "$PROJECT" | sed "s/^$PROJECT=/project=/" >> "$GITHUB_OUTPUT"
-
-      - name: Restore shared benchmark checkout
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            bench/.work/suite
-            bench/.work/tsgo
-          key: bench-shared-${{ runner.os }}-${{ steps.keys.outputs.shared }}
-
-      - name: Restore benchmark project
-        if: steps.keys.outputs.project != ''
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: bench/.work/solutions/${{ matrix.project }}
-          key: bench-${{ matrix.project }}-${{ runner.os }}-${{ steps.keys.outputs.project }}
-
       - name: Compare main and PR with Hyperfine
         run: |
           node bench/wallclock.mjs measure --project "$PROJECT" --mode "$MODE" \
@@ -450,7 +408,7 @@ jobs:
 
       - uses: ./.github/actions/setup-node-tools
 
-      # The lint projects (LINT_PROJECTS in bench/lint.mjs) are CodSpeed projects, whose checkouts main saves.
+      # The lint projects (LINT_PROJECTS in bench/lint.mjs) are Seabed projects, whose checkouts main saves.
       - name: Cache keys
         id: keys
         run: |
@@ -465,7 +423,7 @@ jobs:
             bench/.work/suite
             bench/.work/tsgo
             bench/.work/solutions/webpack
-          key: codspeed-work-${{ runner.os }}-${{ runner.arch }}-webpack-${{ steps.keys.outputs.webpack }}
+          key: seabed-work-${{ runner.os }}-${{ runner.arch }}-webpack-${{ steps.keys.outputs.webpack }}
 
       - name: Restore drizzle-orm
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -474,7 +432,7 @@ jobs:
             bench/.work/suite
             bench/.work/tsgo
             bench/.work/solutions/drizzle-orm
-          key: codspeed-work-${{ runner.os }}-${{ runner.arch }}-drizzle-orm-${{ steps.keys.outputs.drizzle-orm }}
+          key: seabed-work-${{ runner.os }}-${{ runner.arch }}-drizzle-orm-${{ steps.keys.outputs.drizzle-orm }}
 
       - name: Restore xstate-main
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -483,7 +441,7 @@ jobs:
             bench/.work/suite
             bench/.work/tsgo
             bench/.work/solutions/xstate-main
-          key: codspeed-work-${{ runner.os }}-${{ runner.arch }}-xstate-main-${{ steps.keys.outputs.xstate-main }}
+          key: seabed-work-${{ runner.os }}-${{ runner.arch }}-xstate-main-${{ steps.keys.outputs.xstate-main }}
 
       - name: Compare main and PR lint
         run: |
@@ -588,25 +546,6 @@ jobs:
 
       - uses: ./.github/actions/setup-node-tools
 
-      - name: Cache keys
-        id: keys
-        run: node bench/bench.mjs plan --format keys --projects "$PROJECT" | sed "s/^$PROJECT=/project=/" >> "$GITHUB_OUTPUT"
-
-      - name: Restore suite
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            bench/.work/suite
-          key: bench-shared-${{ runner.os }}-${{ steps.keys.outputs.shared }}
-
-      - name: Restore project
-        if: steps.keys.outputs.project != ''
-        id: project-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: bench/.work/solutions/${{ matrix.project }}
-          key: bench-${{ matrix.project }}-${{ runner.os }}-${{ steps.keys.outputs.project }}
-
       - name: Set up project
         run: node bench/bench.mjs prepare --projects "$PROJECT"
 
@@ -642,13 +581,6 @@ jobs:
           path: ${{ runner.temp }}/bench-partial/${{ matrix.project }}
           if-no-files-found: error
           retention-days: 14
-
-      - name: Save benchmark project on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.project-cache.outputs.cache-hit != 'true' && (steps.keys.outputs.project != '')
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: bench/.work/solutions/${{ matrix.project }}
-          key: ${{ steps.project-cache.outputs.cache-primary-key }}
 
   publish:
     needs: publish-measure

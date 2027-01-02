@@ -8,6 +8,7 @@ use tsrs_ls::lsconv::{self, LSPLineMap, Script};
 use tsrs_ls::sourcemap::{ECMALineInfo, create_ecma_line_info};
 use tsrs_ls::spanmap::{self, SpanMap};
 use tsrs_lsproto as lsproto;
+use tsrs_vfs::internal::decode_utf8;
 use tsrs_vfs::{Entries, FS, FileInfo, FileMode};
 
 use crate::filechange::{FileChange, FileChangeExpander, FileChangeKind, FileChangeSummary};
@@ -16,9 +17,9 @@ use crate::snapshotfs::FileHandleSource;
 // Go `xxh3.Uint128`; the zero value is 0.
 pub type Hash128 = u128;
 
-// Go `xxh3.HashString128`.
-pub(crate) fn hash_string_128(s: &str) -> Hash128 {
-    xxhash_rust::xxh3::xxh3_128(s.as_bytes())
+// Go `xxh3.HashString128`; a Go string holds a file's bytes even when they are not valid UTF-8.
+fn hash_bytes_128(s: &[u8]) -> Hash128 {
+    xxhash_rust::xxh3::xxh3_128(s)
 }
 
 pub type ToPath = Arc<dyn Fn(&str) -> Path + Send + Sync>;
@@ -28,6 +29,12 @@ pub type OverlayMap = Arc<FxHashMap<Path, Arc<Overlay>>>;
 
 pub trait FileContent {
     fn content(&self) -> &str;
+    /// The file's bytes when they are not valid UTF-8, where `content` has U+FFFD for each invalid sequence.
+    fn invalid_utf8(&self) -> Option<&Arc<[u8]>>;
+    /// The file's bytes, which are Go's `Content()`.
+    fn bytes(&self) -> &[u8] {
+        self.invalid_utf8().map_or_else(|| self.content().as_bytes(), |bytes| &**bytes)
+    }
     fn hash(&self) -> Hash128;
 }
 
@@ -46,6 +53,9 @@ pub trait FileHandle: FileContent + Send + Sync {
 pub struct FileBase {
     pub(crate) file_name: String,
     pub(crate) content: String,
+    /// `FileContent::invalid_utf8`.
+    pub(crate) invalid_utf8: Option<Arc<[u8]>>,
+    /// The hash of the file's bytes (of `invalid_utf8` if set), as in Go.
     pub(crate) hash: Hash128,
 
     line_map: OnceLock<Arc<LSPLineMap>>,
@@ -54,7 +64,24 @@ pub struct FileBase {
 
 impl FileBase {
     pub(crate) fn new(file_name: String, content: String, hash: Hash128) -> FileBase {
-        FileBase { file_name, content, hash, line_map: OnceLock::new(), line_info: OnceLock::new() }
+        FileBase {
+            file_name,
+            content,
+            invalid_utf8: None,
+            hash,
+            line_map: OnceLock::new(),
+            line_info: OnceLock::new(),
+        }
+    }
+
+    /// A file read as `bytes` (`FS::read_file_bytes`), which are kept only if they are not valid UTF-8.
+    pub(crate) fn from_bytes(file_name: String, bytes: Vec<u8>) -> FileBase {
+        let hash = hash_bytes_128(&bytes);
+        let (content, invalid_utf8) = decode_utf8(bytes);
+        FileBase {
+            invalid_utf8: invalid_utf8.map(Arc::from),
+            ..FileBase::new(file_name, content, hash)
+        }
     }
 
     // overlayfs.go:49
@@ -87,12 +114,26 @@ pub struct CachedFile {
 
 // overlayfs.go:82
 pub(crate) fn new_cached_file(file_name: String, content: String) -> CachedFile {
-    let hash = hash_string_128(&content);
+    let hash = hash_bytes_128(content.as_bytes());
     CachedFile {
         base: FileBase::new(file_name, content, hash),
         needs_reload: false,
         realpath_path: Path::default(),
     }
+}
+
+/// `new_cached_file` for a file read as bytes.
+pub(crate) fn new_cached_file_from_bytes(file_name: String, bytes: Vec<u8>) -> CachedFile {
+    CachedFile {
+        base: FileBase::from_bytes(file_name, bytes),
+        needs_reload: false,
+        realpath_path: Path::default(),
+    }
+}
+
+/// `new_cached_file_handle` for a file read as bytes.
+pub fn new_cached_file_handle_from_bytes(file_name: &str, bytes: Vec<u8>) -> Arc<dyn FileHandle> {
+    Arc::new(new_cached_file_from_bytes(file_name.to_string(), bytes))
 }
 
 // overlayfs.go:90
@@ -104,6 +145,10 @@ impl FileContent for CachedFile {
     // overlayfs.go:57
     fn content(&self) -> &str {
         &self.base.content
+    }
+
+    fn invalid_utf8(&self) -> Option<&Arc<[u8]>> {
+        self.base.invalid_utf8.as_ref()
     }
 
     // overlayfs.go:53
@@ -151,11 +196,14 @@ impl crate::dirty::Cloneable for CachedFile {
     fn clone_value(&self) -> CachedFile {
         CachedFile {
             realpath_path: self.realpath_path.clone(),
-            base: FileBase::new(
-                self.base.file_name.clone(),
-                self.base.content.clone(),
-                self.base.hash,
-            ),
+            base: FileBase {
+                invalid_utf8: self.base.invalid_utf8.clone(),
+                ..FileBase::new(
+                    self.base.file_name.clone(),
+                    self.base.content.clone(),
+                    self.base.hash,
+                )
+            },
             needs_reload: false,
         }
     }
@@ -170,7 +218,7 @@ pub struct Overlay {
 
 // overlayfs.go:130
 pub fn new_overlay(file_name: String, content: String, version: i32, kind: ScriptKind) -> Overlay {
-    let hash = hash_string_128(&content);
+    let hash = hash_bytes_128(content.as_bytes());
     Overlay {
         base: FileBase::new(file_name, content, hash),
         version,
@@ -213,16 +261,20 @@ impl Overlay {
         if tspath::is_dynamic_file_name(&self.base.file_name) {
             return (false, false);
         }
-        let Some(disk_content) = fs.read_file(&self.base.file_name) else {
+        let Some(disk_content) = fs.read_file_bytes(&self.base.file_name) else {
             return (false, false);
         };
-        (hash_string_128(&disk_content) == self.base.hash, true)
+        (hash_bytes_128(&disk_content) == self.base.hash, true)
     }
 }
 
 impl FileContent for Overlay {
     fn content(&self) -> &str {
         &self.base.content
+    }
+
+    fn invalid_utf8(&self) -> Option<&Arc<[u8]>> {
+        self.base.invalid_utf8.as_ref()
     }
 
     fn hash(&self) -> Hash128 {
@@ -444,8 +496,8 @@ impl FileHandleSource for OverlayFS {
         if let Some(source) = self.host.file_handle_source() {
             return source.get_file_by_path(file_name, path);
         }
-        let content = self.host.fs().read_file(file_name)?;
-        Some(Arc::new(new_cached_file(file_name.to_string(), content)))
+        let content = self.host.fs().read_file_bytes(file_name)?;
+        Some(Arc::new(new_cached_file_from_bytes(file_name.to_string(), content)))
     }
 }
 
@@ -468,6 +520,10 @@ impl FS for OverlayFS {
     // overlayfs.go:280
     fn read_file(&self, file_name: &str) -> Option<String> {
         self.get_file(file_name).map(|file| file.content().to_string())
+    }
+
+    fn read_file_bytes(&self, file_name: &str) -> Option<Vec<u8>> {
+        self.get_file(file_name).map(|file| file.bytes().to_vec())
     }
 
     // overlayfs.go:287
@@ -500,7 +556,7 @@ impl FS for OverlayFS {
         directory || !file && self.host.fs().directory_exists(directory_name)
     }
 
-    // overlayfs.go:306
+    // overlayfs.go:308
     fn get_accessible_entries(&self, directory_name: &str) -> Entries {
         let (file, directory, overlays) = {
             let st = self.mu.read().unwrap();
@@ -515,32 +571,30 @@ impl FS for OverlayFS {
             return Entries::default();
         }
         let host_entries = self.host.fs().get_accessible_entries(directory_name);
-        let mut entries = Entries {
-            files: host_entries.files.clone(),
-            directories: host_entries.directories.clone(),
-            symlinks: host_entries.symlinks,
+        let Some(directory) = directory.filter(|directory| !directory.is_empty()) else {
+            return host_entries;
         };
+        // Go clones the host's slices and symlink set here; `host_entries` is already this call's own copy.
+        let mut entries = host_entries;
         let use_case_sensitive_file_names = self.use_case_sensitive_file_names();
         let equal_name = |left: &str, right: &str| {
             tspath::get_canonical_file_name(left, use_case_sensitive_file_names)
                 == tspath::get_canonical_file_name(right, use_case_sensitive_file_names)
         };
-        if let Some(directory) = directory {
-            #[expect(
-                clippy::iter_over_hash_type,
-                reason = "Go ranges the overlay directory map too, so overlay-only children are appended in map order there as well"
-            )]
-            for (child_path, child_name) in &directory {
-                entries.files.retain(|name| !equal_name(name, child_name));
-                entries.directories.retain(|name| !equal_name(name, child_name));
-                if let Some(symlinks) = &mut entries.symlinks {
-                    symlinks.retain(|name| !equal_name(name, child_name));
-                }
-                if overlays.contains_key(child_path) {
-                    entries.files.push(child_name.clone());
-                } else {
-                    entries.directories.push(child_name.clone());
-                }
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "Go ranges the overlay directory map too, so overlay-only children are appended in map order there as well"
+        )]
+        for (child_path, child_name) in &directory {
+            entries.files.retain(|name| !equal_name(name, child_name));
+            entries.directories.retain(|name| !equal_name(name, child_name));
+            if let Some(symlinks) = &mut entries.symlinks {
+                symlinks.retain(|name| !equal_name(name, child_name));
+            }
+            if overlays.contains_key(child_path) {
+                entries.files.push(child_name.clone());
+            } else {
+                entries.directories.push(child_name.clone());
             }
         }
         entries
@@ -628,8 +682,10 @@ struct FileEvents {
     watch_changed: bool,
     changes: Vec<FileChange>,
     saved: bool,
+    save_observed: bool,
     created: bool,
     deleted: bool,
+    watch_observed: bool,
 }
 
 impl OverlayFS {
@@ -652,6 +708,7 @@ impl OverlayFS {
                 order.push(uri.clone());
                 file_event_map.entry(uri.clone()).or_default()
             };
+            events.watch_observed = events.watch_observed || change.kind.is_watch_kind();
 
             if !result.includes_watch_change_outside_node_modules
                 && change.kind.is_watch_kind()
@@ -691,6 +748,7 @@ impl OverlayFS {
                 }
                 FileChangeKind::Save => {
                     events.saved = true;
+                    events.save_observed = true;
                 }
                 FileChangeKind::WatchCreate => {
                     if events.deleted {
@@ -725,6 +783,13 @@ impl OverlayFS {
             let events = &file_event_map[uri];
             let path = uri.path(self.host.fs().use_case_sensitive_file_names());
             let mut o = new_overlays.get(&path).cloned();
+
+            if events.save_observed
+                || events.watch_changed
+                || ((o.is_some() || events.open_change.is_some()) && events.watch_observed)
+            {
+                result.disk_changed.add(uri.clone());
+            }
 
             if let Some(open_change) = &events.open_change {
                 assert!(
@@ -761,27 +826,8 @@ impl OverlayFS {
                 o = None;
             }
 
-            if events.watch_changed {
-                match &o {
-                    None => result.changed.add(uri.clone()),
-                    Some(existing) if !events.saved => {
-                        let (matches_disk_text, _) =
-                            existing.compute_matches_disk_text(self.host.fs());
-                        if matches_disk_text != existing.matches_disk_text() {
-                            let mut updated = new_overlay(
-                                existing.base.file_name.clone(),
-                                existing.content().to_string(),
-                                existing.version(),
-                                existing.kind,
-                            );
-                            updated.matches_disk_text = matches_disk_text;
-                            let updated = Arc::new(updated);
-                            new_overlays.insert(path.clone(), Arc::clone(&updated));
-                            o = Some(updated);
-                        }
-                    }
-                    Some(_) => {}
-                }
+            if events.watch_changed && o.is_none() {
+                result.changed.add(uri.clone());
             }
 
             if !events.changes.is_empty() && o.is_some() {
@@ -825,39 +871,42 @@ impl OverlayFS {
                             ));
                         }
                     }
-                    // Go then sets version, hash and matchesDiskText on that overlay in place.
+                    // Go then sets version, hash and matchesDiskText on that overlay in place. `new_overlay` has set
+                    // them, unless no entry had a text.
                     if !change.changes.is_empty() {
-                        let mut next = new_overlay(
-                            current.base.file_name.clone(),
-                            current.base.content.clone(),
-                            change.version,
-                            current.kind,
-                        );
-                        next.base.hash = hash_string_128(&next.base.content);
-                        next.matches_disk_text = false;
-                        current = Arc::new(next);
+                        if o.as_ref().is_some_and(|previous| Arc::ptr_eq(previous, &current)) {
+                            current = Arc::new(new_overlay(
+                                current.base.file_name.clone(),
+                                current.base.content.clone(),
+                                change.version,
+                                current.kind,
+                            ));
+                        }
                         new_overlays.insert(path.clone(), Arc::clone(&current));
                     }
                     o = Some(current);
                 }
             }
 
-            if events.saved {
-                if let Some(existing) = &o {
+            if let Some(existing) = &o
+                && (events.watch_observed || events.save_observed)
+            {
+                let (matches_disk_text, _) = existing.compute_matches_disk_text(self.host.fs());
+                if matches_disk_text != existing.matches_disk_text() {
                     let mut updated = new_overlay(
                         existing.base.file_name.clone(),
                         existing.content().to_string(),
                         existing.version(),
                         existing.kind,
                     );
-                    updated.matches_disk_text = true;
+                    updated.matches_disk_text = matches_disk_text;
                     let updated = Arc::new(updated);
                     new_overlays.insert(path.clone(), Arc::clone(&updated));
                     o = Some(updated);
-                } else if !events.watch_changed {
-                    // File was saved but never opened via didOpen; treat as a disk change.
-                    result.changed.add(uri.clone());
                 }
+            } else if events.saved && o.is_none() && !events.watch_changed {
+                // File was saved but never opened via didOpen; treat as a disk change.
+                result.changed.add(uri.clone());
             }
 
             if events.created && o.is_none() {

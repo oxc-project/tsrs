@@ -18,7 +18,7 @@ concurrency:
 jobs:
   lint:
     name: Lint
-    runs-on: namespace-profile-linux-x64-default
+    runs-on: &required-linux-runner namespace-profile-linux-x64-default;job.priority=1
     timeout-minutes: 30
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
@@ -27,7 +27,7 @@ jobs:
 
       - name: Source checks
         id: source-checks
-        run: node tools/lint/source.mjs --self-test && node tools/lint/source.mjs && node tools/check-scripts.mjs
+        run: node tools/lint/source.mjs --self-test && node tools/lint/source.mjs && node tools/check-scripts.mjs && node --test tools/release/test_*.mjs
         background: true
 
       - uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
@@ -52,12 +52,20 @@ jobs:
           cache-key: check-windows
       - name: Check workspace
         run: cargo check --locked --all-targets --config 'build.warnings="deny"'
+      # Compares directory-listing answers with the operating system's; the test exists only on Windows.
+      - name: Test directory listings
+        run: cargo test --locked -p tsrs_vfs --test integration listingvfs_test
+      # The ReadDirectoryChangesW backend, and `--watch` and `-b --watch` on top of it, exist only on Windows.
+      - name: Test the file watcher
+        run: cargo test --locked -p tsrs_fswatch --test integration
+      - name: Test watch mode
+        run: cargo test --locked -p tsrs_cli --test integration watch_windows
 
   # Conformance and every determinism shard wait for these binaries, so they build on a larger runner.
   build-correctness:
     name: Build correctness binaries
     runs-on:
-      - nscloud-ubuntu-24.04-amd64-16x32-with-cache
+      - nscloud-ubuntu-24.04-amd64-16x32-with-cache;job.priority=1
       - nscloud-cache-size-50gb
       - nscloud-cache-tag-tsrs-build-correctness
     timeout-minutes: 30
@@ -86,7 +94,7 @@ jobs:
   workspace-tests:
     name: Workspace tests
     runs-on:
-      - nscloud-ubuntu-24.04-amd64-8x16-with-cache
+      - nscloud-ubuntu-24.04-amd64-8x16-with-cache;job.priority=1
       - nscloud-cache-size-50gb
       - nscloud-cache-tag-tsrs-workspace-tests
     timeout-minutes: 60
@@ -116,14 +124,37 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: ts-ref/tsc/go.mod
+          # A branch that misses main's cache would save its own 215 MB, adding to the evictions from the 10 GB of
+          # caches GitHub keeps per repository.
+          cache: false
+
+      # The Go tsc/tsbuild scenarios that tsctests::tsctests replays and compares with Go's baselines. They depend on
+      # the pinned commit and the dump tool, and stay in target on the Namespace cache volume: GitHub's cache evicted
+      # them within the hour. dump.sh clears the directory and the stamp is written last, so a failed dump is repeated.
+      - name: Dump Go scenarios
+        env:
+          STAMP: ${{ steps.ts.outputs.commit }}-${{ hashFiles('tools/oracle/tsctests/**') }}
+        run: |
+          if [ "$(cat target/tsctests-dump/.stamp 2>/dev/null)" = "$STAMP" ]; then
+            echo "scenarios for $STAMP are on the cache volume"
+            exit 0
+          fi
+          tools/oracle/tsctests/dump.sh
+          echo "$STAMP" > target/tsctests-dump/.stamp
+
       # Warnings fail the build; Lint's clippy covers the targets no test builds (tool binaries without tests).
       - name: Workspace tests
+        env:
+          TSCTESTS_REQUIRE_DUMP: "1"
         run: cargo test --profile ci --locked --config 'build.warnings="deny"'
 
   conformance:
     name: Conformance
     needs: build-correctness
-    runs-on: nscloud-ubuntu-24.04-amd64-8x16
+    runs-on: nscloud-ubuntu-24.04-amd64-8x16;job.priority=1
     timeout-minutes: 60
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
@@ -178,7 +209,7 @@ jobs:
     name: Test Linux
     needs: [workspace-tests, conformance]
     if: always()
-    runs-on: namespace-profile-linux-x64-default
+    runs-on: *required-linux-runner
     timeout-minutes: 5
     steps:
       - name: Require workspace tests and conformance
@@ -194,7 +225,11 @@ jobs:
 
   node-api-clients:
     name: Node API clients and parity
-    runs-on: namespace-profile-linux-x64-default
+    # A cache volume of its own: jobs on the shared profile replace each other's, and the Go oracle with it.
+    runs-on:
+      - nscloud-ubuntu-24.04-amd64-4x8-with-cache
+      - nscloud-cache-size-50gb
+      - nscloud-cache-tag-tsrs-node-api-clients
     timeout-minutes: 90
     permissions:
       contents: read
@@ -224,17 +259,26 @@ jobs:
             ts-ref/packages/typescript/node_modules
             ts-ref/pnpm-lock.yaml
             ts-ref/pnpm-workspace.yaml
-          key: node-api-harness-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.node-version', 'pnpm-lock.yaml') }}-${{ steps.ts.outputs.commit }}
+          key: node-api-harness-v3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.node-version', 'pnpm-lock.yaml', 'tools/node-api/setup.sh') }}-${{ steps.ts.outputs.commit }}
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          cache-dependency-path: ts-ref/tsc/go.sum
+          # A branch that misses main's cache would save its own 215 MB, adding to the evictions from the 10 GB of
+          # caches GitHub keeps per repository.
+          cache: false
 
       - uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
         with:
           path: /home/runner/.rustup
           cache: rust
+
+      # The Go oracle's build takes about two minutes, and GitHub's cache kept evicting it. setup.sh rebuilds it when
+      # the pinned commit or the script changes; a kept one keeps the Go patch release that built it.
+      - name: Keep the Go oracle on the cache volume
+        run: |
+          mkdir -p target/node-api-oracle tools/node-api/.work
+          ln -s "$PWD/target/node-api-oracle" tools/node-api/.work/oracle
 
       - name: Set up pinned upstream client and Go oracle
         run: tools/node-api/setup.sh
@@ -282,10 +326,10 @@ jobs:
 
   fourslash:
     name: Fourslash
-    runs-on: namespace-profile-linux-x64-default
+    runs-on: *required-linux-runner
     timeout-minutes: 60
     env:
-      # Match the runner's cache directory so setup-go restores and saves its build cache.
+      # The runner's cache directory; target persists on the Namespace cache volume.
       GOCACHE: ${{ github.workspace }}/target/go-fourslash/go-cache
     steps:
       - uses: taiki-e/checkout-action@7d1e50e93dc4fb3bba58f85018fadf77898aee8b # v1.4.2
@@ -319,7 +363,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: ts-ref/tsc/go.mod
-          cache-dependency-path: ts-ref/tsc/go.sum
+          # A branch that misses main's cache would save its own 215 MB, adding to the evictions from the 10 GB of
+          # caches GitHub keeps per repository.
+          cache: false
 
       - name: Go Fourslash gate checks
         run: node --test tools/go-fourslash/test_*.mjs
@@ -424,7 +470,7 @@ jobs:
   determinism-shard:
     name: Determinism shard ${{ matrix.shard }}
     needs: build-correctness
-    runs-on: nscloud-ubuntu-24.04-amd64-8x16
+    runs-on: nscloud-ubuntu-24.04-amd64-8x16;job.priority=1
     timeout-minutes: 120
     permissions:
       contents: read
@@ -507,7 +553,7 @@ jobs:
     name: Determinism
     needs: determinism-shard
     if: always()
-    runs-on: namespace-profile-linux-x64-default
+    runs-on: *required-linux-runner
     timeout-minutes: 5
     steps:
       - name: Require every determinism shard

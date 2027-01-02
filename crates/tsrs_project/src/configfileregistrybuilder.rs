@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use tsrs_core::P;
 use tsrs_core::collections::Set;
 use tsrs_core::tspath::{self, ComparePathsOptions, Path};
-use tsrs_core::{CompilerOptions, P, Tristate};
 use tsrs_tsoptions::{
     self as tsoptions, ExtendedConfigCache as ExtendedConfigCacheTrait, ParseConfigHost,
     ParsedCommandLine,
@@ -40,7 +40,7 @@ pub struct ConfigFileRegistryBuilder {
     custom_config_file_name: String,
 
     base: Arc<ConfigFileRegistry>,
-    configs: dirty::SyncMap<Path, ConfigFileEntry>,
+    pub(crate) configs: dirty::SyncMap<Path, ConfigFileEntry>,
     config_file_names: dirty::Map<Path, ConfigFileNames>,
     custom_config_file_name_changed: bool,
     // Go: contentMappersMu + allConfiguredContentMappers.
@@ -193,20 +193,10 @@ impl ConfigFileRegistryBuilder {
             }
             PendingReload::Full => {
                 logger.log(&format!("Loading config file: {file_name}"));
-                // When the workspace is trusted, enable external content mappers so a config's contentMappers pass
-                // the runExternalCode gate and register, as they would with the CLI flag.
-                let existing_options = if self.session_options.run_external_code {
-                    Some(CompilerOptions {
-                        run_external_code: Tristate::True,
-                        ..Default::default()
-                    })
-                } else {
-                    None
-                };
                 let (command_line, _) = tsoptions::get_parsed_command_line_of_config_file_path(
                     file_name,
                     path.clone(),
-                    existing_options.as_ref(),
+                    None,
                     None, /*optionsRaw*/
                     self,
                     Some(self as &dyn ExtendedConfigCacheTrait),
@@ -1047,19 +1037,49 @@ fn content_mapper_manifest_path(
 }
 
 impl ParseConfigHost for ConfigFileRegistryBuilder {
-    // configfileregistrybuilder.go:787
+    // configfileregistrybuilder.go:794
     fn fs(&self) -> &dyn FS {
         &*self.fs
     }
 
-    // configfileregistrybuilder.go:792
     fn get_current_directory(&self) -> &str {
         &self.session_options.current_directory
+    }
+
+    // configfileregistrybuilder.go:798
+    fn is_content_mapper_package_allowed(&self, package_directory: &str) -> bool {
+        let Some(initial_workspace_roots) = &self.session_options.initial_workspace_roots else {
+            return true;
+        };
+        let exact = tspath::ComparePathsOptions {
+            current_directory: String::new(),
+            use_case_sensitive_file_names: true,
+        };
+        let options = tspath::ComparePathsOptions {
+            use_case_sensitive_file_names: self.fs.use_case_sensitive_file_names(),
+            ..exact.clone()
+        };
+        initial_workspace_roots.iter().any(|root| {
+            if tspath::contains_path(root, package_directory, &exact) {
+                return true;
+            }
+            let mut ancestor = package_directory.to_string();
+            loop {
+                if tspath::compare_paths(&ancestor, root, &options).is_eq() {
+                    return self.fs.realpath(root) == self.fs.realpath(&ancestor);
+                }
+                let parent = tspath::get_directory_path(&ancestor);
+                if parent == ancestor {
+                    return false;
+                }
+                ancestor = parent;
+            }
+        })
     }
 }
 
 impl ExtendedConfigCacheTrait for ConfigFileRegistryBuilder {
-    // configfileregistrybuilder.go:797
+    // configfileregistrybuilder.go:812
     fn get_extended_config(
         &self,
         file_name: &str,
@@ -1072,19 +1092,38 @@ impl ExtendedConfigCacheTrait for ConfigFileRegistryBuilder {
             content = fh.content().to_string();
         }
 
-        self.extended_config_cache
-            .load_and_acquire(
-                path,
-                self.snapshot_id,
-                &ExtendedConfigParseArgs {
-                    file_name: file_name.to_string(),
-                    content,
-                    fs: self.fs.source(),
-                    resolution_stack: resolution_stack.to_vec(),
-                    host,
-                    cache: self,
-                },
-            )
+        let args = ExtendedConfigParseArgs {
+            file_name: file_name.to_string(),
+            content,
+            fs: self.fs.source(),
+            resolution_stack: resolution_stack.to_vec(),
+            host,
+            cache: self,
+        };
+        let entry = self.extended_config_cache.load_and_acquire(path, self.snapshot_id, &args);
+        // microsoft/TypeScript#65304: a cache hit makes this snapshot an owner of `path` only, but the configs the entry
+        // extends also land in the extended source files that `clone_snapshot` adds the snapshot as an owner of. Own
+        // them now; if one has no live entry, parse again so this snapshot acquires the whole chain. Skip the configs on
+        // the resolution stack: the caller is still parsing them.
+        let extended_paths: Vec<Path> = entry
             .extended_config_cache_entry
+            .extended_file_names()
+            .iter()
+            .map(|extended_file_name| {
+                tspath::to_path(
+                    extended_file_name,
+                    host.get_current_directory(),
+                    host.fs().use_case_sensitive_file_names(),
+                )
+            })
+            .filter(|extended_path| !resolution_stack.contains(extended_path))
+            .collect();
+        if !self.extended_config_cache.try_add_owner_to_all(&extended_paths, self.snapshot_id) {
+            return self
+                .extended_config_cache
+                .parse_and_acquire(path, self.snapshot_id, &args, &entry)
+                .extended_config_cache_entry;
+        }
+        entry.extended_config_cache_entry
     }
 }

@@ -18,6 +18,11 @@ const SOURCE_FILE_RESPONSE_METHODS: &[&str] = &[
     "getCachedSourceFile",
     "getConfigSourceFile",
     "typeToTypeNode",
+    "symbolToEntityName",
+    "symbolToExpression",
+    "symbolToParameterDeclaration",
+    "typeParameterToDeclaration",
+    "indexInfoToIndexSignatureDeclaration",
     "signatureToSignatureDeclaration",
 ];
 

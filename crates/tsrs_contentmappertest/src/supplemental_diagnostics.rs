@@ -7,8 +7,7 @@ use tsrs_ipc as ipc;
 use tsrs_spanmap::{Feature, Kind, Segment};
 
 use crate::protocol::{
-    TestHandler, initialize_result, marshal_span_map, no_notifications, unexpected_method,
-    unmarshal_params,
+    TestHandler, initialize_result, no_notifications, unexpected_method, unmarshal_params,
 };
 
 // supplemental_diagnostics.go:13
@@ -25,14 +24,15 @@ impl ipc::Handler for SupplementalDiagnosticsHandler {
                 const PREFIX: &str = "missingSupplementalGlobal;\n";
 
                 let p: TransformParams = unmarshal_params(params)?;
-                let mappings = marshal_span_map(&[Segment {
+                let mappings = tsrs_spanmap::new(&[Segment {
                     virtual_start: PREFIX.len() as u32,
                     virtual_end: (PREFIX.len() + p.content.len()) as u32,
                     original_end: p.content.len() as u32,
                     kind: Kind::VERBATIM,
                     features: Feature::All,
                     ..Default::default()
-                }])?;
+                }])
+                .tuples();
                 Ok(TransformResult {
                     mapped_output: MappedOutput {
                         text: "export {};".to_string(),
@@ -43,7 +43,7 @@ impl ipc::Handler for SupplementalDiagnosticsHandler {
                         mapped_output: MappedOutput {
                             text: format!("{PREFIX}{}", p.content),
                             extension: ".ts".to_string(),
-                            mappings: Some(mappings),
+                            mappings,
                             ..Default::default()
                         },
                     }],

@@ -1,4 +1,4 @@
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::{self as ast, Diagnostic, DiagnosticsCollection, Node, new_compiler_diagnostic};
@@ -11,7 +11,7 @@ use crate::file_include::{
     self, FileIncludeReason, ReferenceFileLocation, get_referenced_location, is_referenced_file,
 };
 use crate::processing_diagnostic::{IncludeExplainingDiagnostic, ProcessingDiagnostic};
-use crate::program::Program;
+use crate::program::ProgramCore;
 
 #[derive(Default)]
 pub struct FileIncludeData {
@@ -23,7 +23,7 @@ pub struct FileIncludeData {
 pub struct IncludeProcessor {
     pub(crate) reason_diagnostics: Mutex<FxHashMap<(P<FileIncludeReason>, bool), P<Diagnostic>>>,
     reason_to_reference_location:
-        Mutex<FxHashMap<P<FileIncludeReason>, &'static ReferenceFileLocation>>,
+        Mutex<FxHashMap<P<FileIncludeReason>, Arc<ReferenceFileLocation>>>,
     include_reason_to_related_info: Mutex<FxHashMap<P<FileIncludeReason>, Option<P<Diagnostic>>>>,
     redirect_and_file_format: Mutex<FxHashMap<Path, Option<Vec<P<Diagnostic>>>>>,
     computed_diagnostics: OnceLock<Mutex<DiagnosticsCollection>>,
@@ -31,7 +31,7 @@ pub struct IncludeProcessor {
 }
 
 impl IncludeProcessor {
-    pub(crate) fn get_diagnostics(&self, p: &Program) -> &Mutex<DiagnosticsCollection> {
+    pub(crate) fn get_diagnostics(&self, p: &ProgramCore) -> &Mutex<DiagnosticsCollection> {
         self.computed_diagnostics.get_or_init(|| {
             let mut computed = DiagnosticsCollection::default();
             let processing_diagnostics = p.processing_diagnostics();
@@ -73,19 +73,18 @@ impl IncludeProcessor {
     pub(crate) fn get_reference_location(
         &self,
         r: P<FileIncludeReason>,
-        program: &Program,
-    ) -> &'static ReferenceFileLocation {
+        program: &ProgramCore,
+    ) -> Arc<ReferenceFileLocation> {
         if let Some(existing) = self.reason_to_reference_location.lock().unwrap().get(&r) {
-            return existing;
+            return Arc::clone(existing);
         }
-        let loc: &'static ReferenceFileLocation =
-            Box::leak(Box::new(get_referenced_location(r, program)));
-        self.reason_to_reference_location.lock().unwrap().entry(r).or_insert(loc)
+        let loc = Arc::new(get_referenced_location(r, program));
+        Arc::clone(self.reason_to_reference_location.lock().unwrap().entry(r).or_insert(loc))
     }
 
     pub(crate) fn get_compiler_options_object_literal_syntax(
         &self,
-        program: &Program,
+        program: &ProgramCore,
     ) -> Option<P<Node>> {
         *self.compiler_options_syntax.get_or_init(|| {
             let config_file = program.opts.config.config_file.as_ref()?;
@@ -102,7 +101,7 @@ impl IncludeProcessor {
     pub(crate) fn get_related_info(
         &self,
         r: P<FileIncludeReason>,
-        program: &Program,
+        program: &ProgramCore,
     ) -> Option<P<Diagnostic>> {
         if let Some(existing) = self.include_reason_to_related_info.lock().unwrap().get(&r) {
             return *existing;
@@ -113,7 +112,7 @@ impl IncludeProcessor {
 
     pub(crate) fn explain_redirect_and_implied_format(
         &self,
-        program: &Program,
+        program: &ProgramCore,
         file_path: &Path,
         to_file_name: &dyn Fn(&str) -> String,
     ) -> Option<Vec<P<Diagnostic>>> {
@@ -198,17 +197,18 @@ impl FileIncludeData {
         self.processing_diagnostics.push(d);
     }
 
+    /// `file_include_reasons` are the reasons recorded for `file` so far. Go reads `fileIncludeReasons[file]`, which
+    /// its walk fills as it goes; tsrs's walk buffers the reasons and moves them into `self.file_include_reasons`
+    /// only when it ends, so the caller passes the buffered ones.
     pub(crate) fn add_processing_diagnostics_for_file_casing(
         &mut self,
         file: Path,
+        file_include_reasons: &[P<FileIncludeReason>],
         existing_casing: &str,
         current_casing: &str,
         reason: Option<P<FileIncludeReason>>,
     ) {
-        let already_referenced = self
-            .file_include_reasons
-            .get(&file)
-            .is_some_and(|reasons| reasons.iter().any(|r| r.is_referenced_file()));
+        let already_referenced = file_include_reasons.iter().any(|r| r.is_referenced_file());
         if !is_referenced_file(reason) && already_referenced {
             self.add_processing_diagnostic(ProcessingDiagnostic::explaining(IncludeExplainingDiagnostic {
                 file: Some(file),

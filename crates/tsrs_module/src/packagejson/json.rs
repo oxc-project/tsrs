@@ -1,12 +1,13 @@
 // A small strict JSON (RFC 8259) reader standing in for Go's `encoding/json/v2` decoder as used by
 // `packagejson.Parse`. It produces a raw tree that keeps object members in source order, including
 // duplicate names; the typed decoding in `packagejson.rs` applies Go's field semantics on top of it.
+// Like Go's decoder, it keeps number text unconverted until a decoding target asks for a float64.
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Json {
     Null,
     Bool(bool),
-    Number(f64),
+    Number(String),
     String(String),
     Array(Vec<Json>),
     Object(Vec<(String, Json)>),
@@ -51,6 +52,17 @@ pub fn parse(text: &str) -> Result<Json, String> {
         return Err(p.error("invalid character after top-level value"));
     }
     Ok(value)
+}
+
+// Go converts a JSON number to float64 only when a decoding target needs it; an overflow is an
+// error at that point, while underflow rounds to zero without error.
+pub(crate) fn number_value(text: &str) -> Result<f64, String> {
+    match text.parse::<f64>() {
+        Ok(n) if n.is_finite() => Ok(n),
+        _ => Err(format!(
+            "json: cannot unmarshal JSON number {text} into Go float64: value out of range"
+        )),
+    }
 }
 
 const MAX_DEPTH: usize = 10000;
@@ -198,10 +210,7 @@ impl JsonParser<'_> {
             }
         }
         let text = &self.text[start..self.pos];
-        match text.parse::<f64>() {
-            Ok(n) if n.is_finite() => Ok(Json::Number(n)),
-            _ => Err(self.error("number out of range")),
-        }
+        Ok(Json::Number(text.to_string()))
     }
 
     fn parse_hex4(&mut self) -> Result<u32, String> {

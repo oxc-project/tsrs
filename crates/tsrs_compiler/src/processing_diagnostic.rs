@@ -8,9 +8,9 @@ use tsrs_diagnostics::{self as diagnostics, Message};
 use tsrs_tsoptions as tsoptions;
 
 use crate::file_include::{
-    self, FileIncludeKind, FileIncludeReason, get_referenced_location, is_referenced_file,
+    self, FileIncludeReason, ReferenceKind, get_referenced_location, is_referenced_file,
 };
-use crate::program::Program;
+use crate::program::ProgramCore;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ProcessingDiagnosticKind {
@@ -60,18 +60,18 @@ pub struct IncludeExplainingDiagnostic {
 }
 
 impl ProcessingDiagnostic {
-    pub(crate) fn to_diagnostic(&self, program: &Program) -> P<Diagnostic> {
+    pub(crate) fn to_diagnostic(&self, program: &ProgramCore) -> P<Diagnostic> {
         match self.kind {
             ProcessingDiagnosticKind::UnknownReference => {
                 let ref_ = self.as_file_include_reason();
                 let loc = get_referenced_location(ref_, program);
                 let file_ref = loc.ref_.unwrap();
-                match ref_.kind {
-                    FileIncludeKind::TypeReferenceDirective => loc.diagnostic_at(
+                match ref_.as_referenced_file_data().kind {
+                    ReferenceKind::TypeReferenceDirective => loc.diagnostic_at(
                         &diagnostics::CANNOT_FIND_TYPE_DEFINITION_FILE_FOR_0,
                         &[&file_ref.file_name],
                     ),
-                    FileIncludeKind::LibReferenceDirective => {
+                    ReferenceKind::LibReferenceDirective => {
                         let lib_name = tspath::to_file_name_lower_case(&file_ref.file_name);
                         let unqualified = lib_name.strip_prefix("lib.").unwrap_or(&lib_name);
                         let unqualified_lib_name =
@@ -99,7 +99,7 @@ impl ProcessingDiagnostic {
         }
     }
 
-    fn create_diagnostic_explaining_file(&self, program: &Program) -> P<Diagnostic> {
+    fn create_diagnostic_explaining_file(&self, program: &ProgramCore) -> P<Diagnostic> {
         let diag = self.as_include_explaining_diagnostic();
         let mut include_details: Option<Vec<P<Diagnostic>>> = None;
         let mut related_info: Option<Vec<P<Diagnostic>>> = None;

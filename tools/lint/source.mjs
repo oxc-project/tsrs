@@ -229,10 +229,10 @@ function classify(rel, item, kind, body) {
     if (kind === "extern") return "boundary";
     if (
         ["leak", "from_raw", "forget", "lifetime"].includes(kind) ||
-        /free_program|free_unshared_program|SharedProgramData|\.free\(\)|free_checkers|free_project_reference_file_mapper|free_api_orchestrator|drop_replaced|free_replaced|Box::from_raw|Box::leak/.test(
+        /free_program|\.free\(\)|free_checkers|free_api_orchestrator|drop_replaced|free_replaced|Box::from_raw|Box::leak/.test(
             body,
         ) ||
-        /^(assume_static$|free_|SharedProgramData::|Program::(drop|free)_replaced$)/.test(item)
+        /^(assume_static$|free_|Program::(drop|free)_replaced$)/.test(item)
     )
         return "ownership";
     return ["tsrs_fswatch", "tsrs_wasm", "tsrs_cli"].includes(crate) || name === "allocator.rs" ? "boundary" : "logic";
@@ -326,6 +326,37 @@ function testLayout() {
     }
     return problems;
 }
+// Hosts that load referenced projects' sources (`use_source_of_project_reference`) must open content mappers across
+// the root and every referenced config through `tsrs_compiler::new_content_mapper_projects`, not single-config
+// `Host::project(ProjectSpec { .. })` (issue #1429).
+function singleConfigMappers(crateFiles) {
+    const problems = [];
+    for (const [crate, entries] of crateFiles) {
+        if (crate === "crates/tsrs_compiler") continue;
+        if (!entries.some(([, code]) => /\buse_source_of_project_reference\b/.test(code))) continue;
+        for (const [rel, code] of entries) {
+            for (const m of code.matchAll(/\bProjectSpec(?:\s*\{|::)/g)) {
+                const n = code.slice(0, m.index).split("\n").length;
+                problems.push(
+                    `${rel}:${n}: ${crate} uses use_source_of_project_reference; open content mappers with tsrs_compiler::new_content_mapper_projects instead of Host::project(ProjectSpec)`,
+                );
+            }
+        }
+    }
+    return problems;
+}
+// Checkers, parse threads, builders and lint threads are sized by one count, `tsrs_core::cores::available`: the standard
+// library rounds a container's CPU limit down.
+function coreCounts(crateFiles) {
+    const problems = [];
+    for (const crate of ["crates/tsrs_compiler", "crates/tsrs_execute", "crates/tsrs_lint"])
+        for (const [rel, code] of crateFiles.get(crate) ?? [])
+            for (const m of code.matchAll(/\bavailable_parallelism\b/g))
+                problems.push(
+                    `${rel}:${code.slice(0, m.index).split("\n").length}: ask tsrs_core::cores::available for the core count, not the standard library`,
+                );
+    return problems;
+}
 const key = (row) => JSON.stringify(row);
 const sortRows = (rows) =>
     rows.sort((a, b) => {
@@ -336,19 +367,26 @@ const sortRows = (rows) =>
         return a.length - b.length;
     });
 main(() => {
-    const a = args("Check Send/Sync, atomic comments, reference frees, unsafe site inventories and the test layout.", {
-        update: false,
-        "allow-increase": false,
-        "self-test": false,
-    });
+    const a = args(
+        "Check Send/Sync, atomic comments, reference frees, unsafe site inventories, test layout, referenced-project mappers, and core counts.",
+        {
+            update: false,
+            "allow-increase": false,
+            "self-test": false,
+        },
+    );
     const inventory = [],
         atomics = new Map(),
         sites = new Map(),
         frees = [],
-        seen = new Map();
+        seen = new Map(),
+        crateFiles = new Map();
     let files = 0;
     for (const [rel, text] of sources()) {
         files++;
+        const crate = rel.split("/").slice(0, 2).join("/");
+        if (!crateFiles.has(crate)) crateFiles.set(crate, []);
+        crateFiles.get(crate).push([rel, stripComments(text)]);
         inventory.push(...sendSync(rel, text));
         frees.push(...referenceFrees(text).map((r) => [rel, ...r]));
         const found = orderings(text);
@@ -473,6 +511,48 @@ main(() => {
             ),
             "ownership",
         );
+        assert.deepEqual(
+            singleConfigMappers(
+                new Map([
+                    [
+                        "crates/tsrs_lint",
+                        [
+                            [
+                                "crates/tsrs_lint/src/engine.rs",
+                                "options.use_source_of_project_reference = true;\nhost.project(ProjectSpec { mappers });",
+                            ],
+                        ],
+                    ],
+                    [
+                        "crates/tsrs_execute",
+                        [["crates/tsrs_execute/src/execute.rs", "host.project(ProjectSpec { mappers });"]],
+                    ],
+                    [
+                        "crates/tsrs_compiler",
+                        [
+                            [
+                                "crates/tsrs_compiler/src/contentmapperproject.rs",
+                                "use_source_of_project_reference;\nhost.project(ProjectSpec { mappers });",
+                            ],
+                        ],
+                    ],
+                ]),
+            ),
+            [
+                "crates/tsrs_lint/src/engine.rs:2: crates/tsrs_lint uses use_source_of_project_reference; open content mappers with tsrs_compiler::new_content_mapper_projects instead of Host::project(ProjectSpec)",
+            ],
+        );
+        assert.deepEqual(
+            coreCounts(
+                new Map([
+                    ["crates/tsrs_core", [["crates/tsrs_core/src/cores.rs", "std::thread::available_parallelism()"]]],
+                    ["crates/tsrs_lint", [["crates/tsrs_lint/src/a.rs", "fn f() {\n    std::thread::available_parallelism()"]]],
+                ]),
+            ),
+            [
+                "crates/tsrs_lint/src/a.rs:2: ask tsrs_core::cores::available for the core count, not the standard library",
+            ],
+        );
         assert(files > 100 && sites.size > 300);
         console.log("source checks self-test: ok");
         return;
@@ -511,7 +591,7 @@ main(() => {
         console.log(`source checks: ${inventory.length} Send/Sync impls, ${sites.size} unsafe sites recorded`);
         return;
     }
-    const problems = testLayout();
+    const problems = [...testLayout(), ...singleConfigMappers(crateFiles), ...coreCounts(crateFiles)];
     const old = new Set(tsv(path.join(dir, "send_sync.tsv")).map(key)),
         current = new Set(inventory.map(key));
     for (const [rel, n, line] of frees)
@@ -546,6 +626,6 @@ main(() => {
         process.exitCode = 1;
     } else
         console.log(
-            `source checks: ok (${files} files, ${inventory.length} Send/Sync impls, ${[...atomics.values()].reduce((s, a) => s + a.length, 0)} uncommented orderings, ${sites.size} unsafe sites, no arena free of a reference parameter, tests only in integration binaries)`,
+            `source checks: ok (${files} files, ${inventory.length} Send/Sync impls, ${[...atomics.values()].reduce((s, a) => s + a.length, 0)} uncommented orderings, ${sites.size} unsafe sites, no arena free of a reference parameter, tests only in integration binaries, no single-config mappers with project-reference sources)`,
         );
 });

@@ -1,9 +1,12 @@
 import {
-    API,
+    API as NativeAPI,
     type APIOptions,
 } from "tsrs/sync";
 import { fileURLToPath } from "node:url";
 import { createVirtualFileSystem } from "../testUtils.ts";
+
+export const API = NativeAPI;
+export type API<FromLSP extends boolean = false> = NativeAPI<FromLSP>;
 
 export const defaultFiles = {
     "/tsconfig.json": "{}",

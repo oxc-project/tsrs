@@ -1,5 +1,4 @@
-// converters_test.go (TestConvertersSourceFileProjectionExpansion is not ported: it builds content-mapped files,
-// and content mappers are out of scope).
+// converters_test.go
 
 use std::io::Write as _;
 use std::process::{Command, Stdio};
@@ -7,10 +6,13 @@ use std::sync::Arc;
 use tsrs_ls::lsconv::converters::*;
 use tsrs_ls::lsconv::linemap::*;
 
+use tsrs_ast::{ContentMapperSourceFileInfo, SourceFileParseOptions};
 use tsrs_core::json::Value;
+use tsrs_core::tspath::Path;
+use tsrs_core::{ScriptKind, alloc_slice, new_text_range};
 use tsrs_lsproto as lsproto;
 
-use tsrs_ls::spanmap::{Feature, SpanMap};
+use tsrs_ls::spanmap::{self, Feature, Kind, Segment, SpanMap};
 
 // converters_test.go:19
 #[test]
@@ -18,11 +20,11 @@ fn test_document_uri_to_file_name() {
     let tests: &[(&str, &str)] = &[
         ("file:///path/to/file.ts", "/path/to/file.ts"),
         ("file://server/share/file.ts", "//server/share/file.ts"),
-        ("file:///d%3A/work/tsgo932/lib/utils.ts", "d:/work/tsgo932/lib/utils.ts"),
-        ("file:///D%3A/work/tsgo932/lib/utils.ts", "D:/work/tsgo932/lib/utils.ts"),
+        ("file:///d%3A/work/ts932/lib/utils.ts", "d:/work/ts932/lib/utils.ts"),
+        ("file:///D%3A/work/ts932/lib/utils.ts", "D:/work/ts932/lib/utils.ts"),
         (
-            "file:///d%3A/work/tsgo932/app/%28test%29/comp/comp-test.tsx",
-            "d:/work/tsgo932/app/(test)/comp/comp-test.tsx",
+            "file:///d%3A/work/ts932/app/%28test%29/comp/comp-test.tsx",
+            "d:/work/ts932/app/(test)/comp/comp-test.tsx",
         ),
         ("file:///path/to/file.ts#section", "/path/to/file.ts"),
         ("file:///c:/test/me", "c:/test/me"),
@@ -66,11 +68,11 @@ fn test_file_name_to_document_uri() {
     let tests: &[(&str, &str)] = &[
         ("/path/to/file.ts", "file:///path/to/file.ts"),
         ("//server/share/file.ts", "file://server/share/file.ts"),
-        ("d:/work/tsgo932/lib/utils.ts", "file:///d%3A/work/tsgo932/lib/utils.ts"),
-        ("D:/work/tsgo932/lib/utils.ts", "file:///d%3A/work/tsgo932/lib/utils.ts"),
+        ("d:/work/ts932/lib/utils.ts", "file:///d%3A/work/ts932/lib/utils.ts"),
+        ("D:/work/ts932/lib/utils.ts", "file:///d%3A/work/ts932/lib/utils.ts"),
         (
-            "d:/work/tsgo932/app/(test)/comp/comp-test.tsx",
-            "file:///d%3A/work/tsgo932/app/%28test%29/comp/comp-test.tsx",
+            "d:/work/ts932/app/(test)/comp/comp-test.tsx",
+            "file:///d%3A/work/ts932/app/%28test%29/comp/comp-test.tsx",
         ),
         ("/path/to/file.ts", "file:///path/to/file.ts"),
         ("c:/test/me", "file:///c%3A/test/me"),
@@ -166,11 +168,120 @@ fn new_test_converters(text: &str) -> (Arc<Converters>, TestScript) {
     (conv, script)
 }
 
+fn parse_options(file_name: &str, path: &str) -> SourceFileParseOptions {
+    SourceFileParseOptions {
+        file_name: file_name.to_string(),
+        path: Path::new(path.to_string()),
+        ..Default::default()
+    }
+}
+
+// converters_test.go:241
+#[test]
+fn test_converters_source_file_projection_expansion() {
+    let original = "x";
+    let canonical = tsrs_parser::parse_source_file(
+        parse_options("/component.vue", "/component.vue"),
+        " x",
+        ScriptKind::TS,
+    );
+    let supplemental = tsrs_parser::parse_source_file(
+        parse_options("/component.vue", "/component.vue::supplemental"),
+        "  x",
+        ScriptKind::TS,
+    );
+    canonical.set_content_mapper_info(ContentMapperSourceFileInfo {
+        original_text: original,
+        content_mapper: "mapper",
+        span_map: Some(spanmap::new(&[Segment {
+            virtual_start: 1,
+            virtual_end: 2,
+            original_end: 1,
+            kind: Kind::VERBATIM,
+            features: Feature::All,
+            ..Default::default()
+        }])),
+        supplemental_source_files: alloc_slice(&[supplemental]),
+        ..Default::default()
+    });
+    supplemental.set_content_mapper_info(ContentMapperSourceFileInfo {
+        original_text: original,
+        content_mapper: "mapper",
+        span_map: Some(spanmap::new(&[Segment {
+            virtual_start: 2,
+            virtual_end: 3,
+            original_end: 1,
+            kind: Kind::VERBATIM,
+            features: Feature::All,
+            ..Default::default()
+        }])),
+        canonical_source_file: Some(canonical),
+        ..Default::default()
+    });
+    let line_map = compute_lsp_line_starts(original);
+    let converters =
+        new_converters(lsproto::PositionEncodingKind::UTF16, move |_| Some(Arc::clone(&line_map)));
+
+    let positions = converters.from_lsp_position_for_source_file(
+        canonical,
+        lsproto::Position::default(),
+        Feature::Hover,
+    );
+    assert_eq!(positions.len(), 2);
+    assert_eq!(positions[0].script, canonical);
+    assert_eq!(positions[0].position, 1);
+    assert_eq!(positions[1].script, supplemental);
+    assert_eq!(positions[1].position, 2);
+}
+
+// A failed mapper leaves an empty virtual file without a span map, while the line map still
+// describes the non-ASCII original text. Its second line starts at byte 3, so converting
+// hover positions and inlay-hint ranges previously tried to scan the empty file from
+// offset 3 and panicked. Both requests must instead clamp to the virtual file's offset 0.
+// converters_test.go:278
+#[test]
+fn test_converters_failed_content_mapper_position() {
+    let original = "\u{e9}\nhover here\n";
+    let file = tsrs_parser::parse_source_file(
+        parse_options("/component.box", "/component.box"),
+        "",
+        ScriptKind::TS,
+    );
+    file.set_content_mapper_info(ContentMapperSourceFileInfo {
+        original_text: original,
+        content_mapper: "mapper",
+        ..Default::default()
+    });
+    assert!(file.is_content_mapper_failure_stub());
+
+    let line_map = compute_lsp_line_starts(original);
+    let converters =
+        new_converters(lsproto::PositionEncodingKind::UTF16, move |_| Some(Arc::clone(&line_map)));
+    let positions = converters.from_lsp_position_for_source_file(
+        file,
+        lsproto::Position { line: 1, character: 2 },
+        Feature::Hover,
+    );
+    assert_eq!(positions.len(), 1);
+    assert_eq!(positions[0].position, 0);
+
+    let ranges = converters.from_lsp_range_intersecting_for_source_file(
+        file,
+        lsproto::Range {
+            start: lsproto::Position { line: 1, character: 0 },
+            end: lsproto::Position { line: 1, character: 5 },
+        },
+        Feature::InlayHints,
+    );
+    assert_eq!(ranges.len(), 1);
+    assert_eq!(ranges[0].span, new_text_range(0, 0));
+}
+
 // converters_test.go:155 TestConvertersInvalidUTF8 is not ported: Rust `&str` text is always valid UTF-8 (the vfs
 // decodes file contents), so the invalid-byte path of the conversions cannot be reached.
 
 // converters_test.go:220 (jsReferenceScript, verbatim)
-const JS_REFERENCE_SCRIPT: &str = r"
+const JS_REFERENCE_SCRIPT: &str = "
 const inChunks = [];
 process.stdin.on('data', c => inChunks.push(c));
 process.stdin.on('end', () => {

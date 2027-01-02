@@ -1119,8 +1119,8 @@ impl ExistingNodeTree {
                 Kind::JSDocSignature => {
                     return Some(factory.update_jsdoc_signature(
                         node,
-                        node.type_parameter_list(),
-                        node.parameter_list(),
+                        node.as_jsdoc_signature().type_parameters(),
+                        node.as_jsdoc_signature().parameters(),
                         Some(new_type),
                     ));
                 }

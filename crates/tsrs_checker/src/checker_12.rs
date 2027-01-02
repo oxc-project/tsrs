@@ -267,6 +267,16 @@ impl Checker {
             // tsrs-only: not cached when the instantiation reported TS2590 (`too_complex_since`).
             if !self.too_complex_since(too_complex_before) {
                 links.instantiations.set(key, result);
+                if !tsrs_core::compat::go_compatible_history()
+                    && alias.is_none()
+                    && Self::is_memoizable_alias_type(result)
+                    && result.alias().is_some_and(|ra| {
+                        ra.symbol() == Some(symbol) && ra.type_arguments().len() == filled.len()
+                    })
+                    && Self::is_top_level_type_alias(symbol)
+                {
+                    self.verified_top_level_alias_types.add(result);
+                }
             }
             instantiation = Some(result);
         }
@@ -598,6 +608,16 @@ impl Checker {
                     links.type_parameters.set(type_parameters);
                     links.instantiations.make();
                     links.instantiations.set(get_type_list_key(type_parameters), t);
+                    if !tsrs_core::compat::go_compatible_history()
+                        && Self::is_memoizable_alias_type(t)
+                        && t.alias().is_some_and(|ta| {
+                            ta.symbol() == Some(symbol)
+                                && ta.type_arguments().len() == type_parameters.len()
+                        })
+                        && Self::is_top_level_type_alias(symbol)
+                    {
+                        self.verified_top_level_alias_types.add(t);
+                    }
                 }
                 if t == self.intrinsic_marker_type && symbol.name() == "BuiltinIteratorReturn" {
                     t = self.get_builtin_iterator_return_type();
@@ -703,6 +723,7 @@ impl Checker {
         let node_links = self.node_links.get(node);
         if !node_links.flags.get().intersects(NodeCheckFlags::EnumValuesComputed) {
             node_links.flags.set(node_links.flags.get() | NodeCheckFlags::EnumValuesComputed);
+            self.early_marked += 1;
             let mut auto_value: Option<Number> = Some(Number(0.0));
             let mut previous: Option<P<Node>> = None;
             for &member in node.members() {
@@ -716,6 +737,7 @@ impl Checker {
                 }
                 previous = Some(member);
             }
+            self.early_marked -= 1;
         }
     }
 
@@ -737,7 +759,7 @@ impl Checker {
             self.error(Some(name), &diagnostics::AN_ENUM_MEMBER_CANNOT_HAVE_A_NUMERIC_NAME, &[]);
         } else {
             let text = ast::get_text_of_property_name(name);
-            if is_numeric_literal_name(&text) && !ast::is_infinity_or_nan_string(&text) {
+            if jsnum::is_numeric_literal_name(&text) && !ast::is_infinity_or_nan_string(&text) {
                 self.error(
                     Some(name),
                     &diagnostics::AN_ENUM_MEMBER_CANNOT_HAVE_A_NUMERIC_NAME,
@@ -914,7 +936,9 @@ impl Checker {
                     {
                         let name = argument_expression.text();
                         let member = root_symbol.exports().and_then(|exports| exports.lookup(name));
-                        if let Some(member) = member {
+                        if let Some(member) = member
+                            && member.flags().intersects(SymbolFlags::EnumMember)
+                        {
                             if let Some(location) = location {
                                 return self.evaluate_enum_member(expr, member, location);
                             }
@@ -991,7 +1015,8 @@ impl Checker {
             // the widened type(section 3.9) of which becomes the result.
             let t = self.check_expression_with_type_arguments(node);
             let widened = self.get_widened_type(t);
-            links.resolved_type.set(Some(self.get_regular_type_of_literal_type(widened)));
+            let t = self.get_regular_type_of_literal_type(widened);
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }
@@ -1022,17 +1047,19 @@ impl Checker {
                     node.elements().iter().map(|&e| self.get_type_from_type_node(e)).collect()
                 };
                 if target.object_flags().intersects(ObjectFlags::Tuple) {
-                    links.resolved_type.set(Some(self.create_normalized_tuple_type_ex(
+                    let t = self.create_normalized_tuple_type_ex(
                         target,
                         &element_types,
                         ObjectFlags::FromTypeNode,
-                    )));
+                    );
+                    self.remember_type(&links.resolved_type, t);
                 } else {
-                    links.resolved_type.set(Some(self.create_type_reference_ex(
+                    let t = self.create_type_reference_ex(
                         target,
                         &element_types,
                         ObjectFlags::FromTypeNode,
-                    )));
+                    );
+                    self.remember_type(&links.resolved_type, t);
                 }
             }
         }
@@ -1070,14 +1097,16 @@ impl Checker {
         let links = self.type_node_links.get(node);
         if links.resolved_type.get().is_none() {
             if node.as_named_tuple_member().dot_dot_dot_token.is_some() {
-                links.resolved_type.set(Some(self.get_type_from_rest_type_node(node)));
+                let t = self.get_type_from_rest_type_node(node);
+                self.remember_type(&links.resolved_type, t);
             } else {
                 let t = self.get_type_from_type_node(node.type_node().unwrap());
-                links.resolved_type.set(Some(self.add_optionality_ex(
+                let t = self.add_optionality_ex(
                     t,
                     true, /*isProperty*/
                     node.question_token().is_some(),
-                )));
+                );
+                self.remember_type(&links.resolved_type, t);
             }
         }
         links.resolved_type.get().unwrap()
@@ -1139,12 +1168,13 @@ impl Checker {
                 .iter()
                 .map(|&n| self.get_type_from_type_node(n))
                 .collect();
-            links.resolved_type.set(Some(self.get_union_type_ex(
+            let t = self.get_union_type_ex(
                 &types,
                 UnionReduction::Literal,
                 alias.into(),
                 None, /*origin*/
-            )));
+            );
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }
@@ -1181,11 +1211,8 @@ impl Checker {
             } else {
                 IntersectionFlags::None
             };
-            links.resolved_type.set(Some(self.get_intersection_type_ex(
-                &types,
-                flags,
-                alias.into(),
-            )));
+            let t = self.get_intersection_type_ex(&types, flags, alias.into());
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }
@@ -1202,7 +1229,8 @@ impl Checker {
                 texts[i + 1] = span.as_template_literal_type_span().literal.text();
                 types.push(self.get_type_from_type_node(span.type_node().unwrap()));
             }
-            links.resolved_type.set(Some(self.get_template_literal_type(&texts, &types)));
+            let t = self.get_template_literal_type(&texts, &types);
+            self.remember_type(&links.resolved_type, t);
         }
         links.resolved_type.get().unwrap()
     }
@@ -1254,21 +1282,27 @@ impl Checker {
                 instantiations: GoPackedMap::default(),
                 alias: Cell::new(alias),
             });
-            links.resolved_type.set(Some(self.get_conditional_type(
+            let t = self.get_conditional_type(
                 root, None,  /*mapper*/
                 false, /*forConstraint*/
                 None,
-            )));
+            );
+            self.remember_type(&links.resolved_type, t);
             if !outer_type_parameters.is_empty() {
                 root.instantiations.make();
-                root.instantiations.set(
-                    get_conditional_type_key(
-                        outer_type_parameters,
-                        None,  /*alias*/
-                        false, /*forConstraint*/
-                    ),
-                    links.resolved_type.get().unwrap(),
-                );
+                // The identity instantiation isn't the declared type itself when the type is declared in a
+                // distributive context, as instantiation maps distributed type parameters back to their
+                // non-distributed form.
+                if !self.is_in_distributive_context(node, None /*symbol*/) {
+                    root.instantiations.set(
+                        get_conditional_type_key(
+                            outer_type_parameters,
+                            None,  /*alias*/
+                            false, /*forConstraint*/
+                        ),
+                        links.resolved_type.get().unwrap(),
+                    );
+                }
             }
         }
         links.resolved_type.get().unwrap()
@@ -1839,17 +1873,11 @@ impl Checker {
                         .set(Some(next));
                     current_namespace = next;
                 }
-                links.resolved_type.set(Some(self.resolve_import_symbol_type(
-                    node,
-                    current_namespace,
-                    target_meaning,
-                )));
+                let t = self.resolve_import_symbol_type(node, current_namespace, target_meaning);
+                self.remember_type(&links.resolved_type, t);
             } else if self.get_symbol_flags(module_symbol).intersects(target_meaning) {
-                links.resolved_type.set(Some(self.resolve_import_symbol_type(
-                    node,
-                    module_symbol,
-                    target_meaning,
-                )));
+                let t = self.resolve_import_symbol_type(node, module_symbol, target_meaning);
+                self.remember_type(&links.resolved_type, t);
             } else {
                 let message = if target_meaning == SymbolFlags::Value {
                     &diagnostics::MODULE_0_DOES_NOT_REFER_TO_A_VALUE_BUT_IS_USED_AS_A_VALUE_HERE
@@ -2268,7 +2296,7 @@ impl Checker {
 
     // checker.go:25378
     #[inline]
-    pub(crate) fn is_generic_mapped_type(&mut self, t: P<Type>) -> bool {
+    pub fn is_generic_mapped_type(&mut self, t: P<Type>) -> bool {
         t.object_flags().intersects(ObjectFlags::Mapped) && self.is_generic_mapped_type_worker(t)
     }
 
@@ -2283,14 +2311,91 @@ impl Checker {
         // type and check whether the resulting type is generic.
         let name_type = self.get_name_type_from_mapped_type(t);
         if let Some(name_type) = name_type {
+            let can_memo = !tsrs_core::compat::go_compatible_history()
+                && self.member_tables_resolving == 0
+                && self.instantiation_stack.len() < 50
+                && self.instantiation_count < 5_000_000;
+            let mut prev = None;
+            if can_memo {
+                let persistent = self.generic_mapped_memo.get(&t).copied();
+                if let Some(crate::checker_13::SteadyMemoEntry::Steady {
+                    result,
+                    instantiations,
+                    epoch,
+                }) = persistent
+                    && epoch == self.members_reset_epoch
+                    && self.instantiation_count.saturating_add(instantiations) < 5_000_000
+                {
+                    self.instantiation_count += instantiations;
+                    self.total_instantiation_count += instantiations;
+                    return result;
+                }
+                if self.members_resolving == 0 {
+                    prev = persistent;
+                } else {
+                    let idx = (self.members_resolving - 1) as usize;
+                    let scoped = self
+                        .resolving_generic_mapped_memo
+                        .get(idx)
+                        .and_then(|map| map.get(&t).copied());
+                    if let Some(crate::checker_13::SteadyMemoEntry::Steady {
+                        result,
+                        instantiations,
+                        epoch,
+                    }) = scoped
+                        && epoch == self.members_reset_epoch
+                        && self.instantiation_count.saturating_add(instantiations) < 5_000_000
+                    {
+                        self.instantiation_count += instantiations;
+                        self.total_instantiation_count += instantiations;
+                        return result;
+                    }
+                    prev = scoped;
+                }
+            }
+            let start_resolving = self.members_resolving;
+            let start_gen = self.members_resolving_gen;
+            let mark = if can_memo { Some(self.effect_mark()) } else { None };
             let type_parameter = self.get_type_parameter_from_mapped_type(t);
             let mapper = new_simple_type_mapper(type_parameter, constraint);
             let instantiated = self.instantiate_type(name_type, Some(mapper));
             // SAFETY: made here for this one instantiation; kept if the result stored it.
             unsafe { recycle_mapper(mapper) };
-            if self.is_generic_index_type(instantiated) {
-                return true;
+            let result = self.is_generic_index_type(instantiated);
+            if let Some(mark) = mark
+                && self.steady_memo_clean(mark)
+                && instantiated != self.error_type
+            {
+                let instantiations =
+                    self.total_instantiation_count.saturating_sub(mark.total_instantiation_count);
+                let epoch = self.members_reset_epoch;
+                let no_new_members = self.members_resolving_gen == start_gen;
+                let entry = if let Some(crate::checker_13::SteadyMemoEntry::SeenOnce {
+                    result: prev_res,
+                    instantiations: prev_insts,
+                    epoch: prev_epoch,
+                }) = prev
+                    && prev_res == result
+                    && prev_epoch == epoch
+                    && no_new_members
+                    && (self.type_count == mark.type_count || instantiated.id.0 <= mark.type_count)
+                    && instantiations == prev_insts
+                {
+                    crate::checker_13::SteadyMemoEntry::Steady { result, instantiations, epoch }
+                } else {
+                    crate::checker_13::SteadyMemoEntry::SeenOnce { result, instantiations, epoch }
+                };
+                if start_resolving == 0 && self.members_resolving == 0 {
+                    self.generic_mapped_memo.insert(t, entry);
+                } else if start_resolving > 0 && self.members_resolving == start_resolving {
+                    let idx = (start_resolving - 1) as usize;
+                    if self.resolving_generic_mapped_memo.len() <= idx {
+                        self.resolving_generic_mapped_memo.resize_with(idx + 1, FxHashMap::default);
+                    }
+                    self.resolving_generic_mapped_memo[idx].insert(t, entry);
+                }
             }
+            return result;
         }
         false
     }
@@ -2304,10 +2409,12 @@ impl Checker {
      */
     // checker.go:25402
     pub(crate) fn is_generic_reducible_type(&mut self, t: P<Type>) -> bool {
-        t.flags().intersects(TypeFlags::Union)
+        if t.flags().intersects(TypeFlags::Union)
             && t.object_flags().intersects(ObjectFlags::ContainsIntersections)
-            && t.types().iter().any(|&t| self.is_generic_reducible_type(t))
-            || t.flags().intersects(TypeFlags::Intersection) && self.is_reducible_intersection(t)
+        {
+            return t.types().iter().any(|&t| self.is_generic_reducible_type(t));
+        }
+        t.flags().intersects(TypeFlags::Intersection) && self.is_reducible_intersection(t)
     }
 
     // checker.go:25407
@@ -2550,7 +2657,7 @@ impl Checker {
 
     // checker.go:25560
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_anonymous_type(
+    pub fn new_anonymous_type(
         &mut self,
         symbol: Option<P<Symbol>>,
         members: Option<P<SymbolTable>>,
@@ -2666,9 +2773,9 @@ impl Checker {
         construct_signatures: &[P<Signature>],
         index_infos: &[P<IndexInfo>],
     ) {
-        // A class or interface sets its own members, then again with the inherited ones: drop what isWeakType
-        // memoized in between. The memo lives on object types only; a union keeps `NonNullableUnion` and an
-        // intersection its `ShouldNormalize` memo in the same bits.
+        // A type may set its members more than once (empty while they are computed, then the real ones): drop what
+        // isWeakType memoized in between. The memo lives on object types only; a union keeps `NonNullableUnion` and
+        // an intersection its `ShouldNormalize` memo in the same bits.
         let mut object_flags = t.object_flags_lazy() | ObjectFlags::MembersResolved;
         if t.flags().intersects(TypeFlags::Object) {
             object_flags &= !ObjectFlags::WeakTypeMemo;
@@ -2676,7 +2783,7 @@ impl Checker {
         t.object_flags.set(object_flags);
         let data = t.as_structured_type();
         data.set_members(members);
-        let properties = self.get_named_members(members, t.symbol());
+        let properties = self.get_named_members(members);
         data.set_properties(alloc_vec(properties));
         if call_signatures.is_empty() {
             if construct_signatures.is_empty() {
@@ -2726,11 +2833,7 @@ impl Checker {
 
     // checker.go:25658
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_union_type(
-        &mut self,
-        object_flags: ObjectFlags,
-        types: &[P<Type>],
-    ) -> P<Type> {
+    pub fn new_union_type(&mut self, object_flags: ObjectFlags, types: &[P<Type>]) -> P<Type> {
         let data = UnionType::default();
         data.types.set(alloc_slice(types));
         self.new_type(TypeFlags::Union, object_flags, data)
@@ -2738,7 +2841,7 @@ impl Checker {
 
     // checker.go:25664
     #[cfg_attr(feature = "site-counts", track_caller)]
-    pub(crate) fn new_intersection_type(
+    pub fn new_intersection_type(
         &mut self,
         object_flags: ObjectFlags,
         types: &[P<Type>],
@@ -2873,20 +2976,26 @@ impl Checker {
     }
 
     // checker.go:25743
+    #[inline]
     pub(crate) fn get_regular_type_of_literal_type(&mut self, t: P<Type>) -> P<Type> {
         if t.flags().intersects(TypeFlags::Freshable) {
             return t.as_literal_type().regular_type.get().unwrap();
         }
         if t.flags().intersects(TypeFlags::Union) {
-            let u = t.as_union_type();
-            if u.regular_type().is_none() {
-                u.set_regular_type(
-                    self.map_type(t, |c, t| Some(c.get_regular_type_of_literal_type(t))),
-                );
-            }
-            return u.regular_type().unwrap();
+            return self.get_regular_type_of_union_type(t);
         }
         t
+    }
+
+    #[inline(never)]
+    fn get_regular_type_of_union_type(&mut self, t: P<Type>) -> P<Type> {
+        let u = t.as_union_type();
+        if u.regular_type().is_none() {
+            u.set_regular_type(
+                self.map_type(t, |c, t| Some(c.get_regular_type_of_literal_type(t))),
+            );
+        }
+        u.regular_type().unwrap()
     }
 
     // checker.go:25757
@@ -2908,6 +3017,36 @@ impl Checker {
 // checker.go:25771
 pub(crate) fn is_fresh_literal_type(t: P<Type>) -> bool {
     t.flags().intersects(TypeFlags::Freshable) && t.as_literal_type().fresh_type.get() == Some(t)
+}
+
+#[inline]
+pub(crate) fn may_widen_in_mutable_location(t: P<Type>) -> bool {
+    let flags = t.flags();
+    if flags.intersects(TypeFlags::UniqueESSymbol) {
+        return true;
+    }
+    if flags.intersects(TypeFlags::Freshable) {
+        return is_fresh_literal_type(t);
+    }
+    if flags.intersects(TypeFlags::Union) {
+        let types = t.as_union_type().types();
+        return types.len() > 8
+            || types.iter().any(|&member| {
+                member.flags().intersects(TypeFlags::UniqueESSymbol | TypeFlags::Union)
+                    || is_fresh_literal_type(member)
+            });
+    }
+    false
+}
+
+/// Whether `is_literal_of_contextual_type` would compute a base constraint for `contextual_type`: it does for an
+/// instantiable non-primitive type, also as a member of a union or intersection.
+fn reads_base_constraint(contextual_type: P<Type>) -> bool {
+    let flags = contextual_type.flags();
+    if flags.intersects(TypeFlags::UnionOrIntersection) {
+        return contextual_type.types().iter().any(|&t| reads_base_constraint(t));
+    }
+    flags.intersects(TypeFlags::InstantiableNonPrimitive)
 }
 
 impl Checker {
@@ -3009,6 +3148,19 @@ pub(crate) fn get_boolean_literal_value(t: P<Type>) -> bool {
 }
 
 impl Checker {
+    // Look up the plain literal that contains this enum member without creating a new type.
+    // checker.go:26383
+    pub(crate) fn get_matching_non_enum_literal(&self, t: P<Type>) -> Option<P<Type>> {
+        if t.flags().intersects(TypeFlags::EnumLiteral) {
+            if t.flags().intersects(TypeFlags::StringLiteral) {
+                return self.string_literal_types.get(get_string_literal_value(t));
+            } else if t.flags().intersects(TypeFlags::NumberLiteral) {
+                return self.number_literal_types.get(&get_number_literal_value(t)).copied();
+            }
+        }
+        None
+    }
+
     // checker.go:25832
     fn get_enum_literal_type(
         &mut self,
@@ -3049,17 +3201,24 @@ impl Checker {
 }
 
 // checker.go:25863
+#[inline]
 pub(crate) fn is_literal_type(t: P<Type>) -> bool {
-    if t.flags().intersects(TypeFlags::Boolean) {
+    let flags = t.flags();
+    if flags.intersects(TypeFlags::Boolean | TypeFlags::Unit) {
         return true;
     }
-    if t.flags().intersects(TypeFlags::Union) {
-        if t.flags().intersects(TypeFlags::EnumLiteral) {
+    if flags.intersects(TypeFlags::Union) {
+        if flags.intersects(TypeFlags::EnumLiteral) {
             return true;
         }
-        return t.types().iter().all(|&t| is_unit_type(t));
+        return is_literal_union_type(t);
     }
-    is_unit_type(t)
+    false
+}
+
+#[inline(never)]
+fn is_literal_union_type(t: P<Type>) -> bool {
+    t.as_union_or_intersection_type().types().iter().all(|&t| is_unit_type(t))
 }
 
 // checker.go:25876
@@ -3196,6 +3355,14 @@ impl Checker {
         t: P<Type>,
         contextual_type: Option<P<Type>>,
     ) -> P<Type> {
+        // tsrs: a type that cannot widen comes back unchanged. Go still asks `isLiteralOfContextualType`, which
+        // computes the base constraint of an instantiable contextual type: that counts instantiations, resolves
+        // members and can be where a circular constraint is found (TS2313's related location), so skip only when
+        // it would just read flags.
+        if !may_widen_in_mutable_location(t) && !contextual_type.is_some_and(reads_base_constraint)
+        {
+            return t;
+        }
         let mut t = t;
         if !self.is_literal_of_contextual_type(t, contextual_type) {
             let widened = self.get_widened_literal_type(t);

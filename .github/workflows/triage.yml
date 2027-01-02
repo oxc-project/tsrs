@@ -5,7 +5,8 @@
 #   - CAPTAIN_ID: the oxc-captain GitHub App's client ID, as a repository secret.
 #   - CAPTAIN_KEY: the oxc-captain GitHub App's private key.
 #   - CLOUDFLARE_API_KEY: a Workers AI API token with Workers AI Read and Edit.
-#   - CLOUDFLARE_ACCOUNT_ID: the Cloudflare account ID.
+#   - CLOUDFLARE_ACCOUNT_ID: the Cloudflare account ID. Requires a Workers Paid
+#     plan or prepaid AI Gateway credits for this model.
 
 name: Issue Triage
 
@@ -78,16 +79,39 @@ jobs:
         run: .github/scripts/setup-triagebot-labels.sh
 
       - name: Triage the issue
-        # Cloudflare Workers AI support is newer than v0.4.0. Pin the upstream
-        # commit rather than following its moving main branch.
-        uses: withastro/triagebot-action@51d30da13c0bd571a3822fc56882de40fead0086 # main, 2026-08-28
+        # The oxc fork supports Cloudflare models that aren't built in.
+        uses: oxc-project/triagebot-action@193fffc8fe10143c63a82f53c004858d7707ec10 # main, 2026-11-18
         with:
           read-token: ${{ github.token }}
           write-token: ${{ steps.app-token.outputs.token }}
           cloudflare-api-key: ${{ secrets.CLOUDFLARE_API_KEY }}
           cloudflare-account-id: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          triage-model: cloudflare-workers-ai/@cf/moonshotai/kimi-k2.7-code
-          verification-model: cloudflare-workers-ai/@cf/moonshotai/kimi-k2.6
+          triage-model: cloudflare-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214
+          verification-model: cloudflare-ai/@cf/deepseek-ai/deepseek-v4.1-flash-1214
+          # Not built into the action. The action requests "medium" reasoning,
+          # which this model doesn't support, so map "medium" to "high".
+          cloudflare-models: |
+            {
+              "@cf/deepseek-ai/deepseek-v4.1-flash-1214": {
+                "api": "openai-completions",
+                "contextWindow": 1048576,
+                "maxTokens": 65536,
+                "reasoning": true,
+                "thinkingLevelMap": {
+                  "off": "none",
+                  "minimal": "low",
+                  "low": "low",
+                  "medium": "high",
+                  "high": "high",
+                  "xhigh": "max"
+                },
+                "compat": {
+                  "supportsReasoningEffort": true,
+                  "maxTokensField": "max_tokens",
+                  "requiresReasoningContentOnAssistantMessages": true
+                }
+              }
+            }
           triage-skill: .agents/skills/triage
           pr-skill: .agents/skills/pr-writer
           auto-pr-on-fix: true

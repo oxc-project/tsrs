@@ -36,7 +36,7 @@ like tsc's 1 (errors, outputs skipped).
 error text. Host fs calls count in the same `--extendedDiagnostics` `FS:` rows as osvfs.
 
 The Node host matches native tsrs where the two could differ: cwd is `process.cwd()` (native uses
-`current_dir`, the real path); write errors are Rust's `io::Error` text (`"<strerror> (os error N)"`); realpath is
+`current_dir`, the real path); write errors are Go's `fs.PathError` text (`"mkdir <dir>: not a directory"`); realpath is
 `realpathSync.native` on Linux and the symlink walk elsewhere; case sensitivity is probed on `process.execPath` as
 osvfs probes its executable; build-status times are UTC on wasm (no `localtime_r`), so the gate runs native with
 `TZ=UTC`.

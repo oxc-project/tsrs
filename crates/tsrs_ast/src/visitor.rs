@@ -190,6 +190,7 @@ impl NodeVisitor {
     }
 
     // Visits each child of a Node, possibly returning a new Node of the same kind in its place.
+    // Panics if visiting a non-nil required child returns nil.
     pub fn visit_each_child(&mut self, node: Option<P<Node>>) -> Option<P<Node>> {
         let node = node?;
         if self.visit.is_none() {
@@ -299,15 +300,17 @@ impl NodeVisitor {
     }
 }
 
-/// A child that the Go AST allows to be nil only by accident of construction (a "required" child) is
-/// non-optional in the Rust AST.
-///
-/// Go's `VisitEachChild` stores whatever the visitor returns, so a visitor that returns nil for such a child
-/// produces a node with a nil child. That happens only in traversals whose result is discarded (the
-/// declaration transformer's side-effect visitors, e.g. `visitThisPropertyAssignments` returning nil outside
-/// its `this` container), so the Rust visitor keeps the original child instead of failing.
-pub fn required_child<T>(visited: Option<T>, original: T) -> T {
-    visited.unwrap_or(original)
+/// Go `requiredChild(original, child)` for a required child whose Rust field is not optional, so the original is
+/// never nil: panics if visiting it returned nil.
+pub(crate) fn required_child<T>(child: Option<T>) -> T {
+    child.expect("Visitor returned nil for a required child")
+}
+
+/// Go `requiredChild(original, child)` for a required child whose Rust field is optional because Go leaves it nil
+/// in some trees (`tools/gen-ast/nilable-fields.json`): panics if visiting a non-nil child returned nil.
+pub(crate) fn required_nilable_child<T: Copy>(original: Option<T>, child: Option<T>) -> Option<T> {
+    assert!(original.is_none() || child.is_some(), "Visitor returned nil for a required child");
+    child
 }
 
 /// Go `core.SameMap` over a raw node slice: returns `nodes` itself when `f` maps every element to itself.

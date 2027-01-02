@@ -18,9 +18,27 @@ pub enum Listener {
     ExpressionExit(Kind),
 }
 
+impl Listener {
+    const KIND_STRIDE: usize = Kind::Count as usize + 1;
+    pub(crate) const SLOT_COUNT: usize = 6 * Self::KIND_STRIDE;
+
+    #[inline]
+    pub(crate) const fn slot(self) -> usize {
+        let (phase, kind) = match self {
+            Self::Enter(kind) => (0, kind),
+            Self::Exit(kind) => (1, kind),
+            Self::PatternEnter(kind) => (2, kind),
+            Self::PatternExit(kind) => (3, kind),
+            Self::ExpressionEnter(kind) => (4, kind),
+            Self::ExpressionExit(kind) => (5, kind),
+        };
+        phase * Self::KIND_STRIDE + kind as usize
+    }
+}
+
 pub struct RuleContext<'a> {
     pub source_file: P<SourceFile>,
-    pub program: &'static Program,
+    pub program: &'a Program,
     pub checker: &'a mut Checker,
     pub rule_name: &'a str,
     pub options: Options,
@@ -82,15 +100,16 @@ pub trait Rule {
 }
 
 pub fn trim_node_range(file: P<SourceFile>, node: P<Node>) -> Range {
-    Range {
-        pos: tsrs_scanner::get_range_of_token_at_position(
-            file,
-            node.pos().expect_source("lint nodes are parsed source nodes"),
-        )
-        .source_pos()
-        .unwrap(),
-        end: node.end().expect_source("lint nodes are parsed source nodes"),
-    }
+    let end = node.end().expect_source("lint nodes are parsed source nodes");
+    // A missing node before trivia has zero width, while scanning from `pos` skips the trivia to the next token.
+    let pos = tsrs_scanner::get_range_of_token_at_position(
+        file,
+        node.pos().expect_source("lint nodes are parsed source nodes"),
+    )
+    .source_pos()
+    .unwrap()
+    .min(end);
+    Range { pos, end }
 }
 
 pub fn replace_node(file: P<SourceFile>, node: P<Node>, text: String) -> Fix {
@@ -98,6 +117,12 @@ pub fn replace_node(file: P<SourceFile>, node: P<Node>, text: String) -> Fix {
 }
 
 pub fn visit_lint_nodes(file: P<SourceFile>, visitor: &mut impl FnMut(Listener, P<Node>)) {
+    fn visit_assignment(node: P<Node>, visitor: &mut impl FnMut(Listener, P<Node>)) {
+        let expression = node.as_binary_expression();
+        visit(expression.left, true, visitor);
+        visit(expression.operator_token, false, visitor);
+        visit(expression.right(), false, visitor);
+    }
     fn visit(node: P<Node>, pattern: bool, visitor: &mut impl FnMut(Listener, P<Node>)) {
         let kind = node.kind();
         visitor(Listener::Enter(kind), node);
@@ -121,6 +146,9 @@ pub fn visit_lint_nodes(file: P<SourceFile>, visitor: &mut impl FnMut(Listener, 
                     visit(node.name().expect("property name"), false, visitor);
                     visit(node.initializer().expect("property value"), true, visitor);
                 }
+                _ if tsrs_ast::is_assignment_expression(node, true) => {
+                    visit_assignment(node, visitor);
+                }
                 _ => {
                     node.for_each_child(&mut |child| {
                         visit(child, false, visitor);
@@ -136,11 +164,16 @@ pub fn visit_lint_nodes(file: P<SourceFile>, visitor: &mut impl FnMut(Listener, 
                 false
             });
             visitor(Listener::ExpressionExit(kind), node);
+        } else if matches!(kind, Kind::ForInStatement | Kind::ForOfStatement) {
+            let statement = node.as_for_in_or_of_statement();
+            if let Some(await_modifier) = statement.await_modifier() {
+                visit(await_modifier, false, visitor);
+            }
+            visit(statement.initializer(), true, visitor);
+            visit(statement.expression(), false, visitor);
+            visit(statement.statement(), false, visitor);
         } else if tsrs_ast::is_assignment_expression(node, true) {
-            let expression = node.as_binary_expression();
-            visit(expression.left, true, visitor);
-            visit(expression.operator_token, false, visitor);
-            visit(expression.right(), false, visitor);
+            visit_assignment(node, visitor);
         } else {
             node.for_each_child(&mut |child| {
                 visit(child, false, visitor);

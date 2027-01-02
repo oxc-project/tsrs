@@ -1,9 +1,7 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in checker.go:6527-8748 (hand-ported by checker-foundation):
 //   type UnusedKind (checker.go:7249)
@@ -902,11 +900,25 @@ impl Checker {
             }
         }
         if is_import_specifier(node) {
-            let target_symbol = self.resolve_alias_with_deprecation_check(symbol, node);
-            if self.is_deprecated_symbol(target_symbol) && !target_symbol.declarations().is_empty()
-            {
-                let declarations = target_symbol.declarations();
-                self.add_deprecated_suggestion(node, declarations, target_symbol.name());
+            if self.wants_suggestions {
+                let target_symbol = self.resolve_alias_with_deprecation_check(symbol, node);
+                if self.is_deprecated_symbol(target_symbol)
+                    && !target_symbol.declarations().is_empty()
+                {
+                    let declarations = target_symbol.declarations();
+                    self.add_deprecated_suggestion(node, declarations, target_symbol.name());
+                }
+            } else if tsrs_core::compat::go_compatible_history() {
+                let target_symbol = if symbol.flags().intersects(SymbolFlags::Alias)
+                    && Self::get_declaration_of_alias_symbol(symbol).is_some()
+                {
+                    self.resolve_alias(symbol)
+                } else {
+                    symbol
+                };
+                if target_symbol.declarations().len() > 1 {
+                    self.get_parent_of_symbol(target_symbol);
+                }
             }
         }
     }
@@ -1187,6 +1199,9 @@ impl Checker {
 
     // checker.go:7212
     pub(crate) fn register_for_unused_identifiers_check(&mut self, node: P<Node>) {
+        if !self.reports_unused {
+            return;
+        }
         let source_file = get_source_file_of_node(node).unwrap();
         let links = self.source_file_links.get(source_file);
         links.identifier_check_nodes.borrow_mut().push(node);
@@ -1665,16 +1680,16 @@ impl Checker {
             return cached_type;
         }
         let start_invocation_count = self.flow_invocation_count;
+        let taint_around = self.flow_memo.begin_expression(node);
         let t = self.check_expression_ex(node, CheckMode::TypeOnly);
         // If control flow analysis was required to determine the type, it is worth caching.
-        if self.flow_invocation_count != start_invocation_count {
+        let is_cached = self.flow_invocation_count != start_invocation_count;
+        self.taint_unfinished_members();
+        self.flow_memo.end_expression(taint_around, node, is_cached);
+        if is_cached {
             let previous =
                 self.flow_type_cache.get_or_insert_with(FxHashMap::default).insert(node, t);
-            if previous.is_some() {
-                // A nested evaluation of this node cached it first, so a cached type changed: memo answers that read
-                // this cache no longer describe it.
-                self.flow_memo.type_cache_epoch = self.flow_memo.next_serial();
-            }
+            self.note_replaced_type(previous, t);
         }
         t
     }
@@ -1990,7 +2005,7 @@ impl Checker {
             let save_flow_loop_stack = std::mem::take(&mut self.flow_loop_stack);
             let save_flow_type_cache = self.take_flow_type_cache();
             let t = self.check_expression_ex(node, check_mode);
-            links.resolved_type.set(Some(t));
+            self.remember_type(&links.resolved_type, t);
             self.restore_flow_type_cache(save_flow_type_cache);
             self.flow_loop_stack = save_flow_loop_stack;
         }
@@ -2010,7 +2025,8 @@ impl Checker {
         let any_type = self.any_type;
         self.push_contextual_type(node, Some(any_type), false /*isCache*/);
         let t = self.check_expression_ex(node, CheckMode::SkipContextSensitive);
-        self.context_free_types.insert(node, t);
+        let previous = self.context_free_types.insert(node, t);
+        self.note_replaced_type(previous, t);
         self.pop_contextual_type();
         t
     }
@@ -3098,12 +3114,10 @@ impl Checker {
         }
         let specifier = args[0];
         if self.compiler_options.rewrite_relative_import_extensions.is_true()
+            && !self.compiler_options.disable_dynamic_import_extension_rewriting.is_true()
             && !is_string_literal_like(specifier)
         {
-            self.check_external_emit_helpers(
-                node,
-                ExternalEmitHelpers::RewriteRelativeImportExtension,
-            );
+            self.check_dynamic_import_extension_rewriting(node);
         }
         let specifier_type = self.check_expression_cached(specifier);
         let mut options_type: Option<P<Type>> = None;
@@ -3189,6 +3203,19 @@ impl Checker {
         self.create_promise_return_type(node, any_type)
     }
 
+    // checker.go:8541
+    fn check_dynamic_import_extension_rewriting(&mut self, node: P<Node>) {
+        let rewrites =
+            self.program.as_module_specifier_generation_host().content_mapper_extension_rewrites();
+        for rewrite in &rewrites {
+            if !rewrite.runtime && rewrite.source != rewrite.target {
+                self.error(Some(node), &diagnostics::NON_LITERAL_IMPORT_PATHS_CANNOT_BE_REWRITTEN_WHEN_A_CONTENT_MAPPER_USES_BOTH_INCLUDE_AND_AN_OUTPUT_EXTENSIONS_MAPPING_SET_DISABLE_DYNAMIC_IMPORT_EXTENSION_REWRITING_TO_DISABLE_REWRITING_OF_NON_LITERAL_IMPORT_PATHS, &[]);
+                return;
+            }
+        }
+        self.check_external_emit_helpers(node, ExternalEmitHelpers::RewriteRelativeImportExtension);
+    }
+
     /**
      * Syntactically and semantically checks a call or new expression.
      * @param node The call/new expression to be checked.
@@ -3197,14 +3224,12 @@ impl Checker {
     // checker.go:8496
     fn check_call_expression(&mut self, node: P<Node>, check_mode: CheckMode) -> P<Type> {
         if self.compiler_options.rewrite_relative_import_extensions.is_true()
+            && !self.compiler_options.disable_dynamic_import_extension_rewriting.is_true()
             && is_in_js_file(node)
             && is_require_call(node, false /*requireStringLiteralLikeArgument*/)
             && !is_string_literal_like(node.arguments()[0])
         {
-            self.check_external_emit_helpers(
-                node,
-                ExternalEmitHelpers::RewriteRelativeImportExtension,
-            );
+            self.check_dynamic_import_extension_rewriting(node);
         }
         self.check_grammar_type_arguments(node, node.type_argument_list());
         let signature =
@@ -3274,6 +3299,11 @@ impl Checker {
         if let Some(declaration) = sig.declaration()
             && self.is_deprecated_declaration(declaration)
         {
+            if !self.wants_suggestions {
+                // Formatting the signature resolves parameter/return types and can surface circularity or depth errors.
+                self.signature_to_string(sig);
+                return;
+            }
             let suggestion_node = Self::get_deprecated_suggestion_node(node);
             let name =
                 try_get_property_access_or_identifier_to_string(get_invoked_expression(node));
@@ -3357,11 +3387,17 @@ impl Checker {
         let cached = links.resolved_signature.get();
         if let Some(cached) = cached {
             if cached != self.resolving_signature && candidates_out_array.is_none() {
+                if cached == self.any_signature && self.flow_memo.untyped_iife_parameters != 0 {
+                    // `any_signature` is a temporary placeholder while typing an IIFE's parameters (flow memo).
+                    self.flow_memo.taint(0);
+                }
                 return cached;
             }
             if cached == self.resolving_signature {
                 // Re-entered while this call is resolved: the inner answer may not be the final one (flow memo).
                 self.flow_memo.taint(0);
+                self.shared_track.events |= 1; // sharedresults.rs
+                self.note_call_reentry(node);
             }
         }
         let save_resolution_start = self.resolution_start;
@@ -3375,7 +3411,14 @@ impl Checker {
             self.resolution_start = self.type_resolutions.len();
         }
         links.resolved_signature.set(Some(self.resolving_signature));
+        let track = self.shared_results != crate::sharedresults::SharedResultsMode::Off;
+        if track {
+            self.shared_results_call_enter(node);
+        }
         let mut result = self.resolve_signature(node, candidates_out_array, check_mode);
+        if track {
+            self.shared_results_call_exit();
+        }
         self.resolution_start = save_resolution_start;
         // When CheckMode.SkipGenericFunctions is set we use resolvingSignature to indicate that call
         // resolution should be deferred.

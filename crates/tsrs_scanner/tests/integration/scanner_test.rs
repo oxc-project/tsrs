@@ -26,6 +26,26 @@ fn test_scan_string_preserves_lone_surrogates() {
         + &stringutil::encode_js_string_rune(0xD801)
         + "🦀";
     assert_eq!(s.token_value().as_bytes(), expected.as_bytes());
+    for (source, expected) in [
+        (r#""\uD800""#, 0xD800),
+        (r#""\u{DFFF}""#, 0xDFFF),
+        (r#""\uFFFD""#, 0xFFFD),
+        (r#""\uD83D\uDE00""#, 0x1F600),
+        (r#""\uFDD0""#, 0xFDD0),
+        (r#""\uFDEF""#, 0xFDEF),
+    ] {
+        s.set_text(source);
+        assert_eq!(s.scan(), Kind::StringLiteral);
+        let value = s.token_value();
+        assert!(std::str::from_utf8(value.as_bytes()).is_ok(), "{source}");
+        assert_eq!(stringutil::decode_js_string_rune(value), (expected, value.len()), "{source}");
+    }
+    s.set_text("\u{22}\u{FDD0}\u{FDE0}\u{FDE0}\u{22} `\\uFDD0\\uFDE0\\uFDE0`");
+    assert_eq!(s.scan(), Kind::StringLiteral);
+    let literal = s.token_value();
+    assert_ne!(literal, stringutil::encode_js_string_rune(0xD800));
+    assert_eq!(s.scan(), Kind::NoSubstitutionTemplateLiteral);
+    assert_eq!(s.token_value(), literal);
 }
 
 #[test]
@@ -171,8 +191,7 @@ fn test_is_jsdoc_type_expression_or_child() {
         None,
     );
     let js_doc_tag_child = with(f.new_identifier("c"), NodeFlags::JSDoc, Some(js_doc_tag));
-    let all_type = f.new_jsdoc_all_type();
-    let type_expression = f.new_jsdoc_type_expression(all_type);
+    let type_expression = f.new_jsdoc_type_expression(ordinary_type);
 
     let tests = [
         ("type expression", type_expression, true),
@@ -208,4 +227,113 @@ fn test_get_text_of_node_from_jsdoc_type_preserves_asterisk_type() {
         ),
         "*"
     );
+}
+
+#[test]
+fn test_conflict_marker_line_start() {
+    let tests: [(&str, &[u8], bool); 18] = [
+        ("start of file", b"", true),
+        ("line feed", b"\n", true),
+        ("carriage return", b"\r", true),
+        ("CRLF", b"\r\n", true),
+        ("line separator", "\u{2028}".as_bytes(), true),
+        ("paragraph separator", "\u{2029}".as_bytes(), true),
+        ("text then line separator", "a\u{2028}".as_bytes(), true),
+        ("one ASCII byte", b"a", false),
+        ("two ASCII bytes", b"ab", false),
+        ("ASCII after line feed", b"\nab", false),
+        ("spaces after line feed", b"\n  ", false),
+        ("two byte rune after line feed", "\né".as_bytes(), false),
+        ("three byte rune after line feed", "\n€".as_bytes(), false),
+        ("four byte rune after line feed", "\n🦀".as_bytes(), false),
+        ("ASCII after line separator", "\u{2028}ab".as_bytes(), false),
+        ("ASCII after paragraph separator", "\u{2029}ab".as_bytes(), false),
+        ("invalid UTF-8 byte", b"\xff", false),
+        ("invalid UTF-8 after line feed", b"\n\xff\xfe", false),
+    ];
+
+    for (name, prefix, expected) in tests {
+        for marker in ["<<<<<<< x", "======= x", ">>>>>>> x", "||||||| x"] {
+            let text = [prefix, marker.as_bytes()].concat();
+            let pos = u32::try_from(prefix.len()).unwrap();
+            assert_eq!(
+                tsrs_scanner::is_conflict_marker_trivia(&text, pos),
+                expected,
+                "{name}: {text:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn test_lookup_keyword_matches_keyword_map() {
+    use tsrs_scanner::{TEXT_TO_KEYWORD, get_identifier_token, lookup_keyword};
+    let is_keyword = |text: &str| TEXT_TO_KEYWORD.iter().any(|&(keyword, _)| keyword == text);
+    for &(text, kind) in TEXT_TO_KEYWORD {
+        assert_eq!(lookup_keyword(text), kind, "{text}");
+        assert_eq!(get_identifier_token(text), kind, "{text}");
+        // Beyond Go's list: the keyword with a non-ASCII last byte or first character.
+        for other in [
+            format!("{text}s"),
+            text[..text.len() - 1].to_string(),
+            text[..1].to_uppercase() + &text[1..],
+            format!("x{}", &text[1..]),
+            format!("_{text}"),
+            format!("{text}é"),
+            format!("é{}", &text[1..]),
+        ] {
+            if !is_keyword(&other) {
+                assert_eq!(lookup_keyword(&other), Kind::Unknown, "{other}");
+                assert_eq!(get_identifier_token(&other), Kind::Identifier, "{other}");
+            }
+        }
+    }
+    for text in ["", "a", "\x00\x00", "élse"] {
+        assert_eq!(lookup_keyword(text), Kind::Unknown, "{text}");
+        assert_eq!(get_identifier_token(text), Kind::Identifier, "{text}");
+    }
+}
+
+// https://github.com/microsoft/TypeScript/issues/65076
+// A literal U+FFFD in a regex character-class range must not be mistaken for
+// utf8.RuneError (which is the same code point, but only signals invalid UTF-8
+// when DecodeRune returns size 1).
+#[test]
+fn test_reg_exp_literal_replacement_character_in_class_range() {
+    let fffd = "\u{FFFD}"; // U+FFFD, encoded as the 3-byte UTF-8 sequence
+    assert_eq!(fffd.len(), 3);
+
+    let tests = [
+        ("range ending in literal U+FFFD", format!(r"export const r = /[\uFFF9-{fffd}]/;")),
+        (
+            "range ending in literal U+FFFD with u flag",
+            format!(r"export const r = /[\uFFF9-{fffd}]/u;"),
+        ),
+        ("escaped U+FFFD range end", r"export const r = /[\uFFF9-\uFFFD]/;".to_string()),
+        ("lone literal U+FFFD", format!("export const r = /{fffd}/;")),
+        ("range starting with literal U+FFFD", format!(r"export const r = /[{fffd}-\uFFFF]/;")),
+    ];
+
+    for (name, text) in tests {
+        let mut s = Scanner::new();
+        s.set_on_error(true);
+        s.set_text(alloc_str(&text));
+        let mut codes = Vec::new();
+        loop {
+            let mut tok = s.scan();
+            if tok == Kind::SlashToken || tok == Kind::SlashEqualsToken {
+                tok = s.re_scan_slash_token(true);
+            }
+            codes.extend(s.take_errors().iter().map(|e| e.message.code()));
+            if tok == Kind::EndOfFile {
+                break;
+            }
+        }
+        for &code in &codes {
+            assert!(
+                code != 1516 && code != 1517,
+                "{name}: unexpected regex character-class diagnostic {code} for {text:?} (got {codes:?})"
+            );
+        }
+    }
 }

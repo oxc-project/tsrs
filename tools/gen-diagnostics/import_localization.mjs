@@ -128,7 +128,7 @@ export function importLocalization(source, handback, output) {
             .filter((k) => existing[k] !== english[k])
             .map((k) => [k, existing[k]]),
     );
-    write(output, JSON.stringify(active, null, 2).replaceAll("\n", "\r\n"));
+    write(output, JSON.stringify(active, null, 2) + "\n");
 }
 if (isMain(import.meta.url))
     main(() => {

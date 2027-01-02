@@ -2,6 +2,16 @@ use crate::*;
 use tsrs_ast as ast;
 
 impl Checker {
+    // exports.go:11
+    pub fn get_relation_cache_sizes(&self) -> RelationCacheSizes {
+        RelationCacheSizes {
+            assignable: self.assignable_relation.size(),
+            identity: self.identity_relation.size(),
+            subtype: self.subtype_relation.size(),
+            strict_subtype: self.strict_subtype_relation.size(),
+        }
+    }
+
     // exports.go:8
     pub fn get_string_type(&self) -> P<Type> {
         self.string_type
@@ -62,9 +72,65 @@ impl Checker {
         self.non_primitive_type
     }
 
+    // exports.go:63
+    pub fn get_string_literal_type_exported(&mut self, value: &str) -> P<Type> {
+        self.get_string_literal_type(value)
+    }
+
+    // exports.go:67
+    pub fn get_number_literal_type_exported(&mut self, value: Number) -> P<Type> {
+        self.get_number_literal_type(value)
+    }
+
+    // exports.go:71. The digits come borrowed and are copied into the arena only for a value not seen before: Go's
+    // map lookup allocates nothing, and the arena would keep a copy from every repeated request.
+    pub fn get_big_int_literal_type_exported(
+        &mut self,
+        negative: bool,
+        base10_value: &str,
+    ) -> P<Type> {
+        if let Some(&t) = self.bigint_literal_types.get(&BigIntKey { negative, base10_value }) {
+            return t;
+        }
+        self.get_big_int_literal_type(PseudoBigInt {
+            negative,
+            base10_value: alloc_str(base10_value),
+        })
+    }
+
+    // exports.go:75
+    pub fn get_nullable_type_exported(&mut self, t: P<Type>, flags: TypeFlags) -> P<Type> {
+        self.get_nullable_type(t, flags)
+    }
+
+    // exports.go:79
+    pub fn get_false_type(&self) -> P<Type> {
+        self.regular_false_type
+    }
+
+    // exports.go:83
+    pub fn get_true_type(&self) -> P<Type> {
+        self.regular_true_type
+    }
+
     // exports.go:60
     pub fn get_base_type_of_literal_type_exported(&mut self, t: P<Type>) -> P<Type> {
         self.get_base_type_of_literal_type(t)
+    }
+
+    // GetPrivateIdentifierPropertyOfType looks up a private identifier named name (e.g. "#foo", including
+    // the leading '#') lexically in scope at location, and if it resolves to a symbol, returns the
+    // corresponding property of leftType (or nil if leftType has no such property).
+    // exports.go:94
+    pub fn get_private_identifier_property_of_type_exported(
+        &mut self,
+        left_type: P<Type>,
+        name: &str,
+        location: P<Node>,
+    ) -> Option<P<Symbol>> {
+        let lexically_scoped_identifier =
+            Checker::lookup_symbol_for_private_identifier_declaration(name, location)?;
+        self.get_private_identifier_property_of_type(left_type, lexically_scoped_identifier)
     }
 
     // exports.go:64
@@ -309,6 +375,11 @@ pub fn is_tuple_type_exported(t: P<Type>) -> bool {
     is_tuple_type(t)
 }
 
+// exports.go:237
+pub fn get_end_element_count_exported(t: &'static TupleType, flags: ElementFlags) -> usize {
+    get_end_element_count(t, flags)
+}
+
 // exports.go:235
 pub fn is_tuple_type_target(t: P<Type>) -> bool {
     is_tuple_type(t) && t.target() == Some(t)
@@ -432,8 +503,12 @@ impl Checker {
     }
 
     // exports.go:312
-    pub fn get_symbol_flags_exported(&mut self, symbol: P<Symbol>) -> SymbolFlags {
-        self.get_symbol_flags(symbol)
+    pub fn get_symbol_flags_exported(
+        &mut self,
+        symbol: P<Symbol>,
+        exclude_type_only_meanings: bool,
+    ) -> SymbolFlags {
+        self.get_symbol_flags_ex(symbol, exclude_type_only_meanings, false)
     }
 
     // exports.go:316
@@ -495,6 +570,18 @@ impl Checker {
     // exports.go:358
     pub fn get_index_infos_of_type_exported(&mut self, t: P<Type>) -> &'static [P<IndexInfo>] {
         self.get_index_infos_of_type(t)
+    }
+
+    // exports.go:365
+    pub fn get_index_infos_of_index_symbol_exported(
+        &mut self,
+        symbol: P<Symbol>,
+    ) -> Vec<P<IndexInfo>> {
+        let mut sibling_symbols = Vec::new();
+        if let Some(parent) = symbol.parent() {
+            sibling_symbols = self.get_members_of_symbol(parent).map_or_default(|m| m.values());
+        }
+        self.get_index_infos_of_index_symbol(symbol, &sibling_symbols)
     }
 
     // exports.go:362
@@ -567,6 +654,14 @@ impl Checker {
         self.get_widened_type(t)
     }
 
+    /// Replaces the cached ambient module list (`get_ambient_modules`) with the same symbols in another order. Go's
+    /// API handler for `getAmbientModules` sorts the slice `GetAmbientModules` returns, which is this cache, in place
+    /// (session.go `handleGetAmbientModules`), so later readers such as string completions see that order.
+    pub fn reorder_ambient_modules(&mut self, modules: Vec<P<Symbol>>) {
+        debug_assert_eq!(modules.len(), self.ambient_modules.len());
+        self.ambient_modules = modules;
+    }
+
     // exports.go:406
     pub fn compare_symbols_exported(
         &mut self,
@@ -576,15 +671,28 @@ impl Checker {
         self.compare_symbols(s1, s2)
     }
 
-    // Not in Go: Go's language service reads `objType.Properties()` of types whose members it has just resolved
-    // (semantictokens.go:450). With lazy member tables an instantiated class or interface reference answers those
-    // queries from its table and its resolved property list stays empty, so ask through the table.
-    pub fn has_properties_of_structured_type_exported(&mut self, t: P<Type>) -> bool {
-        self.has_properties_of_structured_type(t)
+    // Go's exported `StructuredType.Properties()` (types.go:1243), which instantiates the members of a type with a
+    // member layout through `t.checker`.
+    pub fn get_structured_type_properties_exported(&mut self, t: P<Type>) -> &'static [P<Symbol>] {
+        self.get_properties(t)
     }
 }
 
 // exports.go:410
 pub fn is_distributed_type_parameter(t: P<Type>) -> bool {
     t.flags().intersects(TypeFlags::TypeParameter) && t.as_type_parameter().is_distributed.get()
+}
+
+/// A `PseudoBigInt` with borrowed digits, to look one up in `bigint_literal_types`. The derived `Hash` feeds the same
+/// fields in the same order as `PseudoBigInt`'s, so equal values hash alike.
+#[derive(Hash)]
+struct BigIntKey<'a> {
+    negative: bool,
+    base10_value: &'a str,
+}
+
+impl hashbrown::Equivalent<PseudoBigInt> for BigIntKey<'_> {
+    fn equivalent(&self, key: &PseudoBigInt) -> bool {
+        self.negative == key.negative && self.base10_value == key.base10_value
+    }
 }

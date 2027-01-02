@@ -12,6 +12,7 @@ mod collections {
 mod compileroptions_equality_tests;
 mod context_test;
 mod core_test;
+mod cores_test;
 mod debug {
     mod debug_test;
 }

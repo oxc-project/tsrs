@@ -1,0 +1,5 @@
+Expected records from oxlint-tsgolint 7.1.2000 from npm, darwin-arm64
+(tsgolint 545e1071bf41a1204741a4d0ebff9cf170c82a0d).
+Binary SHA-256: bf1dba253b56a9aba4d1ce60f5841174b92c496ba0df0d40373b00f44066131b
+Local cases, one record list per fix mode: none, -fix, -fix-suggestions, both.
+Each name ends with the number of the tsgolint pull request that the case covers.

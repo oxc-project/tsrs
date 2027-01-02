@@ -200,7 +200,7 @@ impl LanguageService {
     // file_rename.go:109
     fn update_tsconfig_files(
         &self,
-        program: &'static Program,
+        program: &Program,
         change_tracker: &mut change::Tracker,
         old_to_new: &PathUpdater,
         renames: &[(String, String)],
@@ -344,7 +344,7 @@ impl LanguageService {
     // file_rename.go:221
     fn update_imports_for_file_rename(
         &self,
-        program: &'static Program,
+        program: &Program,
         change_tracker: &mut change::Tracker,
         old_to_new: &PathUpdater,
     ) {
@@ -377,12 +377,11 @@ impl LanguageService {
                     &new_import_from_path,
                     &r.file_name,
                 );
-                if updated != r.file_name {
-                    change_tracker.replace_text_range_with_text(
-                        source_file,
-                        r.text_range,
-                        &updated,
-                    );
+                if updated != r.file_name
+                    && let Some((range, text)) =
+                        get_reference_path_edit(source_file, r.text_range, &updated)
+                {
+                    change_tracker.replace_text_range_with_text(source_file, range, &text);
                 }
             }
 
@@ -402,7 +401,10 @@ impl LanguageService {
                     change_tracker.replace_text_range_with_text(
                         source_file,
                         create_string_text_range(source_file, import_string_literal),
-                        &updated,
+                        &crate::lsutil::escape_string(
+                            &updated,
+                            crate::lsutil::quote_char_of_literal(import_string_literal),
+                        ),
                     );
                 }
             }
@@ -413,7 +415,7 @@ impl LanguageService {
     // We assume the source file did not move to a different program.
     fn get_updated_import_specifier(
         &self,
-        program: &'static Program,
+        program: &Program,
         checker: &mut Checker,
         source_file: P<SourceFile>, // old importing source file
         import_literal: P<Node>,
@@ -474,7 +476,7 @@ impl LanguageService {
 
         modulespecifiers::update_module_specifier(
             &program.options(),
-            program,
+            &**program,
             source_file,
             new_import_from_path,
             import_literal.text(),
@@ -552,14 +554,39 @@ fn try_update_config_string(
     change_tracker.replace_range_with_text(
         config_file,
         lsp_range,
-        &relative_path_from_directory(config_dir, &updated, use_case_sensitive_file_names),
+        &crate::utilities::escape_json_string(
+            &relative_path_from_directory(config_dir, &updated, use_case_sensitive_file_names),
+            crate::lsutil::quote_char_of_literal(element),
+        ),
     );
     true
 }
 
+fn get_reference_path_edit(
+    file: P<SourceFile>,
+    range: TextRange,
+    path: &str,
+) -> Option<(TextRange, String)> {
+    if tsrs_core::stringutil::contains_line_break(path) {
+        return None;
+    }
+    let text = file.text().as_bytes();
+    let start = range.source_pos()?.checked_sub(1)?;
+    let end = range.source_end()?;
+    let quote = *text.get(start as usize)?;
+    if !path.as_bytes().contains(&quote) {
+        return Some((range, path.to_owned()));
+    }
+    let other = if quote == b'"' { '\'' } else { '"' };
+    if path.contains(other) || text.get(end as usize) != Some(&quote) {
+        return None;
+    }
+    Some((TextRange::new(start, end + 1), format!("{other}{path}{other}")))
+}
+
 // file_rename.go:310
 fn get_source_file_to_import(
-    program: &'static Program,
+    program: &Program,
     source_file: P<SourceFile>,
     import_literal: P<Node>,
     old_to_new: &PathUpdater,
@@ -582,7 +609,7 @@ fn get_source_file_to_import(
 // As a fall back for unresolved modules, we'll check every file affected by the rename to see if any of them would match
 // the import specifier, and if so, we'll obtain the updated specifier for that file.
 fn get_updated_import_specifier_from_moved_source_files(
-    program: &'static Program,
+    program: &Program,
     source_file: P<SourceFile>,
     import_literal: P<Node>,
     moved_files: &[MovedFile],
@@ -593,7 +620,7 @@ fn get_updated_import_specifier_from_moved_source_files(
     if let Some(result) = moved_files.iter().find_map(|candidate| {
         let old_specifier = modulespecifiers::update_module_specifier(
             &program.options(),
-            program,
+            &**program,
             source_file,
             importing_source_file_name,
             import_literal.text(),
@@ -607,7 +634,7 @@ fn get_updated_import_specifier_from_moved_source_files(
 
         Some(modulespecifiers::update_module_specifier(
             &program.options(),
-            program,
+            &**program,
             source_file,
             importing_source_file_name,
             import_literal.text(),

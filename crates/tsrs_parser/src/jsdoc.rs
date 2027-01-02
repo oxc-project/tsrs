@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::Cell;
 
 use bitflags::bitflags;
@@ -176,6 +177,8 @@ impl Parser {
         }
 
         let save_source_text = self.source_text;
+        let save_scanner_text = self.scanner.text();
+        let save_scanner_end = self.scanner.text_end();
         let save_token = self.token;
         let save_context_flags = self.context_flags;
         let save_parsing_contexts = self.parsing_contexts;
@@ -188,8 +191,12 @@ impl Parser {
         let line_start = self.source_text[..start as usize].rfind('\n').map_or(0, |i| i + 1) as u32;
         let initial_indent = start + 4 - line_start;
         // -2 for trailing `*/`
-        self.source_text = &self.source_text[..(end - 2) as usize];
-        self.scanner.set_text(self.source_text);
+        // An unclosed comment has no `*/`, so this can end inside a character. The scanner reads the bytes left of it,
+        // as in Go; `source_text` leaves them out, which skips the same trivia because they decode as RuneError.
+        let text_end = end - 2;
+        self.scanner.set_text_with_end(self.source_text, text_end);
+        self.source_text =
+            &self.source_text[..self.source_text.floor_char_boundary(text_end as usize)];
         // +3 for leading `/**`
         self.scanner.reset_pos(start + 3);
         self.set_context_flags(NodeFlags::JSDoc, true);
@@ -204,7 +211,7 @@ impl Parser {
         }
 
         self.source_text = save_source_text;
-        self.scanner.set_text(self.source_text);
+        self.scanner.set_text_with_end(save_scanner_text, save_scanner_end);
         self.parsing_contexts = save_parsing_contexts;
         self.context_flags = save_context_flags;
         self.scanner.restore_state(save_scanner_state);
@@ -861,7 +868,10 @@ impl Parser {
 
     fn try_parse_type_expression(&mut self) -> Option<P<Node>> {
         self.skip_whitespace_or_asterisk();
-        if self.token == Kind::OpenBraceToken {
+        // An inline link starts the tag's description, not a type annotation.
+        if self.token == Kind::OpenBraceToken
+            && self.look_ahead(|p| p.parse_jsdoc_link_prefix().is_none())
+        {
             Some(self.parse_jsdoc_type_expression(false /*mayOmitBraces*/))
         } else {
             None
@@ -914,7 +924,7 @@ impl Parser {
         let (name, is_bracketed) = self.parse_bracket_name_in_property_and_param_tag(target);
         let indent_text = self.skip_whitespace_or_asterisk();
 
-        if is_name_first && self.look_ahead(|p| p.parse_jsdoc_link_prefix().is_none()) {
+        if is_name_first {
             type_expression = self.try_parse_type_expression();
         }
 
@@ -1071,7 +1081,7 @@ impl Parser {
         margin: u32,
         indent_text: &str,
     ) -> P<Node> {
-        let class_name = self.parse_expression_with_type_arguments_for_augments();
+        let class_name = self.parse_jsdoc_heritage_type_reference();
         let pos = self.node_pos();
         let comments = self.parse_trailing_tag_comments(start, pos, margin, indent_text);
         let node = self.factory.new_jsdoc_implements_tag(tag_name, class_name, comments);
@@ -1085,7 +1095,7 @@ impl Parser {
         margin: u32,
         indent_text: &str,
     ) -> P<Node> {
-        let class_name = self.parse_expression_with_type_arguments_for_augments();
+        let class_name = self.parse_jsdoc_heritage_type_reference();
         let pos = self.node_pos();
         let comments = self.parse_trailing_tag_comments(start, pos, margin, indent_text);
         let node = self.factory.new_jsdoc_augments_tag(tag_name, class_name, comments);
@@ -1155,30 +1165,24 @@ impl Parser {
         self.finish_node(node, start)
     }
 
-    fn parse_expression_with_type_arguments_for_augments(&mut self) -> P<Node> {
+    fn parse_jsdoc_heritage_type_reference(&mut self) -> P<Node> {
         let used_brace = self.parse_optional(Kind::OpenBraceToken);
         let pos = self.node_pos();
-        let expression = self.parse_property_access_entity_name_expression();
+        let mut type_name =
+            self.parse_jsdoc_identifier_name(Some(&diagnostics::IDENTIFIER_EXPECTED));
+        while self.parse_optional(Kind::DotToken) {
+            let name = self.parse_jsdoc_identifier_name(Some(&diagnostics::IDENTIFIER_EXPECTED));
+            let qualified = self.factory.new_qualified_name(type_name, name);
+            type_name = self.finish_node(qualified, pos);
+        }
         self.scanner.set_skip_jsdoc_leading_asterisks(true);
         let type_arguments = self.parse_type_arguments();
         self.scanner.set_skip_jsdoc_leading_asterisks(false);
-        let node = self.factory.new_expression_with_type_arguments(expression, type_arguments);
+        let node = self.factory.new_type_reference_node(type_name, type_arguments);
         let node = self.finish_node(node, pos);
         if used_brace {
             self.skip_whitespace();
             self.parse_expected(Kind::CloseBraceToken);
-        }
-        node
-    }
-
-    fn parse_property_access_entity_name_expression(&mut self) -> P<Node> {
-        let pos = self.node_pos();
-        let mut node = self.parse_jsdoc_identifier_name(Some(&diagnostics::IDENTIFIER_EXPECTED));
-        while self.parse_optional(Kind::DotToken) {
-            let name = self.parse_jsdoc_identifier_name(Some(&diagnostics::IDENTIFIER_EXPECTED));
-            let access =
-                self.factory.new_property_access_expression(node, None, name, NodeFlags::None);
-            node = self.finish_node(access, pos);
         }
         node
     }
@@ -1404,7 +1408,7 @@ impl Parser {
         if return_tag.is_none() {
             self.rewind(state);
         }
-        let node = self.factory.new_jsdoc_signature(None, Some(parameters), return_tag);
+        let node = self.factory.new_jsdoc_signature(None, parameters, return_tag);
         self.finish_node(node, start)
     }
 
@@ -1481,6 +1485,7 @@ impl Parser {
                         if let (Some(child), Some(name)) = (child, name)
                             && (child.kind() == Kind::JSDocParameterTag
                                 || child.kind() == Kind::JSDocPropertyTag)
+                            && !ast::node_is_missing(child.name())
                             && (ast::is_identifier(child.name().unwrap())
                                 || !texts_equal(
                                     name,
@@ -1687,14 +1692,10 @@ impl Parser {
 }
 
 fn slice_jsdoc_indentation(text: &str, start: usize) -> &str {
-    if let Some(suffix) = text.get(start..) {
-        return suffix;
+    match stringutil::slice_go_text(text, start, text.len()) {
+        Cow::Borrowed(suffix) => suffix,
+        Cow::Owned(suffix) => alloc_str(&suffix),
     }
-    // Go slices indentation by bytes; decode each orphaned continuation byte as RuneError.
-    let end = text.ceil_char_boundary(start);
-    let mut suffix = "\u{fffd}".repeat(end - start);
-    suffix.push_str(&text[end..]);
-    alloc_str(&suffix)
 }
 
 fn remove_leading_newlines(comments: &mut Vec<&'static str>) {

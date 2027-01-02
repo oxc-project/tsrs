@@ -112,50 +112,6 @@
   {
     "kind": 0,
     "range": {
-      "pos": 493,
-      "end": 498
-    },
-    "message": {
-      "id": "regExpExecOverStringMatch",
-      "description": "Use the `RegExp#exec()` method instead."
-    },
-    "file_path": "first.ts",
-    "rule": "prefer-regexp-exec",
-    "fixes": [
-      {
-        "text": "/\\k<unknown>/.exec(café)",
-        "range": {
-          "pos": 487,
-          "end": 514
-        }
-      }
-    ]
-  },
-  {
-    "kind": 0,
-    "range": {
-      "pos": 593,
-      "end": 598
-    },
-    "message": {
-      "id": "regExpExecOverStringMatch",
-      "description": "Use the `RegExp#exec()` method instead."
-    },
-    "file_path": "first.ts",
-    "rule": "prefer-regexp-exec",
-    "fixes": [
-      {
-        "text": "/(?u)\\p{Greek}/.exec(café)",
-        "range": {
-          "pos": 587,
-          "end": 616
-        }
-      }
-    ]
-  },
-  {
-    "kind": 0,
-    "range": {
       "pos": 718,
       "end": 723
     },
@@ -178,72 +134,6 @@
   {
     "kind": 0,
     "range": {
-      "pos": 744,
-      "end": 749
-    },
-    "message": {
-      "id": "regExpExecOverStringMatch",
-      "description": "Use the `RegExp#exec()` method instead."
-    },
-    "file_path": "first.ts",
-    "rule": "prefer-regexp-exec",
-    "fixes": [
-      {
-        "text": "/(a)(?(1)b|c)/.exec(café)",
-        "range": {
-          "pos": 738,
-          "end": 765
-        }
-      }
-    ]
-  },
-  {
-    "kind": 0,
-    "range": {
-      "pos": 802,
-      "end": 807
-    },
-    "message": {
-      "id": "regExpExecOverStringMatch",
-      "description": "Use the `RegExp#exec()` method instead."
-    },
-    "file_path": "first.ts",
-    "rule": "prefer-regexp-exec",
-    "fixes": [
-      {
-        "text": "/(?<\\u0061>a)\\k<9a>/.exec(café)",
-        "range": {
-          "pos": 796,
-          "end": 831
-        }
-      }
-    ]
-  },
-  {
-    "kind": 0,
-    "range": {
-      "pos": 898,
-      "end": 903
-    },
-    "message": {
-      "id": "regExpExecOverStringMatch",
-      "description": "Use the `RegExp#exec()` method instead."
-    },
-    "file_path": "first.ts",
-    "rule": "prefer-regexp-exec",
-    "fixes": [
-      {
-        "text": "/a(?#comment)*/.exec(café)",
-        "range": {
-          "pos": 892,
-          "end": 920
-        }
-      }
-    ]
-  },
-  {
-    "kind": 0,
-    "range": {
       "pos": 928,
       "end": 933
     },
@@ -259,28 +149,6 @@
         "range": {
           "pos": 922,
           "end": 939
-        }
-      }
-    ]
-  },
-  {
-    "kind": 0,
-    "range": {
-      "pos": 947,
-      "end": 952
-    },
-    "message": {
-      "id": "regExpExecOverStringMatch",
-      "description": "Use the `RegExp#exec()` method instead."
-    },
-    "file_path": "first.ts",
-    "rule": "prefer-regexp-exec",
-    "fixes": [
-      {
-        "text": "/\\u{61}/.exec(café)",
-        "range": {
-          "pos": 941,
-          "end": 963
         }
       }
     ]
@@ -750,6 +618,28 @@
   {
     "kind": 0,
     "range": {
+      "pos": 224,
+      "end": 229
+    },
+    "message": {
+      "id": "regExpExecOverStringMatch",
+      "description": "Use the `RegExp#exec()` method instead."
+    },
+    "file_path": "second.ts",
+    "rule": "prefer-regexp-exec",
+    "fixes": [
+      {
+        "text": "unknown.exec(café)",
+        "range": {
+          "pos": 218,
+          "end": 238
+        }
+      }
+    ]
+  },
+  {
+    "kind": 0,
+    "range": {
       "pos": 303,
       "end": 308
     },
@@ -805,7 +695,7 @@
     "rule": "prefer-regexp-exec",
     "fixes": [
       {
-        "text": "//.exec(café)",
+        "text": "/(?:)/.exec(café)",
         "range": {
           "pos": 360,
           "end": 375

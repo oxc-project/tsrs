@@ -1,6 +1,6 @@
 //! Port of tsgolint's `internal/rules/no_base_to_string/no_base_to_string.go`.
 
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use tsrs_ast::{self as ast, Kind, Node};
 use tsrs_checker::{self as checker, Checker, Type, TypeFlags};
 use tsrs_compiler::Program;
@@ -9,8 +9,8 @@ use tsrs_core::{P, json::Value};
 use crate::protocol::RuleMessage;
 use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
 use crate::utils::{
-    get_constrained_type_at_location, get_type_name, is_builtin_symbol_like,
-    is_symbol_from_default_library, matches_type_or_base_type,
+    get_constrained_type_at_location, get_type_name, is_symbol_from_default_library,
+    matches_type_or_base_type,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,28 +30,158 @@ impl Usefulness {
     }
 }
 
+struct Frame {
+    /// The shallowest depth of a type being computed that this one's certainty relied on.
+    cycle_depth: usize,
+    /// The length of `CertaintyMemo::pending` when this type started.
+    pending_start: usize,
+}
+
+/// The certainty of each type, shared by every check in a file.
+///
+/// A type that is reached again while it is being computed is treated as always useful, so
+/// recursive types terminate. A certainty that relied on this for an enclosing type depends on how
+/// the type was reached, so it is not cached in `values`. tsgolint computes it again on every
+/// path, which takes time exponential in the size of the cycle. Here it stays in `pending` until
+/// the outermost type of its cycle finishes. That type is then computed again, with each reached
+/// type treated as the certainty it turned out to have, until none of them changes. Every type of
+/// the cycle then has the certainty that a check starting at that type computes, so the reports
+/// are tsgolint's.
+///
+/// That doesn't hold for a cycle through an intersection, where what a check computes also
+/// depends on which checks ran before it. When an intersection turns out to be in a cycle, the
+/// whole check starts over as `unshared` and computes on every path, as tsgolint does. Any other
+/// cycle that check reaches is then computed on every path too. Certainties already in `values`
+/// stay.
+///
+/// Computing again ends because outside an intersection a certainty only moves from always
+/// through sometimes to never when one it relied on does, and every assumed certainty starts at
+/// always. A union, tuple or array rule that can move one the other way could repeat forever.
 #[derive(Default)]
 struct CertaintyMemo {
     values: FxHashMap<P<Type>, Usefulness>,
-    resolving: FxHashSet<P<Type>>,
+    depths: FxHashMap<P<Type>, usize>,
+    frames: Vec<Frame>,
+    /// Finished types whose certainty relied on a type that is still being computed.
+    pending: Vec<(P<Type>, Usefulness)>,
+    pending_indexes: FxHashMap<P<Type>, usize>,
+    /// What each type that was reached again while being computed is treated as.
+    assumed: FxHashMap<P<Type>, Usefulness>,
+    unshared: bool,
+    /// An intersection is in a cycle: every type being computed finishes without a certainty.
+    abandoned: bool,
 }
 
 impl CertaintyMemo {
+    /// Returns the certainty of `t` if it is known, or starts computing it.
     fn start(&mut self, t: P<Type>) -> Option<Usefulness> {
         if let Some(&value) = self.values.get(&t) {
             return Some(value);
         }
-        if !self.resolving.insert(t) {
+        if self.abandoned {
             return Some(Usefulness::Always);
         }
+        if let Some(&depth) = self.depths.get(&t) {
+            self.reach_cycle(depth);
+            return Some(if self.unshared {
+                Usefulness::Always
+            } else {
+                *self.assumed.entry(t).or_insert(Usefulness::Always)
+            });
+        }
+        if let Some(&index) = self.pending_indexes.get(&t) {
+            // `t` relied on a type that was being computed when it finished and still is. The
+            // deepest such type is in a cycle with it, and has recorded what `t` relied on.
+            let depth = self.frames.partition_point(|frame| frame.pending_start <= index) - 1;
+            self.reach_cycle(depth);
+            return Some(self.pending[index].1);
+        }
+        let depth = self.frames.len();
+        self.depths.insert(t, depth);
+        self.frames.push(Frame { cycle_depth: depth, pending_start: self.pending.len() });
         None
     }
 
-    fn finish(&mut self, t: P<Type>, value: Usefulness) -> Usefulness {
-        self.resolving.remove(&t);
-        self.values.insert(t, value);
-        value
+    /// Returns the certainty of `t`, or `None` when `t` has to be computed again.
+    fn finish(&mut self, t: P<Type>, value: Usefulness) -> Option<Usefulness> {
+        let depth = self.depths.remove(&t).expect("type is being computed");
+        let frame = self.frames.pop().expect("type is being computed");
+        let relied_on_enclosing = frame.cycle_depth < depth;
+        if self.unshared {
+            if relied_on_enclosing {
+                self.reach_cycle(frame.cycle_depth);
+            } else {
+                self.values.insert(t, value);
+            }
+            self.unshared = depth > 0;
+            return Some(value);
+        }
+        let in_cycle = relied_on_enclosing
+            || frame.pending_start < self.pending.len()
+            || self.assumed.contains_key(&t);
+        if self.abandoned || (in_cycle && t.flags().intersects(TypeFlags::Intersection)) {
+            self.abandoned = depth > 0;
+            if self.abandoned {
+                return Some(Usefulness::Always);
+            }
+            self.pending.clear();
+            self.pending_indexes.clear();
+            self.assumed.clear();
+            self.unshared = true;
+            return None;
+        }
+        if relied_on_enclosing {
+            self.reach_cycle(frame.cycle_depth);
+            self.pending_indexes.insert(t, self.pending.len());
+            self.pending.push((t, value));
+            return Some(value);
+        }
+        if !in_cycle {
+            self.values.insert(t, value);
+            return Some(value);
+        }
+        self.pending.push((t, value));
+        let mut changed = false;
+        for &(member, value) in &self.pending[frame.pending_start..] {
+            if let Some(assumed) = self.assumed.get_mut(&member)
+                && *assumed != value
+            {
+                *assumed = value;
+                changed = true;
+            }
+        }
+        for (member, value) in self.pending.drain(frame.pending_start..) {
+            self.pending_indexes.remove(&member);
+            if !changed {
+                self.assumed.remove(&member);
+                self.values.insert(member, value);
+            }
+        }
+        (!changed).then_some(value)
     }
+
+    fn reach_cycle(&mut self, depth: usize) {
+        if let Some(top) = self.frames.last_mut() {
+            top.cycle_depth = top.cycle_depth.min(depth);
+        }
+    }
+}
+
+fn is_ignored_generic_declaration(t: P<Type>, ignored_type_names: &[String]) -> bool {
+    let symbol = if let Some(alias) = t.alias() { alias.symbol() } else { t.symbol() };
+    let Some(symbol) = symbol else {
+        return false;
+    };
+    let Some(&declaration) = symbol.declarations().first() else {
+        return false;
+    };
+    if !ignored_type_names.iter().any(|name| name == symbol.name()) {
+        return false;
+    }
+    matches!(
+        declaration.kind(),
+        Kind::TypeAliasDeclaration | Kind::InterfaceDeclaration | Kind::ClassDeclaration
+    ) && declaration.type_parameter_list().is_some()
 }
 
 fn is_symbol_to_primitive_method(
@@ -127,16 +257,15 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
         join: bool,
     ) -> Usefulness {
         let mut all_never = true;
         let mut all_always = true;
         for &part in t.types() {
             let value = if join {
-                self.collect_join_certainty(program, checker, part, visited)
+                self.collect_join_certainty(program, checker, part)
             } else {
-                self.collect_to_string_certainty(program, checker, part, visited)
+                self.collect_to_string_certainty(program, checker, part)
             };
             all_never &= value == Usefulness::Never;
             all_always &= value == Usefulness::Always;
@@ -155,14 +284,13 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
         join: bool,
     ) -> Usefulness {
         if t.types().iter().any(|&part| {
             let value = if join {
-                self.collect_join_certainty(program, checker, part, visited)
+                self.collect_join_certainty(program, checker, part)
             } else {
-                self.collect_to_string_certainty(program, checker, part, visited)
+                self.collect_to_string_certainty(program, checker, part)
             };
             value == Usefulness::Always
         }) {
@@ -177,12 +305,11 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
     ) -> Usefulness {
         let mut never = false;
         let mut sometimes = false;
         for &argument in checker.get_type_arguments(t) {
-            let value = self.collect_to_string_certainty(program, checker, argument, visited);
+            let value = self.collect_to_string_certainty(program, checker, argument);
             never |= value == Usefulness::Never;
             sometimes |= value == Usefulness::Sometimes;
         }
@@ -200,12 +327,11 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
     ) -> Usefulness {
         let element = checker
             .get_index_type_of_type(t, checker.number_type)
             .expect("array should have number index type");
-        self.collect_to_string_certainty(program, checker, element, visited)
+        self.collect_to_string_certainty(program, checker, element)
     }
 
     fn collect_join_certainty(
@@ -213,23 +339,26 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
     ) -> Usefulness {
-        if let Some(value) = self.join_memo.start(t) {
-            return value;
+        loop {
+            if let Some(value) = self.join_memo.start(t) {
+                return value;
+            }
+            let value = if t.flags().intersects(TypeFlags::Union) {
+                self.collect_union_type_certainty(program, checker, t, true)
+            } else if t.flags().intersects(TypeFlags::Intersection) {
+                self.collect_intersection_type_certainty(program, checker, t, true)
+            } else if checker::is_tuple_type_exported(t) {
+                self.collect_tuple_certainty(program, checker, t)
+            } else if checker.is_array_type(t) {
+                self.collect_array_certainty(program, checker, t)
+            } else {
+                Usefulness::Always
+            };
+            if let Some(value) = self.join_memo.finish(t, value) {
+                return value;
+            }
         }
-        let value = if t.flags().intersects(TypeFlags::Union) {
-            self.collect_union_type_certainty(program, checker, t, visited, true)
-        } else if t.flags().intersects(TypeFlags::Intersection) {
-            self.collect_intersection_type_certainty(program, checker, t, visited, true)
-        } else if checker::is_tuple_type_exported(t) {
-            self.collect_tuple_certainty(program, checker, t, visited)
-        } else if checker.is_array_type(t) {
-            self.collect_array_certainty(program, checker, t, visited)
-        } else {
-            Usefulness::Always
-        };
-        self.join_memo.finish(t, value)
     }
 
     fn collect_to_string_certainty(
@@ -237,16 +366,16 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
     ) -> Usefulness {
-        if visited.contains(&t) {
-            return Usefulness::Always;
+        loop {
+            if let Some(value) = self.to_string_memo.start(t) {
+                return value;
+            }
+            let value = self.compute_to_string_certainty(program, checker, t);
+            if let Some(value) = self.to_string_memo.finish(t, value) {
+                return value;
+            }
         }
-        if let Some(value) = self.to_string_memo.start(t) {
-            return value;
-        }
-        let value = self.compute_to_string_certainty(program, checker, t, visited);
-        self.to_string_memo.finish(t, value)
     }
 
     fn compute_to_string_certainty(
@@ -254,11 +383,10 @@ impl NoBaseToString {
         program: &Program,
         checker: &mut Checker,
         t: P<Type>,
-        visited: &[P<Type>],
     ) -> Usefulness {
         if t.flags().intersects(TypeFlags::TypeParameter) {
             return if let Some(constraint) = checker.get_base_constraint_of_type(t) {
-                self.collect_to_string_certainty(program, checker, constraint, visited)
+                self.collect_to_string_certainty(program, checker, constraint)
             } else if self.check_unknown {
                 Usefulness::Sometimes
             } else {
@@ -268,6 +396,9 @@ impl NoBaseToString {
         if t.flags().intersects(TypeFlags::BooleanLike) {
             return Usefulness::Always;
         }
+        if is_ignored_generic_declaration(t, &self.ignored_type_names) {
+            return Usefulness::Always;
+        }
         if matches_type_or_base_type(checker, t, &mut |checker, t| {
             let name = get_type_name(checker, t);
             self.ignored_type_names.iter().any(|ignored| ignored == name.as_ref())
@@ -275,19 +406,16 @@ impl NoBaseToString {
             return Usefulness::Always;
         }
         if t.flags().intersects(TypeFlags::Intersection) {
-            return self.collect_intersection_type_certainty(program, checker, t, visited, false);
+            return self.collect_intersection_type_certainty(program, checker, t, false);
         }
         if t.flags().intersects(TypeFlags::Union) {
-            return self.collect_union_type_certainty(program, checker, t, visited, false);
+            return self.collect_union_type_certainty(program, checker, t, false);
         }
-        if checker::is_tuple_type_exported(t) || checker.is_array_type(t) {
-            let mut visited = visited.to_vec();
-            visited.push(t);
-            return if checker::is_tuple_type_exported(t) {
-                self.collect_tuple_certainty(program, checker, t, &visited)
-            } else {
-                self.collect_array_certainty(program, checker, t, &visited)
-            };
+        if checker::is_tuple_type_exported(t) {
+            return self.collect_tuple_certainty(program, checker, t);
+        }
+        if checker.is_array_type(t) {
+            return self.collect_array_certainty(program, checker, t);
         }
         if checker.get_properties_of_type(t).iter().any(|property| {
             property.value_declaration().is_some_and(|declaration| {
@@ -358,11 +486,12 @@ impl NoBaseToString {
         t: Option<P<Type>>,
         context: &mut RuleContext<'_>,
     ) {
+        let node = ast::skip_parentheses(node);
         if ast::is_literal_expression(node) {
             return;
         }
         let t = t.unwrap_or_else(|| context.checker.get_type_at_location(node));
-        let certainty = self.collect_to_string_certainty(context.program, context.checker, t, &[]);
+        let certainty = self.collect_to_string_certainty(context.program, context.checker, t);
         Self::report(node, certainty, false, context);
     }
 }
@@ -400,39 +529,41 @@ impl Rule for NoBaseToString {
             Kind::CallExpression => {
                 let call = node.as_call_expression();
                 let arguments = call.arguments.nodes();
-                if call.expression.kind() == Kind::Identifier
-                    && call.expression.text() == "String"
+                let callee = ast::skip_parentheses(call.expression);
+                if callee.kind() == Kind::Identifier
+                    && callee.text() == "String"
                     && !arguments.is_empty()
+                    && context.checker.get_symbol_at_location_exported(callee).is_none_or(
+                        |symbol| {
+                            !symbol.declarations().iter().any(|&declaration| {
+                                ast::get_source_file_of_node(declaration)
+                                    == Some(context.source_file)
+                            })
+                        },
+                    )
+                    && arguments[0].kind() != Kind::SpreadElement
                 {
-                    let t = context.checker.get_type_at_location(call.expression);
-                    if (is_builtin_symbol_like(context.program, context.checker, t, &["String"])
-                        || is_builtin_symbol_like(
-                            context.program,
-                            context.checker,
-                            t,
-                            &["StringConstructor"],
-                        ))
-                        && arguments[0].kind() != Kind::SpreadElement
-                    {
-                        self.check_expression(arguments[0], None, context);
-                        return;
-                    }
+                    self.check_expression(arguments[0], None, context);
+                    return;
                 }
-                if call.expression.kind() == Kind::PropertyAccessExpression {
-                    let member = call.expression.as_property_access_expression();
+                if callee.kind() == Kind::PropertyAccessExpression
+                    && (callee == call.expression || !ast::is_optional_chain(callee))
+                {
+                    let member = callee.as_property_access_expression();
                     match member.name().text() {
                         "join" => {
                             let t = get_constrained_type_at_location(
                                 context.checker,
                                 member.expression,
                             );
-                            let certainty = self.collect_join_certainty(
-                                context.program,
-                                context.checker,
-                                t,
-                                &[],
+                            let certainty =
+                                self.collect_join_certainty(context.program, context.checker, t);
+                            Self::report(
+                                ast::skip_parentheses(member.expression),
+                                certainty,
+                                true,
+                                context,
                             );
-                            Self::report(member.expression, certainty, true, context);
                         }
                         "toLocaleString" | "toString" => {
                             self.check_expression(member.expression, None, context);

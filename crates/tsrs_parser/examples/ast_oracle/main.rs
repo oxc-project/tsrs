@@ -35,6 +35,8 @@ unsafe impl std::alloc::GlobalAlloc for CountingAlloc {
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
 
+tsrs_core::install_mimalloc_heap_policy!();
+
 mod fields;
 
 use std::fmt::Write as _;
@@ -446,7 +448,7 @@ fn run() {
 #[cfg(target_os = "macos")]
 fn process_counters() -> (u64, u64) {
     use libc::rusage_info_v4 as Usage;
-    use std::mem::{align_of, offset_of, size_of};
+    use std::mem::offset_of;
 
     // Use initialized words so error returns never leave a partially initialized Rust value.
     const { assert!(align_of::<Usage>() == align_of::<u64>()) };
@@ -472,8 +474,6 @@ fn process_counters() -> (u64, u64) {
 }
 
 fn main() {
-    #[cfg(all(target_os = "linux", not(miri)))]
-    tsrs_core::allocator::init_mimalloc();
     // TSRS_ORACLE_STACK_MB overrides the stack size, to measure the parser's stack use per nesting level.
     let stack_mb: usize =
         std::env::var("TSRS_ORACLE_STACK_MB").ok().and_then(|s| s.parse().ok()).unwrap_or(4096);

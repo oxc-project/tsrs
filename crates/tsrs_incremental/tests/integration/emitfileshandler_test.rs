@@ -83,16 +83,25 @@ fn codes_and_files(diagnostics: &[P<tsrs_ast::Diagnostic>]) -> Vec<(i32, String)
 #[test]
 fn incremental_emit_matches_a_plain_emit_file_by_file() {
     let ctx = Context::default();
-    let plain = new_program(ProgramOptions::new(config(), compiler_host()));
+    let plain = new_program(
+        &tsrs_compiler::Context::default(),
+        ProgramOptions::new(config(), compiler_host()),
+    )
+    .unwrap();
     let (plain_files, plain_diagnostics) = written_files(|write_file| {
-        let result =
-            plain.emit(&ctx, &EmitOptions { write_file: Some(write_file), ..Default::default() });
+        let result = plain
+            .emit(&ctx, &EmitOptions { write_file: Some(write_file), ..Default::default() })
+            .unwrap();
         codes_and_files(&result.diagnostics)
     });
 
     let host = compiler_host();
     let program = tsrs_incremental::new_program(
-        new_program(ProgramOptions::new(config(), Arc::clone(&host))),
+        new_program(
+            &tsrs_compiler::Context::default(),
+            ProgramOptions::new(config(), Arc::clone(&host)),
+        )
+        .unwrap(),
         None,
         tsrs_incremental::create_host(host),
         None,

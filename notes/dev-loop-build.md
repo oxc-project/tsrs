@@ -10,6 +10,24 @@ conformance suite gives byte-identical pass/fail lists in the same wall time. `l
 (`cargo test`) cuts
 its edit rebuild from 13.9 s to 5.2 s. Performance numbers still come from `release`.
 
+## 2026-12-28: `dev` is optimized again, now at opt-level 1
+
+#733 returned `dev` to Cargo's defaults (opt-level 0), so the loop no longer had the numbers in this note: the suite
+took 157 s and six slow tests exceeded the 20 s limit. Measured on a 10-core arm64 macOS host, rustc 1.101, tsrs +
+tsrs-test, one run each, edits as below (the first edit also fills the incremental cache):
+
+| `dev` opt-level | clean build | first, second edit | suite (`--baselines all`) |
+| --- | --- | --- | --- |
+| 0 | 22.9 s | 3.8 s, 3.6 s | 157 s, 6 timeouts |
+| **1, `lto = "off"`** | **42.9 s** | **10.4 s, 3.1 s** | **20.9 s, 0 timeouts** |
+| 3, `lto = "off"` | 51.6 s | 11.6 s, 3.0 s | 19.1 s, 0 timeouts |
+
+Passes are 14,127, 14,133 and 14,133; the six are the timeouts. The Node API client and parity suites, which CI runs
+on a `dev` build, took 103 s at opt-level 0 and 31 s at 1, with 1,178 passes both times.
+
+Before #733 `dev` was at opt-level 3. Level 1 builds faster and the suite takes about as long. A clean build of every
+test binary (`cargo test --no-run`) takes 61 s at level 1 against 39 s at 0.
+
 ## Host and method
 
 Boxy dev container, Intel Xeon Platinum 8375C @ 2.90 GHz, 8 vCPUs, rustc 1.99.0 (rust-lld, the default linker on
@@ -89,6 +107,15 @@ and had less test-runtime cost, so `ci` changes only the LTO setting. Warm confo
 9.70 s and fourslash 3.86-3.90 s against 4.01 s; all result lists were identical. With the generated-source change
 above as well, the final clean build took 33.56 s. Release remains unchanged.
 
+## 2026-12-28: test harness
+
+- `tools/tsgolint/run-baselines.mjs` copied about 150 fixture files for each of 8,969 cases. A worker now prepares one
+  tree per tsconfig and fails if a case changed it. On an arm64 Mac one rule's 196 cases went from 3.3 s to 0.5 s. CI
+  gains less: tsrs_lint's tests took 59 s against 63-76 s, so on Linux most of the time is not the copying.
+- `tools/regressions.sh` runs its cases in parallel: 13 s to 5 s on the Mac, 22 s to 4 s in CI.
+- The determinism driver polled for exit every 20 ms, for runs of 60 ms. Polling from 1 ms up took 240 runs from 14 s to
+  10 s on the Mac; CI's regression steps did not change measurably.
+
 ## `cargo test` (the CI "fast crates" list)
 
 | | before | after |
@@ -103,3 +130,22 @@ at a time: cargo-nextest 0.9.148 runs the same tests in 21 s, but the custom-har
 separate `cargo test --test mapper_test`, 3.2 s), and `tsrs_ipc`'s
 `conn_async_test::call_with_timeout_gives_up_with_deadline_exceeded` failed once under its load ("failed to write
 response: Broken pipe" from the mapper end in `shut_down`; 0 failures in 20 runs alone). Not adopted here.
+
+## 2026-12-28: CI caches and determinism shards
+
+- The repository is over GitHub's 10 GB cache limit. The six determinism shards' projects alone take 12 GB, so some
+  are always evicted, and a shard without its projects spends 60-90 s or more preparing them. `setup-go` added to
+  that: a branch that missed main's cache saved its own 215 MB. It no longer caches in CI, which reduces the evictions
+  but cannot end them. Moving the projects to a Namespace cache volume would.
+- The Go oracle and the tsctests scenarios are now cached by the pinned commit. Without a usable Go build cache they
+  took about 114 s and 57 s, otherwise 1-4 s. Restoring `setup-go`'s cache was no guarantee: in three runs it was
+  restored and the scenarios still took 65-68 s, probably because another job had saved it without the packages they
+  need.
+- The scenarios' cache (0.24 MB) was gone an hour after `main` saved it, probably evicted by the determinism projects,
+  so every run spent 63-68 s on the dump. They are now kept in `target` on the Namespace cache volume instead.
+- The Node API oracle's cache was evicted too: setting up the harness took a median of 112 s over 30 runs, against 2 s
+  over 20 runs with `setup-go`'s cache. The oracle now stays in `target` too (2026-12-30), on a cache
+  volume with the job's own tag. On the runner profile's shared volume it was gone in the next run.
+- Five shards instead of six were tried and rejected. With no projects restored in shards 2 and up, those shards took
+  315-480 s with five and 216-345 s with six. Revisit once the projects are restored reliably; lobehub alone takes
+  about 210 s.

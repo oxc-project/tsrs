@@ -448,8 +448,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 1,
-                "end": 25
+                "end": 25,
+                "pos": 1
               },
               "suggestions": [
                 {
@@ -468,15 +468,15 @@
                     {
                       "text": "",
                       "range": {
-                        "end": 44,
-                        "pos": 43
+                        "pos": 43,
+                        "end": 44
                       }
                     },
                     {
                       "text": "",
                       "range": {
-                        "pos": 29,
-                        "end": 37
+                        "end": 37,
+                        "pos": 29
                       }
                     }
                   ]
@@ -512,17 +512,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "require-await",
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 19,
-                "end": 34
-              },
               "suggestions": [
                 {
                   "message": {
@@ -553,7 +542,18 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 19,
+                "end": 34
+              }
             }
           ]
         },
@@ -584,6 +584,10 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 44,
+                "end": 46
+              },
               "suggestions": [
                 {
                   "message": {
@@ -608,8 +612,8 @@
                     {
                       "text": "",
                       "range": {
-                        "end": 36,
-                        "pos": 28
+                        "pos": 28,
+                        "end": 36
                       }
                     }
                   ]
@@ -621,11 +625,7 @@
                 "id": "missingAwait",
                 "description": "Function has no 'await' expression."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 43,
-                "end": 46
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -656,10 +656,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 1,
@@ -697,7 +693,11 @@
                 }
               ],
               "kind": 0,
-              "rule": "require-await"
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              }
             }
           ]
         },
@@ -728,6 +728,13 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 9,
                 "end": 27
@@ -742,20 +749,13 @@
                     {
                       "text": "",
                       "range": {
-                        "end": 15,
-                        "pos": 9
+                        "pos": 9,
+                        "end": 15
                       }
                     }
                   ]
                 }
-              ],
-              "kind": 0,
-              "rule": "require-await",
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              },
-              "file_path": "file.ts"
+              ]
             }
           ]
         },
@@ -786,16 +786,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "require-await",
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 1,
-                "end": 20
-              },
               "suggestions": [
                 {
                   "message": {
@@ -813,7 +803,17 @@
                   ]
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 1,
+                "end": 20
+              }
             }
           ]
         },
@@ -844,6 +844,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 1,
+                "end": 20
+              },
               "suggestions": [
                 {
                   "message": {
@@ -854,24 +864,14 @@
                     {
                       "text": "",
                       "range": {
-                        "pos": 1,
-                        "end": 7
+                        "end": 7,
+                        "pos": 1
                       }
                     }
                   ]
                 }
               ],
-              "kind": 0,
-              "rule": "require-await",
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 1,
-                "end": 20
-              }
+              "kind": 0
             }
           ]
         },
@@ -902,6 +902,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 13,
+                "end": 29
+              },
               "suggestions": [
                 {
                   "message": {
@@ -918,18 +929,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0,
-              "rule": "require-await",
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 13,
-                "end": 29
-              }
+              ]
             }
           ]
         },
@@ -960,11 +960,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "require-await",
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 1,
@@ -980,14 +975,19 @@
                     {
                       "text": "",
                       "range": {
-                        "pos": 1,
-                        "end": 7
+                        "end": 7,
+                        "pos": 1
                       }
                     }
                   ]
                 }
               ],
-              "kind": 0
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              }
             }
           ]
         },
@@ -1018,9 +1018,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts",
               "range": {
-                "end": 31,
-                "pos": 1
+                "pos": 1,
+                "end": 31
               },
               "suggestions": [
                 {
@@ -1038,14 +1045,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0,
-              "rule": "require-await",
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              },
-              "file_path": "file.ts"
+              ]
             }
           ]
         },
@@ -1076,11 +1076,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 90,
-                "end": 120
-              },
               "suggestions": [
                 {
                   "message": {
@@ -1103,6 +1098,11 @@
               "message": {
                 "id": "missingAwait",
                 "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 90,
+                "end": 120
               }
             }
           ]
@@ -1134,6 +1134,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "require-await",
               "message": {
                 "id": "missingAwait",
@@ -1160,8 +1161,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -1192,6 +1192,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "require-await",
               "message": {
                 "id": "missingAwait",
                 "description": "Function has no 'await' expression."
@@ -1211,15 +1213,13 @@
                     {
                       "text": "",
                       "range": {
-                        "pos": 1,
-                        "end": 7
+                        "end": 7,
+                        "pos": 1
                       }
                     }
                   ]
                 }
-              ],
-              "kind": 0,
-              "rule": "require-await"
+              ]
             }
           ]
         },
@@ -1250,6 +1250,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "require-await",
               "message": {
                 "id": "missingAwait",
@@ -1257,8 +1258,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 28,
-                "end": 31
+                "end": 31,
+                "pos": 29
               },
               "suggestions": [
                 {
@@ -1276,8 +1277,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -1366,6 +1366,10 @@
           "Files": {},
           "Diagnostics": [
             {
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 9,
@@ -1396,11 +1400,7 @@
                 }
               ],
               "kind": 0,
-              "rule": "require-await",
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              }
+              "rule": "require-await"
             }
           ]
         },
@@ -1431,6 +1431,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "require-await",
               "message": {
                 "id": "missingAwait",
@@ -1464,8 +1465,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -1496,8 +1496,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "require-await",
               "message": {
                 "id": "missingAwait",
                 "description": "Function has no 'await' expression."
@@ -1531,13 +1529,15 @@
                     {
                       "text": "",
                       "range": {
-                        "pos": 31,
-                        "end": 50
+                        "end": 50,
+                        "pos": 31
                       }
                     }
                   ]
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "require-await"
             }
           ]
         },
@@ -1568,12 +1568,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "require-await",
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 98,
@@ -1595,7 +1589,13 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              }
             }
           ]
         },
@@ -1661,6 +1661,194 @@
                   ]
                 }
               ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        const o = {\n          run: async (\n            a: number,\n          ): Promise<number> => {\n            return a;\n          },\n        };\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "missingAwait",
+              "Line": 3,
+              "Column": 11,
+              "EndLine": 3,
+              "EndColumn": 22,
+              "Suggestions": [
+                {
+                  "MessageId": "removeAsync",
+                  "Output": "\n        const o = {\n          run: (\n            a: number,\n          ): number => {\n            return a;\n          },\n        };\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 31,
+                "end": 42
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "removeAsync",
+                    "description": "Remove 'async'."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 36,
+                        "end": 42
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 94,
+                        "end": 95
+                      }
+                    },
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 80,
+                        "end": 88
+                      }
+                    }
+                  ]
+                }
+              ],
+              "kind": 0,
+              "rule": "require-await"
+            }
+          ]
+        },
+        {
+          "Code": "\n        declare function dec(...args: unknown[]): any;\n        class C {\n          @dec bare = async x => {\n            return x;\n          };\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "missingAwait",
+              "Line": 4,
+              "Column": 16,
+              "EndLine": 4,
+              "EndColumn": 29,
+              "Suggestions": [
+                {
+                  "MessageId": "removeAsync",
+                  "Output": "\n        declare function dec(...args: unknown[]): any;\n        class C {\n          @dec bare = x => {\n            return x;\n          };\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 89,
+                "end": 102
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "removeAsync",
+                    "description": "Remove 'async'."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 96,
+                        "end": 102
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\n        export default async function () {\n          return 1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "missingAwait",
+              "Line": 2,
+              "Column": 24,
+              "EndLine": 2,
+              "EndColumn": 39,
+              "Suggestions": [
+                {
+                  "MessageId": "removeAsync",
+                  "Output": "\n        export default function () {\n          return 1;\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "pos": 24,
+                "end": 39
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "removeAsync",
+                    "description": "Remove 'async'."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 24,
+                        "end": 30
+                      }
+                    }
+                  ]
+                }
+              ],
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts"
             }
           ]
         }
@@ -1885,6 +2073,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 9,
+                "end": 27
+              },
               "suggestions": [
                 {
                   "message": {
@@ -1901,18 +2100,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0,
-              "rule": "require-await",
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 9,
-                "end": 27
-              }
+              ]
             }
           ]
         },
@@ -1943,6 +2131,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "require-await",
               "message": {
                 "id": "missingAwait",
@@ -1950,8 +2139,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 25,
-                "pos": 10
+                "pos": 10,
+                "end": 25
               },
               "suggestions": [
                 {
@@ -1969,8 +2158,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -2001,15 +2189,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 17,
-                "end": 20
-              },
               "suggestions": [
                 {
                   "message": {
@@ -2020,15 +2199,24 @@
                     {
                       "text": "",
                       "range": {
-                        "pos": 9,
-                        "end": 15
+                        "end": 15,
+                        "pos": 9
                       }
                     }
                   ]
                 }
               ],
               "kind": 0,
-              "rule": "require-await"
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 18,
+                "end": 20
+              }
             }
           ]
         },
@@ -2067,8 +2255,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 8,
-                "end": 11
+                "end": 11,
+                "pos": 9
               },
               "suggestions": [
                 {
@@ -2233,6 +2421,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "require-await",
               "message": {
                 "id": "missingAwait",
@@ -2259,8 +2448,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0
+              ]
             }
           ]
         },
@@ -2291,11 +2479,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 28,
-                "end": 37
-              },
               "suggestions": [
                 {
                   "message": {
@@ -2318,6 +2501,11 @@
               "message": {
                 "id": "missingAwait",
                 "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 28,
+                "end": 37
               }
             }
           ]
@@ -2349,10 +2537,16 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
               "file_path": "file.ts",
               "range": {
-                "pos": 28,
-                "end": 36
+                "end": 36,
+                "pos": 28
               },
               "suggestions": [
                 {
@@ -2370,13 +2564,7 @@
                     }
                   ]
                 }
-              ],
-              "kind": 0,
-              "rule": "require-await",
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              }
+              ]
             }
           ]
         },
@@ -2415,8 +2603,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 27,
-                "pos": 9
+                "pos": 9,
+                "end": 27
               },
               "suggestions": [
                 {
@@ -2465,16 +2653,14 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "require-await",
               "message": {
                 "id": "missingAwait",
                 "description": "Function has no 'await' expression."
               },
               "file_path": "file.ts",
               "range": {
-                "end": 60,
-                "pos": 57
+                "pos": 58,
+                "end": 60
               },
               "suggestions": [
                 {
@@ -2492,7 +2678,9 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "require-await"
             }
           ]
         },
@@ -2525,7 +2713,7 @@
             {
               "file_path": "file.ts",
               "range": {
-                "pos": 40,
+                "pos": 33,
                 "end": 58
               },
               "suggestions": [
@@ -2581,13 +2769,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "require-await",
-              "message": {
-                "id": "missingAwait",
-                "description": "Function has no 'await' expression."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 9,
                 "end": 41
@@ -2608,7 +2789,14 @@
                     }
                   ]
                 }
-              ]
+              ],
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2697,8 +2885,9 @@
           "Files": {},
           "Diagnostics": [
             {
+              "file_path": "file.ts",
               "range": {
-                "pos": 29,
+                "pos": 30,
                 "end": 32
               },
               "suggestions": [
@@ -2723,8 +2912,7 @@
               "message": {
                 "id": "missingAwait",
                 "description": "Function has no 'await' expression."
-              },
-              "file_path": "file.ts"
+              }
             }
           ]
         },
@@ -2755,6 +2943,10 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 48,
+                "end": 59
+              },
               "suggestions": [
                 {
                   "message": {
@@ -2778,11 +2970,123 @@
                 "id": "missingAwait",
                 "description": "Function has no 'await' expression."
               },
+              "file_path": "file.ts"
+            }
+          ]
+        },
+        {
+          "Code": "\n        class C {\n          accessor field = async () => 1;\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "missingAwait",
+              "Line": 3,
+              "Column": 37,
+              "EndLine": 3,
+              "EndColumn": 39,
+              "Suggestions": [
+                {
+                  "MessageId": "removeAsync",
+                  "Output": "\n        class C {\n          accessor field = () => 1;\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
               "file_path": "file.ts",
               "range": {
-                "pos": 48,
-                "end": 59
+                "pos": 55,
+                "end": 57
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "removeAsync",
+                    "description": "Remove 'async'."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 46,
+                        "end": 52
+                      }
+                    }
+                  ]
+                }
+              ],
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
               }
+            }
+          ]
+        },
+        {
+          "Code": "\n        class C {\n          accessor field = async function () {\n            return 1;\n          };\n        }\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "missingAwait",
+              "Line": 3,
+              "Column": 28,
+              "EndLine": 3,
+              "EndColumn": 43,
+              "Suggestions": [
+                {
+                  "MessageId": "removeAsync",
+                  "Output": "\n        class C {\n          accessor field = function () {\n            return 1;\n          };\n        }\n      "
+                }
+              ]
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "range": {
+                "end": 61,
+                "pos": 46
+              },
+              "suggestions": [
+                {
+                  "message": {
+                    "id": "removeAsync",
+                    "description": "Remove 'async'."
+                  },
+                  "fixes": [
+                    {
+                      "text": "",
+                      "range": {
+                        "pos": 46,
+                        "end": 52
+                      }
+                    }
+                  ]
+                }
+              ],
+              "kind": 0,
+              "rule": "require-await",
+              "message": {
+                "id": "missingAwait",
+                "description": "Function has no 'await' expression."
+              },
+              "file_path": "file.ts"
             }
           ]
         }

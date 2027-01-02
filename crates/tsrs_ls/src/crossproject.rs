@@ -18,7 +18,7 @@ use crate::languageservice::LanguageService;
 // crossproject.go:17
 pub trait Project: Send + Sync {
     fn id(&self) -> String;
-    fn get_program(&self) -> Option<&'static Program>;
+    fn get_program(&self) -> Option<&Program>;
     fn has_file(&self, file_name: &str) -> bool;
 }
 
@@ -475,7 +475,6 @@ struct ProjectSearch<Resp> {
 }
 
 // The body of Go's per-project work group function (crossproject.go:89).
-#[expect(clippy::too_many_arguments, reason = "the captured variables of Go's closure")]
 fn search_project<Req, Resp>(
     ctx: &Context,
     params: &Req,

@@ -43,10 +43,8 @@ pub fn new_declaration_transformer(
     let state = P::new(SymbolTrackerSharedState {
         late_marked_statements: RefCell::new(Vec::new()),
         diagnostics: RefCell::new(Vec::new()),
-        // Go's zero value is a nil func (calling it panics); throwDiagnostic panics the same way.
-        get_symbol_accessibility_diagnostic: RefCell::new(Rc::new(
-            |r: &SymbolAccessibilityResult| Some(throw_diagnostic(r)),
-        )),
+        // Go's zero value has no node and no custom func, so getDiagnostic calls throwDiagnostic.
+        diagnostic_context: RefCell::new(SymbolAccessibilityDiagnosticContext::default()),
         error_name_node: Cell::new(None),
         isolated_declarations: compiler_options.isolated_declarations.is_true(),
         strip_internal: compiler_options.strip_internal.is_true(),
@@ -90,6 +88,7 @@ pub fn new_declaration_transformer(
         cjs_export_assignment_name: Cell::new(None),
         declare_stripping_visitor: OnceCell::new(),
         in_class_expression_declaration: Cell::new(false),
+        shape_text: Cell::new(false),
     });
     let report_expando_function_errors: Rc<dyn Fn(&mut Checker, P<Node>)> = Rc::new(
         move |c: &mut Checker, node: P<Node>| {
@@ -112,22 +111,22 @@ pub fn new_declaration_transformer(
     tx.get()
         .base
         .new_transformer(Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit(n)), context);
-    let _ = tx.binding_name_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+    let _ = tx.binding_name_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| Some(tx.visit_binding_name(n)),
     )));
-    let _ = tx.expression_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+    let _ = tx.expression_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_nested_expression(Some(n)),
     )));
-    let _ = tx.export_stripping_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+    let _ = tx.export_stripping_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| Some(tx.strip_export_modifiers(n)),
     )));
-    let _ = tx.this_property_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+    let _ = tx.this_property_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_this_property_assignments(n),
     )));
-    let _ = tx.cjs_export_assignment_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
-        move |_: &mut NodeVisitor, n: P<Node>| tx.visit_cjs_export_assignments(Some(n)),
-    )));
-    let _ = tx.declare_stripping_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+    let _ = tx.cjs_export_assignment_visitor.set(tx.emit_context().get().new_node_visitor(
+        Rc::new(move |_: &mut NodeVisitor, n: P<Node>| tx.visit_cjs_export_assignments(Some(n))),
+    ));
+    let _ = tx.declare_stripping_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| Some(tx.strip_declare_modifiers(n)),
     )));
     tx
@@ -137,6 +136,37 @@ impl DeclarationTransformer {
     // transform.go:142
     pub fn get_diagnostics(&self) -> Vec<P<Diagnostic>> {
         self.state.diagnostics.borrow().clone()
+    }
+
+    /// tsrs-only: transforms for `EmitOptions::shape_text`, the text of everything another file can see of this one.
+    /// A `.d.ts` leaves out the types of private members, though `x["member"]` and an access under `@ts-expect-error`
+    /// read them, and the literals in the type of a constant (`string` for `on ? "a" : "b"`). `any` stands there for the
+    /// type of an expression in error, which some lint rules tell apart.
+    pub fn emit_shape_text(&self) {
+        self.shape_text.set(true);
+    }
+
+    pub(crate) fn internal_flags(&self) -> nodebuilder::InternalFlags {
+        if self.shape_text.get() {
+            DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS | nodebuilder::InternalFlags::ShapeText
+        } else {
+            DECLARATION_EMIT_INTERNAL_NODE_BUILDER_FLAGS
+        }
+    }
+
+    // Whether `node` is the implementation of a function with overloads, which a declaration file leaves out.
+    pub(crate) fn omits_implementation(&self, node: P<Node>) -> bool {
+        self.resolver.is_implementation_of_overload(node)
+            && !(self.shape_text.get() && self.resolver.shows_implementation(node))
+    }
+
+    // Whether `node` is a private member, whose types a declaration file leaves out.
+    pub(crate) fn omits_types_of(&self, node: P<Node>) -> bool {
+        !self.shape_text.get()
+            && self.resolver.get_effective_declaration_flags(
+                self.emit_context().parse_node(Some(node)).unwrap(),
+                ModifierFlags::Private,
+            ) != ModifierFlags::None
     }
 
     // transform.go:146
@@ -285,7 +315,9 @@ impl DeclarationTransformer {
 }
 
 // transform.go:276
-fn throw_diagnostic(result: &SymbolAccessibilityResult) -> P<SymbolAccessibilityDiagnostic> {
+pub(crate) fn throw_diagnostic(
+    result: &SymbolAccessibilityResult,
+) -> P<SymbolAccessibilityDiagnostic> {
     let _ = result;
     panic!("Diagnostic emitted without context")
 }
@@ -302,8 +334,8 @@ impl DeclarationTransformer {
         self.needs_scope_fix_marker.set(false);
         self.result_has_scope_marker.set(false);
         self.enclosing_declaration.set(Some(node.as_node()));
-        *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-            Rc::new(|r: &SymbolAccessibilityResult| Some(throw_diagnostic(r)));
+        *self.state.diagnostic_context.borrow_mut() =
+            SymbolAccessibilityDiagnosticContext::default();
         self.result_has_external_module_indicator.set(false);
         self.suppress_new_diagnostic_contexts.set(false);
         *self.state.late_marked_statements.borrow_mut() = Vec::new();
@@ -377,8 +409,17 @@ impl DeclarationTransformer {
         self.cjs_export_assignment.set(None);
         self.cjs_export_assignment_name.set(None);
         *self.cjs_export_members.borrow_mut() = Vec::new();
-        self.cjs_export_assignment_visitor().visit_node(Some(node.as_node())); // collect nested module.exports= assignments
-        self.expression_visitor().visit_node(Some(node.as_node())); // collect expando members (requires any export assignment be located in advance)
+        // tsrs: the walks only act on CommonJS exports and on assignments that the binder gave a symbol
+        // (`transform_expando_assignment` ignores all others). A bound file with neither has nothing to find.
+        let is_common_js = node.common_js_module_indicator().is_some() || !node.is_bound();
+        if is_common_js {
+            // collect nested module.exports= assignments
+            self.cjs_export_assignment_visitor().visit_node(Some(node.as_node()));
+        }
+        if is_common_js || node.has_expando_assignments.get() {
+            // collect expando members (requires any export assignment be located in advance)
+            self.expression_visitor().visit_node(Some(node.as_node()));
+        }
         let statements = self.visitor().visit_nodes(Some(node.statements)).unwrap();
         let mut combined_statements =
             self.transform_and_replace_late_painted_statements(statements);
@@ -627,34 +668,38 @@ impl DeclarationTransformer {
         result
     }
 
-    // transform.go:551
-    pub(crate) fn setup_diagnostic_context(&self, input: P<Node>) -> (bool, Box<dyn FnMut() + '_>) {
+    // transform.go:553
+    pub(crate) fn setup_diagnostic_context(
+        &self,
+        input: P<Node>,
+    ) -> (bool, SavedDiagnosticContext) {
         let can_produce_diagnostic = can_produce_diagnostics(input);
-        let old_within_object_literal_type = self.suppress_new_diagnostic_contexts.get();
+        let saved = SavedDiagnosticContext {
+            diagnostic_context: self.state.diagnostic_context.borrow().clone(),
+            error_name_node: self.state.error_name_node.get(),
+            suppress_new_diagnostic_contexts: self.suppress_new_diagnostic_contexts.get(),
+        };
         let should_enter_suppress_new_diagnostics_context_context =
             (input.kind() == Kind::TypeLiteral || input.kind() == Kind::MappedType)
                 && !(input.parent().unwrap().kind() == Kind::TypeAliasDeclaration
                     || input.parent().unwrap().kind() == Kind::JSTypeAliasDeclaration);
 
-        let old_diag = self.state.get_symbol_accessibility_diagnostic.borrow().clone();
         if can_produce_diagnostic && !self.suppress_new_diagnostic_contexts.get() {
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-                create_get_symbol_accessibility_diagnostic_for_node(input);
+            *self.state.diagnostic_context.borrow_mut() = diagnostic_context_for_node(input);
         }
-        let old_name = self.state.error_name_node.get();
 
         if should_enter_suppress_new_diagnostics_context_context {
             self.suppress_new_diagnostic_contexts.set(true);
         }
 
-        (
-            can_produce_diagnostic,
-            Box::new(move || {
-                *self.state.get_symbol_accessibility_diagnostic.borrow_mut() = Rc::clone(&old_diag);
-                self.state.error_name_node.set(old_name);
-                self.suppress_new_diagnostic_contexts.set(old_within_object_literal_type);
-            }),
-        )
+        (can_produce_diagnostic, saved)
+    }
+
+    // transform.go:573
+    pub(crate) fn restore_diagnostic_context(&self, saved: SavedDiagnosticContext) {
+        *self.state.diagnostic_context.borrow_mut() = saved.diagnostic_context;
+        self.state.error_name_node.set(saved.error_name_node);
+        self.suppress_new_diagnostic_contexts.set(saved.suppress_new_diagnostic_contexts);
     }
 
     // transform.go:573
@@ -698,7 +743,7 @@ impl DeclarationTransformer {
         }
 
         // Elide implementation signatures from overload sets
-        if ast::is_function_like(input) && self.resolver.is_implementation_of_overload(input) {
+        if ast::is_function_like(input) && self.omits_implementation(input) {
             return None;
         }
 
@@ -718,8 +763,7 @@ impl DeclarationTransformer {
             self.enclosing_declaration.set(Some(input));
         }
 
-        let (can_produce_diagnostic, mut cleanup_diagnostic_context) =
-            self.setup_diagnostic_context(input);
+        let (can_produce_diagnostic, saved_diag) = self.setup_diagnostic_context(input);
 
         let result: Option<P<Node>> = match input.kind() {
             Kind::MappedType => Some(self.transform_mapped_type_node(input)),
@@ -783,24 +827,23 @@ impl DeclarationTransformer {
         }
 
         self.enclosing_declaration.set(previous_enclosing_declaration);
-        // Go's deferred cleanupDiagnosticContext().
-        cleanup_diagnostic_context();
+        // Go's deferred restoreDiagnosticContext(savedDiag).
+        self.restore_diagnostic_context(saved_diag);
         result
     }
 
     // transform.go:708
     pub(crate) fn check_name(&self, node: P<Node>) {
-        let old_diag = self.state.get_symbol_accessibility_diagnostic.borrow().clone();
+        let old_diag = self.state.diagnostic_context.borrow().clone();
         if !self.suppress_new_diagnostic_contexts.get() {
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-                create_get_symbol_accessibility_diagnostic_for_node_name(node);
+            *self.state.diagnostic_context.borrow_mut() = diagnostic_context_for_node_name(node);
         }
         self.state.error_name_node.set(node.name());
         assert!(ast::has_dynamic_name(node)); // Should only be called with dynamic names
         let entity_name = node.name().unwrap().expression().unwrap();
         self.check_entity_name_visibility(entity_name, self.enclosing_declaration.get());
         if !self.suppress_new_diagnostic_contexts.get() {
-            *self.state.get_symbol_accessibility_diagnostic.borrow_mut() = old_diag;
+            *self.state.diagnostic_context.borrow_mut() = old_diag;
         }
         self.state.error_name_node.set(None);
     }
@@ -816,8 +859,8 @@ impl DeclarationTransformer {
         self.factory().update_mapped_type_node(
             input,
             mapped.readonly_token,
-            // Go stores a nil child here; see ast::required_child.
-            ast::required_child(self.visit_fn(Some(mapped.type_parameter)), mapped.type_parameter),
+            // Go stores a nil child here; the Rust factory takes a non-optional child, so keep the original.
+            self.visit_fn(Some(mapped.type_parameter)).unwrap_or(mapped.type_parameter),
             self.visit_fn(mapped.name_type),
             mapped.question_token,
             type_node,
@@ -914,13 +957,13 @@ impl DeclarationTransformer {
         self.enclosing_declaration.set(old_enclosing_decl);
         let false_type = self.visit_fn(Some(conditional.false_type));
 
-        // Go stores nil children here; see ast::required_child.
+        // Go stores nil children here; the Rust factory takes non-optional children, so keep the originals.
         self.factory().update_conditional_type_node(
             input,
-            ast::required_child(check_type, conditional.check_type),
-            ast::required_child(extends_type, conditional.extends_type),
-            ast::required_child(true_type, conditional.true_type),
-            ast::required_child(false_type, conditional.false_type),
+            check_type.unwrap_or(conditional.check_type),
+            extends_type.unwrap_or(conditional.extends_type),
+            true_type.unwrap_or(conditional.true_type),
+            false_type.unwrap_or(conditional.false_type),
         )
     }
 
@@ -945,7 +988,8 @@ impl DeclarationTransformer {
     // transform.go:827
     fn transform_type_parameter_declaration(&self, input: P<Node>) -> Option<P<Node>> {
         let type_parameter = input.as_type_parameter_declaration();
-        if is_private_method_type_parameter(self.resolver, input)
+        if !self.shape_text.get()
+            && is_private_method_type_parameter(self.resolver, input)
             && (type_parameter.default_type.is_some() || type_parameter.constraint.is_some())
         {
             return Some(self.factory().update_type_parameter_declaration(
@@ -965,7 +1009,23 @@ impl DeclarationTransformer {
         if self.state.current_source_file.get().unwrap().common_js_module_indicator().is_some()
             && ast::is_variable_declaration_initialized_to_require(input)
         {
-            return self.transform_cjs_require_variable_declaration(input);
+            if can_transform_cjs_require_to_import(input) {
+                return self.transform_cjs_require_variable_declaration(input);
+            }
+            // Declare dynamic, nested and rest bindings with their types; the remaining bindings are
+            // imported by transformVariableStatement.
+            return self.recreate_binding_elements(
+                &input
+                    .name()
+                    .unwrap()
+                    .as_binding_pattern()
+                    .elements
+                    .nodes()
+                    .iter()
+                    .copied()
+                    .filter(|&elem| !is_cjs_require_importable_binding(elem))
+                    .collect::<Vec<_>>(),
+            );
         }
         if ast::is_binding_pattern(input.name().unwrap())
             && has_any_binding_initializers(input.name().unwrap())
@@ -1005,9 +1065,34 @@ fn has_any_binding_initializers(binding_pattern: P<Node>) -> bool {
     })
 }
 
+// transform.go:888
+pub(crate) fn can_transform_cjs_require_to_import(decl: P<Node>) -> bool {
+    let name = decl.name().unwrap();
+    if !ast::is_object_binding_pattern(name) {
+        return true;
+    }
+    for &elem in name.as_binding_pattern().elements.nodes() {
+        if !is_cjs_require_importable_binding(elem) {
+            return false;
+        }
+    }
+    true
+}
+
+// transform.go:901
+fn is_cjs_require_importable_binding(elem: P<Node>) -> bool {
+    let property_name = elem.property_name();
+    ast::is_identifier(elem.name().unwrap())
+        && elem.as_binding_element().dot_dot_dot_token().is_none()
+        && property_name.is_none_or(|property_name| !ast::is_dynamic_name(property_name))
+}
+
 impl DeclarationTransformer {
     // transform.go:875
-    fn transform_cjs_require_variable_declaration(&self, input: P<Node>) -> Option<P<Node>> {
+    pub(crate) fn transform_cjs_require_variable_declaration(
+        &self,
+        input: P<Node>,
+    ) -> Option<P<Node>> {
         let specifier = self
             .rewrite_module_specifier(input, Some(input.initializer().unwrap().arguments()[0]))
             .unwrap();
@@ -1027,19 +1112,47 @@ impl DeclarationTransformer {
             // object binding pattern
 
             // `const {x, y: z} = require("something")` -> `import {x, y as z} from "something"`
+            let b = name.as_binding_pattern();
+            let imports_all_bindings = can_transform_cjs_require_to_import(input);
             let mut import_specifiers: Vec<P<Node>> = Vec::new();
-            import_specifiers.extend(name.as_binding_pattern().elements.nodes().iter().filter_map(
-                |&elem| {
-                    if !ast::is_identifier(elem.name().unwrap()) {
-                        return None; // nested destructuring, bail
+            for &elem in b.elements.nodes() {
+                if !ast::is_identifier(elem.name().unwrap()) {
+                    continue; // nested destructuring, bail
+                }
+                if !imports_all_bindings && !is_cjs_require_importable_binding(elem) {
+                    continue; // declared as a variable by transformVariableDeclaration
+                }
+                let mut property_name = elem.property_name();
+                if let Some(property_name_node) = property_name
+                    && !ast::is_identifier(property_name_node)
+                    && !ast::is_string_literal(property_name_node)
+                {
+                    // numeric and literal computed keys aren't valid import names, so normalize them to an identifier or string
+                    let mut text =
+                        ast::get_property_name_for_property_name_node(property_name_node);
+                    if ast::is_computed_property_name(property_name_node)
+                        && ast::is_signed_numeric_literal(property_name_node.expression().unwrap())
+                    {
+                        // the property key is the string form of the number, so `[-0]` names property "0"
+                        text = tsrs_core::jsnum::from_string(&text).string().into();
                     }
-                    Some(self.factory().new_import_specifier(
-                        false,
-                        elem.property_name(),
-                        elem.name().unwrap(),
-                    ))
-                },
-            ));
+                    if scanner::is_identifier_text(&text, tsrs_core::LanguageVariant::Standard) {
+                        property_name = Some(self.factory().new_identifier(alloc_str(&text)));
+                    } else {
+                        property_name = Some(
+                            self.factory().new_string_literal(alloc_str(&text), TokenFlags::None),
+                        );
+                    }
+                }
+                import_specifiers.push(self.factory().new_import_specifier(
+                    false,
+                    property_name,
+                    elem.name().unwrap(),
+                ));
+            }
+            if !imports_all_bindings && import_specifiers.is_empty() {
+                return None;
+            }
             Some(
                 self.factory().new_import_declaration(
                     None,
@@ -1061,22 +1174,22 @@ impl DeclarationTransformer {
 
     // transform.go:907
     fn recreate_binding_pattern(&self, input: P<Node>) -> Option<P<Node>> {
-        let mut results: Vec<P<Node>> = Vec::new();
-        results = input.as_binding_pattern().elements.nodes().iter().fold(
-            results,
-            |mut results, &elem| {
-                let Some(result) = self.recreate_binding_element(elem) else {
-                    return results;
-                };
-                if result.kind() == Kind::SyntaxList {
-                    results.extend_from_slice(result.as_syntax_list().children);
-                } else {
-                    results.push(result);
-                }
+        self.recreate_binding_elements(input.as_binding_pattern().elements.nodes())
+    }
 
-                results
-            },
-        );
+    // transform.go:963
+    fn recreate_binding_elements(&self, elements: &[P<Node>]) -> Option<P<Node>> {
+        let mut results: Vec<P<Node>> = Vec::new();
+        for &elem in elements {
+            let Some(result) = self.recreate_binding_element(elem) else {
+                continue;
+            };
+            if result.kind() == Kind::SyntaxList {
+                results.extend_from_slice(result.as_syntax_list().children);
+            } else {
+                results.push(result);
+            }
+        }
         if results.is_empty() {
             return None;
         }
@@ -1175,13 +1288,7 @@ impl DeclarationTransformer {
             self.ensure_modifiers(input),
             input.name().unwrap(),
             None, // accessors shouldn't have type params
-            Some(self.update_accessor_param_list(
-                input,
-                self.resolver.get_effective_declaration_flags(
-                    self.emit_context().parse_node(Some(input)).unwrap(),
-                    ModifierFlags::Private,
-                ) != ModifierFlags::None,
-            )),
+            Some(self.update_accessor_param_list(input, self.omits_types_of(input))),
             None,
             None,
             None,
@@ -1198,13 +1305,7 @@ impl DeclarationTransformer {
             self.ensure_modifiers(input),
             input.name().unwrap(),
             None, // accessors shouldn't have type params
-            Some(self.update_accessor_param_list(
-                input,
-                self.resolver.get_effective_declaration_flags(
-                    self.emit_context().parse_node(Some(input)).unwrap(),
-                    ModifierFlags::Private,
-                ) != ModifierFlags::None,
-            )),
+            Some(self.update_accessor_param_list(input, self.omits_types_of(input))),
             self.ensure_type(input, false),
             None,
             None,
@@ -1304,11 +1405,7 @@ impl DeclarationTransformer {
 
     // transform.go:1122
     fn transform_method_signature_declaration(&self, input: P<Node>) -> Option<P<Node>> {
-        if self.resolver.get_effective_declaration_flags(
-            self.emit_context().parse_node(Some(input)).unwrap(),
-            ModifierFlags::Private,
-        ) != ModifierFlags::None
-        {
+        if self.omits_types_of(input) {
             self.omit_private_method_type(input)
         } else if ast::is_private_identifier(input.name().unwrap()) {
             None
@@ -1327,11 +1424,7 @@ impl DeclarationTransformer {
 
     // transform.go:1140
     fn transform_method_declaration(&self, input: P<Node>) -> Option<P<Node>> {
-        if self.resolver.get_effective_declaration_flags(
-            self.emit_context().parse_node(Some(input)).unwrap(),
-            ModifierFlags::Private,
-        ) != ModifierFlags::None
-        {
+        if self.omits_types_of(input) {
             self.omit_private_method_type(input)
         } else if ast::is_private_identifier(input.name().unwrap()) {
             None
@@ -1489,15 +1582,15 @@ impl DeclarationTransformer {
             return export_assignment;
         }
 
-        *self.state.get_symbol_accessibility_diagnostic.borrow_mut() =
-            Rc::new(move |_: &SymbolAccessibilityResult| {
+        *self.state.diagnostic_context.borrow_mut() =
+            custom_diagnostic_context(Rc::new(move |_: &SymbolAccessibilityResult| {
                 Some(P::new(SymbolAccessibilityDiagnostic {
                     diagnostic_message:
                         &diagnostics::DEFAULT_EXPORT_OF_THE_MODULE_HAS_OR_IS_USING_PRIVATE_NAME_0,
                     error_node: Some(input),
                     type_name: None,
                 }))
-            });
+            }));
         self.tracker.push_error_fallback_node(Some(assignment));
 
         // Check if the expression is a class expression - emit as a class declaration + export assignment

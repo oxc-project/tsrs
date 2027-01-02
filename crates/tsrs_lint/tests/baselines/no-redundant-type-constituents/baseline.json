@@ -608,6 +608,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "declare function fn(): (string | never);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -633,6 +644,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "overrides",
@@ -642,8 +654,7 @@
               "range": {
                 "pos": 18,
                 "end": 21
-              },
-              "kind": 0
+              }
             }
           ]
         },
@@ -669,16 +680,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 47,
-                "end": 50
-              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "overrides",
                 "description": "'any' overrides all other types in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 47,
+                "end": 50
               }
             }
           ]
@@ -705,17 +716,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 9,
-                "end": 12
-              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "overrides",
                 "description": "'any' overrides all other types in this union type."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 9,
+                "end": 12
+              }
             }
           ]
         },
@@ -741,7 +752,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "overrides",
@@ -751,7 +761,8 @@
               "range": {
                 "pos": 40,
                 "end": 41
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -777,16 +788,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 18,
-                "end": 23
-              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "overridden",
                 "description": "'never' is overridden by other types in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 18,
+                "end": 23
               }
             }
           ]
@@ -849,17 +860,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 42,
-                "end": 43
-              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "overridden",
                 "description": "'never' is overridden by other types in this union type."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 42,
+                "end": 43
+              }
             }
           ]
         },
@@ -885,6 +896,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "overridden",
                 "description": "'never' is overridden by other types in this union type."
@@ -893,9 +906,7 @@
               "range": {
                 "pos": 9,
                 "end": 14
-              },
-              "kind": 0,
-              "rule": "no-redundant-type-constituents"
+              }
             }
           ]
         },
@@ -921,6 +932,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "overrides",
@@ -928,10 +940,9 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 25,
-                "pos": 18
-              },
-              "kind": 0
+                "pos": 18,
+                "end": 25
+              }
             }
           ]
         },
@@ -957,7 +968,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "overrides",
@@ -967,7 +977,8 @@
               "range": {
                 "pos": 9,
                 "end": 16
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -1029,8 +1040,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
                 "description": "0 is overridden by number in this union type."
@@ -1039,12 +1048,86 @@
               "range": {
                 "pos": 18,
                 "end": 19
-              }
+              },
+              "kind": 0,
+              "rule": "no-redundant-type-constituents"
             }
           ]
         },
         {
           "Code": "type T = number | (0 | 1);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "literalOverridden",
+              "Line": 0,
+              "Column": 20,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "0 | 1 is overridden by number in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 19,
+                "end": 24
+              }
+            }
+          ]
+        },
+        {
+          "Code": "type T = (0 | 0) | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "literalOverridden",
+              "Line": 0,
+              "Column": 11,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 10,
+                "end": 15
+              },
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "0 | 0 is overridden by number in this union type."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n        type B = 0 | 1;\n        type T = (2 | B) | number;\n      ",
           "Only": false,
           "Skip": false,
           "FileName": "",
@@ -1069,85 +1152,13 @@
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
-                "description": "0 | 1 is overridden by number in this union type."
+                "description": "2 | 0 | 1 is overridden by number in this union type."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 18,
-                "end": 25
+                "end": 48,
+                "pos": 43
               }
-            }
-          ]
-        },
-        {
-          "Code": "type T = (0 | 0) | number;",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Output": [],
-          "Errors": [
-            {
-              "MessageId": "literalOverridden",
-              "Line": 0,
-              "Column": 10,
-              "EndLine": 0,
-              "EndColumn": 0,
-              "Suggestions": []
-            }
-          ],
-          "TSConfig": "",
-          "Options": null,
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": [
-            {
-              "kind": 0,
-              "rule": "no-redundant-type-constituents",
-              "message": {
-                "id": "literalOverridden",
-                "description": "0 is overridden by number in this union type."
-              },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 9,
-                "end": 16
-              }
-            }
-          ]
-        },
-        {
-          "Code": "\n        type B = 0 | 1;\n        type T = (2 | B) | number;\n      ",
-          "Only": false,
-          "Skip": false,
-          "FileName": "",
-          "Output": [],
-          "Errors": [
-            {
-              "MessageId": "literalOverridden",
-              "Line": 0,
-              "Column": 18,
-              "EndLine": 0,
-              "EndColumn": 0,
-              "Suggestions": []
-            }
-          ],
-          "TSConfig": "",
-          "Options": null,
-          "Tsx": false,
-          "Files": {},
-          "Diagnostics": [
-            {
-              "range": {
-                "pos": 42,
-                "end": 49
-              },
-              "kind": 0,
-              "rule": "no-redundant-type-constituents",
-              "message": {
-                "id": "literalOverridden",
-                "description": "0 | 1 | 2 is overridden by number in this union type."
-              },
-              "file_path": "file.ts"
             }
           ]
         },
@@ -1161,7 +1172,7 @@
             {
               "MessageId": "literalOverridden",
               "Line": 0,
-              "Column": 10,
+              "Column": 11,
               "EndLine": 0,
               "EndColumn": 0,
               "Suggestions": []
@@ -1173,17 +1184,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
                 "description": "0 | 1 | 2 is overridden by number in this union type."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 9,
-                "end": 22
-              },
-              "kind": 0,
-              "rule": "no-redundant-type-constituents"
+                "pos": 10,
+                "end": 21
+              }
             }
           ]
         },
@@ -1197,7 +1208,7 @@
             {
               "MessageId": "literalOverridden",
               "Line": 0,
-              "Column": 10,
+              "Column": 11,
               "EndLine": 0,
               "EndColumn": 0,
               "Suggestions": []
@@ -1209,17 +1220,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
                 "description": "0 | 1 is overridden by number in this union type."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 9,
-                "end": 16
-              }
+                "pos": 10,
+                "end": 15
+              },
+              "kind": 0,
+              "rule": "no-redundant-type-constituents"
             }
           ]
         },
@@ -1233,7 +1244,7 @@
             {
               "MessageId": "literalOverridden",
               "Line": 0,
-              "Column": 10,
+              "Column": 11,
               "EndLine": 0,
               "EndColumn": 0,
               "Suggestions": []
@@ -1249,12 +1260,12 @@
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
-                "description": "0 | 1 is overridden by number in this union type."
+                "description": "0 | 0 | 1 is overridden by number in this union type."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 9,
-                "end": 22
+                "pos": 10,
+                "end": 21
               }
             }
           ]
@@ -1269,7 +1280,7 @@
             {
               "MessageId": "literalOverridden",
               "Line": 0,
-              "Column": 10,
+              "Column": 11,
               "EndLine": 0,
               "EndColumn": 0,
               "Suggestions": []
@@ -1281,17 +1292,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
                 "description": "2 | 3 is overridden by number in this union type."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 9,
-                "end": 26
-              },
-              "kind": 0,
-              "rule": "no-redundant-type-constituents"
+                "pos": 10,
+                "end": 25
+              }
             }
           ]
         },
@@ -1317,17 +1328,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "rule": "no-redundant-type-constituents",
-              "message": {
-                "id": "literalOverridden",
-                "description": " is overridden by string in this union type."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 9,
                 "end": 11
               },
-              "kind": 0
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "\"\" is overridden by string in this union type."
+              }
             }
           ]
         },
@@ -1357,7 +1368,7 @@
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
-                "description": "\"\\\"b\\\"\" is overridden by string in this union type."
+                "description": "\"b\" is overridden by string in this union type."
               },
               "file_path": "file.ts",
               "range": {
@@ -1389,17 +1400,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 9,
+                "end": 22
+              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
-                "description": "`a${number}c` is overridden by string in this union type."
+                "description": "template literal type is overridden by string in this union type."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 9,
-                "end": 22
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1425,16 +1436,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-redundant-type-constituents",
-              "message": {
-                "id": "literalOverridden",
-                "description": "`a${number}c` is overridden by string in this union type."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 50,
                 "end": 51
+              },
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "template literal type is overridden by string in this union type."
               }
             }
           ]
@@ -1461,17 +1472,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 9,
-                "end": 20
-              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
-                "description": "`${number}` is overridden by string in this union type."
+                "description": "template literal type is overridden by string in this union type."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 9,
+                "end": 20
+              }
             }
           ]
         },
@@ -1533,16 +1544,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "end": 12,
-                "pos": 9
-              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
                 "description": "-1n is overridden by bigint in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 9,
+                "end": 12
               }
             }
           ]
@@ -1557,7 +1568,7 @@
             {
               "MessageId": "literalOverridden",
               "Line": 0,
-              "Column": 10,
+              "Column": 11,
               "EndLine": 0,
               "EndColumn": 0,
               "Suggestions": []
@@ -1569,17 +1580,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
-                "description": "1n | -1n is overridden by bigint in this union type."
+                "description": "-1n | 1n is overridden by bigint in this union type."
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 9,
-                "end": 19
-              },
-              "kind": 0,
-              "rule": "no-redundant-type-constituents"
+                "pos": 10,
+                "end": 18
+              }
             }
           ]
         },
@@ -1605,17 +1616,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
-                "description": "literal type is overridden by boolean in this union type."
+                "description": "false is overridden by boolean in this union type."
               },
               "file_path": "file.ts",
               "range": {
                 "pos": 48,
                 "end": 53
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -1641,17 +1652,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "false is overridden by boolean in this union type."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 9,
                 "end": 14
               },
-              "kind": 0,
-              "rule": "no-redundant-type-constituents",
-              "message": {
-                "id": "literalOverridden",
-                "description": "literal type is overridden by boolean in this union type."
-              }
+              "kind": 0
             }
           ]
         },
@@ -1677,17 +1688,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "literalOverridden",
-                "description": "literal type is overridden by boolean in this union type."
+                "description": "true is overridden by boolean in this union type."
               },
               "file_path": "file.ts",
               "range": {
                 "pos": 9,
                 "end": 13
-              },
-              "kind": 0
+              }
             }
           ]
         },
@@ -1713,17 +1724,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 17,
-                "end": 24
-              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "primitiveOverridden",
-                "description": "boolean is overridden by the literal type in this intersection type."
+                "description": "boolean is overridden by the false in this intersection type."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 17,
+                "end": 24
+              }
             }
           ]
         },
@@ -1749,17 +1760,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "end": 53,
-                "pos": 46
-              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "primitiveOverridden",
                 "description": "boolean is overridden by the false in this intersection type."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 53
+              }
             }
           ]
         },
@@ -1785,17 +1796,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 45,
-                "end": 52
-              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "primitiveOverridden",
                 "description": "boolean is overridden by the true in this intersection type."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 45,
+                "end": 52
+              }
             }
           ]
         },
@@ -1821,17 +1832,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 16,
-                "end": 23
-              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "primitiveOverridden",
-                "description": "boolean is overridden by the literal type in this intersection type."
+                "description": "boolean is overridden by the true in this intersection type."
               },
-              "file_path": "file.ts"
+              "file_path": "file.ts",
+              "range": {
+                "pos": 16,
+                "end": 23
+              }
             }
           ]
         },
@@ -1857,16 +1868,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 18,
-                "end": 21
-              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "overrides",
                 "description": "'any' overrides all other types in this intersection type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 18,
+                "end": 21
               }
             }
           ]
@@ -1929,7 +1940,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "errorTypeOverrides",
@@ -1939,7 +1949,8 @@
               "range": {
                 "pos": 18,
                 "end": 26
-              }
+              },
+              "kind": 0
             }
           ]
         },
@@ -1965,6 +1976,7 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "overrides",
@@ -1972,10 +1984,9 @@
               },
               "file_path": "file.ts",
               "range": {
-                "pos": 18,
-                "end": 23
-              },
-              "kind": 0
+                "end": 23,
+                "pos": 18
+              }
             }
           ]
         },
@@ -2037,6 +2048,8 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "overrides",
                 "description": "'never' overrides all other types in this intersection type."
@@ -2045,9 +2058,7 @@
               "range": {
                 "pos": 9,
                 "end": 14
-              },
-              "kind": 0,
-              "rule": "no-redundant-type-constituents"
+              }
             }
           ]
         },
@@ -2109,17 +2120,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "overridden",
+                "description": "'unknown' is overridden by other types in this intersection type."
+              },
               "file_path": "file.ts",
               "range": {
                 "pos": 9,
                 "end": 16
               },
-              "kind": 0,
-              "rule": "no-redundant-type-constituents",
-              "message": {
-                "id": "overridden",
-                "description": "'unknown' is overridden by other types in this intersection type."
-              }
+              "kind": 0
             }
           ]
         },
@@ -2153,8 +2164,8 @@
               },
               "file_path": "file.ts",
               "range": {
-                "end": 15,
-                "pos": 9
+                "pos": 9,
+                "end": 15
               }
             }
           ]
@@ -2181,17 +2192,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 14,
+                "end": 20
+              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "primitiveOverridden",
-                "description": "string is overridden by the  in this intersection type."
+                "description": "string is overridden by the \"\" in this intersection type."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 14,
-                "end": 20
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2217,16 +2228,16 @@
           "Files": {},
           "Diagnostics": [
             {
-              "file_path": "file.ts",
-              "range": {
-                "pos": 43,
-                "end": 49
-              },
               "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "primitiveOverridden",
                 "description": "bigint is overridden by the 0n in this intersection type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 43,
+                "end": 49
               }
             }
           ]
@@ -2253,8 +2264,6 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "primitiveOverridden",
                 "description": "bigint is overridden by the 0n in this intersection type."
@@ -2263,7 +2272,9 @@
               "range": {
                 "pos": 14,
                 "end": 20
-              }
+              },
+              "kind": 0,
+              "rule": "no-redundant-type-constituents"
             }
           ]
         },
@@ -2325,17 +2336,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "kind": 0,
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "primitiveOverridden",
-                "description": "\"\\\"a\\\"\" | \"\\\"b\\\"\" is overridden by the string in this intersection type."
+                "description": "string is overridden by the \"a\" | \"b\" in this intersection type."
               },
               "file_path": "file.ts",
               "range": {
                 "pos": 46,
                 "end": 47
-              },
-              "kind": 0
+              }
             }
           ]
         },
@@ -2373,7 +2384,7 @@
               "rule": "no-redundant-type-constituents",
               "message": {
                 "id": "primitiveOverridden",
-                "description": "1 | 2 is overridden by the number in this intersection type."
+                "description": "number is overridden by the 1 | 2 in this intersection type."
               },
               "file_path": "file.ts",
               "range": {
@@ -2382,16 +2393,562 @@
               }
             },
             {
-              "kind": 0,
-              "rule": "no-redundant-type-constituents",
-              "message": {
-                "id": "primitiveOverridden",
-                "description": "1 | 2 is overridden by the string in this intersection type."
-              },
               "file_path": "file.ts",
               "range": {
                 "pos": 74,
                 "end": 75
+              },
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "primitiveOverridden",
+                "description": "string is overridden by the \"a\" | \"b\" in this intersection type."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "type Dict = { [key: string]: string | never };",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "overridden",
+              "Line": 1,
+              "Column": 39,
+              "EndLine": 1,
+              "EndColumn": 44,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "overridden",
+                "description": "'never' is overridden by other types in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 43,
+                "pos": 38
+              }
+            }
+          ]
+        },
+        {
+          "Code": "type T = number | (0 | number);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "literalOverridden",
+              "Line": 1,
+              "Column": 20,
+              "EndLine": 1,
+              "EndColumn": 30,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 1,
+              "Column": 20,
+              "EndLine": 1,
+              "EndColumn": 21,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "0 is overridden by number in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 19,
+                "end": 29
+              }
+            },
+            {
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "0 is overridden by number in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 20,
+                "pos": 19
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ntype T = string | (\n  never\n);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "overridden",
+              "Line": 3,
+              "Column": 3,
+              "EndLine": 3,
+              "EndColumn": 8,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "overridden",
+                "description": "'never' is overridden by other types in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 23,
+                "end": 28
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "type T = string & (unknown);",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "overridden",
+              "Line": 1,
+              "Column": 20,
+              "EndLine": 1,
+              "EndColumn": 27,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "overridden",
+                "description": "'unknown' is overridden by other types in this intersection type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 26,
+                "pos": 19
+              }
+            }
+          ]
+        },
+        {
+          "Code": "type T = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | number;",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "literalOverridden",
+              "Line": 0,
+              "Column": 10,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 0,
+              "Column": 14,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 0,
+              "Column": 18,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 0,
+              "Column": 22,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 0,
+              "Column": 26,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 0,
+              "Column": 30,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 0,
+              "Column": 34,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 0,
+              "Column": 38,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 0,
+              "Column": 42,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 0,
+              "Column": 46,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "0 is overridden by number in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 9,
+                "end": 10
+              }
+            },
+            {
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "1 is overridden by number in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 13,
+                "end": 14
+              },
+              "kind": 0
+            },
+            {
+              "range": {
+                "pos": 17,
+                "end": 18
+              },
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "2 is overridden by number in this union type."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "3 is overridden by number in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 21,
+                "end": 22
+              }
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 25,
+                "end": 26
+              },
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "4 is overridden by number in this union type."
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "5 is overridden by number in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 29,
+                "end": 30
+              }
+            },
+            {
+              "range": {
+                "end": 34,
+                "pos": 33
+              },
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "6 is overridden by number in this union type."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "range": {
+                "pos": 37,
+                "end": 38
+              },
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "7 is overridden by number in this union type."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "message": {
+                "id": "literalOverridden",
+                "description": "8 is overridden by number in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 42,
+                "pos": 41
+              },
+              "kind": 0,
+              "rule": "no-redundant-type-constituents"
+            },
+            {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "9 is overridden by number in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 45,
+                "end": 46
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\ntype A = 'a | b';\ntype Direct = 'a | b' | string;\ntype Alias = A | string;\ntype Bool = true | boolean;\ntype Big = 0x10n | bigint;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "literalOverridden",
+              "Line": 3,
+              "Column": 15,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 4,
+              "Column": 14,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 5,
+              "Column": 13,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "literalOverridden",
+              "Line": 6,
+              "Column": 12,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "file_path": "file.ts",
+              "range": {
+                "end": 40,
+                "pos": 33
+              },
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "\"a | b\" is overridden by string in this union type."
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "\"a | b\" is overridden by string in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "end": 65,
+                "pos": 64
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "true is overridden by boolean in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 88,
+                "end": 92
+              }
+            },
+            {
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "literalOverridden",
+                "description": "16n is overridden by bigint in this union type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 115,
+                "end": 120
+              },
+              "kind": 0
+            }
+          ]
+        },
+        {
+          "Code": "\ntype A = 1 | 2;\ntype B = 3 | 4;\ntype T = A & B & number;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "primitiveOverridden",
+              "Line": 4,
+              "Column": 10,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "primitiveOverridden",
+              "Line": 4,
+              "Column": 14,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "primitiveOverridden",
+                "description": "number is overridden by the 1 | 2 in this intersection type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 42,
+                "end": 43
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-redundant-type-constituents",
+              "message": {
+                "id": "primitiveOverridden",
+                "description": "number is overridden by the 3 | 4 in this intersection type."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 46,
+                "end": 47
               }
             }
           ]

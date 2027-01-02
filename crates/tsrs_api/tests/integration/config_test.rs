@@ -1,5 +1,9 @@
+use std::sync::Arc;
+
 use crate::common::*;
+use tsrs_api::{Handler, Response, Session, SessionOptions};
 use tsrs_core::json::Value;
+use tsrs_vfs::{FS, bundled, vfstest};
 
 #[test]
 fn initialize_and_unknown_methods() {
@@ -51,6 +55,154 @@ fn read_config_file_and_errors() {
     let r =
         call(&s, "readConfigFile", &format!("{{\"file\":{}}}", quote(&dir.path("missing.json"))));
     assert_eq!(get(&r, "error.code"), &Value::Number(5083.0));
+}
+
+// proto_test.go `TestDocumentIdentifierUnmarshalJSON` (upstream d51b64b7a): a URI document identifier is decoded as an
+// lsproto.DocumentUri, so it is normalized and validated like the language server's URIs. Go checks the decoded URI
+// and `ToFileName`; here the decoded URI is what `DocumentUri::from_json_string` returns, and `ToFileName` is the
+// file `readConfigFile` reads, or names in TS5083. URIs, file names and error texts recorded from Go at d51b64b7a and
+// v7.1-rc, with this session's in-memory file system and `/` as the current directory. Paths are upstream's.
+#[test]
+fn uri_document_identifiers_are_normalized_and_validated() {
+    let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(vfstest::from_map(
+        [("/workspace/sub dir/tsconfig.json", r#"{ "compilerOptions": { "strict": true } }"#)],
+        true,
+    )));
+    let s = Session::new(SessionOptions {
+        cwd: "/".to_string(),
+        default_library_path: bundled::lib_path(),
+        fs,
+        binary_responses: false,
+        run_external_code: false,
+        content_mapper_spawner: None,
+    });
+    let decode = |uri: &str| tsrs_lsproto::DocumentUri::from_json_string(uri).unwrap().0;
+    let read_config = |s: &Session, file: &str| {
+        json_text(&call(s, "readConfigFile", &format!(r#"{{"file":{file}}}"#)))
+    };
+    let cannot_read = |file: &str| {
+        format!(
+            r#"{{"config":{{}},"error":{{"pos":-1,"end":-1,"code":5083,"category":1,"text":"Cannot read file '{file}'."}}}}"#
+        )
+    };
+    // "file:/abs/path" (one slash), "file:abs/path" (opaque) and "/abs/path" (no scheme) all name the file.
+    for uri in [
+        "file:///workspace/sub%20dir/tsconfig.json",
+        "file:/workspace/sub%20dir/tsconfig.json",
+        "file:workspace/sub%20dir/tsconfig.json",
+        "/workspace/sub%20dir/tsconfig.json",
+    ] {
+        assert_eq!(decode(uri), "file:///workspace/sub%20dir/tsconfig.json", "{uri}");
+        assert_eq!(
+            read_config(&s, &format!(r#"{{"uri":{}}}"#, quote(uri))),
+            r#"{"config":{"compilerOptions":{"strict":true}}}"#,
+            "{uri}"
+        );
+    }
+    // Valid URIs that name no file here. Go's in-memory test file system panics reading `//server`, and so does
+    // tsrs's port, so the authority URI is read on the OS file system, where its TS5083 text was recorded from Go.
+    let dir = TempDir::new("docuri");
+    let os_session = session(&dir.dir(), false);
+    let remote = "vscode-remote://ssh-remote+host/workspace/file%20name.ts?query#fragment";
+    for (uri, decoded, file) in [
+        ("file://server/share/index.ts", "file://server/share/index.ts", "//server/share/index.ts"),
+        ("file://", "file:///", "/"),
+        (
+            "untitled:Untitled-1",
+            "untitled:Untitled-1",
+            "^/~ts-uri~/untitled/ts-nul-authority/Untitled-1",
+        ),
+        (
+            remote,
+            remote,
+            "^/~ts-uri~/vscode-remote/ssh-remote+host/workspace/~ts-uri-escape~66696c652532306e616d65003f717565727923667261676d656e74~.ts",
+        ),
+    ] {
+        assert_eq!(decode(uri), decoded, "{uri}");
+        let s = if file.starts_with("//") { &os_session } else { &s };
+        assert_eq!(
+            read_config(s, &format!(r#"{{"uri":{}}}"#, quote(uri))),
+            cannot_read(file),
+            "{uri}"
+        );
+    }
+    // A string is a file name, never a URI, so it is rooted at the current directory instead of reading the file.
+    assert_eq!(
+        read_config(&s, &quote("file:/workspace/sub%20dir/tsconfig.json")),
+        cannot_read("/file:/workspace/sub%20dir/tsconfig.json")
+    );
+    for (uri, detail) in [
+        ("file:///test%xx.ts", ""),
+        ("file:workspace/file%xx.ts", ""),
+        ("vscode-remote://host/test%xx.ts", ""),
+        ("file:////server/share", ": path cannot start with // without an authority"),
+    ] {
+        let e = call_err(&s, "readConfigFile", &format!(r#"{{"file":{{"uri":{}}}}}"#, quote(uri)));
+        assert_eq!(
+            e,
+            format!(
+                "api: invalid request: failed to unmarshal *api.ReadConfigFileParams: json: cannot unmarshal into Go lsproto.DocumentUri within \"/file\": invalid URI \"{uri}\"{detail}"
+            )
+        );
+    }
+    let e = call_err(&s, "readConfigFile", r#"{"file":{"uri":null}}"#);
+    assert_eq!(
+        e,
+        "api: invalid request: failed to unmarshal *api.ReadConfigFileParams: json: cannot unmarshal into Go api.DocumentIdentifier within \"/file\": DocumentIdentifier: uri must be a non-empty string"
+    );
+}
+
+#[test]
+fn parse_config_file_text_to_json_and_errors() {
+    let dir = TempDir::new("textjson");
+    let s = session(&dir.dir(), false);
+    let request = |file_name: &str, text: &str| {
+        format!(r#"{{"fileName":{},"jsonText":{}}}"#, quote(file_name), quote(text))
+    };
+    // Comments and trailing commas are accepted; no error field without a parse error (upstream sync/async test).
+    let r = call(
+        &s,
+        "parseConfigFileTextToJson",
+        &request(
+            "/tsconfig.json",
+            "{\n  // Comments and trailing commas are supported.\n  \"compilerOptions\": { \"strict\": true, },\n}",
+        ),
+    );
+    assert_eq!(json_text(&r), r#"{"config":{"compilerOptions":{"strict":true}}}"#);
+    // A parse error keeps the recovered config and reports the first diagnostic, in a file rooted at the session
+    // directory like Go's `tspath.ToRootedFilePath`.
+    let r = call(
+        &s,
+        "parseConfigFileTextToJson",
+        &request("sub/../tsconfig.json", r#"{ "compilerOptions": { "strict": true,, } }"#),
+    );
+    assert_eq!(json_text(get(&r, "config")), r#"{"compilerOptions":{"strict":true}}"#);
+    assert_eq!(get(&r, "error.category"), &Value::Number(1.0));
+    assert_eq!(str_of(get(&r, "error.fileName")), dir.path("tsconfig.json"));
+    // A root value that is not an object: an empty config with TS5092.
+    let r = call(&s, "parseConfigFileTextToJson", &request("/a.json", "[]"));
+    assert_eq!(json_text(get(&r, "config")), "{}");
+    assert_eq!(get(&r, "error.code"), &Value::Number(5092.0));
+    // Empty text: an empty config and no error.
+    let r = call(&s, "parseConfigFileTextToJson", &request("/a.json", ""));
+    assert_eq!(json_text(&r), r#"{"config":{}}"#);
+    // Go's `ToRootedFilePath` panics on an empty name or a URL with a query or fragment, and the server answers
+    // with the recovered panic; tsrs answers with its first line.
+    for (params, panic) in [
+        ("{}".to_string(), "path must not be empty"),
+        (request("", "{}"), "path must not be empty"),
+        (request("file:///a.json?x", "{}"), "path must not contain a URL query or fragment"),
+    ] {
+        let e = call_err(&s, "parseConfigFileTextToJson", &params);
+        assert_eq!(e, format!("panic: {panic}"));
+    }
+    let e = call_err(&s, "parseConfigFileTextToJson", r#"{"fileName":1}"#);
+    assert!(
+        e.starts_with(
+            "api: invalid request: failed to unmarshal *api.ParseConfigFileTextToJsonParams:"
+        ),
+        "{e}"
+    );
 }
 
 #[test]
@@ -219,14 +371,14 @@ fn params_decode_before_lookups_and_ignore_unknown_keys() {
         "getCompletionsAtPosition",
         "getSourceFile",
     ] {
-        let e = call_err(&s, method, r#"{"snapshot":999,"project":"p","file":null}"#);
+        let e = call_err(&s, method, r#"{"snapshot":999,"project":1,"file":null}"#);
         assert!(
             e.starts_with("api: invalid request:")
                 && e.contains("DocumentIdentifier: expected string or object, got null"),
             "{method}: {e}"
         );
         // An absent file is the zero value; the lookup error comes back.
-        let e = call_err(&s, method, r#"{"snapshot":999,"project":"p"}"#);
+        let e = call_err(&s, method, r#"{"snapshot":999,"project":1}"#);
         assert!(e.starts_with("api: client error:"), "{method}: {e}");
     }
     // Unknown keys are ignored (Go): `file` is not a field of these methods.
@@ -254,8 +406,8 @@ fn field_values_match_go_classes() {
     for (method, payload) in [
         ("release", r#"{"snapshot":1e3}"#),
         ("release", r#"{"snapshot":1.0}"#),
-        ("getSourceFileNames", r#"{"snapshot":1E2,"project":"p"}"#),
-        ("getTypesAtPositions", r#"{"snapshot":1,"project":"p","file":"/a.ts","positions":[1e1]}"#),
+        ("getSourceFileNames", r#"{"snapshot":1E2,"project":1}"#),
+        ("getTypesAtPositions", r#"{"snapshot":1,"project":1,"file":"/a.ts","positions":[1e1]}"#),
     ] {
         let e = call_err(&s, method, payload);
         assert!(
@@ -270,7 +422,7 @@ fn field_values_match_go_classes() {
         ("release", r#"{"snapshot":18446744073709551616}"#),
         (
             "getTypesAtPositions",
-            r#"{"snapshot":1,"project":"p","file":"/a.ts","positions":[4294967296]}"#,
+            r#"{"snapshot":1,"project":1,"file":"/a.ts","positions":[4294967296]}"#,
         ),
     ] {
         let e = call_err(&s, method, payload);
@@ -281,8 +433,8 @@ fn field_values_match_go_classes() {
     }
     // Array element kinds are part of decoding: no lookup, no per-item batch error.
     for (method, payload) in [
-        ("getSymbolsAtLocations", r#"{"snapshot":0,"project":"p","locations":[1]}"#),
-        ("getTypesAtPositions", r#"{"snapshot":0,"project":"p","file":"/a.ts","positions":["x"]}"#),
+        ("getSymbolsAtLocations", r#"{"snapshot":0,"project":1,"locations":[1]}"#),
+        ("getTypesAtPositions", r#"{"snapshot":0,"project":1,"file":"/a.ts","positions":["x"]}"#),
         ("batchRequests", r#"{"requests":[1]}"#),
     ] {
         let e = call_err(&s, method, payload);
@@ -381,7 +533,7 @@ fn nested_integer_literals_are_exact_and_checked() {
     }
     // Nested wrong kinds inside arrays of structs.
     let e =
-        call_err(&s, "getTypesOfSymbols", r#"{"snapshot":1,"project":"p","symbols":[{"id":1e3}]}"#);
+        call_err(&s, "getTypesOfSymbols", r#"{"snapshot":1,"project":1,"symbols":[{"id":1e3}]}"#);
     assert!(e.starts_with("api: invalid request: failed to unmarshal"), "{e}");
 }
 
@@ -486,7 +638,7 @@ fn external_struct_decoding_matches_go_classes() {
     }
     // Project references: pinned Go crashes on these; tsrs answers a stable error (relative/null) or reports
     // the missing project as a program diagnostic, and stays up.
-    for refs in [r#"[{"path":"../q"}]"#, r"[null]", r#"[{"path":"x"}]"#] {
+    for refs in [r#"[{"path":"../q"}]"#, "[null]", r#"[{"path":"x"}]"#] {
         let e = call_err(
             &s,
             "createSnapshot",
@@ -506,11 +658,11 @@ fn external_struct_decoding_matches_go_classes() {
             r#"{{"createPrograms":[{{"rootFiles":[{f}],"compilerOptions":{{}},"options":{{"projectReferences":[{{"path":"/nonexistent/q"}}]}}}}]}}"#
         ),
     );
-    let project = str_of(get(&r, "projects.0.id")).to_string();
+    let project = num_of(get(&r, "projects.0.handle"));
     let d = call(
         &s,
         "getProgramDiagnostics",
-        &format!(r#"{{"snapshot":{},"project":{}}}"#, snapshot(&r), quote(&project)),
+        &format!(r#"{{"snapshot":{},"project":{project}}}"#, snapshot(&r)),
     );
     assert!(
         tsrs_core::json::marshal(&d).unwrap().contains("not found"),
@@ -569,11 +721,10 @@ fn unknown_enum_values_and_go_int_options_match_go() {
         tsrs_core::json::Value::Number(n) => *n as u64,
         _ => unreachable!(),
     };
-    let diags = raw(
-        "getSemanticDiagnostics",
-        &format!(r#"{{"snapshot":{snap},"project":"/dev/null/synthetic/1"}}"#),
-    )
-    .unwrap();
+    let project = project_handle(&s, snap, "/dev/null/synthetic/1");
+    let diags =
+        raw("getSemanticDiagnostics", &format!(r#"{{"snapshot":{snap},"project":{project}}}"#))
+            .unwrap();
     assert!(diags.contains("\"code\":7026") && !diags.contains("\"code\":17004"), "{diags}");
     assert!(json_text(&r).contains("\"jsx\":12345"));
     // moduleResolution with no named kind: an import-free program works as in Go; resolving a module is where
@@ -614,12 +765,10 @@ fn unknown_enum_values_and_go_int_options_match_go() {
             tsrs_core::json::Value::Number(n) => *n as u64,
             _ => unreachable!(),
         };
+        let project = project_handle(&s, snap, "/dev/null/synthetic/1");
         assert_eq!(
-            raw(
-                "getSemanticDiagnostics",
-                &format!(r#"{{"snapshot":{snap},"project":"/dev/null/synthetic/1"}}"#)
-            )
-            .unwrap(),
+            raw("getSemanticDiagnostics", &format!(r#"{{"snapshot":{snap},"project":{project}}}"#))
+                .unwrap(),
             "[]"
         );
         raw(
@@ -656,4 +805,159 @@ fn unknown_enum_values_and_go_int_options_match_go() {
 
 fn json_text(v: &tsrs_core::json::Value) -> String {
     tsrs_core::json::marshal(v).unwrap()
+}
+
+/// session.go `handleGetEffectiveTypeRoots` and `handleGetTsBuildInfoEmitOutputFilePath` get `core.CompilerOptions`
+/// decoded straight from the request, so path options keep the client's text (no resolution against the session
+/// directory, `${configDir}` or trailing-slash handling) and Go's rooted-path assertions panic on what is not rooted
+/// and normalized. Expected answers are the pinned Go server's (`typescript@7.1.0-dev.20261202.1`); only the first
+/// type-root case depends on the session directory.
+#[test]
+fn effective_type_roots_and_build_info_path_keep_options_as_sent() {
+    let dir = TempDir::new("optpaths");
+    let s = session(&dir.dir(), false);
+    let answer = |method: &str, options: &str| {
+        let params = format!(r#"{{"compilerOptions":{options}}}"#);
+        match s.handle_request(method, params.as_bytes()) {
+            Ok(Response::Json(text)) => text,
+            Ok(r) => panic!("{method}: unexpected binary response {r:?}"),
+            Err(e) => e.to_string(),
+        }
+    };
+    // Every ancestor of the session directory, nearest first.
+    let cwd = dir.dir();
+    let segments: Vec<&str> = cwd.split('/').filter(|segment| !segment.is_empty()).collect();
+    let expected: Vec<String> = (0..=segments.len())
+        .rev()
+        .map(|n| {
+            let ancestor = segments[..n].join("/");
+            if ancestor.is_empty() {
+                r#""/node_modules/@types""#.to_string()
+            } else {
+                format!(r#""/{ancestor}/node_modules/@types""#)
+            }
+        })
+        .collect();
+    let from_cwd = format!("[{}]", expected.join(","));
+    assert_eq!(answer("getEffectiveTypeRoots", "{}"), from_cwd);
+    assert_eq!(answer("getEffectiveTypeRoots", "null"), from_cwd);
+    for (options, go) in [
+        (r#"{"typeRoots":["types"]}"#, r#"["types"]"#),
+        (r#"{"typeRoots":["/custom/types/"]}"#, r#"["/custom/types/"]"#),
+        (r#"{"typeRoots":["${configDir}/types"]}"#, r#"["${configDir}/types"]"#),
+        (
+            r#"{"typeRoots":["./types","../up/types/","a\\b","/x//y/../z",""]}"#,
+            r#"["./types","../up/types/","a\\b","/x//y/../z",""]"#,
+        ),
+        (r#"{"typeRoots":[]}"#, "[]"),
+        (
+            r#"{"configFilePath":"/p/a/b/tsconfig.json"}"#,
+            r#"["/p/a/b/node_modules/@types","/p/a/node_modules/@types","/p/node_modules/@types","/node_modules/@types"]"#,
+        ),
+        (
+            r#"{"configFilePath":"/p//q/../tsconfig.json"}"#,
+            r#"["/p//q/../node_modules/@types","/p//q/node_modules/@types","/p/node_modules/@types","/node_modules/@types"]"#,
+        ),
+        (r#"{"configFilePath":"c:\\p\\tsconfig.json"}"#, r#"["c:\\node_modules/@types"]"#),
+        (
+            r#"{"configFilePath":"//server/share/a/tsconfig.json"}"#,
+            r#"["//server/share/a/node_modules/@types","//server/share/node_modules/@types","//server/node_modules/@types"]"#,
+        ),
+        (
+            r#"{"configFilePath":"file:///p/tsconfig.json"}"#,
+            r#"["file:///p/node_modules/@types","file:///node_modules/@types"]"#,
+        ),
+        (
+            r#"{"configFilePath":"p/tsconfig.json"}"#,
+            "panic: cannot resolve from an empty directory name",
+        ),
+        (
+            r#"{"configFilePath":"${configDir}/tsconfig.json"}"#,
+            "panic: cannot resolve from an empty directory name",
+        ),
+        (
+            r#"{"configFilePath":"file:///p?q/tsconfig.json"}"#,
+            "panic: path must not contain a URL query or fragment",
+        ),
+    ] {
+        assert_eq!(answer("getEffectiveTypeRoots", options), go, "{options}");
+    }
+    let e = call_err(&s, "getEffectiveTypeRoots", r#"{"compilerOptions":{"module":"nodenext"}}"#);
+    assert!(e.contains("unmarshal JSON string into Go core.ModuleKind"), "{e}");
+
+    let c = r#""configFilePath":"/p/tsconfig.json""#;
+    for (options, go) in [
+        ("{}".to_string(), "null"),
+        (r#"{"incremental":true}"#.to_string(), "null"),
+        (r#"{"tsBuildInfoFile":"cache/build.tsbuildinfo"}"#.to_string(), "null"),
+        (format!(r#"{{"build":false,{c}}}"#), "null"),
+        (format!(r#"{{"build":true,{c}}}"#), r#""/p/tsconfig.tsbuildinfo""#),
+        (format!(r#"{{"composite":true,{c}}}"#), r#""/p/tsconfig.tsbuildinfo""#),
+        (r#"{"incremental":true,"tsBuildInfoFile":"build.tsbuildinfo"}"#.to_string(), r#""build.tsbuildinfo""#),
+        (r#"{"incremental":true,"tsBuildInfoFile":"out/"}"#.to_string(), r#""out/""#),
+        (
+            r#"{"incremental":true,"tsBuildInfoFile":"${configDir}/b.tsbuildinfo"}"#.to_string(),
+            r#""${configDir}/b.tsbuildinfo""#,
+        ),
+        (r#"{"incremental":true,"tsBuildInfoFile":"a\\b.tsbuildinfo"}"#.to_string(), r#""a\\b.tsbuildinfo""#),
+        (format!(r#"{{"incremental":true,{c},"outDir":"/out/"}}"#), r#""/out/tsconfig.tsbuildinfo""#),
+        (
+            format!(r#"{{"incremental":true,{c},"outDir":"dist"}}"#),
+            "panic: path must be rooted and normalized: dist/tsconfig.tsbuildinfo",
+        ),
+        (
+            format!(r#"{{"incremental":true,{c},"outDir":"${{configDir}}/dist"}}"#),
+            "panic: path must be rooted and normalized: ${configDir}/dist/tsconfig.tsbuildinfo",
+        ),
+        (
+            r#"{"incremental":true,"configFilePath":"p/tsconfig.json"}"#.to_string(),
+            "panic: path must be rooted and normalized: p/tsconfig.tsbuildinfo",
+        ),
+        (
+            r#"{"incremental":true,"configFilePath":"c:\\p\\tsconfig.json","outDir":"dist"}"#.to_string(),
+            "panic: path must be rooted",
+        ),
+        (format!(r#"{{"incremental":true,{c},"outDir":"/out","rootDir":"/p/src"}}"#), r#""/tsconfig.tsbuildinfo""#),
+        (format!(r#"{{"incremental":true,{c},"outDir":"/out","rootDir":"/"}}"#), r#""/out/p/tsconfig.tsbuildinfo""#),
+        (format!(r#"{{"incremental":true,{c},"outDir":"dist","rootDir":"src"}}"#), r#""/p/tsconfig.tsbuildinfo""#),
+        (
+            r#"{"incremental":true,"configFilePath":"p/tsconfig.json","outDir":"/out","rootDir":"p"}"#.to_string(),
+            r#""/out/tsconfig.tsbuildinfo""#,
+        ),
+        (
+            format!(r#"{{"incremental":true,{c},"outDir":"C:\\out","rootDir":"/p/src"}}"#),
+            r"panic: path must be rooted and normalized: C:\tsconfig.tsbuildinfo",
+        ),
+        (
+            format!(r#"{{"incremental":true,{c},"outDir":"file:///out?q"}}"#),
+            "panic: path must not contain a URL query or fragment",
+        ),
+        (
+            r#"{"incremental":true,"configFilePath":"/p/a?b.json","outDir":"file:///out"}"#.to_string(),
+            "panic: relative URL path must not contain a query or fragment",
+        ),
+        (r#"{"incremental":true,"configFilePath":"/p/..","outDir":"/out"}"#.to_string(), r#""/.tsbuildinfo""#),
+        (
+            format!(r#"{{"incremental":true,{c},"outDir":"/out/./x"}}"#),
+            "panic: path must be rooted and normalized: /out/./x/tsconfig.tsbuildinfo",
+        ),
+        (
+            r#"{"incremental":true,"configFilePath":"/p/sub/../tsconfig.json","outDir":"/out","rootDir":"/p"}"#.to_string(),
+            "panic: path must be rooted and normalized: /out/sub/../tsconfig.tsbuildinfo",
+        ),
+    ] {
+        assert_eq!(answer("getTsBuildInfoEmitOutputFilePath", &options), go, "{options}");
+    }
+}
+
+/// session.go `handleGetDefaultFormatCodeSettings`, as the pinned Go server answers (payload ignored: `noParams`).
+#[test]
+fn default_format_code_settings_match_go() {
+    let dir = TempDir::new("fmtdefaults");
+    let s = session(&dir.dir(), false);
+    let go = r#"{"baseIndentSize":0,"convertTabsToSpaces":true,"indentSize":4,"indentStyle":"smart","newLineCharacter":"\n","tabSize":4,"trimTrailingWhitespace":true,"indentSwitchCase":true,"insertSpaceAfterCommaDelimiter":true,"insertSpaceAfterConstructor":false,"insertSpaceAfterFunctionKeywordForAnonymousFunctions":false,"insertSpaceAfterKeywordsInControlFlowStatements":true,"insertSpaceAfterOpeningAndBeforeClosingJsxExpressionBraces":false,"insertSpaceAfterOpeningAndBeforeClosingNonemptyBraces":true,"insertSpaceAfterOpeningAndBeforeClosingNonemptyBrackets":false,"insertSpaceAfterOpeningAndBeforeClosingNonemptyParenthesis":false,"insertSpaceAfterOpeningAndBeforeClosingTemplateStringBraces":false,"insertSpaceAfterSemicolonInForStatements":true,"insertSpaceBeforeAndAfterBinaryOperators":true,"insertSpaceBeforeFunctionParenthesis":false,"placeOpenBraceOnNewLineForControlBlocks":false,"placeOpenBraceOnNewLineForFunctions":false,"semicolons":"ignore"}"#;
+    for params in ["", "null", "{}", r#"{"x":1}"#, "5"] {
+        let r = call(&s, "getDefaultFormatCodeSettings", params);
+        assert_eq!(tsrs_core::json::marshal(&r).unwrap(), go, "{params}");
+    }
 }

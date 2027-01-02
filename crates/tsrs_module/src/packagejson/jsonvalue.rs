@@ -3,7 +3,7 @@ use std::ops::Deref;
 
 use tsrs_core::collections::{OrderedMap, new_ordered_map_with_size_hint};
 
-use super::json::Json;
+use super::json::{Json, number_value};
 
 #[repr(i8)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
@@ -67,9 +67,8 @@ impl<T> JSONData<T> {
         match self {
             JSONData::NotPresent | JSONData::Null => true,
             JSONData::String(s) => s.is_empty(),
+            JSONData::Number(n) => *n == 0.0,
             JSONData::Boolean(b) => !*b,
-            // Go compares the decoded `float64` against the untyped constant `0` boxed as an `int`
-            // (`v.Value == 0`), which is never equal, so numbers are never falsy.
             _ => false,
         }
     }
@@ -95,22 +94,27 @@ impl<T> JSONData<T> {
         }
     }
 
-    pub(crate) fn from_json(value: &Json, element: impl Fn(&Json) -> T + Copy) -> JSONData<T> {
-        match value {
+    pub(crate) fn from_json(
+        value: &Json,
+        element: impl Fn(&Json) -> Result<T, String> + Copy,
+    ) -> Result<JSONData<T>, String> {
+        Ok(match value {
             Json::Null => JSONData::Null,
             Json::String(s) => JSONData::String(s.clone()),
-            Json::Array(elements) => JSONData::Array(elements.iter().map(element).collect()),
+            Json::Array(elements) => {
+                JSONData::Array(elements.iter().map(element).collect::<Result<Vec<_>, _>>()?)
+            }
             Json::Object(members) => {
                 let mut object = new_ordered_map_with_size_hint(members.len());
-                object.extend(members.iter().map(|(name, member)| {
+                for (name, member) in members {
                     // OrderedMap.Set keeps the first position of a repeated name and takes the last value.
-                    (name.clone(), element(member))
-                }));
+                    object.insert(name.clone(), element(member)?);
+                }
                 JSONData::Object(object)
             }
             Json::Bool(b) => JSONData::Boolean(*b),
-            Json::Number(n) => JSONData::Number(*n),
-        }
+            Json::Number(text) => JSONData::Number(number_value(text)?),
+        })
     }
 }
 
@@ -120,8 +124,8 @@ pub struct JSONValue {
 }
 
 impl JSONValue {
-    pub fn from_json(value: &Json) -> JSONValue {
-        JSONValue { data: JSONData::from_json(value, JSONValue::from_json) }
+    pub fn from_json(value: &Json) -> Result<JSONValue, String> {
+        Ok(JSONValue { data: JSONData::from_json(value, JSONValue::from_json)? })
     }
 }
 

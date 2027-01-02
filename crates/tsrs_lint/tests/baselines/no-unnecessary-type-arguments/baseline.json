@@ -916,6 +916,17 @@
           "Tsx": false,
           "Files": {},
           "Diagnostics": []
+        },
+        {
+          "Code": "\ndeclare const Box: { new <T = string>(size: number, value?: T): { value?: T } };\nconst box = new Box<string>(1, 'a');\n    ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Options": null,
+          "TSConfig": "",
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": []
         }
       ],
       "Invalid": [
@@ -2302,6 +2313,147 @@
               ],
               "kind": 0,
               "rule": "no-unnecessary-type-arguments"
+            }
+          ]
+        },
+        {
+          "Code": "\ninterface Box {}\ninterface Box<T = string> {\n  value?: T;\n}\ntype StringBox = Box<string>;\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ninterface Box {}\ninterface Box<T = string> {\n  value?: T;\n}\ntype StringBox = Box;\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessaryTypeParameter",
+              "Line": 6,
+              "Column": 22,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-type-arguments",
+              "message": {
+                "id": "unnecessaryTypeParameter",
+                "description": "This is the default value for this type parameter, so it can be omitted."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 82,
+                "end": 88
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 81,
+                    "end": 89
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const Box: { new <T = string>(size: number, value?: T): { value?: T } };\nconst box = new Box<string>(1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const Box: { new <T = string>(size: number, value?: T): { value?: T } };\nconst box = new Box(1);\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessaryTypeParameter",
+              "Line": 3,
+              "Column": 21,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-type-arguments",
+              "message": {
+                "id": "unnecessaryTypeParameter",
+                "description": "This is the default value for this type parameter, so it can be omitted."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 102,
+                "end": 108
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 101,
+                    "end": 109
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "Code": "\ndeclare const Box: { new <T = string>(size: number, ...values: T[]): { value?: T } };\nconst box = new Box<string>(1);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [
+            "\ndeclare const Box: { new <T = string>(size: number, ...values: T[]): { value?: T } };\nconst box = new Box(1);\n      "
+          ],
+          "Errors": [
+            {
+              "MessageId": "unnecessaryTypeParameter",
+              "Line": 3,
+              "Column": 21,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-unnecessary-type-arguments",
+              "message": {
+                "id": "unnecessaryTypeParameter",
+                "description": "This is the default value for this type parameter, so it can be omitted."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 107,
+                "end": 113
+              },
+              "fixes": [
+                {
+                  "text": "",
+                  "range": {
+                    "pos": 106,
+                    "end": 114
+                  }
+                }
+              ]
             }
           ]
         }

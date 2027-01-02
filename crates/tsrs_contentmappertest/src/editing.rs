@@ -7,8 +7,7 @@ use tsrs_ipc as ipc;
 use tsrs_spanmap::{Feature, Kind, Segment};
 
 use crate::protocol::{
-    TestHandler, initialize_result, marshal_span_map, no_notifications, unexpected_method,
-    unmarshal_params,
+    TestHandler, initialize_result, no_notifications, unexpected_method, unmarshal_params,
 };
 
 // editing.go:15
@@ -103,20 +102,21 @@ impl ipc::Handler for PrefixedSupplementalHandler {
                         content.len(),
                     )];
                     let canonical_mappings =
-                        marshal_span_map(&[verbatim_segment(0, third_start, 0, third_start)])?;
-                    let mappings = marshal_span_map(&segments)?;
+                        tsrs_spanmap::new(&[verbatim_segment(0, third_start, 0, third_start)])
+                            .tuples();
+                    let mappings = tsrs_spanmap::new(&segments).tuples();
                     return Ok(TransformResult {
                         mapped_output: MappedOutput {
                             text: content[..third_start].to_string(),
                             extension: ".ts".to_string(),
-                            mappings: Some(canonical_mappings),
+                            mappings: canonical_mappings,
                             ..Default::default()
                         },
                         supplemental: vec![SupplementalOutput {
                             mapped_output: MappedOutput {
                                 text: supplemental_text,
                                 extension: ".ts".to_string(),
-                                mappings: Some(mappings),
+                                mappings,
                                 ..Default::default()
                             },
                         }],
@@ -124,7 +124,7 @@ impl ipc::Handler for PrefixedSupplementalHandler {
                     }
                     .marshal_json());
                 }
-                let mappings = marshal_span_map(&segments)?;
+                let mappings = tsrs_spanmap::new(&segments).tuples();
                 let mut canonical = MappedOutput {
                     text: "export {};".to_string(),
                     extension: ".ts".to_string(),
@@ -135,11 +135,12 @@ impl ipc::Handler for PrefixedSupplementalHandler {
                     || p.file_name.contains("codelens-duplicate")
                 {
                     let canonical_mappings =
-                        marshal_span_map(&[verbatim_segment(0, content.len(), 0, content.len())])?;
+                        tsrs_spanmap::new(&[verbatim_segment(0, content.len(), 0, content.len())])
+                            .tuples();
                     canonical = MappedOutput {
                         text: content.to_string(),
                         extension: ".ts".to_string(),
-                        mappings: Some(canonical_mappings),
+                        mappings: canonical_mappings,
                         ..Default::default()
                     };
                 }
@@ -149,7 +150,7 @@ impl ipc::Handler for PrefixedSupplementalHandler {
                         mapped_output: MappedOutput {
                             text: supplemental_text,
                             extension: ".ts".to_string(),
-                            mappings: Some(mappings),
+                            mappings,
                             ..Default::default()
                         },
                     }],
@@ -170,24 +171,24 @@ impl ipc::Handler for PrefixedSupplementalHandler {
     }
 }
 
-// editing.go:139
+// editing.go:127
 pub struct UnmappedFoldingHandler;
 
 impl TestHandler for UnmappedFoldingHandler {}
 
 impl ipc::Handler for UnmappedFoldingHandler {
-    // editing.go:141
+    // editing.go:129
     fn handle_request(&self, method: &str, _params: Option<&Value>) -> Result<Value, ipc::Error> {
         match method {
             METHOD_INITIALIZE => Ok(initialize_result("mapper").marshal_json()),
             METHOD_TRANSFORM => {
-                let mappings = marshal_span_map(&[])?;
+                let mappings = tsrs_spanmap::new(&[]).tuples();
                 Ok(TransformResult {
                     mapped_output: MappedOutput {
                         text: "import \"a\";\nimport \"b\";\n/*\n * generated\n */\nexport {};"
                             .to_string(),
                         extension: ".ts".to_string(),
-                        mappings: Some(mappings),
+                        mappings,
                         ..Default::default()
                     },
                     ..Default::default()

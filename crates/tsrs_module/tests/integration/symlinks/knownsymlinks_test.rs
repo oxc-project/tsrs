@@ -176,11 +176,12 @@ fn test_set_symlinks_from_resolutions() {
     cache.set_symlinks_from_resolutions(
         |callback: &mut dyn FnMut(&ResolvedModule, &str, ResolutionMode, &Path), _file| {
             for (original_path, resolved_path, module_name, mode, file_path) in &resolved_modules {
-                let resolution = ResolvedModule {
+                let resolution = tsrs_module::ResolvedModuleBuilder {
                     original_path,
                     resolved_file_name: resolved_path,
                     ..Default::default()
-                };
+                }
+                .finish();
                 callback(&resolution, module_name, *mode, file_path);
             }
         },

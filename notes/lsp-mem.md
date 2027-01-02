@@ -109,7 +109,7 @@ idle checker, be canceled and dispose it meanwhile. So (checkerpool.rs):
   that shares the originals' text, chain and related information), the program's declaration diagnostics cache (when
   it stores diagnostics), the include processor's lazily made diagnostics (the target current when it fills them, when there
   are processing diagnostics). Audited and needing nothing: the program's other lazily filled fields (heap values,
-  file pointers, or routed to the full build's region: symlink cache; package.json entries: `enter_table_owner`),
+  file pointers, or routed to the full build's loader regions: symlink cache; package.json entries: `enter_table_owner`),
   snapshot and project lazily filled fields (heap values, filled without a checker held), source-file lazy data
   (`enter_owner`), process-wide statics (thread arena). Not covered: the project reference file mapper's
   `realpath_dts_to_source` (shared by program versions, filled lazily; pre-existing for checker regions freed with

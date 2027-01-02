@@ -1,6 +1,6 @@
 [package]
 name = "tsrs_api"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -40,6 +40,8 @@ tsrs_api_transport.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+tsrs_contentmappertest.workspace = true
+tsrs_parser.workspace = true
 
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
 libc.workspace = true

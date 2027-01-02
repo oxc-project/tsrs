@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-const EXPECTED: &str = r"======== Resolving module './a' from '<DIR>/index.ts'. ========
+const EXPECTED: &str = "======== Resolving module './a' from '<DIR>/index.ts'. ========
 Explicitly specified module resolution kind: 'Bundler'.
 Resolving in CJS mode with conditions 'import', 'types'.
 Loading module as file / folder, candidate module location '<DIR>/a', target file types: TypeScript, JavaScript, Declaration, JSON.

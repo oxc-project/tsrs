@@ -27,10 +27,10 @@ impl ResolutionHost for FakeCloneHost {
 }
 
 impl RegistryCloneHost for FakeCloneHost {
-    fn get_default_project(&self, _path: &Path) -> (Option<ProjectID>, Option<&'static Program>) {
+    fn get_default_project(&self, _path: &Path) -> (Option<ProjectID>, Option<Arc<Program>>) {
         (None, None)
     }
-    fn get_program_for_project(&self, _project_id: &ProjectID) -> Option<&'static Program> {
+    fn get_program_for_project(&self, _project_id: &ProjectID) -> Option<Arc<Program>> {
         None
     }
     fn get_package_json(&self, _file_name: &str) -> P<InfoCacheEntry> {
@@ -81,9 +81,7 @@ fn test_alias_resolver_get_diagnostics_does_not_panic() {
         Arc::new(|f: &str| Path::from(f)),
         Box::new(|_, _| {}),
     );
-    let r = Box::leak(Box::new(r));
-
-    let mut ch = tsrs_checker::new_checker(r);
+    let mut ch = tsrs_checker::new_checker(Arc::new(r));
 
     // Type-checking this file's diagnostics must not panic.
     ch.get_diagnostics_exported(&Context::background(), source_file);

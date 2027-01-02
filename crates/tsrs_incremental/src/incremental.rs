@@ -70,7 +70,7 @@ pub fn read_build_info_program(
     config: P<ParsedCommandLine>,
     reader: &dyn BuildInfoReader,
     host: &dyn CompilerHost,
-) -> Option<P<Program>> {
+) -> Option<Arc<Program>> {
     // Read buildInfo file
     let build_info = reader.read_build_info(&config)?;
     if !build_info.is_valid_version() || !build_info.is_incremental() {

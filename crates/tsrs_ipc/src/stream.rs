@@ -6,7 +6,7 @@ use std::sync::Arc;
 pub use tcp_pipe as pipe;
 
 // Go io.ReadWriteCloser, the stream a connection runs over. A content mapper's comes from its Spawner
-// (hostimpl.go:349, cmd/tsc/sys.go spawnProcess): Read is the child's stdout, Write its stdin, and Close tears the
+// (hostimpl.go:167, cmd/tsc/sys.go spawnProcess): Read is the child's stdout, Write its stdin, and Close tears the
 // process down. Go hands the one value to both the protocol and the connection; Rust ownership needs the parts
 // apart: the protocol takes the reader (read only by the connection's read loop) and the writer (written under the
 // connection's write lock), and the closer is shared by the connection, the thread that runs it, and the host.
@@ -16,7 +16,7 @@ pub struct ReadWriteCloser {
     pub closer: Arc<dyn Closer>,
 }
 
-// Go io.Closer, plus the `ExitCode() (int, bool)` method that hostimpl.go:353 (processExitState) looks for on a
+// Go io.Closer, plus the `ExitCode() (int, bool)` method that hostimpl.go:171 (processExitState) looks for on a
 // stream with a type assertion.
 pub trait Closer: Send + Sync {
     // Close tears the stream down. It may be called from any thread, more than once, and while another thread is

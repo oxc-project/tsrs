@@ -1,0 +1,4 @@
+literal.ts(8,18): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+modifiers.ts(6,37): error TS2339: Property 'foo' does not exist on type 'Box<"a">'.
+never.ts(7,21): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+never.ts(11,3): error TS2339: Property 'foo' does not exist on type 'Box<"b">'.

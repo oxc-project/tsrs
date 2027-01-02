@@ -1,11 +1,9 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::fmt::Display;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_core::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 impl Checker {
     // Return the type-only declaration node (if any) for the given alias symbol (non-transitively)
@@ -47,7 +45,8 @@ impl Checker {
             let Some(node) = node else {
                 panic!("Unexpected nil in getImmediateAliasedSymbol");
             };
-            let target = self.get_target_of_alias_declaration(Some(node));
+            let target = self
+                .get_target_of_alias_declaration(Some(node), true /*dontRecursivelyResolve*/);
             links.immediate_target.set(target);
         }
         links.immediate_target.get()
@@ -273,8 +272,8 @@ impl Checker {
             }
         }
 
-        if !self.within_unreachable_code
-            && self.compiler_options.allow_unreachable_code != Tristate::True
+        if self.reports_unreachable_code
+            && !self.within_unreachable_code
             && self.check_source_element_unreachable(node)
         {
             self.within_unreachable_code = true;
@@ -722,10 +721,10 @@ impl Checker {
                             self.marker_sub_type_for_check,
                         ),
                     );
-                    let save_variance_type_parameter = type_parameter;
+                    let save_variance_type_parameter = self.variance_type_parameter;
                     self.variance_type_parameter = Some(type_parameter);
                     self.check_type_assignable_to(source, target, Some(node), Some(&diagnostics::TYPE_0_IS_NOT_ASSIGNABLE_TO_TYPE_1_AS_IMPLIED_BY_VARIANCE_ANNOTATION));
-                    self.variance_type_parameter = Some(save_variance_type_parameter);
+                    self.variance_type_parameter = save_variance_type_parameter;
                 }
             }
         }
@@ -903,6 +902,9 @@ impl Checker {
                 }
                 Kind::CallSignature => {
                     self.error(Some(node), &diagnostics::CALL_SIGNATURE_WHICH_LACKS_RETURN_TYPE_ANNOTATION_IMPLICITLY_HAS_AN_ANY_RETURN_TYPE, &[]);
+                }
+                Kind::IndexSignature => {
+                    self.error(Some(node), &diagnostics::INDEX_SIGNATURE_WHICH_LACKS_TYPE_ANNOTATION_IMPLICITLY_HAS_AN_ANY_TYPE, &[]);
                 }
                 _ => {}
             }
@@ -1284,8 +1286,9 @@ impl Checker {
                     self.check_type_argument_constraints(node, &type_parameters);
                 }
             }
-            let symbol = self.get_resolved_symbol_or_nil(node);
-            if let Some(symbol) = symbol {
+            if self.wants_suggestions
+                && let Some(symbol) = self.get_resolved_symbol_or_nil(node)
+            {
                 let declarations = symbol.declarations();
                 if declarations
                     .iter()
@@ -2156,7 +2159,10 @@ impl Checker {
                         }
                         return;
                     }
-                    if ast::node_is_present(subsequent_node.body()) {
+                    // Abstract methods can't have an implementation in the same class, so the next method can't be a misnamed one.
+                    if ast::node_is_present(subsequent_node.body())
+                        && !ast::has_syntactic_modifier(node, ModifierFlags::Abstract)
+                    {
                         let name_str = tsrs_scanner::declaration_name_to_string(name);
                         c.error(
                             error_node,
@@ -3160,7 +3166,7 @@ impl Checker {
             self.check_source_elements(clause.statements());
             if self.compiler_options.no_fallthrough_cases_in_switch.is_true()
                 && let Some(flow_node) =
-                    clause.as_case_or_default_clause().fallthrough_flow_node.get()
+                    clause.case_or_default_clause_data().unwrap().fallthrough_flow_node.get()
                 && self.is_reachable_flow_node(flow_node)
             {
                 self.error(Some(clause), &diagnostics::FALLTHROUGH_CASE_IN_SWITCH, &[]);
@@ -3304,6 +3310,13 @@ impl Checker {
                 node,
                 &diagnostics::A_CLASS_DECLARATION_WITHOUT_THE_DEFAULT_MODIFIER_MUST_HAVE_A_NAME,
                 &[],
+            );
+        }
+        if !Self::container_allows_block_scoped_variable(node.parent().unwrap()) {
+            self.grammar_error_on_node(
+                node,
+                &diagnostics::X_0_DECLARATIONS_CAN_ONLY_BE_DECLARED_INSIDE_A_BLOCK,
+                &[&"class"],
             );
         }
         self.check_class_like_declaration(node);

@@ -76,6 +76,7 @@ fn kqueue_on_macos() {
     // A hard limit the backend cannot raise: watching fails with a clear error instead of skipping files.
     set_limit(64, 64);
     running_out_of_descriptors_is_an_error();
+    running_out_of_descriptors_at_the_directory_is_the_same_error();
 }
 
 fn every_file_is_watched_past_the_soft_limit() {
@@ -125,13 +126,24 @@ fn running_out_of_descriptors_is_an_error() {
     let (_seen, w) = watch(&dir, dir.join("f0.ts"));
     let err = w.err().expect("watching 200 files with 64 descriptors succeeded");
     assert!(err.is_errno(libc::EMFILE) || err.is_errno(libc::ENFILE), "{}", err.message());
-    // Map order decides whether the root or a child exhausts the descriptors first. The root already reports
-    // an error; the child error adds advice because otherwise a failed child watch would be silently skipped.
-    assert!(
-        err.message().contains("ulimit -n")
-            || err.message().starts_with(&format!("error watching {}: ", dir.display())),
-        "{}",
-        err.message()
-    );
+    assert!(err.message().contains("ulimit -n"), "{}", err.message());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+// One descriptor for a directory and its file. Map order decides which of the two gets it, so with this many
+// directories some fail at the directory itself.
+fn running_out_of_descriptors_at_the_directory_is_the_same_error() {
+    let dirs: Vec<_> = (0..32).map(|i| temp_dir(&format!("last-{i}"), 1)).collect();
+    let mut held = Vec::new();
+    while let Ok(file) = std::fs::File::open("/dev/null") {
+        held.push(file);
+    }
+    held.pop();
+    let errors: Vec<_> = dirs.iter().map(|dir| watch(dir, dir.join("f0.ts")).1.err()).collect();
+    drop(held);
+    for (dir, err) in dirs.iter().zip(errors) {
+        let err = err.expect("watching two paths with one descriptor succeeded");
+        assert!(err.message().contains("ulimit -n"), "{}", err.message());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

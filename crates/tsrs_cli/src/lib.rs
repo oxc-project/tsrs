@@ -3,4 +3,6 @@
 
 pub mod api;
 pub mod lsp;
+pub mod memmove;
+mod platform;
 pub mod signals;

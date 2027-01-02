@@ -887,12 +887,25 @@ impl IsolatedDeclarationsFixer<'_> {
                 } else if let Some(property_name) = be.property_name() {
                     // Use property name text (handles identifiers, string literals, numeric literals)
                     let prop_text = property_name.text();
-                    access_expr = factory.new_property_access_expression(
-                        base_expr,
-                        None,
-                        factory.new_identifier(prop_text),
-                        NodeFlags::None,
-                    );
+                    access_expr = if ast::is_identifier(property_name)
+                        || tsrs_scanner::is_identifier_text(
+                            prop_text,
+                            tsrs_core::LanguageVariant::Standard,
+                        ) {
+                        factory.new_property_access_expression(
+                            base_expr,
+                            None,
+                            factory.new_identifier(prop_text),
+                            NodeFlags::None,
+                        )
+                    } else {
+                        factory.new_element_access_expression(
+                            base_expr,
+                            None,
+                            factory.deep_clone_node(Some(property_name)).unwrap(),
+                            NodeFlags::None,
+                        )
+                    };
                 } else if ast::is_identifier(name) {
                     access_expr = factory.new_property_access_expression(
                         base_expr,
@@ -1111,7 +1124,8 @@ impl IsolatedDeclarationsFixer<'_> {
     // createTypeOfFromEntityNameExpression creates a `typeof X` type query node.
     fn create_type_of_from_entity_name_expression(&self, node: P<Node>) -> P<Node> {
         let factory = &self.change_tracker.node_factory;
-        factory.new_type_query_node(factory.deep_clone_node(Some(node)).unwrap(), None)
+        factory
+            .new_type_query_node(printer::create_entity_name_from_expression(factory, node), None)
     }
 
     // codeactions_fixmissingtypeannotation.go:940

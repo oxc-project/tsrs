@@ -1,7 +1,4 @@
 use crate::*;
-use printer::{EmitFlags, GeneratedIdentifierFlags};
-use tsrs_core::TextRange;
-use tsrs_core::collections::OrderedSet;
 
 use super::SuperAccessState;
 use super::async_::is_simple_parameter_list;
@@ -83,10 +80,10 @@ pub(crate) fn newforawait_transformer(opt: &TransformOptions) -> Option<P<Transf
     );
     tx.get().super_access_state.init_super_access_visitor(tx.emit_context(), tx.factory());
     let _ =
-        tx.fallback_node_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+        tx.fallback_node_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
             move |_: &mut NodeVisitor, n: P<Node>| tx.visit_fallback(n),
         )));
-    let _ = tx.no_async_modifier_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+    let _ = tx.no_async_modifier_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
         |_: &mut NodeVisitor, node: P<Node>| {
             if node.kind() == Kind::AsyncKeyword {
                 return None;

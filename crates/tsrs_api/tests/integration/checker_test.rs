@@ -16,10 +16,11 @@ use tsrs_api::checker::host::CheckerResult;
 use tsrs_api::checker::host::SnapshotScope;
 
 use tsrs_ast::{Node, SourceFile};
+use tsrs_checker::TypeFlags;
 use tsrs_compiler::Program;
 use tsrs_core::P;
 use tsrs_core::collections::Set;
-use tsrs_core::context::Context;
+use tsrs_core::context::{CheckerLifetime, Context, with_checker_lifetime};
 use tsrs_core::json::{self, JsonMap, Value};
 use tsrs_core::tspath::Path;
 use tsrs_project::{
@@ -57,7 +58,7 @@ struct TestHost {
     snapshot: Arc<Snapshot>,
     registry: Arc<CheckerRegistry>,
     handle: u64,
-    project: String,
+    project: tsrs_project::Handle,
     /// Auto-import snapshots handed to handlers (to check they were released).
     clones: std::sync::Mutex<Vec<Arc<Snapshot>>>,
 }
@@ -145,22 +146,24 @@ impl TestHost {
         };
         root.deref();
         let handle = snapshot.id();
+        let project = snapshot.project_collection.get_project(&id).unwrap().handle();
         TestHost {
             snapshot_host,
             snapshot,
             registry: Arc::new(CheckerRegistry::default()),
             handle,
-            project: id.0,
+            project,
             clones: std::sync::Mutex::default(),
         }
     }
 
-    fn program(&self) -> &'static Program {
+    fn program(&self) -> Arc<Program> {
         self.snapshot
             .project_collection
-            .get_project(&tsrs_project::ID(self.project.clone()))
+            .get_project_by_handle(self.project)
             .unwrap()
             .get_program()
+            .cloned()
             .unwrap()
     }
 
@@ -169,9 +172,10 @@ impl TestHost {
             json::unmarshal(params).unwrap_or_else(|e| panic!("bad test params {e}: {params}"));
         match handle(self, method, &params).expect("checker method")? {
             CheckerResponse::Json(v) => Ok(v),
-            CheckerResponse::EncodedNode(bytes) => {
+            CheckerResponse::EncodedNode(Some(bytes)) => {
                 Ok(Value::String(String::from_utf8(bytes).unwrap()))
             }
+            CheckerResponse::EncodedNode(None) => Ok(Value::Null),
         }
     }
 
@@ -182,11 +186,7 @@ impl TestHost {
     /// `{"snapshot":H,"project":P,<extra>}`
     fn sp(&self, extra: &str) -> String {
         let sep = if extra.is_empty() { "" } else { "," };
-        format!(
-            r#"{{"snapshot":{},"project":{}{sep}{extra}}}"#,
-            self.handle,
-            json::marshal_string(&self.project)
-        )
+        format!(r#"{{"snapshot":{},"project":{}{sep}{extra}}}"#, self.handle, self.project.0)
     }
 
     fn type_at(&self, file: &str, text: &str, needle: &str) -> Value {
@@ -217,6 +217,15 @@ impl TestHost {
             .expect("test source fits in a source position");
         let node = tsrs_astnav::get_touching_property_name(sf, utf8);
         self.node_handle(node).unwrap()
+    }
+
+    /// Bytes in use where the API checker allocates (its own region when it has one, else this thread's arena),
+    /// read while holding the checker as a request does.
+    fn api_checker_arena_bytes(&self) -> usize {
+        let ctx = with_checker_lifetime(&self.context(), CheckerLifetime::API);
+        let program = self.program();
+        let _checker = program.get_type_checker(&ctx);
+        tsrs_core::ptr::arena_used_bytes()
     }
 }
 
@@ -282,11 +291,7 @@ impl CheckerHost for TestHost {
         Ok(format!("{}.{}.{}", idx + 1, node.kind() as i16, file.path().as_str()))
     }
 
-    fn resolve_node_handle(
-        &self,
-        program: &'static Program,
-        handle: &str,
-    ) -> CheckerResult<P<Node>> {
+    fn resolve_node_handle(&self, program: &Program, handle: &str) -> CheckerResult<P<Node>> {
         let mut parts = handle.splitn(3, '.');
         let (Some(idx), Some(_kind), Some(path)) = (parts.next(), parts.next(), parts.next())
         else {
@@ -388,7 +393,7 @@ const MAIN_FILE: &str = "/p/main.ts";
 
 #[test]
 fn coverage_inventory_matches_pinned_proto_and_dispatch() {
-    assert_eq!(PINNED_METHODS.len(), 177);
+    assert_eq!(PINNED_METHODS.len(), 212);
     let mut seen = rustc_hash::FxHashSet::default();
     for row in PINNED_METHODS {
         assert!(seen.insert(row.method), "duplicate {}", row.method);
@@ -494,6 +499,9 @@ fn symbol_types_aliases_and_imports() {
         &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&make_alias))),
     );
     assert_eq!(str_of(field(&aliased, "name")), "make");
+    let flags = h
+        .ok("getSymbolFlags", &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&make_alias))));
+    assert_eq!(flags, Value::Number((num(&make_alias, "flags") | num(&aliased, "flags")) as f64));
     let decl = str_of(&arr(field(&aliased, "declarations"))[0]);
     assert!(decl.ends_with("/p/types.d.ts"), "{decl}");
     let immediate = h.ok(
@@ -749,8 +757,9 @@ fn structured_type_shapes_tuple_mapped_conditional_literal() {
     assert_eq!(h.type_string(&regular), "\"hi\"");
     let base = h.ok("getBaseTypeOfLiteralType", &h.sp(&format!(r#""type":{}"#, num(&lit, "id"))));
     assert_eq!(h.type_string(&base), "string");
-    // Wrong-kind property requests fail like pinned Go's recovered panics (same first line), without
-    // actually panicking the server.
+    // Wrong-kind property requests fail with the first panic line Go gave before upstream f3a9375b5, without
+    // actually panicking the server. Pinned Go now panics with `Invalid type cast`; tsrs keeps the earlier line on
+    // purpose (docs/NODE_API.md, Session boundary, known differences).
     let err = h
         .call("getCheckTypeOfType", &h.sp(&format!(r#""objectId":{}"#, num(&lit, "id"))))
         .unwrap_err();
@@ -847,17 +856,13 @@ fn handle_validation_stale_cross_project_and_release() {
         h.call("getTypeArguments", &h.sp(r#""type":999999"#)).unwrap_err().kind,
         CheckerErrorKind::Client
     );
-    let other_project =
-        format!(r#"{{"snapshot":{},"project":"/other/tsconfig.json","type":{id}}}"#, h.handle);
+    let other_project = format!(r#"{{"snapshot":{},"project":999999,"type":{id}}}"#, h.handle);
     assert_eq!(
         h.call("getTypeArguments", &other_project).unwrap_err().kind,
         CheckerErrorKind::Client
     );
-    let other_snapshot = format!(
-        r#"{{"snapshot":{},"project":{},"type":{id}}}"#,
-        h.handle + 1000,
-        json::marshal_string(&h.project)
-    );
+    let other_snapshot =
+        format!(r#"{{"snapshot":{},"project":{},"type":{id}}}"#, h.handle + 1000, h.project.0);
     assert_eq!(
         h.call("getTypeArguments", &other_snapshot).unwrap_err().kind,
         CheckerErrorKind::Client
@@ -905,10 +910,10 @@ fn replaced_api_checker_makes_old_handles_stale() {
     let h = fixture();
     let t = h.type_at(MAIN_FILE, MAIN, "box:");
     let id = num(&t, "id") as u32;
-    let checker_id = h.registry.project_checker_id(&h.project);
+    let checker_id = h.registry.project_checker_id(h.project);
     assert_ne!(checker_id, 0);
-    assert!(h.registry.resolve_type(&h.project, id, Some(checker_id)).is_ok());
-    let err = h.registry.resolve_type(&h.project, id, Some(checker_id + 1)).unwrap_err();
+    h.registry.resolve_type(h.project, id, Some(checker_id)).unwrap();
+    let err = h.registry.resolve_type(h.project, id, Some(checker_id + 1)).unwrap_err();
     assert!(err.message.contains("stale"), "{err}");
 }
 
@@ -1400,7 +1405,7 @@ fn core_session_hook_maps_errors_and_encodings() {
     let err = session
         .handle_request(
             "getTypeAtPosition",
-            br#"{"snapshot":1,"project":"/p/tsconfig.json","file":"/p/a.ts","position":0}"#,
+            br#"{"snapshot":1,"project":1,"file":"/p/a.ts","position":0}"#,
         )
         .unwrap_err();
     assert_eq!(err.kind, ErrorKind::ClientError, "{err}");
@@ -1414,8 +1419,8 @@ fn core_session_hook_maps_errors_and_encodings() {
     assert_eq!(tsrs_api::checker::base64_encode(b"foobar"), "Zm9vYmFy");
 }
 
-/// Differential check against the pinned Go API session (microsoft/TypeScript b85298b6, tsc/internal/api).
-/// `testdata/go_probe/go_probe_b85298b6.jsonl` is produced by `testdata/go_probe/regen.sh`, which runs
+/// Differential check against the Go API session (microsoft/TypeScript 6b2907c5, tsc/internal/api).
+/// `testdata/go_probe/go_probe_6b2907c5.jsonl` is produced by `testdata/go_probe/regen.sh`, which runs
 /// `testdata/go_probe/zz_tsrs_probe_test.go` inside the pinned reference checkout against Go's
 /// `Session.HandleRequest` with the same fixture (`testdata/go_probe/fixture`) and needles; `probe_lines`
 /// issues the same request sequence through the tsrs handlers. Results are compared as JSON values (not
@@ -1439,7 +1444,7 @@ fn pinned_go_differential() {
     }
     let golden = include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/src/checker/testdata/go_probe/go_probe_b85298b6.jsonl"
+        "/src/checker/testdata/go_probe/go_probe_6b2907c5.jsonl"
     ));
     // Returns (query, result with objectFlags masked, raw objectFlags).
     let parse = |l: &str| -> (String, Value, Option<u64>) {
@@ -1570,13 +1575,7 @@ fn probe_lines() -> Vec<String> {
             obj(vec![
                 ("type", ts(&ty)),
                 ("typeFlags", get(&ty, "flags")),
-                (
-                    "objectFlags",
-                    match get(&ty, "objectFlags") {
-                        Value::Null if ty != Value::Null => Value::Number(0.0),
-                        v => v,
-                    },
-                ),
+                ("objectFlags", get(&ty, "objectFlags")),
                 ("sym", get(&sy, "name")),
                 ("symFlags", get(&sy, "flags")),
                 ("kind", get(&get(&sy, "reference"), "kind")),
@@ -1700,23 +1699,28 @@ fn probe_lines() -> Vec<String> {
     let id = num(&boxt, "id");
     let (_, e) = res(h.call(
         "getTypeArguments",
-        &format!(r#"{{"snapshot":{},"project":"/other/tsconfig.json","type":{id}}}"#, h.handle),
+        &format!(r#"{{"snapshot":{},"project":999999,"type":{id}}}"#, h.handle),
     ));
     emit("err.unknownProject", s(&e));
+    let qproj = h
+        .snapshot
+        .project_collection
+        .get_project(&tsrs_project::ID("/q/tsconfig.json".to_string()))
+        .unwrap()
+        .handle()
+        .0;
     let (r, e) = res(h.call(
         "getTypeArguments",
-        &format!(r#"{{"snapshot":{},"project":"/q/tsconfig.json","type":{id}}}"#, h.handle),
+        &format!(r#"{{"snapshot":{},"project":{qproj},"type":{id}}}"#, h.handle),
     ));
+    // Project handles are process-wide counters: name the q project instead of its number.
+    let e = e.replace(&format!("project {qproj})"), "project <q>)");
     emit("err.foreignProjectType", obj(vec![("r", r), ("e", s(&e))]));
     let (_, e) = res(h.call("getTypeArguments", &h.sp(r#""type":999999"#)));
     emit("err.unknownType", s(&e));
     let (_, e) = res(h.call(
         "getTypeArguments",
-        &format!(
-            r#"{{"snapshot":{},"project":{},"type":{id}}}"#,
-            h.handle + 1000,
-            json::marshal_string(&h.project)
-        ),
+        &format!(r#"{{"snapshot":{},"project":{},"type":{id}}}"#, h.handle + 1000, h.project.0),
     ));
     emit("err.unknownSnapshot", s(&e));
     let (_, e) = res(h.call("getTypeArguments", &h.sp(r#""type":"x""#)));
@@ -1731,18 +1735,14 @@ fn probe_lines() -> Vec<String> {
     emit("err.forgedSnapshotRef", s(&e));
     let (qt, e) = res(h.call(
         "getTypeOfSymbol",
-        &format!(r#"{{"snapshot":{},"project":"/q/tsconfig.json","symbol":{aref}}}"#, h.handle),
+        &format!(r#"{{"snapshot":{},"project":{qproj},"symbol":{aref}}}"#, h.handle),
     ));
     let qts = if qt == Value::Null {
         Value::Null
     } else {
         h.ok(
             "typeToString",
-            &format!(
-                r#"{{"snapshot":{},"project":"/q/tsconfig.json","type":{}}}"#,
-                h.handle,
-                num(&qt, "id")
-            ),
+            &format!(r#"{{"snapshot":{},"project":{qproj},"type":{}}}"#, h.handle, num(&qt, "id")),
         )
     };
     emit("crossProject.snapshotSymbol", obj(vec![("type", qts), ("e", s(&e))]));
@@ -1758,6 +1758,140 @@ fn probe_lines() -> Vec<String> {
     emit("afterRelease.fileOwnedParent", s(&e));
     drop(emit);
     lines
+}
+
+// Upstream 6cefc2e81 (microsoft/TypeScript#65740): a union's denormalized origin (`origin` and `getOriginOfType`)
+// and a unique symbol type's escaped name, as probed from the Go server at that commit.
+#[test]
+fn union_origin_and_unique_symbol_escaped_name() {
+    const INDEX: &str = r#"
+export type Size = "small" | "medium" | "large";
+export declare const orNull: Size | null;
+export declare const plain: string | number;
+export declare const __key: unique symbol;
+"#;
+    let h = TestHost::new(&[
+        ("/p/tsconfig.json", r#"{"compilerOptions":{"strict":true}}"#),
+        ("/p/index.ts", INDEX),
+    ]);
+    let file = "/p/index.ts";
+    let or_null = h.type_at(file, INDEX, "orNull");
+    assert_eq!(arr(&h.tid("getTypesOfType", "objectId", &or_null)).len(), 4);
+    let origin = h.tid("getOriginOfType", "objectId", &or_null);
+    assert_eq!(num(&or_null, "origin"), num(&origin, "id"));
+    assert_eq!(h.type_string(&origin), "Size | null");
+    assert_eq!(arr(&h.tid("getTypesOfType", "objectId", &origin)).len(), 2);
+    assert_eq!(field(&origin, "origin"), &Value::Null);
+    assert_eq!(h.tid("getOriginOfType", "objectId", &origin), Value::Null);
+
+    let plain = h.type_at(file, INDEX, "plain");
+    assert_eq!(field(&plain, "origin"), &Value::Null);
+    assert_eq!(h.tid("getOriginOfType", "objectId", &plain), Value::Null);
+
+    let key = h.type_at(file, INDEX, "__key");
+    let symbol_id = num(field(&key, "symbol"), "id");
+    assert_eq!(str_of(field(&key, "escapedName")), format!("__@__key@{symbol_id}"));
+    let keys: Vec<&str> = match &key {
+        Value::Object(o) => o.keys().map(AsRef::as_ref).collect(),
+        _ => unreachable!(),
+    };
+    assert_eq!(keys, ["id", "flags", "escapedName", "symbol"]);
+    // Not a union: Go's `AsUnionType` cast panics.
+    let err = h
+        .call("getOriginOfType", &h.sp(&format!(r#""objectId":{}"#, num(&key, "id"))))
+        .unwrap_err();
+    assert_eq!(err.kind, CheckerErrorKind::Internal);
+    assert_eq!(err.message, "panic: Invalid type cast");
+}
+
+// Upstream c4c1873e1 (microsoft/TypeScript#65739): a conditional type's `conditionalRootNode` and
+// getRootOfConditionalType, as probed from the Go server at that commit.
+#[test]
+fn conditional_type_root() {
+    const INDEX: &str = "
+export type IsString<T> = T extends string ? true : false;
+export type Unwrap<T> = T extends Promise<infer U> ? U : T;
+export type NonDist<T> = [T] extends [string] ? 1 : 2;
+export declare const lit: 1;
+";
+    let h = TestHost::new(&[
+        ("/p/tsconfig.json", r#"{"compilerOptions":{"strict":true}}"#),
+        ("/p/index.ts", INDEX),
+    ]);
+    let file = "/p/index.ts";
+    let declared = |name: &str| {
+        let symbol = h.symbol_at(file, INDEX, name);
+        h.ok(
+            "getDeclaredTypeOfSymbol",
+            &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&symbol))),
+        )
+    };
+    let keys = |v: &Value| -> Vec<String> {
+        match v {
+            Value::Object(o) => o.keys().map(ToString::to_string).collect(),
+            _ => unreachable!(),
+        }
+    };
+
+    let is_string = declared("IsString");
+    let check_name = tsrs_astnav::get_touching_property_name(
+        h.program().get_source_file(file).unwrap(),
+        u32::try_from(INDEX.find("T extends string").unwrap()).unwrap(),
+    );
+    let conditional = check_name.parent().unwrap().parent().unwrap();
+    assert!(tsrs_ast::is_conditional_type_node(conditional));
+    assert_eq!(
+        str_of(field(&is_string, "conditionalRootNode")),
+        h.node_handle(conditional).unwrap()
+    );
+    assert_eq!(
+        keys(&is_string),
+        [
+            "id",
+            "flags",
+            "checkType",
+            "extendsType",
+            "conditionalRootNode",
+            "aliasTypeArguments",
+            "aliasSymbol"
+        ]
+    );
+    let root = h.tid("getRootOfConditionalType", "objectId", &is_string);
+    assert_eq!(
+        keys(&root),
+        ["checkType", "extendsType", "isDistributive", "outerTypeParameters", "alias"]
+    );
+    assert_eq!(h.type_string(field(&root, "checkType")), "T");
+    assert_eq!(h.type_string(field(&root, "extendsType")), "string");
+    assert_eq!(field(&root, "isDistributive"), &Value::Bool(true));
+    let outer = arr(field(&root, "outerTypeParameters"));
+    assert_eq!(outer.len(), 1);
+    // The type response lists alias type arguments by id.
+    assert_eq!(field(&outer[0], "id"), &arr(field(&is_string, "aliasTypeArguments"))[0]);
+    let alias = field(&root, "alias");
+    assert_eq!(str_of(field(field(alias, "symbol"), "name")), "IsString");
+    assert_eq!(num(&arr(field(alias, "typeArguments"))[0], "id"), num(&outer[0], "id"));
+
+    let unwrap = h.tid("getRootOfConditionalType", "objectId", &declared("Unwrap"));
+    let infer = arr(field(&unwrap, "inferTypeParameters"));
+    assert_eq!(infer.iter().map(|t| h.type_string(t)).collect::<Vec<_>>(), ["U"]);
+    assert_eq!(h.type_string(field(&unwrap, "extendsType")), "Promise<U>");
+    assert_eq!(field(&unwrap, "isDistributive"), &Value::Bool(true));
+
+    let non_dist = h.tid("getRootOfConditionalType", "objectId", &declared("NonDist"));
+    assert_eq!(field(&non_dist, "isDistributive"), &Value::Bool(false));
+    assert_eq!(h.type_string(field(&non_dist, "checkType")), "[T]");
+    assert_eq!(h.type_string(field(&non_dist, "extendsType")), "[string]");
+
+    let lit = h.type_at(file, INDEX, "lit");
+    assert_eq!(field(&lit, "conditionalRootNode"), &Value::Null);
+    let err = h
+        .call("getRootOfConditionalType", &h.sp(&format!(r#""objectId":{}"#, num(&lit, "id"))))
+        .unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        format!("api: client error: type {} is not conditional", num(&lit, "id"))
+    );
 }
 
 fn regular_of(h: &TestHost, t: &Value) -> Value {
@@ -1991,4 +2125,285 @@ fn source_file_descriptor_matches_agrees_with_comparison() {
         }
     }
     assert!(tsrs_api::sourcefiles::source_file_descriptor_matches(main, &variants[0]));
+}
+
+#[test]
+fn literal_nullable_and_boolean_type_getters() {
+    let h = TestHost::new(&[("/p/tsconfig.json", "{}"), ("/p/main.ts", "export const x = 1;")]);
+    let hello = h.ok("getStringLiteralType", &h.sp(r#""value":"hello""#));
+    assert_ne!(num(&hello, "flags") & u64::from(TypeFlags::StringLiteral.bits()), 0);
+    assert_eq!(field(&hello, "value"), &Value::String("hello".to_string()));
+    // The checker caches literal types: the same value is the same type.
+    assert_eq!(
+        num(&h.ok("getStringLiteralType", &h.sp(r#""value":"hello""#)), "id"),
+        num(&hello, "id")
+    );
+
+    // NaN and the infinities travel as Go's literalValueToJSON strings, both ways.
+    for (value, expected) in [
+        ("42", Value::Number(42.0)),
+        ("-1.5", Value::Number(-1.5)),
+        (r#""NaN""#, Value::String("NaN".to_string())),
+        (r#""+Infinity""#, Value::String("+Infinity".to_string())),
+        (r#""-Infinity""#, Value::String("-Infinity".to_string())),
+    ] {
+        let t = h.ok("getNumberLiteralType", &h.sp(&format!(r#""value":{value}"#)));
+        assert_ne!(num(&t, "flags") & u64::from(TypeFlags::NumberLiteral.bits()), 0, "{value}");
+        assert_eq!(field(&t, "value"), &expected, "{value}");
+    }
+    // -0 is the same literal type as 0 (Go map keys compare -0 and 0 equal).
+    assert_eq!(
+        num(&h.ok("getNumberLiteralType", &h.sp(r#""value":-0"#)), "id"),
+        num(&h.ok("getNumberLiteralType", &h.sp(r#""value":0"#)), "id")
+    );
+    // Other values are Go's invalid requests, formatted with %q for strings and %v otherwise.
+    for (params, message) in [
+        (r#""value":"Infinity""#, r#"invalid number literal value "Infinity""#),
+        (r#""value":"a\nb""#, r#"invalid number literal value "a\nb""#),
+        (r#""value":null"#, "invalid number literal value <nil>"),
+        ("", "invalid number literal value <nil>"),
+        (r#""value":true"#, "invalid number literal value true"),
+        (
+            r#""value":[1e6,123456,0.0001,1e-5,"x"]"#,
+            "invalid number literal value [1e+06 123456 0.0001 1e-05 x]",
+        ),
+        (r#""value":{"b":-2.5,"a":null}"#, "invalid number literal value map[a:<nil> b:-2.5]"),
+        // Exactly between ...2 and ...3: Go's %v takes the even digit.
+        (
+            r#""value":[1000000000000000.25]"#,
+            "invalid number literal value [1.0000000000000002e+15]",
+        ),
+    ] {
+        let err = h.call("getNumberLiteralType", &h.sp(params)).unwrap_err();
+        assert_eq!(err.kind, CheckerErrorKind::InvalidRequest, "{params}");
+        assert_eq!(err.to_string(), format!("api: invalid request: {message}"), "{params}");
+    }
+
+    for (negative, base10, expected) in
+        [(false, "123", "123"), (true, "123", "-123"), (false, "", "0")]
+    {
+        let t = h.ok(
+            "getBigIntLiteralType",
+            &h.sp(&format!(r#""negative":{negative},"base10Value":"{base10}""#)),
+        );
+        assert_ne!(num(&t, "flags") & u64::from(TypeFlags::BigIntLiteral.bits()), 0);
+        assert_eq!(field(&t, "value"), &Value::String(expected.to_string()));
+        assert_eq!(h.type_string(&t), format!("{expected}n"));
+    }
+
+    let string = h.ok("getStringType", &h.sp(""));
+    let nullable = |flags: TypeFlags| {
+        h.ok(
+            "getNullableType",
+            &h.sp(&format!(r#""type":{},"flags":{}"#, num(&string, "id"), flags.bits() as i32)),
+        )
+    };
+    assert_eq!(h.type_string(&nullable(TypeFlags::Undefined)), "string | undefined");
+    assert_eq!(h.type_string(&nullable(TypeFlags::Null)), "string | null");
+    assert_eq!(
+        h.type_string(&nullable(TypeFlags::Undefined | TypeFlags::Null)),
+        "string | null | undefined"
+    );
+    // Flags other than Undefined and Null add nothing: the type comes back unchanged.
+    assert_eq!(num(&nullable(TypeFlags::None), "id"), num(&string, "id"));
+    assert_eq!(num(&nullable(TypeFlags::Number), "id"), num(&string, "id"));
+
+    for (method, value) in [("getFalseType", false), ("getTrueType", true)] {
+        let t = h.ok(method, &h.sp(""));
+        assert_ne!(num(&t, "flags") & u64::from(TypeFlags::BooleanLiteral.bits()), 0);
+        assert_eq!(field(&t, "value"), &Value::Bool(value));
+        // The regular (not fresh) literal, as Go's regularFalseType / regularTrueType.
+        assert_eq!(num(&regular_of(&h, &t), "id"), num(&t, "id"));
+    }
+}
+
+#[test]
+fn jsx_private_names_overloads_destructuring_and_ambient_modules() {
+    const JSX: &str = "declare namespace JSX {\n    interface IntrinsicElements { div: {}; span: {}; }\n    interface Element {}\n}\n";
+    const VIEW: &str = "export const el = <div />;\n";
+    const MAIN: &str = "export class Cache {
+    #bar = 1;
+    getBar(): number {
+        return this.#bar;
+    }
+}
+export class Other {
+    #baz = 2;
+}
+function f(x: number): number;
+function f(x: string): string;
+function f(x: number | string): number | string {
+    return x;
+}
+function g(x: number): number { return x; }
+interface Point { x: number; y: number; }
+declare const point: Point;
+let x: number;
+({ x } = point);
+({ y: { z: x } } = { y: { z: 1 } });
+point;
+";
+    const AMBIENT: &str = "declare module \"foo\" { export const value: number; }\ndeclare module \"bar\" { export const value: string; }\n";
+    let h = TestHost::new(&[
+        (
+            "/p/tsconfig.json",
+            r#"{"compilerOptions":{"strict":true,"target":"esnext","jsx":"react"},"files":["main.ts","view.tsx","jsx.d.ts","ambient.d.ts"]}"#,
+        ),
+        ("/p/main.ts", MAIN),
+        ("/p/view.tsx", VIEW),
+        ("/p/jsx.d.ts", JSX),
+        ("/p/ambient.d.ts", AMBIENT),
+    ]);
+    let location = |handle: &str| h.sp(&format!(r#""location":"{handle}""#));
+
+    let div = h.handle_at("/p/view.tsx", VIEW, "div");
+    let tags = h.ok("getJsxIntrinsicTagNamesAt", &location(&div));
+    assert_eq!(names(&tags), ["div", "span"]);
+
+    // `#bar` in scope inside Cache; `#baz` belongs to Other, so not in scope at Cache.
+    let bar = h.handle_at("/p/main.ts", MAIN, "#bar;");
+    let this_type = h.type_at("/p/main.ts", MAIN, "this.#bar");
+    let prop = h.ok(
+        "getPrivateIdentifierPropertyOfType",
+        &h.sp(&format!(r##""type":{},"name":"#bar","location":"{bar}""##, num(&this_type, "id"))),
+    );
+    let prop_name = str_of(field(&prop, "name"));
+    assert!(prop_name.starts_with("__#") && prop_name.ends_with("@#bar"), "{prop_name}");
+    let file = h.program().get_source_file("/p/main.ts").unwrap();
+    let statements = file.statements().nodes();
+    let cache = h.node_handle(statements[0]).unwrap();
+    let cache_symbol = h.symbol_at("/p/main.ts", MAIN, "Cache");
+    let cache_type = h.ok(
+        "getDeclaredTypeOfSymbol",
+        &h.sp(&format!(r#""symbol":{}"#, TestHost::symbol_ref(&cache_symbol))),
+    );
+    // The lookup starts at the class containing the location: Cache's own declaration is not inside it.
+    for (name, at, found) in [("#bar", &bar, true), ("#baz", &bar, false), ("#bar", &cache, false)]
+    {
+        let params = h
+            .sp(&format!(r#""type":{},"name":"{name}","location":"{at}""#, num(&cache_type, "id")));
+        let prop = h.ok("getPrivateIdentifierPropertyOfType", &params);
+        assert_eq!(prop != Value::Null, found, "{name} at {at}");
+    }
+
+    // Overloads: only the implementation of `f` (statement 4); not `g`, not a non-function node.
+    let overloads: Vec<bool> = statements[2..6]
+        .iter()
+        .map(|s| {
+            let handle = h.node_handle(*s).unwrap();
+            h.ok("isImplementationOfOverload", &location(&handle)) == Value::Bool(true)
+        })
+        .collect();
+    assert_eq!(overloads, [false, false, true, false]);
+    assert_eq!(h.ok("isImplementationOfOverload", &location(&cache)), Value::Bool(false));
+
+    let destructured = h.handle_at("/p/main.ts", MAIN, "x } = point");
+    let symbol = h.ok("getPropertySymbolOfDestructuringAssignment", &location(&destructured));
+    assert_eq!(str_of(field(&symbol, "name")), "x");
+    let usage = h.handle_at("/p/main.ts", MAIN, "point;\n");
+    assert_eq!(h.ok("getPropertySymbolOfDestructuringAssignment", &location(&usage)), Value::Null);
+    // Go panics on a location without a grandparent and on a pattern element whose kind has no text; tsrs
+    // answers with the same first line.
+    let source_file = h.node_handle(file.as_node()).unwrap();
+    for handle in [&source_file, &cache] {
+        let err =
+            h.call("getPropertySymbolOfDestructuringAssignment", &location(handle)).unwrap_err();
+        assert_eq!(err.kind, CheckerErrorKind::Internal);
+        assert_eq!(
+            err.message,
+            "panic: runtime error: invalid memory address or nil pointer dereference"
+        );
+    }
+    let nested = node_table(file)
+        .into_iter()
+        .find(|n| {
+            n.kind() == tsrs_ast::Kind::ObjectLiteralExpression
+                && n.parent().is_some_and(|p| p.kind() == tsrs_ast::Kind::PropertyAssignment)
+        })
+        .unwrap();
+    let nested = h.node_handle(nested).unwrap();
+    let err = h.call("getPropertySymbolOfDestructuringAssignment", &location(&nested)).unwrap_err();
+    assert_eq!(err.kind, CheckerErrorKind::Internal);
+    assert_eq!(err.message, "panic: Unhandled case in Node.Text: KindObjectLiteralExpression");
+
+    let modules = h.ok("getAmbientModules", &h.sp(""));
+    assert_eq!(names(&modules), [r#""foo""#, r#""bar""#]);
+    let empty = TestHost::new(&[("/p/tsconfig.json", "{}"), ("/p/main.ts", "export const a = 1;")]);
+    assert_eq!(empty.ok("getAmbientModules", &empty.sp("")), Value::Array(Vec::new()));
+}
+
+#[test]
+fn repeated_requests_leave_the_api_checker_arena_as_it_was() {
+    const MAIN: &str = "export class Cache {
+    #bar = 1;
+    getBar(): number {
+        return this.#bar;
+    }
+}
+function f(x: number): number;
+function f(x: string): string;
+function f(x: number | string): number | string {
+    return x;
+}
+";
+    const VIEW: &str = "export const el = <div />;\n";
+    let h = TestHost::new(&[
+        (
+            "/p/tsconfig.json",
+            r#"{"compilerOptions":{"strict":true,"jsx":"react"},"files":["main.ts","view.tsx","jsx.d.ts","ambient.d.ts"]}"#,
+        ),
+        ("/p/main.ts", MAIN),
+        ("/p/view.tsx", VIEW),
+        (
+            "/p/jsx.d.ts",
+            "declare namespace JSX {\n    interface IntrinsicElements { div: {}; }\n    interface Element {}\n}\n",
+        ),
+        ("/p/ambient.d.ts", "declare module \"foo\" { export const value: number; }\n"),
+    ]);
+    let location = |handle: &str| h.sp(&format!(r#""location":"{handle}""#));
+    let statements = h.program().get_source_file("/p/main.ts").unwrap().statements().nodes();
+    let implementation = h.node_handle(statements[3]).unwrap();
+    let bar = h.handle_at("/p/main.ts", MAIN, "#bar;");
+    let this_type = h.type_at("/p/main.ts", MAIN, "this.#bar");
+    let string = h.ok("getStringType", &h.sp(""));
+    // getPropertySymbolOfDestructuringAssignment is left out: like Go, the checker's destructuring check builds a
+    // synthetic element access (two nodes and the name) on every call, which Go collects and the arena keeps.
+    let requests = [
+        (
+            "getBigIntLiteralType",
+            h.sp(r#""negative":true,"base10Value":"123456789012345678901234567890""#),
+        ),
+        ("getStringLiteralType", h.sp(r#""value":"a string literal type""#)),
+        ("getNumberLiteralType", h.sp(r#""value":1.5"#)),
+        (
+            "getNullableType",
+            h.sp(&format!(r#""type":{},"flags":{}"#, num(&string, "id"), TypeFlags::Null.bits())),
+        ),
+        ("getTrueType", h.sp("")),
+        ("getFalseType", h.sp("")),
+        ("getJsxIntrinsicTagNamesAt", location(&h.handle_at("/p/view.tsx", VIEW, "div"))),
+        ("isImplementationOfOverload", location(&implementation)),
+        (
+            "getPrivateIdentifierPropertyOfType",
+            h.sp(&format!(
+                r##""type":{},"name":"#bar","location":"{bar}""##,
+                num(&this_type, "id")
+            )),
+        ),
+        ("getAmbientModules", h.sp("")),
+    ];
+    // The first request may fill caches; a repeat must find everything there. Go keeps nothing from a repeat
+    // either: what it allocates per request is collected, while the checker's arena would keep it.
+    let first: Vec<Value> = requests.iter().map(|(method, params)| h.ok(method, params)).collect();
+    for ((method, params), first) in requests.iter().zip(&first) {
+        let before = h.api_checker_arena_bytes();
+        for _ in 0..3 {
+            assert_eq!(&h.ok(method, params), first, "{method}");
+        }
+        assert_eq!(h.api_checker_arena_bytes(), before, "{method} grew the API checker's arena");
+    }
+    // A bigint not seen before is a new type, and the measurement sees it.
+    let before = h.api_checker_arena_bytes();
+    h.ok("getBigIntLiteralType", &h.sp(r#""base10Value":"987654321987654321""#));
+    assert!(h.api_checker_arena_bytes() > before);
 }

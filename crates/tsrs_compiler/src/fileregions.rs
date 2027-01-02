@@ -15,20 +15,25 @@
 //! keeps its region, a leaf that was not predicted is not freed. After a leaf's semantic diagnostics are collected (the
 //! pass's callback), `free` drops its region with `Region::retire_on_free`: its pages go back to the system and its
 //! address range is never reused. Every other region lives for the rest of the process, as the thread arenas did.
+//!
+//! The linter does the same for each program of a request, after a leaf's rules have run — or right after checking
+//! when the file has no rules (`tsrs_lint` engine.rs). It frees its programs, so a program that has loader regions
+//! (`ProgramOptions::regions`) keeps its file regions with them (`registry`) and they are dropped together.
 #![expect(
     clippy::too_long_first_doc_paragraph,
     reason = "Public for the integration tests; the comment keeps its upstream wording."
 )]
 
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{LazyLock, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_ast::{self as ast, SourceFile, SourceFileParseOptions, SymbolFlags};
 use tsrs_core::arena::Region;
 use tsrs_core::{P, ScriptKind};
 
-use crate::program::Program;
+use crate::program::ProgramCore;
+use crate::programregions::ProgramRegions;
 
 /// What a program does with its file regions (`ProgramOptions::leaf_files`; `TSRS_FREE_LEAVES`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -42,7 +47,8 @@ pub enum LeafMode {
     Keep,
 }
 
-static REGIONS_ON: AtomicBool = AtomicBool::new(false);
+/// `LeafSettings::mode` of `enable`: 0 off, 1 free, 2 keep.
+static MODE: AtomicU8 = AtomicU8::new(0);
 static STATS: AtomicBool = AtomicBool::new(false);
 /// `bind_in_file_regions`.
 static OWN_FILE_REGIONS: AtomicBool = AtomicBool::new(false);
@@ -62,13 +68,25 @@ static CURRENT_DIRECTORY: std::sync::OnceLock<String> = std::sync::OnceLock::new
 const PREDICTED_LEAF_PATTERNS: &[&str] =
     &[".test.", ".spec.", "/test/", "/tests/", "/__tests__/", ".stories.", "/__mocks__/"];
 
+/// The program whose root file the host is parsing (`parse_task`), as its own regions if it has them.
+struct RootParse(Option<Arc<ProgramRegions>>);
+
 thread_local! {
-    /// The host is parsing a root file of the program (`parse_task`).
-    static ROOT_PARSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static ROOT_PARSE: std::cell::RefCell<Option<RootParse>> = const { std::cell::RefCell::new(None) };
 }
 
 /// File regions by file. Filled by the parse workers, read by the binding ones, emptied of leaves by the checkers.
-static REGIONS: LazyLock<Mutex<FxHashMap<P<SourceFile>, Region>>> = LazyLock::new(Default::default);
+pub(crate) type Registry = Mutex<FxHashMap<P<SourceFile>, Region>>;
+
+/// The file regions of the programs without regions of their own (the CLI's one program, which is never freed).
+static REGIONS: LazyLock<Registry> = LazyLock::new(Default::default);
+
+/// Where the file regions of a program with these loader regions are kept: with them, else in `REGIONS`. A file
+/// lives in its program's loader regions, so an entry left in `REGIONS` after its program was freed would be keyed
+/// by a dangling pointer, which `classify` reads and which a later file at the same address would match.
+fn registry(own: Option<&ProgramRegions>) -> &Registry {
+    own.map_or(&REGIONS, |regions| &regions.1)
+}
 
 // `TSRS_FREE_LEAVES=stats` / `keep` counters: written before and during the pass, read after its threads joined.
 static LEAVES: AtomicUsize = AtomicUsize::new(0);
@@ -145,7 +163,7 @@ static LAZY_DTS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 ///
 /// Forcing a list early changes nothing observable (`lazylist`). `TSRS_LAZY_DTS_SHARED=0` forces only the
 /// merges.
-pub(crate) fn force_shared_lists(program: &crate::program::Program) {
+pub(crate) fn force_shared_lists(program: &crate::program::ProgramCore) {
     use rayon::prelude::*;
 
     // Relaxed: see `LAZY_DTS`.
@@ -203,8 +221,8 @@ pub(crate) fn force_shared_lists(program: &crate::program::Program) {
 }
 
 /// The declaration files of the global libraries (`force_shared_lists`), in program order.
-fn global_library_files(program: &crate::program::Program) -> Vec<P<SourceFile>> {
-    use crate::file_include::FileIncludeKind as K;
+fn global_library_files(program: &crate::program::ProgramCore) -> Vec<P<SourceFile>> {
+    use crate::file_include::{FileIncludeKind as K, ReferenceKind};
     let reasons = &program.file_include_data.file_include_reasons;
     let mut global: FxHashSet<&str> = FxHashSet::default();
     let mut by_reference: Vec<(&str, &str)> = Vec::new(); // (referencing file's path, referenced file's path)
@@ -215,13 +233,18 @@ fn global_library_files(program: &crate::program::Program) -> Vec<P<SourceFile>>
     for (path, rs) in reasons {
         for r in rs {
             match r.kind {
-                K::LibFile
-                | K::LibReferenceDirective
-                | K::AutomaticTypeDirectiveFile
-                | K::TypeReferenceDirective => {
+                K::LibFile(_)
+                | K::AutomaticTypeDirectiveFile(_)
+                | K::Referenced {
+                    kind:
+                        ReferenceKind::LibReferenceDirective | ReferenceKind::TypeReferenceDirective,
+                    ..
+                } => {
                     global.insert(path);
                 }
-                K::ReferenceFile => by_reference.push((r.as_referenced_file_data().file, path)),
+                K::Referenced { kind: ReferenceKind::ReferenceFile, file, .. } => {
+                    by_reference.push((file.as_str(), path));
+                }
                 _ => {}
             }
         }
@@ -311,7 +334,23 @@ pub fn enable(settings: LeafSettings, current_directory: &str) {
     // Relaxed (all three): set on the main thread before the program, and any worker that reads them, exists.
     STATS.store(settings.stats, Ordering::Relaxed);
     EVERY_FILE.store(settings.every_file, Ordering::Relaxed);
-    REGIONS_ON.store(settings.mode != LeafMode::Off, Ordering::Relaxed);
+    MODE.store(settings.mode as u8, Ordering::Relaxed);
+}
+
+/// The mode `enable` turned on, for a caller that creates its programs elsewhere (the linter).
+pub fn enabled_mode() -> LeafMode {
+    // Relaxed: see `enable`.
+    match MODE.load(Ordering::Relaxed) {
+        0 => LeafMode::Off,
+        1 => LeafMode::Free,
+        _ => LeafMode::Keep,
+    }
+}
+
+#[inline]
+fn regions_on() -> bool {
+    // Relaxed: see `enable`.
+    MODE.load(Ordering::Relaxed) != 0
 }
 
 /// Whether `file_name` matches `PREDICTED_LEAF_PATTERNS` (relative to the current directory).
@@ -330,8 +369,7 @@ fn predicted_leaf(file_name: &str) -> bool {
 fn region_candidate(file_name: &str, script_kind: ScriptKind) -> bool {
     // Relaxed: see `enable`.
     let every_file = EVERY_FILE.load(Ordering::Relaxed);
-    // Relaxed: see `enable`.
-    REGIONS_ON.load(Ordering::Relaxed)
+    regions_on()
         && matches!(script_kind, ScriptKind::TS | ScriptKind::TSX)
         && !tsrs_core::tspath::is_declaration_file_name(file_name)
         && (every_file || predicted_leaf(file_name))
@@ -347,12 +385,19 @@ fn stats() -> bool {
 /// program (`root`, its include reason): only a file parsed for one can be a leaf, as a file parsed for an import or a
 /// reference has a referrer, so only it gets a region (`wants_region`). In a monorepo app most files come from other
 /// packages through imports (cal-diy: 2,643 of 3,550 files), and their regions would cost and free nothing.
-pub(crate) fn parse_task<T>(root: bool, parse: impl FnOnce() -> T) -> T {
-    // Relaxed: see `enable`.
-    if !root || !REGIONS_ON.load(Ordering::Relaxed) {
+/// `regions`: the program's loader regions, which then keep the file's region too (`registry`).
+///
+/// A task that is not a root clears the mark instead of leaving it alone. A host that keeps such a file for several
+/// programs (the linter's) relies on it: the file would otherwise get a region that the first of them frees.
+pub fn parse_task<T>(
+    root: bool,
+    regions: Option<&Arc<ProgramRegions>>,
+    parse: impl FnOnce() -> T,
+) -> T {
+    if !regions_on() {
         return parse();
     }
-    let saved = ROOT_PARSE.replace(true);
+    let saved = ROOT_PARSE.replace(root.then(|| RootParse(regions.cloned())));
     let file = parse();
     ROOT_PARSE.set(saved);
     file
@@ -361,7 +406,7 @@ pub(crate) fn parse_task<T>(root: bool, parse: impl FnOnce() -> T) -> T {
 /// Whether a file of this name and kind is parsed into a region of its own: a `region_candidate` parsed for a root file
 /// of the program (`parse_task`).
 pub(crate) fn wants_region(file_name: &str, script_kind: ScriptKind) -> bool {
-    ROOT_PARSE.get() && region_candidate(file_name, script_kind)
+    ROOT_PARSE.with_borrow(Option::is_some) && region_candidate(file_name, script_kind)
 }
 
 // Text, AST and binder data take about 8 times the text (tsrs_project parsecache.rs measured 7.8x on the private
@@ -386,13 +431,14 @@ pub(crate) fn parse(
         tsrs_parser::parse_source_file_keep_text(opts, text, script_kind)
     };
     region.trim();
-    REGIONS.lock().unwrap().insert(file, region);
+    let own = ROOT_PARSE.with_borrow(|task| task.as_ref()?.0.clone());
+    registry(own.as_deref()).lock().unwrap().insert(file, region);
     file
 }
 
 /// `tsrs_binder::bind_source_file`, in the file's region if it has one (then trimmed to what parse and bind used, if
-/// this thread carved it last).
-pub(crate) fn bind(file: P<SourceFile>) {
+/// this thread carved it last). `regions`: the loader regions of the file's program.
+pub(crate) fn bind(file: P<SourceFile>, regions: Option<&ProgramRegions>) {
     // Relaxed: see `bind_in_file_regions`.
     if !file.is_bound()
         && OWN_FILE_REGIONS.load(Ordering::Relaxed)
@@ -409,7 +455,7 @@ pub(crate) fn bind(file: P<SourceFile>) {
         tsrs_binder::bind_source_file(file);
         return;
     }
-    let Some(region) = REGIONS.lock().unwrap().get(&file).cloned() else {
+    let Some(region) = registry(regions).lock().unwrap().get(&file).cloned() else {
         tsrs_binder::bind_source_file(file);
         return;
     };
@@ -422,7 +468,7 @@ pub(crate) fn bind(file: P<SourceFile>) {
 
 /// Marks the leaves among `program`'s files before its type-check pass (`SourceFile::set_check_leaf`) when its
 /// `leaf_files` mode asks for it, and returns whether the pass frees them.
-pub(crate) fn classify(program: &Program) -> bool {
+pub fn classify(program: &ProgramCore) -> bool {
     let mode = program.leaf_files;
     if mode == LeafMode::Off {
         return false;
@@ -438,7 +484,8 @@ pub(crate) fn classify(program: &Program) -> bool {
     // anyway, in the same order.
     program.bind_source_files();
     let files = program.files;
-    let regions = REGIONS.lock().unwrap();
+    let own = program.opts.regions.as_deref();
+    let regions = registry(own).lock().unwrap();
     let referred = leaf_referred(program, |file| regions.contains_key(&file));
     let (mut leaves, mut leaf_bytes, mut checked) = (0, 0, 0);
     // `stats`: leaves the prediction missed (parsed into the thread arena, so not freed), and the nodes of both kinds.
@@ -461,23 +508,32 @@ pub(crate) fn classify(program: &Program) -> bool {
         if referred.contains(&file) || !adds_nothing(program, file) {
             continue;
         }
-        file.set_check_leaf(true);
+        // Whether the leaf's export table has an entry: asking a module with one resolves the queried symbol, which
+        // the checker's scans repeat where they skip the leaf (`Checker::is_unreadable_check_leaf`).
+        let has_exports = file
+            .symbol()
+            .and_then(|symbol| symbol.exports())
+            .is_some_and(|exports| !exports.is_empty());
+        file.set_check_leaf(true, has_exports);
         leaves += 1;
         if stats() {
             leaf_bytes += region.used_bytes();
             leaf_nodes += file.node_count.get();
         }
     }
-    #[expect(
-        clippy::iter_over_hash_type,
-        reason = "independent per region; no output depends on the order"
-    )]
-    for (file, region) in regions.iter() {
-        // Never freed (also the regions of files parsed ahead and not used): their values live for the process, as
-        // in a thread arena, so the list of the ones to drop (24 bytes per symbol table, the one heap-owning value
-        // parse and bind make) goes now, before the check pass.
-        if !file.is_check_leaf() {
-            region.forget_drops();
+    // A program with regions of its own is freed with them, and its file regions drop their values then.
+    if own.is_none() {
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "independent per region; no output depends on the order"
+        )]
+        for (file, region) in regions.iter() {
+            // Never freed (also the regions of files parsed ahead and not used): their values live for the process,
+            // as in a thread arena, so the list of the ones to drop (24 bytes per symbol table, the one heap-owning
+            // value parse and bind make) goes now, before the check pass.
+            if !file.is_check_leaf() {
+                region.forget_drops();
+            }
         }
     }
     if stats() {
@@ -494,8 +550,9 @@ pub(crate) fn classify(program: &Program) -> bool {
             (&MISSED_NODES, missed_nodes),
             (&LEAF_NODES, leaf_nodes),
         ] {
-            // Relaxed: read on the main thread after the pass's threads joined.
-            counter.store(value, Ordering::Relaxed);
+            // Added, not stored: a request of the linter has several programs. Relaxed: read on the main thread
+            // after the passes' threads joined.
+            counter.fetch_add(value, Ordering::Relaxed);
         }
     }
     mode == LeafMode::Free
@@ -505,11 +562,11 @@ pub(crate) fn classify(program: &Program) -> bool {
 /// checker pool creates its checkers and assigns them files (checkerpool.rs `create_checkers`), so that it is not
 /// one more serial step between them and the pass (vscode: 4-5 ms on the 64-vCPU runner, about 1% of the check time
 /// at 32 checkers). Does nothing for a program that frees nothing.
-pub(crate) fn prepare(program: &Program) {
+pub(crate) fn prepare(program: &ProgramCore) {
     if program.leaf_files != LeafMode::Off {
         // Not under the lock: binding (`bind`) takes it, and creating a checker may bind.
         let with_region: FxHashSet<P<SourceFile>> =
-            REGIONS.lock().unwrap().keys().copied().collect();
+            registry(program.opts.regions.as_deref()).lock().unwrap().keys().copied().collect();
         leaf_referred(program, |file| with_region.contains(&file));
     }
 }
@@ -518,7 +575,7 @@ pub(crate) fn prepare(program: &Program) {
 /// the leaves the prediction missed), computed once per program. The program's files, include reasons and resolutions
 /// do not change once it is loaded, and the regions are all made while it loads.
 fn leaf_referred(
-    program: &Program,
+    program: &ProgramCore,
     has_region: impl Fn(P<SourceFile>) -> bool + Sync,
 ) -> &FxHashSet<P<SourceFile>> {
     program
@@ -538,7 +595,7 @@ fn leaf_referred(
 /// (`get_source_file_for_resolved_module`) took 24 ms on one thread, and collecting every importer's names
 /// before that another 3-5 ms on one thread.
 fn referred_files(
-    program: &Program,
+    program: &ProgramCore,
     wanted: impl Fn(P<SourceFile>) -> bool + Sync,
 ) -> FxHashSet<P<SourceFile>> {
     let mut referred = FxHashSet::default();
@@ -609,7 +666,7 @@ fn referred_files(
 /// The program's files by name, for `referred_files`: only files that `files_by_path` maps their own path to, so that
 /// finding a resolved name here gives the file `get_source_file_for_resolved_module` would (it looks the normalized
 /// name up in `files_by_path`, and a file's path is its normalized name).
-fn files_by_name(program: &Program) -> FxHashMap<&str, P<SourceFile>> {
+fn files_by_name(program: &ProgramCore) -> FxHashMap<&str, P<SourceFile>> {
     program
         .files
         .iter()
@@ -627,7 +684,7 @@ fn files_by_name(program: &Program) -> FxHashMap<&str, P<SourceFile>> {
 /// }`, `export default <name>`): the checker's whole-program loops (`getAlternativeContainingModules`) ask
 /// every module whether it re-exports a symbol, and a module whose exports are its own declarations answers
 /// no for any symbol declared elsewhere, so they can skip it (`Checker::is_unreadable_check_leaf`).
-fn adds_nothing(program: &Program, file: P<SourceFile>) -> bool {
+fn adds_nothing(program: &ProgramCore, file: P<SourceFile>) -> bool {
     if program.skip_type_checking(file, false)
         || file.is_declaration_file.get()
         || !matches!(file.script_kind.get(), ScriptKind::TS | ScriptKind::TSX)
@@ -660,28 +717,30 @@ fn adds_nothing(program: &Program, file: P<SourceFile>) -> bool {
 /// One atomic load for any other file.
 /// Whether `file` was parsed into a region of its own: it may be freed once checked (the shared-graph seed must not
 /// check it, sharedgraph.rs).
-pub(crate) fn has_region(file: P<SourceFile>) -> bool {
+pub(crate) fn has_region(program: &ProgramCore, file: P<SourceFile>) -> bool {
     region_candidate(file.file_name(), file.script_kind.get())
-        && REGIONS.lock().unwrap().contains_key(&file)
+        && registry(program.opts.regions.as_deref()).lock().unwrap().contains_key(&file)
 }
 
-pub(crate) fn assert_not_freed(file: P<SourceFile>) {
+pub(crate) fn assert_not_freed(program: &ProgramCore, file: P<SourceFile>) {
     assert!(
-        !file.is_check_leaf() || REGIONS.lock().unwrap().contains_key(&file),
+        !file.is_check_leaf()
+            || registry(program.opts.regions.as_deref()).lock().unwrap().contains_key(&file),
         "fileregions: {} was freed after the type-check pass; its tree can no longer be read",
         file.file_name()
     );
 }
 
 /// After the type-check pass that freed leaves: gives back the pages of the last batch of freed regions.
-pub(crate) fn pass_done() {
+pub fn pass_done() {
     tsrs_core::arena::flush_retired();
 }
 
-/// Frees `file`'s region (a leaf whose diagnostics the pass has collected). Called on the checker thread that
-/// checked it; nothing reads the file's tree or binder output afterwards (`classify`).
-pub(crate) fn free(file: P<SourceFile>) {
-    let Some(region) = REGIONS.lock().unwrap().remove(&file) else {
+/// Frees `file`'s region (a leaf of `program` whose diagnostics the pass has collected). Called on the checker
+/// thread that checked it; nothing reads the file's tree or binder output afterwards (`classify`).
+pub fn free(program: &ProgramCore, file: P<SourceFile>) {
+    let Some(region) = registry(program.opts.regions.as_deref()).lock().unwrap().remove(&file)
+    else {
         return;
     };
     if stats() {

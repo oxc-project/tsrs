@@ -5,12 +5,12 @@
   },
   "tsgo": {
     "package": "typescript",
-    "version": "7.1.0-beta"
+    "version": "7.1.2"
   },
   "reference": {
     "package": "typescript",
-    "version": "7.1.0-beta",
-    "commit": "3e9236361fa97a9e6c685f4833ac457ae2d8c50a",
+    "version": "7.1.2",
+    "commit": "715a8bf8d11b6ffac48be74167ea8caefa09e7a7",
     "note": "package built from the TypeScript commit tsrs ports (Cargo.toml [workspace.metadata.typescript]); currently the same package as tsgo. Retained as the explicit parity reference when the benchmark's tsgo version advances."
   },
   "projects": [
@@ -151,7 +151,7 @@
       "repo": "https://github.com/date-fns/date-fns.git",
       "commit": "717ce0a807ea4c6b540d015b5c408723175b2838",
       "project": "pkgs/core",
-      "install": "pnpm --pm-on-fail=ignore dlx pnpm@11.22.0 install --frozen-lockfile --ignore-scripts && node_modules/.bin/tsc --build pkgs/tz pkgs/utc pkgs/docs",
+      "install": "pnpm --pm-on-fail=ignore dlx pnpm@11.22.0 install --frozen-lockfile --trust-lockfile --ignore-scripts && node_modules/.bin/tsc --build pkgs/tz pkgs/utc pkgs/docs",
       "overlay": "bench/overlays/date-fns"
     },
     {

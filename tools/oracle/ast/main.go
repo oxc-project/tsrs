@@ -33,6 +33,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unsafe"
 
 	"github.com/microsoft/TypeScript/tsc/internal/ast"
 	"github.com/microsoft/TypeScript/tsc/internal/core"
@@ -91,11 +92,11 @@ func textRange(v reflect.Value) (int64, int64) {
 }
 
 func (d *dumper) fields(n *ast.Node) {
-	data := reflect.ValueOf(n).Elem().FieldByName("data")
-	if data.IsNil() {
+	typ, okT := kindType[n.Kind]
+	if !okT {
 		return
 	}
-	s := data.Elem().Elem()
+	s := reflect.NewAt(typ, unsafe.Pointer(n)).Elem()
 	specs, ok := nodeFields[s.Type().Name()]
 	if !ok {
 		return
@@ -212,12 +213,12 @@ func parseFlags(flags string) ast.ExternalModuleIndicatorOptions {
 }
 
 func parse(path string, flags string) (*ast.SourceFile, bool) {
-	text, ok := osvfs.FS().ReadFile(path)
+	text, ok := osvfs.FS().ReadFile(rfp(path))
 	if !ok {
 		return nil, false
 	}
-	opts := ast.SourceFileParseOptions{FileName: path, Path: tspath.Path(path), ExternalModuleIndicatorOptions: parseFlags(flags)}
-	return parser.ParseSourceFile(opts, text, core.EnsureScriptKindFromFileName(path)), true
+	opts := ast.SourceFileParseOptions{FileName: rfp(path), PathKey: tspath.PathKey(path), ExternalModuleIndicatorOptions: parseFlags(flags)}
+	return parser.ParseSourceFile(opts, text, core.EnsureScriptKindFromFileName(rfp(path))), true
 }
 
 func dump(path string, flags string) (string, error) {
@@ -297,7 +298,7 @@ var jsxOptionValues = map[string]bool{"react-jsx": true, "react-jsxdev": true}
 // Materializes the units of one test case under dir. Unit names are sanitized to stay inside dir and
 // prefixed with their index so that repeated names do not collide.
 func split(outDir string, casePath string, w *bufio.Writer) {
-	content, ok := osvfs.FS().ReadFile(casePath)
+	content, ok := osvfs.FS().ReadFile(rfp(casePath))
 	if !ok {
 		fmt.Fprintln(os.Stderr, "cannot read", casePath)
 		return
@@ -397,12 +398,12 @@ func main() {
 		total := 0
 		for in.Scan() {
 			path, flags := splitLine(in.Text())
-			text, ok := osvfs.FS().ReadFile(path)
+			text, ok := osvfs.FS().ReadFile(rfp(path))
 			if !ok {
 				continue
 			}
 			total += len(text)
-			inputs = append(inputs, input{path, text, ast.SourceFileParseOptions{FileName: path, Path: tspath.Path(path), ExternalModuleIndicatorOptions: parseFlags(flags)}})
+			inputs = append(inputs, input{path, text, ast.SourceFileParseOptions{FileName: rfp(path), PathKey: tspath.PathKey(path), ExternalModuleIndicatorOptions: parseFlags(flags)}})
 		}
 		rounds := 1
 		if len(os.Args) > 2 {
@@ -412,11 +413,15 @@ func main() {
 			start := time.Now()
 			nodes := 0
 			for _, in := range inputs {
-				f := parser.ParseSourceFile(in.opts, in.text, core.EnsureScriptKindFromFileName(in.path))
+				f := parser.ParseSourceFile(in.opts, in.text, core.EnsureScriptKindFromFileName(rfp(in.path)))
 				nodes += f.NodeCount
 			}
 			el := time.Since(start)
 			fmt.Printf("go: %d files, %.1f MB, %d nodes, %.3f s, %.1f MB/s\n", len(inputs), float64(total)/1e6, nodes, el.Seconds(), float64(total)/1e6/el.Seconds())
 		}
 	}
+}
+
+func rfp(p string) tspath.RootedFilePath {
+	return tspath.RootedFilePath(tspath.RootedPathFromAbsolute(p))
 }

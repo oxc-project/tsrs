@@ -313,7 +313,7 @@ pub struct WorkspaceFolder {
 
     // The name of the workspace folder. Used to refer to this
     // workspace folder in the user interface.
-    name: String,
+    pub name: String,
 }
 
 impl Json for WorkspaceFolder {
@@ -3089,6 +3089,10 @@ pub struct InlineValueParams {
     // An optional token that a server can use to report work done progress.
     work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    partial_result_token: Option<IntegerOrString>,
+
     // The text document.
     text_document: TextDocumentIdentifier,
 
@@ -3111,8 +3115,9 @@ impl Json for InlineValueParams {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(4);
+        let mut w = ObjectWriter::new(5);
         w.opt("workDoneToken", self.work_done_token.as_ref());
+        w.opt("partialResultToken", self.partial_result_token.as_ref());
         w.field("textDocument", &self.text_document);
         w.field("range", &self.range);
         w.field("context", &self.context);
@@ -3129,6 +3134,9 @@ impl Json for InlineValueParams {
             match k {
                 "workDoneToken" => {
                     s.work_done_token = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "partialResultToken" => {
+                    s.partial_result_token = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "textDocument" => {
                     seen |= 1 << 0;
@@ -3212,6 +3220,10 @@ pub struct InlayHintParams {
     // An optional token that a server can use to report work done progress.
     work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    partial_result_token: Option<IntegerOrString>,
+
     // The text document.
     pub text_document: TextDocumentIdentifier,
 
@@ -3230,8 +3242,9 @@ impl Json for InlayHintParams {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(3);
+        let mut w = ObjectWriter::new(4);
         w.opt("workDoneToken", self.work_done_token.as_ref());
+        w.opt("partialResultToken", self.partial_result_token.as_ref());
         w.field("textDocument", &self.text_document);
         w.field("range", &self.range);
         w.finish()
@@ -3247,6 +3260,9 @@ impl Json for InlayHintParams {
             match k {
                 "workDoneToken" => {
                     s.work_done_token = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "partialResultToken" => {
+                    s.partial_result_token = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "textDocument" => {
                     seen |= 1 << 0;
@@ -3775,6 +3791,10 @@ pub struct InlineCompletionParams {
     // An optional token that a server can use to report work done progress.
     work_done_token: Option<IntegerOrString>,
 
+    // An optional token that a server can use to report partial results (e.g. streaming) to
+    // the client.
+    partial_result_token: Option<IntegerOrString>,
+
     // Additional information about the context in which inline completions were
     // requested.
     context: InlineCompletionContext,
@@ -3797,10 +3817,11 @@ impl Json for InlineCompletionParams {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(4);
+        let mut w = ObjectWriter::new(5);
         w.field("textDocument", &self.text_document);
         w.field("position", &self.position);
         w.opt("workDoneToken", self.work_done_token.as_ref());
+        w.opt("partialResultToken", self.partial_result_token.as_ref());
         w.field("context", &self.context);
         w.finish()
     }
@@ -3823,6 +3844,9 @@ impl Json for InlineCompletionParams {
                 }
                 "workDoneToken" => {
                     s.work_done_token = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "partialResultToken" => {
+                    s.partial_result_token = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "context" => {
                     seen |= 1 << 2;
@@ -19951,6 +19975,9 @@ pub struct InitializationOptions {
     // RunExternalCode allows configured content mappers to launch external plugin processes. The client should set this only for trusted workspaces. It mirrors the --runExternalCode CLI flag.
     pub run_external_code: Option<bool>,
 
+    // If set, replaces a bare `node` command in a content mapper's `exec`.
+    pub node_executable_path: Option<String>,
+
     // The level at which we track flaky diagnostics, if at all.
     pub track_flaky_diagnostics: Option<DiagnosticFlakeLogLevel>,
 }
@@ -19960,7 +19987,7 @@ impl Json for InitializationOptions {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(7);
+        let mut w = ObjectWriter::new(8);
         w.opt("disablePushDiagnostics", self.disable_push_diagnostics.as_ref());
         w.opt(
             "codeLensShowLocationsCommandName",
@@ -19970,6 +19997,7 @@ impl Json for InitializationOptions {
         w.opt("enableTelemetry", self.enable_telemetry.as_ref());
         w.opt("logVerbosity", self.log_verbosity.as_ref());
         w.opt("runExternalCode", self.run_external_code.as_ref());
+        w.opt("nodeExecutablePath", self.node_executable_path.as_ref());
         w.opt("trackFlakyDiagnostics", self.track_flaky_diagnostics.as_ref());
         w.finish()
     }
@@ -19998,6 +20026,9 @@ impl Json for InitializationOptions {
                 }
                 "runExternalCode" => {
                     s.run_external_code = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "nodeExecutablePath" => {
+                    s.node_executable_path = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "trackFlakyDiagnostics" => {
                     s.track_flaky_diagnostics = opt_non_null(k, v, Self::GO_TYPE)?;
@@ -20877,6 +20908,9 @@ pub struct ContentMapperManifest {
 
     // Default source-to-runtime output extension mappings.
     pub output_extensions: Option<OrderedMap<String, String>>,
+
+    // Default source extensions handled by the mapper.
+    pub extensions: Option<Vec<String>>,
 }
 
 impl Json for ContentMapperManifest {
@@ -20884,7 +20918,7 @@ impl Json for ContentMapperManifest {
     const GO_POINTER: bool = true;
 
     fn to_json(&self) -> Value {
-        let mut w = ObjectWriter::new(7);
+        let mut w = ObjectWriter::new(8);
         w.field("name", &self.name);
         w.opt("version", self.version.as_ref());
         w.field("exec", &self.exec);
@@ -20892,6 +20926,7 @@ impl Json for ContentMapperManifest {
         w.opt("compilerOptions", self.compiler_options.as_ref());
         w.opt("dynamicConfig", self.dynamic_config.as_ref());
         w.opt("outputExtensions", self.output_extensions.as_ref());
+        w.opt("extensions", self.extensions.as_ref());
         w.finish()
     }
 
@@ -20925,6 +20960,9 @@ impl Json for ContentMapperManifest {
                 }
                 "outputExtensions" => {
                     s.output_extensions = opt_non_null(k, v, Self::GO_TYPE)?;
+                }
+                "extensions" => {
+                    s.extensions = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 _ => {}
             }
@@ -20985,7 +21023,7 @@ pub struct ContentMapperContribution {
     pub contributor_id: String,
 
     // File extensions handled by this content mapper.
-    pub extensions: Vec<String>,
+    pub extensions: Option<Vec<String>>,
 
     // When present, contributes this mapper to inferred projects.
     pub inferred_project_contribution: Option<InferredProjectContentMapperContribution>,
@@ -20998,7 +21036,7 @@ impl Json for ContentMapperContribution {
     fn to_json(&self) -> Value {
         let mut w = ObjectWriter::new(3);
         w.field("contributorId", &self.contributor_id);
-        w.field("extensions", &self.extensions);
+        w.opt("extensions", self.extensions.as_ref());
         w.opt("inferredProjectContribution", self.inferred_project_contribution.as_ref());
         w.finish()
     }
@@ -21016,8 +21054,7 @@ impl Json for ContentMapperContribution {
                     s.contributor_id = field(k, v)?;
                 }
                 "extensions" => {
-                    seen |= 1 << 1;
-                    s.extensions = field_non_null(k, v, Self::GO_TYPE)?;
+                    s.extensions = opt_non_null(k, v, Self::GO_TYPE)?;
                 }
                 "inferredProjectContribution" => {
                     s.inferred_project_contribution = opt_non_null(k, v, Self::GO_TYPE)?;
@@ -21025,7 +21062,7 @@ impl Json for ContentMapperContribution {
                 _ => {}
             }
         }
-        check_required(seen, &["contributorId", "extensions"], Self::GO_TYPE)?;
+        check_required(seen, &["contributorId"], Self::GO_TYPE)?;
         Ok(s)
     }
 }
@@ -24507,18 +24544,20 @@ impl Method {
     // A request to resolve the incoming calls for a given `CallHierarchyItem`.
     //
     // Since: 3.16.0
-    const CALL_HIERARCHY_INCOMING_CALLS: Method = Method("callHierarchy/incomingCalls");
+    pub const CALL_HIERARCHY_INCOMING_CALLS: Method = Method("callHierarchy/incomingCalls");
     // A request to resolve the outgoing calls for a given `CallHierarchyItem`.
     //
     // Since: 3.16.0
-    const CALL_HIERARCHY_OUTGOING_CALLS: Method = Method("callHierarchy/outgoingCalls");
+    pub const CALL_HIERARCHY_OUTGOING_CALLS: Method = Method("callHierarchy/outgoingCalls");
     // Since: 3.16.0
-    const TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL: Method = Method("textDocument/semanticTokens/full");
+    pub const TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL: Method =
+        Method("textDocument/semanticTokens/full");
     // Since: 3.16.0
     const TEXT_DOCUMENT_SEMANTIC_TOKENS_FULL_DELTA: Method =
         Method("textDocument/semanticTokens/full/delta");
     // Since: 3.16.0
-    const TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE: Method = Method("textDocument/semanticTokens/range");
+    pub const TEXT_DOCUMENT_SEMANTIC_TOKENS_RANGE: Method =
+        Method("textDocument/semanticTokens/range");
     // Since: 3.16.0
     const WORKSPACE_SEMANTIC_TOKENS_REFRESH: Method = Method("workspace/semanticTokens/refresh");
     // A request to show a document. This request might open an
@@ -24661,7 +24700,7 @@ impl Method {
     // Request to resolve additional information for a given completion item.The request's
     // parameter is of type CompletionItem the response
     // is of type CompletionItem or a Thenable that resolves to such.
-    const COMPLETION_ITEM_RESOLVE: Method = Method("completionItem/resolve");
+    pub const COMPLETION_ITEM_RESOLVE: Method = Method("completionItem/resolve");
     // Request to request hover information at a given text document position. The request's
     // parameter is of type TextDocumentPosition the response is of
     // type Hover or a Thenable that resolves to such.
@@ -24736,7 +24775,7 @@ impl Method {
     // A request to test and perform the setup necessary for a rename.
     //
     // Since: 3.16 - support for default behavior
-    const TEXT_DOCUMENT_PREPARE_RENAME: Method = Method("textDocument/prepareRename");
+    pub const TEXT_DOCUMENT_PREPARE_RENAME: Method = Method("textDocument/prepareRename");
     // A request send from the client to the server to execute a command. The request might return
     // a workspace edit which the client will apply to the workspace.
     const WORKSPACE_EXECUTE_COMMAND: Method = Method("workspace/executeCommand");
@@ -30943,7 +30982,7 @@ pub struct ResolvedTextDocumentFilterClientCapabilities {
     // The client supports Relative Patterns.
     //
     // Since: 3.18.0
-    relative_pattern_support: bool,
+    pub relative_pattern_support: bool,
 }
 
 impl TextDocumentFilterClientCapabilities {
@@ -32291,7 +32330,7 @@ pub struct ResolvedTextDocumentClientCapabilities {
     // Defines which filters the client supports.
     //
     // Since: 3.18.0
-    filters: ResolvedTextDocumentFilterClientCapabilities,
+    pub filters: ResolvedTextDocumentFilterClientCapabilities,
     // Capabilities specific to the `textDocument/completion` request.
     pub completion: ResolvedCompletionClientCapabilities,
     // Capabilities specific to the `textDocument/hover` request.

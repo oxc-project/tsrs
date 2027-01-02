@@ -31,7 +31,7 @@ range contains its first line.
 
 `pub struct Checker` (checker.rs) has every Go field (snake_case: `TypeCount` -> `type_count`,
 `ReverseMappedSymbolLinks` -> `reverse_mapped_symbol_links`), plain (non-`Cell`) types; all methods take `&mut self`.
-Go `c.foo(x)` -> `self.foo(x)`. `new_checker(program: &'static dyn Program) -> Box<Checker>` is Go `NewChecker`
+Go `c.foo(x)` -> `self.foo(x)`. `new_checker(program: Arc<dyn Program>) -> Box<Checker>` is Go `NewChecker`
 (tracer and mutex dropped). Before Go assigns them, pointer fields hold placeholder objects (never observable after
 `new_checker` returns).
 Where Go tests such a field against nil (`c.globalObjectType != nil`), compare with `self.unassigned_type` (the placeholder).
@@ -67,7 +67,7 @@ Where Go tests such a field against nil (`c.globalObjectType != nil`), compare w
 - **Deferred work**: `[]func()` fields are `Vec<Box<dyn FnOnce(&mut Checker)>>`.
 - **Program**: `pub trait Program: Send + Sync` (program.rs) with the Go `checker.Program` methods the checker uses plus
   the four host methods it calls (`use_case_sensitive_file_names`, `get_current_directory`,
-  `get_default_resolution_mode_for_file`, `get_mode_for_usage_location`). The checker holds `program: &'static dyn Program`.
+  `get_default_resolution_mode_for_file`, `get_mode_for_usage_location`). The checker holds `program: Arc<dyn Program>`.
   `ast.HasFileName` parameters are `P<SourceFile>`, `tspath.Path` parameters `&Path`. Project-reference results are
   the tsoptions types (`P<tsrs_tsoptions::SourceOutputAndProjectReference>`, `P<ParsedCommandLine>`), as in Go.
 - Arena objects never point back to the checker (Go's `Type.checker` field is dropped; Go `t.checker.foo()` becomes a
@@ -325,9 +325,9 @@ if links.resolved_type.get().is_none() {
 
 Link stores are keyed by the arena object. Most are `LinkStore<K, V>` (links.rs: `LinkStore<Node, NodeLinks>`,
 `LinkStore<Symbol, AliasSymbolLinks>`, …), whatever store flavor Go uses, with `get` (creates the links on first use),
-`try_get` and `has`. `KeyedLinkStore` and `SymbolArenaLinkStore` have the same API, `NodeLinkStore` has `get`/`try_get`
-only, and `SymbolReferenceLinkStore` stores reference kinds (`reference_kinds`/`add_reference_kinds`); see the field
-types in checker.rs.
+`try_get` and `has`. `NodeValueLinkStore` and `SymbolArenaLinkStore` have the same API, `NodeLinkStore` and
+`SymbolLinkStore` have `get`/`try_get` only, and `SymbolReferenceLinkStore` stores reference kinds
+(`reference_kinds`/`add_reference_kinds`); see the field types in checker.rs.
 `MembersAndExportsLinks` derefs to `[Cell<Option<P<SymbolTable>>>; 2]`: `links[kind as usize].get()`.
 
 ## Name resolution in module files
@@ -354,12 +354,11 @@ Use `Option<P<Type>>` only where Go can really hold nil. Check the Go callers an
 results, following [the porting guide](PORTING.md#memory-model-the-important-part). Change a signature only when
 it is wrong for the Go semantics, and update its callers in the same change.
 
-## Signature indexes
+## Finding signatures
 
-The Rust sources are the reference. `docs/sigs/checker.txt` (and the other `docs/sigs/*.txt`) is an index with one
-line per function, generated from the Rust sources by `node tools/sigs-from-rust.mjs`. CI does not run it, so run
-it after changing signatures (or grep the sources). The bootstrap stub generator and its advisory signature files
-have been removed.
+The Rust sources are the reference: grep them for a function's signature
+(`rg -n 'fn get_type_of_symbol\b' crates/tsrs_checker/src`). There is no separate signature index; the generated
+`docs/sigs/*.txt` files and the bootstrap stub generator with its advisory signature files have been removed.
 
 Use [the porting guide](PORTING.md) for type and callback mappings. Keep each ported function's Go origin marker
-(`// checker.go:1234`); the indexes use it to locate the corresponding Go code. Hand-written helpers have no marker.
+(`// checker.go:1234`); it locates the corresponding Go code. Hand-written helpers have no marker.

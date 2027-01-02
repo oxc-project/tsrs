@@ -3,9 +3,13 @@ use tsrs_core::tspath::extensionrewrite::*;
 #[test]
 fn longest_extension_and_identity_stop_shorter_rewrite() {
     let rewrites = [
-        ExtensionRewrite { source: ".z".into(), target: ".js".into() },
-        ExtensionRewrite { source: ".y.z".into(), target: ".mjs".into() },
-        ExtensionRewrite { source: ".identity.y.z".into(), target: ".identity.y.z".into() },
+        ExtensionRewrite { source: ".z".into(), target: ".js".into(), runtime: false },
+        ExtensionRewrite { source: ".y.z".into(), target: ".mjs".into(), runtime: false },
+        ExtensionRewrite {
+            source: ".identity.y.z".into(),
+            target: ".identity.y.z".into(),
+            runtime: false,
+        },
     ];
     assert_eq!(rewrite_extension("./Widget.y.z", &rewrites, true), ("./Widget.mjs".into(), true));
     assert_eq!(

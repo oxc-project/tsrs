@@ -4,12 +4,11 @@ use std::sync::Arc;
 use tsrs_ast::RepopulateDiagnosticInfo;
 use tsrs_compiler::CompilerHost;
 use tsrs_core::P;
-use tsrs_core::collections::new_set_with_size_hint;
 use tsrs_core::tspath::{self, Path};
 use tsrs_tsoptions::ParsedCommandLine;
 
 use crate::buildinfo::*;
-use crate::referencemap::RefSet;
+use crate::referencemap::{PathTable, RefSet};
 use crate::snapshot::{
     BuildInfoDiagnosticWithFileName, DiagnosticsOrBuildInfoDiagnosticsWithFileName, EmitSignature,
     Snapshot, get_file_emit_kind,
@@ -49,14 +48,11 @@ pub fn build_info_to_snapshot(
             )
         })
         .collect();
+    let path_table = PathTable::new(to.file_paths.clone());
     to.file_path_set = build_info
         .file_ids_list
         .iter()
-        .map(|file_id_list| {
-            let mut file_set = new_set_with_size_hint(file_id_list.len());
-            file_set.m.extend(file_id_list.iter().map(|&file_id| to.to_file_path(file_id)));
-            std::sync::Arc::new(RefSet::flat(file_set))
-        })
+        .map(|file_id_list| std::sync::Arc::new(RefSet::listed(file_id_list, &path_table)))
         .collect();
     to.set_compiler_options();
     to.set_file_info_and_emit_signatures();

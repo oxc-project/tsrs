@@ -137,7 +137,7 @@ async function decide() {
                     projects: json(path.join(BENCH, "projects.json")).projects.map((p) => p.name),
                     harnesses: [
                         "PR check and incremental comparisons",
-                        "CodSpeed simulation, memory and optional walltime",
+                        "Seabed instruction counts and estimated cycles",
                         "cross-compiler benchmark report",
                         "PR tsrs-lint comparison",
                     ],

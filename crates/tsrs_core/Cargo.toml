@@ -1,6 +1,6 @@
 [package]
 name = "tsrs_core"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -38,6 +38,7 @@ num-traits.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+rustix.workspace = true
 
 [dev-dependencies]
 unicode-normalization.workspace = true

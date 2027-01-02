@@ -45,8 +45,11 @@ in checker count or file order. This sensitivity is inherited from TypeScript it
 `bin/tsrs` -> `lib/tsrs.js` -> `lib/getExePath.js`:
 
 (`bin/tsrs` is a CommonJS stub, via `bin/package.json`, that imports the ESM launcher: Node 16 cannot run an
-extensionless ES module in a `"type": "module"` package. `npm/sdk/smoke-consumer.mjs --node <path>` checks the
-launcher and the JS API on each given Node; 16.20.0, 18, 20, 22 and 24 pass.)
+extensionless ES module in a `"type": "module"` package. The launcher needs Node 16.20.0 or later. The JS API's
+clients load Node's modules through `process.getBuiltinModule`, so starting or connecting to a server needs Node
+20.16 or later on 20.x, or 22.3 or later (22.0 to 22.2 lack it), as upstream's does; see
+[docs/NODE_API.md](../docs/NODE_API.md). `npm/sdk/smoke-consumer.mjs --node
+<path>` checks the launcher and the JS API on each given Node.)
 
 1. `TSRS_BINARY` set: run that file (for local builds: `TSRS_BINARY=$PWD/target/debug/tsrs pnpm exec tsrs ...`).
 2. Otherwise resolve `@tsrs/<process.platform>-<process.arch>[-<libc>]/package.json` from the launcher's own location (with
@@ -62,12 +65,9 @@ launcher and the JS API on each given Node; 16.20.0, 18, 20, 22 and 24 pass.)
 
 ## Versions
 
-Cargo and all ten npm packages share the TypeScript-aligned version `7.1.0-beta.tsrs1`. The prefix identifies
-TypeScript `7.1.0-beta`; `tsrs1` is the unpadded tsrs revision. The next fix is `7.1.0-beta.tsrs2`. Stable
-TypeScript `7.1.0` uses `7.1.0-tsrs1`. These are SemVer prereleases and publish under npm's `next` tag.
-
-SemVer compares `tsrsN` as text: `tsrs10` sorts before `tsrs9`. Release checks reject that transition, so after
-`tsrs9` a new TypeScript version is required for further sequential revisions.
+Cargo and all ten npm packages share one version. tsrs takes its major and minor from the pinned TypeScript release
+and keeps the patch number for itself: `7.1.0-rc.1` on TypeScript's RC `7.1.1-rc`, `7.1.0` on its first stable
+`7.1.2`, then `7.1.1` for the next tsrs fix or TypeScript patch. Releases publish under npm's `latest` tag.
 
 `cargo-release-oxc` manages the explicit published crate versions and their workspace dependency versions in
 `Cargo.toml`, along with the private root `package.json`. `npm/build.mjs` copies the same version into the main,
@@ -80,13 +80,12 @@ manifests expose the version and commit as `tsrs.typescriptVersion` and `tsrs.ty
 `tsrs --version` and `tsrs-wasm --version` report both the compiler compatibility version and the tsrs package version:
 
 ```
-Version 7.1.0-beta (tsrs 7.1.0-beta.tsrs1, microsoft/TypeScript@3e9236361fa9)
+Version 7.1.0-beta (tsrs 7.1.0-beta.tsrs9, microsoft/TypeScript@3e9236361fa9)
 ```
 
-See [versioning and releases](../docs/RELEASING_CRATES.md#versioning) for nightly ordering, revision limits and
-migration from the previous `<tsrs version>-ts<TypeScript version>` format.
+See [versioning and releases](../docs/RELEASING_CRATES.md#versioning) for the full rules and earlier formats.
 
-Source builds default to `7.1.0-beta` unless `TSRS_TS_VERSION` is set. Release builds stamp the matching TypeScript
+Source builds default to `7.1.1-rc` unless `TSRS_TS_VERSION` is set. Release builds stamp the matching TypeScript
 npm package version so `.tsbuildinfo` files and `typesVersions` agree with the reference compiler.
 
 ## Building packages locally
@@ -121,9 +120,10 @@ pnpm re-resolve the whole lockfile.)
 `npm/tsrs/src`, `npm/tsrs/schemas`, `npm/tsrs/vendor` (vscode-jsonrpc, MIT, with its license) and `npm/tsrs/test` are TypeScript 7's JS API
 package (`packages/typescript` in microsoft/TypeScript) at the SDK commit, copied by `npm/sdk/sync-upstream.mjs`
 (byte for byte, except a few listed test edits; `npm/tsrs/UPSTREAM.json` holds the commit and sha256 of every file).
-The SDK and compiler both follow `3e9236361fa9` (TypeScript 7.1 beta). The completed
-[#623 source upgrade](../notes/typescript-623-ports.md) and
-[beta follow-up](../notes/typescript-7.1-beta-ports.md) record the migration.
+The SDK and compiler both follow `752806420946` (`typescript@7.1.1-rc`). The completed
+[#623 source upgrade](../notes/typescript-623-ports.md),
+[beta follow-up](../notes/typescript-7.1-beta-ports.md) and
+[nightly catch-up](../notes/typescript-7.1-nightly-ports.md) record the migration.
 
 The package exports `tsrs/sync`, `tsrs/async`, `tsrs/ast`, `tsrs/vscode` and related upstream beta subpaths,
 plus the `tsconfig` and `jsconfig` JSON schemas. Deprecated SDK aliases are removed; package builds strip
@@ -160,14 +160,13 @@ Deliberate patches (the only differences from the recorded SDK sources; each pat
   pending and later request rejects with an `Error` whose message starts with `API server connection lost: `.
   The patch preserves upstream's idempotent `close()` and timing-dump behavior; `close()` after a crash rejects
   promptly with that error if it had snapshots to release.
-- `npm/sdk/patches/vscode-jsonrpc-send-request-write-error.patch` (vendored vscode-jsonrpc 9.0.2): a request written
-  to a dead server also became an unhandled rejection that terminated Node; the request's own rejection is kept.
 - `npm/sdk/patches/vscode-jsonrpc-msgpack-version.patch`: keeps tsrs's existing vendored development dependency
   adjustment when the upstream SDK copy advances.
 
 The sync client is unpatched: after a server crash its next call throws at once with the raw pipe error.
 `npm/sdk/smoke/consumer.mjs` kills the real server with work in flight to cover all of this (the unpatched
-package hangs those requests and crashes on the unhandled rejection).
+package hangs those requests; the vendored vscode-jsonrpc 10.0.0 already keeps a request written to a dead
+server from becoming an unhandled rejection, which tsrs patched in 9.0.2).
 
 Wire contract the server has to speak (from the pinned `tsc/cmd/tsc/api.go`, `tsc/internal/ipc`, `src/api/options.ts`):
 
@@ -187,7 +186,7 @@ Wire contract the server has to speak (from the pinned `tsc/cmd/tsc/api.go`, `ts
 ## Releasing
 
 Run [Prepare Release](../.github/workflows/prepare_release.yml) from `main` with the next version, such as
-`7.1.0-beta.tsrs2`. It uses `cargo release-oxc update` to bump Cargo and npm together, updates `Cargo.lock`,
+`7.1.0-rc.1`. It uses `cargo release-oxc update` to bump Cargo and npm together, updates `Cargo.lock`,
 validates crate archives and opens a PR with release notes in `docs/releases/<version>.md`.
 Merging the coordinated version bump triggers crate and npm publishing. For local commands and publisher setup,
 see [the release guide](../docs/RELEASING_CRATES.md).
@@ -202,7 +201,7 @@ The [npm release workflow](../.github/workflows/release.yml):
    on GNU, BOLT-optimizes them and runs the conformance and fourslash gates on the
    BOLT-optimized binaries (`.github/scripts/bolt.sh`); smoke-runs the native ones (`--version`, exit code 2 on a type
    error) and the installed package (`npm/sdk/smoke-consumer.mjs`);
-   musl x64/arm64 uses static release builds with Zig 0.13.0 and cargo-zigbuild 0.24.0;
+   musl x64/arm64 uses static builds linked with gcc, also PGO- and BOLT-optimized, but without those two gates;
 3. builds the WebAssembly module (`tools/wasm/build.sh`, binaryen 133), runs `pnpm test` in `npm/tsrs-wasm`, packs
    `@tsrs/wasm` with `npm/build.mjs --wasm`, installs that tarball and runs it (`--version` must name the
    release version, exit code 2 on a type error), and uploads it as the `npm-wasm` artifact;
@@ -264,9 +263,10 @@ pnpm exec tsrs -p path/to/project --noEmit --extendedDiagnostics
 ```
 
 Without `--checkers`, tsrs 0.20.0 and later use four checkers, as tsgo does, capped by file count. With `--fast`
-or `TSRS_FAST=1`, the count adapts to the machine: every core up to 16, then the greater of 16 and half the cores,
-clamped to 4–32; a program with fewer than 32 type-checked files per checker gets fewer, down to 4, and never more
-checkers than files. `--build` uses 4 per project in both modes; `--singleThreaded` uses one.
+or `TSRS_FAST=1`, the count adapts to the machine: every core up to 16 (a container's CPU limit counts as cores,
+rounded up with Linux cgroup v2 and down with v1), then the greater of 16 and half the cores, capped at 32. Beyond 4
+checkers, a program with fewer than 32 type-checked files per checker gets fewer, down to 4, and never more checkers
+than files. `--build` uses 4 per project in both modes; `--singleThreaded` uses one.
 `GOMEMLIMIT` has no effect on tsrs.
 `--extendedDiagnostics` uses tsgo's counter labels; `Memory used` is the process RSS and `Memory allocs` is always 0.
 Compilation timings are collected only when `--diagnostics` or `--extendedDiagnostics` is enabled. Pass the flag on

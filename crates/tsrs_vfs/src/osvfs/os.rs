@@ -6,6 +6,8 @@ use std::time::SystemTime;
 use tsrs_core::{stringutil, tspath};
 
 use crate::internal::{self, Common, IoDirEntry, IoFS, RootFor};
+#[cfg(windows)]
+use crate::listingvfs::DirectoryListing;
 use crate::{Entries, FS, FileInfo, FileMode, FsError};
 
 // FS creates a new FS from the OS file system.
@@ -89,6 +91,13 @@ impl FS for OsFS {
         self.common.read_file(path)
     }
 
+    fn read_file_bytes(&self, path: &str) -> Option<Vec<u8>> {
+        if tspath::is_network_path(path) {
+            return None;
+        }
+        self.common.read_file_bytes(path)
+    }
+
     fn directory_exists(&self, path: &str) -> bool {
         if tspath::is_network_path(path) {
             return false;
@@ -110,6 +119,26 @@ impl FS for OsFS {
         self.common.get_accessible_entries(path)
     }
 
+    // Only on Windows, where a few threads already reach the most calls per second: a listing costs more than a probe,
+    // but one replaces many (notes/perf-windows-directory-listings.md).
+    #[cfg(windows)]
+    fn list_directory(&self, path: &str, limit: usize) -> DirectoryListing {
+        if tspath::is_network_path(path) {
+            return DirectoryListing::Unknown;
+        }
+        let split = internal::split_path(path);
+        let directory = DirFS { dir: split.root() };
+        let entries = directory.join(split.rest()).and_then(|full| read_dir_entries(&full, limit));
+        match entries {
+            Ok(Some(mut entries)) => {
+                entries.sort_by(|a, b| a.name.cmp(&b.name));
+                DirectoryListing::Entries(entries)
+            }
+            Err(FsError::NotExist) => DirectoryListing::Missing,
+            Ok(None) | Err(_) => DirectoryListing::Unknown,
+        }
+    }
+
     fn stat(&self, path: &str) -> Option<FileInfo> {
         if tspath::is_network_path(path) {
             return None;
@@ -119,6 +148,21 @@ impl FS for OsFS {
 
     fn realpath(&self, path: &str) -> String {
         os_fs_realpath(path)
+    }
+
+    // Where `realpath` is `walk_symlinks`, which asks the system about every component of the path.
+    #[cfg(not(any(target_os = "linux", windows)))]
+    fn realpath_in(&self, real_directory: &dyn Fn() -> String, name: &str) -> Option<String> {
+        let mut path = real_directory();
+        if !path.ends_with('/') {
+            path.push('/');
+        }
+        path.push_str(name);
+        if path.contains('\\') || tspath::is_network_path(&path) {
+            return None;
+        }
+        let is_link = fs::symlink_metadata(&path).ok()?.file_type().is_symlink();
+        (!is_link).then_some(path)
     }
 
     fn write_file(&self, path: &str, content: &str) -> Result<(), String> {
@@ -205,7 +249,7 @@ fn os_fs_realpath(path: &str) -> String {
     if tspath::is_network_path(&path) {
         return orig.to_string();
     }
-    tspath::normalize_slashes(&path)
+    tspath::normalize_slashes(&super::ospath::from_os_path(path, orig))
 }
 
 fn from_slash(path: &str) -> String {
@@ -221,8 +265,15 @@ fn native_realpath(path: &str) -> io::Result<String> {
 }
 
 #[cfg(windows)]
-pub(crate) fn native_realpath(path: &str) -> io::Result<String> {
-    let p = fs::canonicalize(path)?.to_string_lossy().into_owned();
+pub fn native_realpath(path: &str) -> io::Result<String> {
+    let mut result = fs::canonicalize(path);
+    // Reserved DOS device names like "con" are interpreted as devices in the normal namespace, even
+    // when used as path components. Avoid scanning every path; on failure, detect this rare case and
+    // retry with the extended path syntax, which treats the components literally.
+    if result.is_err() && has_reserved_path_component(path) {
+        result = extended_path(path).and_then(fs::canonicalize);
+    }
+    let p = result?.to_string_lossy().into_owned();
     if let Some(rest) = p.strip_prefix(r"\\?\UNC\") {
         return Ok(format!(r"\\{rest}"));
     }
@@ -230,6 +281,156 @@ pub(crate) fn native_realpath(path: &str) -> io::Result<String> {
         return Ok(rest.to_string());
     }
     Ok(p)
+}
+
+// openMetadata's useExtendedPath: the full path in the extended syntax.
+#[cfg(windows)]
+fn extended_path(path: &str) -> io::Result<String> {
+    if path.starts_with(r"\\?\") || path.starts_with(r"\\.\") {
+        return Ok(path.to_string());
+    }
+    // windows.FullPath (GetFullPathNameW).
+    let path = std::path::absolute(path)?.to_string_lossy().into_owned();
+    if let Some(rest) = path.strip_prefix(r"\\") {
+        return Ok(format!(r"\\?\UNC\{rest}"));
+    }
+    Ok(format!(r"\\?\{path}"))
+}
+
+// realpath_windows.go:130
+#[cfg(windows)]
+pub fn has_reserved_path_component(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let mut component_start = 0;
+    for i in 0..=bytes.len() {
+        if i == bytes.len() || bytes[i] == b'\\' || bytes[i] == b'/' {
+            let component = &path[component_start..i];
+            if has_reserved_name_prefix(component) && !is_local(component) {
+                return true;
+            }
+            component_start = i + 1;
+        }
+    }
+    false
+}
+
+// realpath_windows.go:144
+#[cfg(windows)]
+fn has_reserved_name_prefix(name: &str) -> bool {
+    let name = name.as_bytes();
+    if name.len() < 3 {
+        return false;
+    }
+    let a = name[0] | 0x20;
+    let b = name[1] | 0x20;
+    let c = name[2] | 0x20;
+    a == b'c' && (b == b'o' && (c == b'n' || c == b'm'))
+        || a == b'p' && b == b'r' && c == b'n'
+        || a == b'a' && b == b'u' && c == b'x'
+        || a == b'n' && b == b'u' && c == b'l'
+        || a == b'l' && b == b'p' && c == b't'
+}
+
+// filepath.IsLocal (Go's internal/filepathlite isLocal for Windows), for a path element without separators, which
+// is what has_reserved_path_component passes. The path loop then sees one element, and Clean, which Go applies when
+// an element is `.` or `..`, returns such an element unchanged, so neither is spelled out.
+#[cfg(windows)]
+fn is_local(path: &str) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    if matches!(path.as_bytes()[0], b'\\' | b'/') {
+        // Path rooted in the current drive.
+        return false;
+    }
+    if path.contains(':') {
+        // Colons are only valid when marking a drive letter ("C:foo").
+        // Rejecting any path with a colon is conservative but safe.
+        return false;
+    }
+    if is_reserved_name(path) {
+        return false;
+    }
+    if path == ".." || path.starts_with(r"..\") {
+        return false;
+    }
+    true
+}
+
+// isReservedName (internal/filepathlite) reports if name is a Windows reserved device name.
+#[cfg(windows)]
+fn is_reserved_name(name: &str) -> bool {
+    // Device names can have arbitrary trailing characters following a dot or colon.
+    let mut base = name;
+    let mut i = 0;
+    while i < base.len() {
+        if matches!(base.as_bytes()[i], b':' | b'.') {
+            base = &base[..i];
+        }
+        i += 1;
+    }
+    // Trailing spaces in the last path element are ignored.
+    base = base.trim_end_matches(' ');
+    if !is_reserved_base_name(base) {
+        return false;
+    }
+    if base.len() == name.len() {
+        return true;
+    }
+    // The path element is a reserved name with an extension.
+    // Since Windows 11, reserved names with extensions are no
+    // longer reserved. For example, "CON.txt" is a valid file
+    // name. Use RtlIsDosDeviceName_U to see if the name is reserved.
+    if name.contains('\0') {
+        return false;
+    }
+    let p: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: `p` is a NUL-terminated UTF-16 string that outlives the call, which only reads it.
+    unsafe { windows_sys::Wdk::Storage::FileSystem::RtlIsDosDeviceName_U(p.as_ptr()) > 0 }
+}
+
+// isReservedBaseName (internal/filepathlite).
+#[cfg(windows)]
+fn is_reserved_base_name(name: &str) -> bool {
+    let b = name.as_bytes();
+    if b.len() == 3
+        && let b"CON" | b"PRN" | b"AUX" | b"NUL" = &[to_upper(b[0]), to_upper(b[1]), to_upper(b[2])]
+    {
+        return true;
+    }
+    if b.len() >= 4
+        && let b"COM" | b"LPT" = &[to_upper(b[0]), to_upper(b[1]), to_upper(b[2])]
+    {
+        if b.len() == 4 && (b'1'..=b'9').contains(&b[3]) {
+            return true;
+        }
+        // Superscript ¹, ², and ³ are considered numbers as well.
+        return matches!(&name[3..], "\u{b2}" | "\u{b3}" | "\u{b9}");
+    }
+
+    // Passing CONIN$ or CONOUT$ to CreateFile opens a console handle.
+    // https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilea#consoles
+    //
+    // While CONIN$ and CONOUT$ aren't documented as being files,
+    // they behave the same as CON. For example, ./CONIN$ also opens the console input.
+    if b.len() == 6 && b[5] == b'$' && equal_fold(b, b"CONIN$") {
+        return true;
+    }
+    if b.len() == 7 && b[6] == b'$' && equal_fold(b, b"CONOUT$") {
+        return true;
+    }
+    false
+}
+
+// equalFold (internal/filepathlite): ASCII-only case folding.
+#[cfg(windows)]
+fn equal_fold(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(&a, &b)| to_upper(a) == to_upper(b))
+}
+
+#[cfg(windows)]
+fn to_upper(c: u8) -> u8 {
+    c.to_ascii_uppercase()
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
@@ -462,6 +663,11 @@ fn is_reparse_point(path: &str) -> bool {
     }
 }
 
+// The text of Go's *fs.PathError.
+fn path_error(op: &str, path: &str, err: &io::Error) -> String {
+    format!("{op} {path}: {}", tsrs_core::gocompat::errno_text(err))
+}
+
 fn remove_all(path: &str) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -472,21 +678,49 @@ fn remove_all(path: &str) -> io::Result<()> {
 }
 
 impl OsFS {
-    fn write_file_with_flag(path: &str, content: &str, append: bool) -> io::Result<()> {
+    fn write_file_with_flag(path: &str, content: &str, append: bool) -> Result<(), String> {
         use std::io::Write;
-        let mut options = fs::File::options();
-        options.write(true).create(true);
-        if append {
-            options.append(true);
-        } else {
-            options.truncate(true);
+        // Go empties an existing file first. ext4 then starts writing the new data to disk when the file is closed, which
+        // makes a rebuild over old output wait for the disk. So overwrite the old contents and cut off what is left.
+        let mut file = fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .append(append)
+            .open(path)
+            .map_err(|err| path_error("open", path, &err))?;
+        // An empty write changes nothing by itself, but `--build` compares the modified time of outputs, so cut then too.
+        let cut = !append
+            && file.metadata().is_ok_and(|info| {
+                info.is_file() && (content.is_empty() || info.len() > content.len() as u64)
+            });
+        file.write_all(content.as_bytes()).map_err(|err| path_error("write", path, &err))?;
+        if cut {
+            file.set_len(content.len() as u64).map_err(|err| path_error("truncate", path, &err))?;
         }
-        let mut file = options.open(path)?;
-        file.write_all(content.as_bytes())
+        Ok(())
     }
 
-    fn ensure_directory_exists(directory_path: &str) -> io::Result<()> {
-        fs::create_dir_all(directory_path)
+    // os.MkdirAll. `fs::create_dir_all` makes the same directories, but its error doesn't say which one failed.
+    fn ensure_directory_exists(directory_path: &str) -> Result<(), String> {
+        if let Ok(info) = fs::metadata(directory_path) {
+            return if info.is_dir() {
+                Ok(())
+            } else {
+                Err(format!("mkdir {directory_path}: not a directory"))
+            };
+        }
+        let parent = tspath::get_directory_path(directory_path);
+        if parent.len() < directory_path.len() {
+            Self::ensure_directory_exists(&parent)?;
+        }
+        match fs::create_dir(directory_path) {
+            // Another thread may have made it since the check above.
+            Err(err) if !fs::symlink_metadata(directory_path).is_ok_and(|info| info.is_dir()) => {
+                Err(path_error("mkdir", directory_path, &err))
+            }
+            _ => Ok(()),
+        }
     }
 
     fn write_file_ensuring_dir(path: &str, content: &str, append: bool) -> Result<(), String> {
@@ -497,9 +731,8 @@ impl OsFS {
         if Self::write_file_with_flag(path, content, append).is_ok() {
             return Ok(());
         }
-        Self::ensure_directory_exists(&tspath::get_directory_path(&tspath::normalize_path(path)))
-            .map_err(|e| e.to_string())?;
-        Self::write_file_with_flag(path, content, append).map_err(|e| e.to_string())
+        Self::ensure_directory_exists(&tspath::get_directory_path(&tspath::normalize_path(path)))?;
+        Self::write_file_with_flag(path, content, append)
     }
 }
 
@@ -615,6 +848,24 @@ fn base(path: &str) -> String {
     }
 }
 
+// The entries of the directory at an OS path in the system's order; None when there are more than `limit`.
+fn read_dir_entries(full: &str, limit: usize) -> Result<Option<Vec<IoDirEntry>>, FsError> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(full).map_err(io_error)? {
+        let entry = entry.map_err(io_error)?;
+        let type_ = match entry.file_type() {
+            Ok(ft) => file_type_mode(ft),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(io_error(e)),
+        };
+        if entries.len() == limit {
+            return Ok(None);
+        }
+        entries.push(IoDirEntry { name: entry.file_name().to_string_lossy().into_owned(), type_ });
+    }
+    Ok(Some(entries))
+}
+
 impl IoFS for DirFS<'_> {
     fn stat(&self, name: &str) -> Result<FileInfo, FsError> {
         let full = self.join(name)?;
@@ -634,17 +885,7 @@ impl IoFS for DirFS<'_> {
 
     fn read_dir(&self, name: &str) -> Result<Vec<IoDirEntry>, FsError> {
         let full = self.join(name)?;
-        let mut entries = Vec::new();
-        for entry in fs::read_dir(&full).map_err(io_error)? {
-            let entry = entry.map_err(io_error)?;
-            let type_ = match entry.file_type() {
-                Ok(ft) => file_type_mode(ft),
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(e) => return Err(io_error(e)),
-            };
-            entries
-                .push(IoDirEntry { name: entry.file_name().to_string_lossy().into_owned(), type_ });
-        }
+        let mut entries = read_dir_entries(&full, usize::MAX)?.unwrap_or_default();
         entries.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(entries)
     }

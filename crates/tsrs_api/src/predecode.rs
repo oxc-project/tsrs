@@ -30,6 +30,10 @@ fn json_kind(v: &Value) -> &'static str {
 }
 
 fn go_type_name(t: &str) -> String {
+    if let Some((key, elem)) = map_types(t) {
+        let pointers = elem.len() - elem.trim_start_matches('*').len();
+        return format!("map[{key}]{}{}", &elem[..pointers], go_type_name(elem));
+    }
     let base = t.trim_start_matches('*');
     if base.contains('.')
         || base.starts_with("[]")
@@ -56,7 +60,12 @@ fn check_document(v: &Value, pointer: &str) -> Result<(), String> {
         }
         Value::Object(o) => {
             return match o.get("uri") {
-                Some(Value::String(uri)) if !uri.is_empty() => Ok(()),
+                // proto.go: the uri decodes as an lsproto.DocumentUri (its normalization and validation).
+                Some(Value::String(uri)) if !uri.is_empty() => {
+                    tsrs_lsproto::DocumentUri::from_json_string(uri).map(|_| ()).map_err(|err| {
+                        format!("cannot unmarshal into Go lsproto.DocumentUri within \"{pointer}\": {err}")
+                    })
+                }
                 Some(_) => Err(format!(
                     "cannot unmarshal into Go api.DocumentIdentifier within \"{pointer}\": DocumentIdentifier: uri must be a non-empty string"
                 )),
@@ -95,6 +104,10 @@ fn int_ok(v: &Value, lexeme: Option<&str>, range: IntRange) -> bool {
         None => None,
     };
     let Some(n) = exact else { return false };
+    int_in_range(n, range)
+}
+
+fn int_in_range(n: i128, range: IntRange) -> bool {
     match range {
         IntRange::I32 => (i32::MIN as i128..=i32::MAX as i128).contains(&n),
         IntRange::I64 => (i64::MIN as i128..=i64::MAX as i128).contains(&n),
@@ -126,7 +139,7 @@ fn field_elem(kind: FieldKind) -> Option<Elem> {
         FieldKind::Bool => Elem::Bool,
         FieldKind::Object => Elem::Object,
         FieldKind::Any => Elem::Any,
-        FieldKind::Doc | FieldKind::DocList | FieldKind::Array => return None,
+        FieldKind::Doc | FieldKind::DocList | FieldKind::Array | FieldKind::Map => return None,
     })
 }
 
@@ -217,7 +230,29 @@ fn check_synthetic_id(v: &Value, pointer: &str) -> Result<(), String> {
     }
 }
 
+/// The key and element types of a Go map type (`map[int]*PrintEmitNode`).
+fn map_types(go_type: &str) -> Option<(&str, &str)> {
+    go_type.strip_prefix("map[")?.split_once(']')
+}
+
+/// A JSON object member name decoded into a Go integer map key by encoding/json/v2: a decimal integer without `+`,
+/// leading zeros, fraction or exponent (`-0` is 0), within the key type's range.
+fn int_map_key(name: &str, range: IntRange) -> Result<i128, &'static str> {
+    let digits = name.strip_prefix('-').unwrap_or(name);
+    if digits.is_empty()
+        || !digits.bytes().all(|b| b.is_ascii_digit())
+        || digits.len() > 1 && digits.starts_with('0')
+    {
+        return Err("invalid syntax");
+    }
+    match name.parse::<i128>() {
+        Ok(n) if int_in_range(n, range) => Ok(n),
+        _ => Err("value out of range"),
+    }
+}
+
 fn base_type(go_type: &str) -> &str {
+    let go_type = map_types(go_type).map_or(go_type, |(_, elem)| elem);
     if !go_type.starts_with(['*', '[']) {
         return go_type;
     }
@@ -275,7 +310,8 @@ fn check_external_integers(
     lexemes: &FxHashMap<String, String>,
 ) -> Result<(), String> {
     let fields: Vec<(&str, u32)> = match base_type(go_type) {
-        "core.CompilerOptions" => tsrs_tsoptions::gojson::compiler_options_integer_fields(),
+        "core.CompilerOptions" => return check_compiler_options(o, pointer, lexemes),
+        "tsoptions.RawCompilerOptions" => tsrs_tsoptions::gojson::compiler_options_integer_fields(),
         "core.BuildOptions" => tsrs_tsoptions::gojson::BUILD_OPTIONS_INTEGER_FIELDS.to_vec(),
         _ => return Ok(()),
     };
@@ -300,6 +336,150 @@ fn check_external_integers(
     Ok(())
 }
 
+/// The core.CompilerOptions fields (`options_generated.go`) other than the Tristate ones, whose decoder accepts
+/// any JSON value, with their Go types.
+pub static COMPILER_OPTIONS_FIELDS: &[(&str, &str)] = &[
+    ("customConditions", "[]string"),
+    ("declarationDir", "tspath.RootedDirectoryPath"),
+    ("ignoreDeprecations", "string"),
+    ("jsx", "core.JsxEmit"),
+    ("jsxFactory", "string"),
+    ("jsxFragmentFactory", "string"),
+    ("jsxImportSource", "string"),
+    ("lib", "[]string"),
+    ("locale", "string"),
+    ("mapRoot", "tspath.SourceMapLocation"),
+    ("module", "core.ModuleKind"),
+    ("moduleResolution", "core.ModuleResolutionKind"),
+    ("moduleSuffixes", "[]string"),
+    ("moduleDetection", "core.ModuleDetectionKind"),
+    ("newLine", "core.NewLineKind"),
+    ("outDir", "tspath.RootedDirectoryPath"),
+    ("paths", "collections.OrderedMap[string,[]string]"),
+    ("plugins", "[]core.PluginImport"),
+    ("project", "tspath.RootedPath"),
+    ("reactNamespace", "string"),
+    ("rootDir", "tspath.RootedDirectoryPath"),
+    ("rootDirs", "[]tspath.RootedDirectoryPath"),
+    ("sourceRoot", "tspath.SourceMapLocation"),
+    ("target", "core.ScriptTarget"),
+    ("tsBuildInfoFile", "tspath.RootedFilePath"),
+    ("typeRoots", "[]tspath.RootedDirectoryPath"),
+    ("types", "[]string"),
+    ("maxNodeModuleJsDepth", "int"),
+    ("baseUrl", "tspath.RootedDirectoryPath"),
+    ("outFile", "tspath.RootedFilePath"),
+    ("configFilePath", "tspath.RootedFilePath"),
+    ("pathsBasePath", "tspath.RootedDirectoryPath"),
+    ("generateCpuProfile", "tspath.RootedFilePath"),
+    ("generateTrace", "tspath.RootedDirectoryPath"),
+    ("pprofDir", "tspath.RootedDirectoryPath"),
+    ("checkers", "int"),
+];
+
+/// core.CompilerOptions (decoded by `gojson` from the parsed value), as encoding/json/v2 decodes it: members in
+/// document order, unknown names ignored, `null` the zero value, and the first value of the wrong JSON kind, or an
+/// integer that is not plain syntax within the Go type's range, reported with the field's Go type.
+fn check_compiler_options(
+    o: &JsonMap,
+    pointer: &str,
+    lexemes: &FxHashMap<String, String>,
+) -> Result<(), String> {
+    let mismatch = |v: &Value, p: &str, go_type: &str| {
+        Err(format!("cannot unmarshal JSON {} into Go {go_type} within \"{p}\"", json_kind(v)))
+    };
+    let string = |v: &Value, p: &str, go_type: &str| match v {
+        Value::Null | Value::String(_) => Ok(()),
+        _ => mismatch(v, p, go_type),
+    };
+    let strings = |v: &Value, p: &str, go_type: &str| match v {
+        Value::Null => Ok(()),
+        Value::Array(items) => items
+            .iter()
+            .enumerate()
+            .try_for_each(|(i, item)| string(item, &format!("{p}/{i}"), &go_type[2..])),
+        _ => mismatch(v, p, go_type),
+    };
+    for (name, v) in o {
+        let Some(&(_, go_type)) = COMPILER_OPTIONS_FIELDS.iter().find(|(field, _)| *field == name)
+        else {
+            continue;
+        };
+        let p = format!("{pointer}/{}", token(name));
+        match go_type {
+            "[]string" | "[]tspath.RootedDirectoryPath" => strings(v, &p, go_type)?,
+            "tspath.SourceMapLocation" => {
+                if !matches!(v, Value::Null | Value::String(_)) {
+                    return Err(format!(
+                        "cannot unmarshal JSON {} into Go {go_type} within \"{p}\": JSON value must be string type",
+                        json_kind(v)
+                    ));
+                }
+            }
+            "int"
+            | "core.JsxEmit"
+            | "core.ModuleKind"
+            | "core.ModuleResolutionKind"
+            | "core.ModuleDetectionKind"
+            | "core.NewLineKind"
+            | "core.ScriptTarget" => {
+                let Value::Number(n) = v else {
+                    if matches!(v, Value::Null) {
+                        continue;
+                    }
+                    return mismatch(v, &p, go_type);
+                };
+                let range = if go_type == "int" { IntRange::I64 } else { IntRange::I32 };
+                let lexeme = lexemes.get(&p);
+                if int_ok(v, lexeme.map(String::as_str), range) {
+                    continue;
+                }
+                let text = lexeme.cloned().unwrap_or_else(|| format!("{}", *n as i128));
+                let reason = if text.contains(['.', 'e', 'E']) {
+                    "invalid syntax"
+                } else {
+                    "value out of range"
+                };
+                return Err(format!(
+                    "cannot unmarshal JSON number {text} into Go {go_type} within \"{p}\": {reason}"
+                ));
+            }
+            "collections.OrderedMap[string,[]string]" => match v {
+                Value::Null => {}
+                Value::Object(entries) => {
+                    for (key, value) in entries {
+                        strings(value, &format!("{p}/{}", token(key)), "[]string")?;
+                    }
+                }
+                _ => {
+                    return Err(format!(
+                        "cannot unmarshal into Go {go_type} within \"{p}\": cannot unmarshal non-object JSON value into Map"
+                    ));
+                }
+            },
+            "[]core.PluginImport" => match v {
+                Value::Null => {}
+                Value::Array(items) => {
+                    for (i, item) in items.iter().enumerate() {
+                        match item {
+                            Value::Null => {}
+                            Value::Object(plugin) => {
+                                if let Some(name) = plugin.get("name") {
+                                    string(name, &format!("{p}/{i}/name"), "string")?;
+                                }
+                            }
+                            _ => return mismatch(item, &format!("{p}/{i}"), "core.PluginImport"),
+                        }
+                    }
+                }
+                _ => return mismatch(v, &p, go_type),
+            },
+            _ => string(v, &p, go_type)?,
+        }
+    }
+    Ok(())
+}
+
 /// Replaces the `*int` options decoded from `value` (a core.CompilerOptions object of the current request) with
 /// their exact literals (f64 cannot hold every Go int).
 pub(crate) fn exact_compiler_options_ints(value: &Value, options: &mut tsrs_core::CompilerOptions) {
@@ -318,16 +498,52 @@ pub(crate) fn exact_build_options_ints(value: &Value, options: &mut tsrs_core::B
     }
 }
 
+/// The members of requestfilesystem.RequestFileSystem between `kind` and `files`, checked as fields: `snapshot`
+/// and the nested `fileSystem`, which is checked like the outer one.
+static REQUEST_FILE_SYSTEM_FIELDS: [FieldSpec; 2] = [
+    FieldSpec {
+        name: "snapshot",
+        go_type: "uint64",
+        kind: FieldKind::U64,
+        nullable: false,
+        elem: None,
+    },
+    FieldSpec {
+        name: "fileSystem",
+        go_type: "requestfilesystem.RequestFileSystem",
+        kind: FieldKind::Object,
+        nullable: true,
+        elem: None,
+    },
+];
+
 /// requestfilesystem.RequestFileSystem (decoded by `requestfs.rs` from the parsed value): Go decodes the whole
 /// struct first, so a wrong JSON kind anywhere in it is an invalid request. `null` is the zero value (a null
 /// file content is "", a null path element is ""), as in Go.
-fn check_request_file_system(go_type: &str, o: &JsonMap, pointer: &str) -> Result<(), String> {
+fn check_request_file_system(
+    go_type: &str,
+    o: &JsonMap,
+    pointer: &mut Pointer,
+    lexemes: &FxHashMap<String, String>,
+) -> Result<(), String> {
     if base_type(go_type) != "requestfilesystem.RequestFileSystem" {
         return Ok(());
     }
     let err = |v: &Value, p: &str, t: &str| {
         Err(format!("cannot unmarshal JSON {} into Go {t} within \"{p}\"", json_kind(v)))
     };
+    if let Some(v) = o.get("kind").filter(|v| !matches!(v, Value::Null | Value::String(_))) {
+        return err(v, &format!("{pointer}/kind"), "requestfilesystem.Kind");
+    }
+    for spec in &REQUEST_FILE_SYSTEM_FIELDS {
+        if let Some(v) = o.get(spec.name) {
+            let len = pointer.len();
+            pointer.push_key(spec.name);
+            check_field(spec, v, pointer, lexemes)?;
+            pointer.truncate(len);
+        }
+    }
+    let pointer = pointer.as_str();
     let strings = |v: &Value, p: &str| -> Result<(), String> {
         match v {
             Value::Null => Ok(()),
@@ -360,9 +576,6 @@ fn check_request_file_system(go_type: &str, o: &JsonMap, pointer: &str) -> Resul
             Some(v) => err(v, &p, go),
         }
     };
-    if let Some(v) = o.get("kind").filter(|v| !matches!(v, Value::Null | Value::String(_))) {
-        return err(v, &format!("{pointer}/kind"), "requestfilesystem.Kind");
-    }
     map("files", "map[string]string", &|v, p| {
         if matches!(v, Value::String(_)) { Ok(()) } else { err(v, p, "string") }
     })?;
@@ -435,7 +648,7 @@ fn check_field(
         if let Value::Object(o) = v {
             check_struct(spec.go_type, o, pointer, lexemes)?;
             check_external_integers(spec.go_type, o, pointer.as_str(), lexemes)?;
-            check_request_file_system(spec.go_type, o, pointer.as_str())?;
+            check_request_file_system(spec.go_type, o, pointer, lexemes)?;
         }
         return Ok(());
     }
@@ -465,6 +678,55 @@ fn check_field(
                     pointer.truncate(len);
                     pointer.push_index(i);
                     // A null element is the element type's zero value (or nil), as for fields.
+                    if !matches!(item, Value::Null)
+                        && !check_scalar(
+                            elem,
+                            item,
+                            lexemes.get(pointer.as_str()).map(String::as_str),
+                        )
+                    {
+                        return Err(mismatch(item, pointer.as_str(), elem_type));
+                    }
+                    if let Value::Object(o) = item {
+                        check_struct(elem_type, o, pointer, lexemes)?;
+                    }
+                }
+                pointer.truncate(len);
+                Ok(())
+            }
+            _ => Err(mismatch(v, pointer.as_str(), spec.go_type)),
+        },
+        // Members in document order, as Go decodes them: the name as an integer key (one that equals an earlier
+        // key is a duplicate name), then the value as an element.
+        FieldKind::Map => match v {
+            Value::Object(members) => {
+                let (key_type, elem_type) = map_types(spec.go_type).expect("a map type");
+                let range = match key_type {
+                    "int" => IntRange::I64,
+                    _ => unreachable!("map key type {key_type}"),
+                };
+                let elem = spec.elem.unwrap_or(Elem::Any);
+                let mut keys = FxHashSet::default();
+                let len = pointer.len();
+                for (name, item) in members {
+                    pointer.truncate(len);
+                    let key = match int_map_key(name, range) {
+                        Ok(key) => key,
+                        Err(reason) => {
+                            pointer.push_key(name);
+                            return Err(format!(
+                                "cannot unmarshal JSON string {} into Go {key_type} within \"{pointer}\": {reason}",
+                                tsrs_core::json::marshal_string(name)
+                            ));
+                        }
+                    };
+                    if !keys.insert(key) {
+                        return Err(format!(
+                            "jsontext: duplicate object member name {} within \"{pointer}\"",
+                            tsrs_core::json::marshal_string(name)
+                        ));
+                    }
+                    pointer.push_key(name);
                     if !matches!(item, Value::Null)
                         && !check_scalar(
                             elem,
@@ -655,7 +917,9 @@ pub(crate) fn predecode(
         return Ok(lexemes);
     }
     check_params(method, o, &mut Pointer::new(true), &lexemes).map_err(|e| {
-        ApiError::invalid_request(format!("failed to unmarshal *api.{go_type}: json: {e}"))
+        // A duplicate map key is a jsontext (syntactic) error in Go, like a duplicate member name.
+        let e = if e.starts_with("jsontext: ") { e } else { format!("json: {e}") };
+        ApiError::invalid_request(format!("failed to unmarshal *api.{go_type}: {e}"))
     })?;
     Ok(lexemes)
 }

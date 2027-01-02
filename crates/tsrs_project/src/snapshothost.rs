@@ -35,7 +35,7 @@ pub struct SnapshotHost {
 
     pub parse_cache: Arc<ParseCache>,
     pub content_mapped_parse_cache: Arc<ContentMappedParseCache>,
-    pub(crate) extended_config_cache: Arc<ExtendedConfigCache>,
+    pub extended_config_cache: Arc<ExtendedConfigCache>,
     pub program_counter: ProgramCounter,
     pub(crate) content_mapper_host: Option<Arc<dyn tsrs_contentmapper::Host>>,
 

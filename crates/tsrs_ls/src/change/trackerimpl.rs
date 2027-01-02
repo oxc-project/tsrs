@@ -244,7 +244,12 @@ impl Tracker {
         pos: u32,
         options: &NodeOptions,
     ) -> String {
-        let (text, source_file_like) = self.get_nonformatted_text(node_in, target_source_file);
+        let (text, node_out) = self.get_nonformatted_text(node_in, target_source_file);
+        let format_file = printer::create_synthetic_source_file(
+            &self.node_factory,
+            &text,
+            target_source_file.parse_options().clone(),
+        );
         // !!! if (validate) validate(node, text);
         let format_options =
             get_format_code_settings_for_writing(self.format_settings.clone(), target_source_file);
@@ -271,8 +276,8 @@ impl Tracker {
 
         let changes = format::format_node_given_indentation(
             &format_context(&self.ctx),
-            source_file_like,
-            source_file_like.as_source_file_p(),
+            node_out,
+            format_file,
             target_source_file.language_variant(),
             initial_indentation,
             delta,
@@ -286,25 +291,14 @@ impl Tracker {
         node: P<Node>,
         source_file: P<SourceFile>,
     ) -> (String, P<Node>) {
-        let (text, node_out) = printer::print_and_position_node(
+        printer::print_and_position_node(
             &self.node_factory,
             node,
             Some(source_file),
             &self.new_line,
             usize::try_from(self.format_settings.indent_size).unwrap_or(0),
             Some(self.emit_context),
-        );
-        let source_file_like = printer::create_synthetic_source_file(
-            &self.node_factory,
-            node_out,
-            &text,
-            ast::SourceFileParseOptions {
-                file_name: source_file.file_name().to_string(),
-                path: source_file.path().clone(),
-                ..Default::default()
-            },
-        );
-        (text, source_file_like.as_node())
+        )
     }
 
     // trackerimpl.go:308

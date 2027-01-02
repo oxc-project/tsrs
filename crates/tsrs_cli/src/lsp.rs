@@ -6,8 +6,10 @@ use std::time::Duration;
 use tsrs_core::context::{CancelFunc, Context};
 use tsrs_vfs::{FS, bundled, osvfs};
 
-// lsp.go:20
-pub fn run_lsp(args: &[String]) -> i32 {
+use crate::platform;
+
+// lsp.go:18
+pub fn run_lsp(ctx: &Context, args: &[String]) -> i32 {
     let mut flag = FlagSet::new("lsp");
     flag.bool("stdio", "use stdio for communication");
     flag.string("pprofDir", "Generate pprof CPU/memory profiles to the given directory.");
@@ -36,16 +38,12 @@ pub fn run_lsp(args: &[String]) -> i32 {
     let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(osvfs::fs()));
     let default_library_path = bundled::default_lib_path();
     let typings_location = osvfs::get_global_typings_cache_location();
-
-    // signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM); main started catching the signals.
-    let (ctx, stop) = Context::background().with_cancel();
-    let on_signal = stop.clone();
-    crate::signals::on_interrupt(move || on_signal.call());
-
-    let cwd = match osvfs::getwd() {
+    let cwd = match platform::get_current_directory() {
         Ok(cwd) => cwd,
         Err(err) => panic!("{}", err),
     };
+
+    let (ctx, stop) = ctx.with_cancel();
 
     let s = tsrs_lsp::new_server(tsrs_lsp::ServerOptions {
         in_: tsrs_lsp::to_reader(std::io::stdin()),
@@ -56,19 +54,8 @@ pub fn run_lsp(args: &[String]) -> i32 {
         default_library_path,
         typings_location,
         parse_cache: None,
-        npm_install: Some(Arc::new(|cwd: &str, args: &[String]| {
-            let output = std::process::Command::new("npm")
-                .args(args)
-                .current_dir(cwd)
-                .stderr(std::process::Stdio::piped())
-                .output();
-            match output {
-                Ok(output) if output.status.success() => Ok(output.stdout),
-                Ok(output) => Err(format!("exit status {}", output.status.code().unwrap_or(-1))),
-                Err(err) => Err(err.to_string()),
-            }
-        })),
-        spawn: Some(Arc::new(tsrs_contentmapper::spawn_process)),
+        npm_install: Some(platform::get_npm_install()),
+        spawn: Some(platform::get_lsp_spawn()),
         progress_delay: Duration::from_millis(250),
         set_parent_process_id: new_parent_process_watchdog(&ctx, &stop, client_process_id),
     });
@@ -135,11 +122,6 @@ fn start_parent_process_watchdog(ctx: &Context, stop: &CancelFunc, parent_pid: i
 #[cfg(unix)]
 const PROCESS_ALIVE_SUPPORTED: bool = true;
 
-#[cfg(unix)]
-unsafe extern "C" {
-    fn kill(pid: i32, sig: i32) -> i32;
-}
-
 // isprocessalive_unix.go:18
 // isProcessAlive checks if a process with the given PID is still running.
 // On Unix, FindProcess always succeeds, so we send signal 0 to probe the
@@ -148,13 +130,12 @@ unsafe extern "C" {
 // other error indicates the process is gone.
 #[cfg(unix)]
 fn is_process_alive(pid: i64) -> bool {
-    const EPERM: i32 = 1;
-    let Ok(pid) = i32::try_from(pid) else {
+    let Some(pid) =
+        i32::try_from(pid).ok().filter(|&pid| pid > 0).and_then(rustix::process::Pid::from_raw)
+    else {
         return false;
     };
-    // SAFETY: kill(2) with signal 0 only checks for the existence of the process and sends nothing.
-    let rc = unsafe { kill(pid, 0) };
-    rc == 0 || std::io::Error::last_os_error().raw_os_error() == Some(EPERM)
+    matches!(rustix::process::test_kill_process(pid), Ok(()) | Err(rustix::io::Errno::PERM))
 }
 
 // isprocessalive_other.go (the Windows variant, isprocessalive_windows.go, is not ported).

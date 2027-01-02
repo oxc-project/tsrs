@@ -4,39 +4,34 @@
 #[global_allocator]
 static GLOBAL: mimalloc_safe::MiMalloc = mimalloc_safe::MiMalloc;
 
+#[cfg(not(any(feature = "system-alloc", miri)))]
+tsrs_core::install_mimalloc_heap_policy!(upgrade);
+
 use tsrs_cli::{api, lsp, signals};
 use tsrs_execute::{execute, sys, tsc};
+
+/// Replaces musl's, for the whole binary. Defined here because a library's symbol can lose to the one in libc.a.
+///
+/// # Safety
+///
+/// `tsrs_cli::memmove::memmove`'s.
+#[cfg(all(target_arch = "aarch64", target_env = "musl"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn memmove(
+    dest: *mut std::ffi::c_void,
+    src: *const std::ffi::c_void,
+    n: usize,
+) -> *mut std::ffi::c_void {
+    // SAFETY: the caller's.
+    unsafe { tsrs_cli::memmove::memmove(dest, src, n) }
+}
 
 // TSRS_MEM_SPLIT (tsrs_core::memsplit): mimalloc's view of its heap, every page of every thread.
 #[cfg(not(feature = "system-alloc"))]
 fn mimalloc_heap_stats() -> tsrs_core::memsplit::HeapStats {
-    #[repr(C)]
-    struct HeapArea {
-        blocks: *mut std::ffi::c_void,
-        reserved: usize,
-        committed: usize,
-        used: usize,
-        block_size: usize,
-        full_block_size: usize,
-        reserved1: *mut std::ffi::c_void,
-    }
-    unsafe extern "C" {
-        fn mi_heap_visit_blocks(
-            heap: *mut std::ffi::c_void,
-            visit_blocks: bool,
-            visitor: extern "C" fn(
-                *const std::ffi::c_void,
-                *const HeapArea,
-                *mut std::ffi::c_void,
-                usize,
-                *mut std::ffi::c_void,
-            ) -> bool,
-            arg: *mut std::ffi::c_void,
-        ) -> bool;
-    }
     extern "C" fn visit(
-        _heap: *const std::ffi::c_void,
-        area: *const HeapArea,
+        _heap: *const mimalloc_safe::ffi::mi_heap_t,
+        area: *const mimalloc_safe::ffi::mi_heap_area_t,
         _block: *mut std::ffi::c_void,
         _size: usize,
         arg: *mut std::ffi::c_void,
@@ -52,29 +47,35 @@ fn mimalloc_heap_stats() -> tsrs_core::memsplit::HeapStats {
             tsrs_core::memsplit::resident(start, area.blocks.addr() + area.reserved - start);
         true
     }
+    unsafe extern "C" {
+        fn mi_heap_main() -> *const mimalloc_safe::ffi::mi_heap_t;
+    }
     let mut stats = tsrs_core::memsplit::HeapStats::default();
-    // SAFETY: a null heap is the main heap; the visitor only reads the areas. The callers' other threads are parked.
-    unsafe { mi_heap_visit_blocks(std::ptr::null_mut(), false, visit, (&raw mut stats).cast()) };
+    // mimalloc v3 rejects a null heap here, so the main heap is named explicitly.
+    // SAFETY: `mi_heap_main` is the live main heap; the visitor only reads areas, and other threads are parked.
+    unsafe {
+        mimalloc_safe::ffi::mi_heap_visit_blocks(
+            mi_heap_main(),
+            false,
+            Some(visit),
+            (&raw mut stats).cast(),
+        );
+    }
     stats
 }
 
 #[cfg(not(feature = "system-alloc"))]
 fn mimalloc_collect(force: bool) {
-    unsafe extern "C" {
-        fn mi_collect(force: bool);
-    }
     // SAFETY: collects the calling thread's heap; no arguments to get wrong.
     #[cfg(not(miri))]
     unsafe {
-        mi_collect(force);
+        mimalloc_safe::ffi::mi_collect(force);
     };
     #[cfg(miri)]
     let _ = force;
 }
 
 fn main() -> std::process::ExitCode {
-    #[cfg(all(target_os = "linux", not(any(feature = "system-alloc", miri))))]
-    tsrs_core::allocator::init_mimalloc();
     // `std::env::args()` panics on an argument that isn't UTF-8. tsgo keeps the bytes and its diagnostics format them
     // with `strings.ToValidUTF8`, so converting the same way up front prints the same text.
     let args: Vec<String> = std::env::args_os()
@@ -84,47 +85,54 @@ fn main() -> std::process::ExitCode {
     // `--lint` is the type-aware linter that oxlint runs (`tsrs-lint`, tools/tsgolint/README.md). It returns before
     // any compiler command-line setup, so it runs exactly as the `tsrs-lint` binary does.
     if args.first().map(String::as_str) == Some("--lint") {
+        #[cfg(all(target_os = "linux", not(any(feature = "system-alloc", miri))))]
+        tsrs_core::allocator::restart_lint_with_huge_heap_pages();
         return std::process::ExitCode::from(tsrs_lint::cli::main(args[1..].to_vec()) as u8);
     }
     #[cfg(not(feature = "system-alloc"))]
     tsrs_core::memsplit::set_heap_hooks(mimalloc_heap_stats, mimalloc_collect);
-    // main.go:21: `--lsp` runs the language server (its threads have their own stacks); `--api` runs the
-    // native API server (docs/NODE_API.md).
-    if args.first().map(String::as_str) == Some("--lsp") {
-        signals::notify_interrupts();
-        return std::process::ExitCode::from(lsp::run_lsp(&args[1..]) as u8);
+    // main.go runMain: every command runs under signals::run_with_signals.
+    signals::notify_interrupts();
+    // main.go:65: `--lsp` runs the language server (its threads have their own stacks); `--api` runs the
+    // native API server (docs/NODE_API.md). Type checking recurses deeply, so each command runs on a thread with a
+    // large stack (Go's goroutine stacks grow on demand). Long-lived `--lsp` and `--api` servers never register the
+    // huge-heap-page upgrade hook, so their heap stays on 4 KiB pages.
+    let command = args.first().map(String::as_str);
+    if matches!(command, Some("--lsp" | "--api")) {
+        // TSRS_MEM_SPLIT: a server's request threads allocate at any time, so no program reports.
+        tsrs_core::memsplit::set_concurrent_programs(true);
     }
-    if args.first().map(String::as_str) == Some("--api") {
-        // Checking recurses deeply; serve requests on a large stack like the command line below.
-        let rest = args[1..].to_vec();
-        signals::notify_interrupts();
-        let status = std::thread::Builder::new()
-            .stack_size(512 << 20)
-            .spawn(move || api::run_api(&rest))
-            .unwrap()
-            .join()
-            .unwrap_or(1);
-        return std::process::ExitCode::from(status as u8);
+    match command {
+        // A panic ends the language server with Rust's panic status, as when it ran on the main thread.
+        Some("--lsp") => {
+            let status =
+                signals::run_with_signals(512 << 20, 101, move |ctx| lsp::run_lsp(ctx, &args[1..]));
+            return std::process::ExitCode::from(status as u8);
+        }
+        Some("--api") => {
+            let status =
+                signals::run_with_signals(512 << 20, 1, move |ctx| api::run_api(ctx, &args[1..]));
+            return std::process::ExitCode::from(status as u8);
+        }
+        _ => {}
     }
-    // Type checking recurses deeply; run on a thread with a large stack
-    // (Go's goroutine stacks grow on demand).
-    let status = std::thread::Builder::new()
-        .name("tsrs".to_string())
-        .stack_size(512 << 20)
-        .spawn(move || {
+    #[cfg(not(any(feature = "system-alloc", miri)))]
+    register_mimalloc_heap_policy();
+    let status =
+        signals::run_with_signals(512 << 20, tsc::ExitStatus::NotImplemented as i32, move |ctx| {
             let sys: &'static sys::OsSys = Box::leak(Box::new(sys::new_system()));
-            let result = execute::command_line(sys, args);
+            let result = execute::command_line(ctx, sys, args);
             tsc::System::flush(sys);
             tsrs_compiler::dump_site_counts();
-            result.status
-        })
-        .unwrap()
-        .join()
-        .unwrap_or(tsc::ExitStatus::NotImplemented);
+            result.status as i32
+        });
     // TSRS_UNION_CACHE_STATS / TSRS_UNION_CACHE=shadow: the union front cache's totals.
     tsrs_compiler::Checker::union_cache_finish();
     // TSRS_INFER_MEMO_STATS / TSRS_INFER_MEMO=shadow: the inference memo's totals.
     tsrs_compiler::Checker::infer_memo_finish();
+    tsrs_compiler::Checker::keyof_memo_finish();
+    // TSRS_SHARED_RESULTS_STATS / TSRS_SHARED_RESULTS=shadow: the shared-results prototype's totals.
+    tsrs_compiler::Checker::shared_results_finish();
     tsrs_core::memsplit::report("exit");
     let _ = std::io::Write::flush(&mut std::io::stdout());
     let _ = std::io::Write::flush(&mut std::io::stderr());

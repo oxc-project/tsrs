@@ -31,7 +31,8 @@ pub enum NodeData {
     BinaryExpression(&'static BinaryExpression),
     SourceFile(&'static SourceFile),
     // … one variant per Go node data struct (not per Kind: ForInOrOfStatement serves ForIn/ForOf,
-    // CaseOrDefaultClause serves Case/Default, TypeAliasDeclaration serves JSTypeAliasDeclaration, …)
+    // BindingPattern serves ArrayBindingPattern/ObjectBindingPattern, TypeAliasDeclaration serves
+    // JSTypeAliasDeclaration, …)
     FlowSwitchClauseData(&'static FlowSwitchClauseData),
     FlowReduceLabelData(&'static FlowReduceLabelData),
 }
@@ -84,8 +85,8 @@ Methods on `Node` (all `&self`), hand-written in `ast.rs` unless noted:
     `raw_text() -> &'static str`, `is_type_only()`, `can_have_statements()`, `is_jsdoc()`,
     `contains(Option<P<Node>>) -> bool`, `iter_children() -> Vec<P<Node>>`
   - `jsdoc(file: Option<&'static SourceFile>) -> &'static [P<Node>]`, `eager_jsdoc(file)`
-- Base-struct accessors (generated) return `Option<&'static XxxBase>`: `declaration_data()`,
-  `exportable_data()`, `locals_container_data()`, `function_like_data()`, `class_like_data()`,
+- Base-struct accessors (generated) return `Option<&'static XxxBase>`: `case_or_default_clause_data()`,
+  `declaration_data()`, `exportable_data()`, `locals_container_data()`, `function_like_data()`, `class_like_data()`,
   `body_data()`, `literal_like_data()`, `template_literal_like_data()`. The flow node is read and written only through
   the node-level accessors above: `Identifier` (hand-written, `identifier.rs`) packs its flow node and its text into
   one word. A parser identifier keeps only its text's length and its file's text index (`register_source_text`;
@@ -125,10 +126,8 @@ Field types:
   optional, **or** the Go parser was observed to leave it nil (oracle `tools/oracle/nilfields` over the
   whole test corpus + lib files, parsed as .ts/.tsx/.js; input file `tools/gen-ast/nilable-fields.json`),
   or it is constructed nil by the reparser/checker. Fields widened this way (not optional in ast.json):
-  `ArrowFunction.equals_greater_than_token` (the node builder passes nil), `CaseOrDefaultClause.expression`, `ExportAssignment.type_`, `FunctionLikeBase.parameters`,
-  `ImportAttribute.name`, `JSDocSeeTag.name_expression`, `JSDocTemplateTag.constraint`, `PropertyAssignment.type_`,
-  `PropertySignatureDeclaration.{type_, initializer}`, `ShorthandPropertyAssignment.type_`,
-  `TaggedTemplateExpression.question_dot_token`, `TypeAliasDeclaration.type_`.
+  `ArrowFunction.equals_greater_than_token` (the factory takes nil, as Go's does, and then creates the `=>` token),
+  `FunctionLikeBase.parameters`, `ImportAttribute.name`, `TypeAliasDeclaration.type_`.
 - Child list: `P<NodeList>` / `Option<P<NodeList>>`. Modifiers: `Option<P<ModifierList>>`.
 - Raw lists (Go `[]*Node`, `[]string`): `&'static [P<Node>]`, `&'static [&'static str]`.
 - Strings: `&'static str`. Kinds (e.g. `operator`, `token`, `keyword`, `phase_modifier`): `Kind`
@@ -268,9 +267,9 @@ methods: `visit_node`, `visit_nodes` (NodeList), `visit_modifiers`, `visit_embed
 `visit_slice`, `visit_each_child`, `visit_source_file`; `new_node_visitor(visit, Option<NodeFactory>, hooks)`.
 The visitor owns a factory handle: to share an existing factory (Go passes the same pointer), pass `Some(f.clone())`.
 `NodeVisitor` is `Clone` (it carries no state besides the callback, factory and hooks, so a copy behaves like Go's
-shared pointer). When a visitor returns nil for a non-optional child, Go's `VisitEachChild` stores the nil; the Rust
-`visit_each_child` keeps the original child (`required_child`), which only matters for traversals whose result is
-discarded (the declaration transformer's side-effect visitors).
+shared pointer). As in Go (`requiredChild`), `visit_each_child` panics when visiting a non-nil required
+(non-optional) child returns nil: `required_child` for children whose Rust field is not optional,
+`required_nilable_child` for the required children Go leaves nil in some trees (`tools/gen-ast/nilable-fields.json`).
 
 ## Symbols
 

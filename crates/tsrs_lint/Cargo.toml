@@ -1,6 +1,6 @@
 [package]
 name = "tsrs_lint"
-version = "7.1.0-beta.tsrs6"
+version = "7.1.2"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -15,6 +15,10 @@ description = "Type-aware JavaScript and TypeScript linting with tsrs"
 [lints]
 workspace = true
 
+[features]
+default = ["mimalloc"]
+mimalloc = ["dep:mimalloc-safe"]
+
 [dependencies]
 tsrs_core.workspace = true
 tsrs_api_transport.workspace = true
@@ -24,17 +28,27 @@ tsrs_checker.workspace = true
 tsrs_compiler.workspace = true
 tsrs_contentmapper.workspace = true
 tsrs_diagnostics.workspace = true
+tsrs_incremental.workspace = true
+tsrs_module.workspace = true
+tsrs_parser.workspace = true
 tsrs_scanner.workspace = true
 tsrs_spanmap.workspace = true
 tsrs_tsoptions.workspace = true
 tsrs_vfs.workspace = true
+rayon.workspace = true
 rustc-hash.workspace = true
+xxhash-rust.workspace = true
 regex = "1"
 regress = "0.12.0"
 
 # Only the `tsrs-lint` binary uses mimalloc, and its C sources do not build for WebAssembly.
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-mimalloc-safe.workspace = true
+mimalloc-safe = { workspace = true, optional = true }
+
+# mimalloc builds with -march=armv8.1-a on arm64 by default, whose LSE atomics crash with SIGILL on ARMv8.0 CPUs such as
+# the Raspberry Pi 4 (issue #1457). tsrs_cli depends on this crate, so the feature also applies to the `tsrs` binary.
+[target.'cfg(all(target_os = "linux", target_arch = "aarch64"))'.dependencies]
+mimalloc-safe = { workspace = true, optional = true, features = ["no_opt_arch"] }
 
 [[bin]]
 name = "tsrs-lint"

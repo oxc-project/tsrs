@@ -17,10 +17,10 @@ pub trait Client: Send + Sync {
         watchers: Vec<lsproto::FileSystemWatcher>,
     ) -> Result<(), lsproto::Error>;
     fn unwatch_files(&self, ctx: &Context, id: WatcherID) -> Result<(), lsproto::Error>;
-    fn register_content_mapper_extensions(
+    fn register_content_mapper_selectors(
         &self,
         ctx: &Context,
-        extensions: Vec<String>,
+        selectors: Vec<ContentMapperSelector>,
     ) -> Result<(), lsproto::Error>;
     fn refresh_diagnostics(&self, ctx: &Context) -> Result<(), lsproto::Error>;
     fn publish_diagnostics(
@@ -42,4 +42,17 @@ pub trait Client: Send + Sync {
     fn set_locale(&self, locale: &str);
     // GetLocale returns the current display locale for diagnostic messages.
     fn get_locale(&self) -> Locale;
+}
+
+// client.go:31 (Go's `compareContentMapperSelectors` is the derived `Ord`: base, then pattern, then extension.)
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ContentMapperSelector {
+    pub base: String, // Empty for workspace-independent patterns.
+    pub pattern: String,
+    pub extension: String, // Used for conservative file-operation filters.
+}
+
+// client.go:37
+pub fn content_mapper_extension_pattern(extension: &str) -> String {
+    format!("**/*{extension}")
 }

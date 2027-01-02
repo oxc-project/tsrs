@@ -1,0 +1,3 @@
+wrap-reads-base.ts(5,31): error TS5115: Instantiations of the following types appear infinitely circular: 'Box', 'B0', 'C0'.
+wrap-reads-base.ts(7,60): error TS2339: Property 'x' does not exist on type 'L0<"b", "c">'.
+wrap-reads-base.ts(16,35): error TS2339: Property 'foo' does not exist on type 'wrap.Box'.

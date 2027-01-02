@@ -18,7 +18,7 @@ const BLOCK_ID_SIZE: u32 = tsrs_core::LINK_PAGE_SIZE as u32;
 
 // Nodes and symbols keep a 32-bit id in the AST. The high bit tags a block id; the remaining bits are its
 // offset from BLOCK_ID_OFFSET. This preserves the Go-visible 64-bit id without enlarging every AST object.
-const BLOCK_ID_TAG: u32 = 1 << 31;
+pub const BLOCK_ID_TAG: u32 = 1 << 31;
 
 /// How many reserved ids the 31 bits below the tag hold: every reserved id is below
 /// `BLOCK_ID_OFFSET + BLOCK_ID_COUNT` (`next_block_id` asserts it).
@@ -60,38 +60,60 @@ fn next_block_id(counter: &AtomicU64, block: &Cell<(u32, u32)>) -> u32 {
 impl NodeIdGenerator {
     #[inline]
     pub fn get_node_id(&self, node: P<Node>) -> NodeId {
+        NodeId(decode_id(self.get_raw_node_id(node)))
+    }
+
+    /// `get_node_id` as the stored word (`get_assigned_raw_node_id`).
+    #[inline]
+    pub fn get_raw_node_id(&self, node: P<Node>) -> u32 {
         // Relaxed: an id is immutable once assigned and publishes no other node state.
         let id = node.id.load(Ordering::Relaxed);
         if id != 0 {
-            return NodeId(decode_id(id));
+            return id;
         }
+        self.assign(node)
+    }
+
+    // Out of line: keeps the block reservation and the CAS out of every link-store lookup that inlines this.
+    #[cold]
+    #[inline(never)]
+    fn assign(&self, node: P<Node>) -> u32 {
         let candidate = next_block_id(&NEXT_NODE_BLOCK_ID, &self.block);
         // Relaxed: competing generators only choose the node's one immutable id.
-        let id = match node.id.compare_exchange(0, candidate, Ordering::Relaxed, Ordering::Relaxed)
-        {
+        match node.id.compare_exchange(0, candidate, Ordering::Relaxed, Ordering::Relaxed) {
             Ok(_) => candidate,
             Err(winner) => winner,
-        };
-        NodeId(decode_id(id))
+        }
     }
 }
 
 impl SymbolIdGenerator {
     #[inline]
     pub fn get_symbol_id(&self, symbol: P<Symbol>) -> SymbolId {
+        SymbolId(decode_id(self.get_raw_symbol_id(symbol)))
+    }
+
+    /// `get_symbol_id` as the stored word (`get_assigned_raw_symbol_id`).
+    #[inline]
+    pub fn get_raw_symbol_id(&self, symbol: P<Symbol>) -> u32 {
         // Relaxed: an id is immutable once assigned and publishes no other symbol state.
         let id = symbol.id.load(Ordering::Relaxed);
         if id != 0 {
-            return SymbolId(decode_id(id));
+            return id;
         }
+        self.assign(symbol)
+    }
+
+    // Out of line, as `NodeIdGenerator::assign`.
+    #[cold]
+    #[inline(never)]
+    fn assign(&self, symbol: P<Symbol>) -> u32 {
         let candidate = next_block_id(&NEXT_SYMBOL_BLOCK_ID, &self.block);
         // Relaxed: competing generators only choose the symbol's one immutable id.
-        let id =
-            match symbol.id.compare_exchange(0, candidate, Ordering::Relaxed, Ordering::Relaxed) {
-                Ok(_) => candidate,
-                Err(winner) => winner,
-            };
-        SymbolId(decode_id(id))
+        match symbol.id.compare_exchange(0, candidate, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => candidate,
+            Err(winner) => winner,
+        }
     }
 }
 
@@ -162,6 +184,14 @@ pub fn get_assigned_node_id(node: P<Node>) -> Option<NodeId> {
     (id != 0).then(|| NodeId(decode_id(id)))
 }
 
+/// The id word stored in the node, 0 for none: `BLOCK_ID_TAG` plus the offset from `BLOCK_ID_OFFSET` for a reserved
+/// id, the id itself otherwise. Link stores key on it without the 64-bit id.
+#[inline]
+pub fn get_assigned_raw_node_id(node: P<Node>) -> u32 {
+    // Relaxed, as in `get_node_id`.
+    node.id.load(Ordering::Relaxed)
+}
+
 #[inline(never)]
 fn assign_node_id(node: P<Node>) -> NodeId {
     // Worst case, we burn a few ids if we have to CAS.
@@ -192,6 +222,13 @@ pub fn get_symbol_id(symbol: P<Symbol>) -> SymbolId {
 pub fn get_assigned_symbol_id(symbol: P<Symbol>) -> Option<SymbolId> {
     let id = symbol.id.load(Ordering::Relaxed);
     (id != 0).then(|| SymbolId(decode_id(id)))
+}
+
+/// `get_assigned_raw_node_id` for a symbol.
+#[inline]
+pub fn get_assigned_raw_symbol_id(symbol: P<Symbol>) -> u32 {
+    // Relaxed, as in `get_symbol_id`.
+    symbol.id.load(Ordering::Relaxed)
 }
 
 #[inline(never)]
@@ -344,10 +381,38 @@ pub fn is_assignment_target(node: P<Node>) -> bool {
 
 // Returns the BinaryExpression, PrefixUnaryExpression, PostfixUnaryExpression, or ForInOrOfStatement that references
 // the given node as an assignment target
-pub fn get_assignment_target(mut node: P<Node>) -> Option<P<Node>> {
+#[inline]
+pub fn get_assignment_target(node: P<Node>) -> Option<P<Node>> {
+    let parent = node.parent()?;
+    let parent_kind = parent.kind();
+    if !matches!(
+        parent_kind,
+        Kind::BinaryExpression
+            | Kind::PrefixUnaryExpression
+            | Kind::PostfixUnaryExpression
+            | Kind::ForInStatement
+            | Kind::ForOfStatement
+            | Kind::ParenthesizedExpression
+            | Kind::ArrayLiteralExpression
+            | Kind::SpreadElement
+            | Kind::NonNullExpression
+            | Kind::SpreadAssignment
+            | Kind::ShorthandPropertyAssignment
+            | Kind::PropertyAssignment
+    ) {
+        return None;
+    }
+    get_assignment_target_slow(node, parent, parent_kind)
+}
+
+#[inline(never)]
+fn get_assignment_target_slow(
+    mut node: P<Node>,
+    mut parent: P<Node>,
+    mut parent_kind: Kind,
+) -> Option<P<Node>> {
     loop {
-        let parent = node.parent().unwrap();
-        match parent.kind() {
+        match parent_kind {
             Kind::BinaryExpression => {
                 if is_assignment_operator(parent.as_binary_expression().operator_token.kind())
                     && parent.as_binary_expression().left == node
@@ -371,7 +436,7 @@ pub fn get_assignment_target(mut node: P<Node>) -> Option<P<Node>> {
                 return None;
             }
             Kind::ForInStatement | Kind::ForOfStatement => {
-                if parent.initializer() == Some(node) {
+                if parent.as_for_in_or_of_statement().initializer == node {
                     return Some(parent);
                 }
                 return None;
@@ -399,6 +464,8 @@ pub fn get_assignment_target(mut node: P<Node>) -> Option<P<Node>> {
             }
             _ => return None,
         }
+        parent = node.parent().unwrap();
+        parent_kind = parent.kind();
     }
 }
 
@@ -615,7 +682,6 @@ fn is_left_hand_side_expression_kind(kind: Kind) -> bool {
             | Kind::ExpressionWithTypeArguments
             | Kind::MetaProperty
             | Kind::ImportKeyword
-            | Kind::MissingDeclaration
     )
 }
 
@@ -712,7 +778,6 @@ pub fn is_function_like_kind(kind: Kind) -> bool {
     match kind {
         Kind::MethodSignature
         | Kind::CallSignature
-        | Kind::JSDocSignature
         | Kind::ConstructSignature
         | Kind::IndexSignature
         | Kind::FunctionType
@@ -956,7 +1021,6 @@ pub fn is_type_node_kind(kind: Kind) -> bool {
         | Kind::UndefinedKeyword
         | Kind::NeverKeyword
         | Kind::IntrinsicKeyword
-        | Kind::ExpressionWithTypeArguments
         | Kind::JSDocAllType
         | Kind::JSDocNullableType
         | Kind::JSDocNonNullableType
@@ -1427,48 +1491,79 @@ pub fn get_root_declaration(mut node: P<Node>) -> P<Node> {
     node
 }
 
-pub fn get_combined_modifier_flags(node: P<Node>) -> ModifierFlags {
-    let node = get_root_declaration(node);
+pub fn get_combined_modifier_flags(mut node: P<Node>) -> ModifierFlags {
+    let mut kind = node.kind();
+    if kind == Kind::BindingElement {
+        node = get_root_declaration(node);
+        kind = node.kind();
+    }
     let mut flags = node.modifier_flags();
-    let mut node = Some(node);
-    if let Some(n) = node
-        && n.kind() == Kind::VariableDeclaration
-    {
-        node = n.parent();
-    }
-    if let Some(n) = node
-        && n.kind() == Kind::VariableDeclarationList
-    {
-        flags |= n.modifier_flags();
-        node = n.parent();
-    }
-    if let Some(n) = node
-        && n.kind() == Kind::VariableStatement
-    {
-        flags |= n.modifier_flags();
+    match kind {
+        Kind::VariableDeclaration => {
+            if let Some(parent) = node.parent() {
+                match parent.kind() {
+                    Kind::VariableDeclarationList => {
+                        flags |= parent.modifier_flags();
+                        if let Some(gp) = parent.parent()
+                            && gp.kind() == Kind::VariableStatement
+                        {
+                            flags |= gp.modifier_flags();
+                        }
+                    }
+                    Kind::VariableStatement => {
+                        flags |= parent.modifier_flags();
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Kind::VariableDeclarationList => {
+            if let Some(parent) = node.parent()
+                && parent.kind() == Kind::VariableStatement
+            {
+                flags |= parent.modifier_flags();
+            }
+        }
+        _ => {}
     }
     flags
 }
 
-pub fn get_combined_node_flags(node: P<Node>) -> NodeFlags {
-    let node = get_root_declaration(node);
+#[inline]
+pub fn get_combined_node_flags(mut node: P<Node>) -> NodeFlags {
+    let mut kind = node.kind();
+    if kind == Kind::BindingElement {
+        node = get_root_declaration(node);
+        kind = node.kind();
+    }
     let mut flags = node.flags();
-    let mut node = Some(node);
-    if let Some(n) = node
-        && n.kind() == Kind::VariableDeclaration
-    {
-        node = n.parent();
-    }
-    if let Some(n) = node
-        && n.kind() == Kind::VariableDeclarationList
-    {
-        flags |= n.flags();
-        node = n.parent();
-    }
-    if let Some(n) = node
-        && n.kind() == Kind::VariableStatement
-    {
-        flags |= n.flags();
+    match kind {
+        Kind::VariableDeclaration => {
+            if let Some(parent) = node.parent() {
+                match parent.kind() {
+                    Kind::VariableDeclarationList => {
+                        flags |= parent.flags();
+                        if let Some(gp) = parent.parent()
+                            && gp.kind() == Kind::VariableStatement
+                        {
+                            flags |= gp.flags();
+                        }
+                    }
+                    Kind::VariableStatement => {
+                        flags |= parent.flags();
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Kind::VariableDeclarationList => {
+            if let Some(parent) = node.parent()
+                && parent.kind() == Kind::VariableStatement
+            {
+                flags |= parent.flags();
+            }
+        }
+        _ => {}
     }
     flags
 }
@@ -1490,6 +1585,7 @@ pub fn get_jsdoc_deprecated_tag(node: P<Node>) -> Option<P<Node>> {
 
 // IsDeprecatedDeclarationWithCachedFlags is the core logic for IsDeprecatedDeclaration,
 // parameterized on pre-computed combined flags so the checker can supply cached flags.
+#[inline]
 pub fn is_deprecated_declaration_with_cached_flags(
     declaration: P<Node>,
     combined_flags: NodeFlags,
@@ -1497,6 +1593,12 @@ pub fn is_deprecated_declaration_with_cached_flags(
     if !combined_flags.intersects(NodeFlags::PossiblyContainsDeprecatedTag) {
         return false;
     }
+    is_deprecated_declaration_slow(declaration)
+}
+
+#[cold]
+#[inline(never)]
+fn is_deprecated_declaration_slow(declaration: P<Node>) -> bool {
     // Walk up to find the node that directly has the flag, since JSDoc is
     // attached to that node (e.g. VariableStatement, not VariableDeclaration).
     let mut n = Some(declaration);
@@ -1630,9 +1732,19 @@ pub fn is_module_identifier(node: P<Node>) -> bool {
     is_identifier(node) && node.text() == "module"
 }
 
+#[inline]
 pub fn is_this_identifier(node: P<Node>) -> bool {
     // The length first: an identifier is rarely spelled `this` (the keyword is a `ThisKeyword` node).
-    is_identifier(node) && node.as_identifier().text_len() == 4 && node.text() == "this"
+    if node.data_tag() != NodeDataTag::Identifier {
+        return false;
+    }
+    let ident = node.payload::<Identifier>();
+    ident.text_len() == 4 && is_this_identifier_text(ident)
+}
+
+#[inline(never)]
+fn is_this_identifier_text(ident: &Identifier) -> bool {
+    ident.text() == "this"
 }
 
 pub fn is_this_parameter(node: P<Node>) -> bool {

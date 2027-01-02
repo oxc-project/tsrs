@@ -1,0 +1,17 @@
+main.ts(13,5): error TS2367: This comparison appears to be unintentional because the types 'N.A' and 'N.B' have no overlap.
+main.ts(14,5): error TS2367: This comparison appears to be unintentional because the types 'S.A' and 'S.B' have no overlap.
+main.ts(15,5): error TS2367: This comparison appears to be unintentional because the types 'N' and 'M' have no overlap.
+main.ts(16,5): error TS2367: This comparison appears to be unintentional because the types 'S' and 'T' have no overlap.
+main.ts(17,18): error TS2367: This comparison appears to be unintentional because the types 'N.B | N.Negative' and 'N.A' have no overlap.
+main.ts(18,18): error TS2367: This comparison appears to be unintentional because the types 'S.B' and 'S.A' have no overlap.
+main.ts(20,7): error TS2322: Type 'N.B' is not assignable to type 'N.A'.
+main.ts(22,7): error TS2322: Type 'S.B' is not assignable to type 'S.A'.
+main.ts(23,7): error TS2322: Type 'M.A' is not assignable to type 'N.A'.
+main.ts(24,7): error TS2322: Type 'T.A' is not assignable to type 'S.A'.
+main.ts(32,5): error TS2367: This comparison appears to be unintentional because the types 'L.E' and 'W.E' have no overlap.
+main.ts(34,7): error TS2322: Type 'R.E.A' is not assignable to type 'L.E.A'.
+  Property 'C' is missing in type 'L.E'.
+main.ts(35,7): error TS2322: Type 'L.E.A' is not assignable to type 'W.E.A'.
+  Each declaration of 'E.B' differs in its value, where '3' was expected but '1' was given.
+main.ts(40,5): error TS2367: This comparison appears to be unintentional because the types 'Ambient' and 'Computed' have no overlap.
+main.ts(54,27): error TS2367: This comparison appears to be unintentional because the types 'Edge.NaNValue | Edge.InfinityValue' and 'Edge.Zero' have no overlap.

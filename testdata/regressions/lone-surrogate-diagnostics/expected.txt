@@ -1,0 +1,13 @@
+a.ts(2,1): error TS7053: Element implicitly has an 'any' type because expression of type '"\uD800"' can't be used to index type '{}'.
+  Property '�' does not exist on type '{}'.
+a.ts(3,1): error TS7053: Element implicitly has an 'any' type because expression of type '"\uD800\uDBFF"' can't be used to index type '{}'.
+  Property '�' does not exist on type '{}'.
+a.ts(4,1): error TS7053: Element implicitly has an 'any' type because expression of type '"\uDC00x\uD800"' can't be used to index type '{}'.
+  Property '�x�' does not exist on type '{}'.
+a.ts(5,1): error TS7053: Element implicitly has an 'any' type because expression of type '"�"' can't be used to index type '{}'.
+  Property '�' does not exist on type '{}'.
+a.ts(6,1): error TS7053: Element implicitly has an 'any' type because expression of type '"﷐﷠﷠"' can't be used to index type '{}'.
+  Property '﷐﷠﷠' does not exist on type '{}'.
+a.ts(7,1): error TS7053: Element implicitly has an 'any' type because expression of type '"﷐﷐"' can't be used to index type '{}'.
+  Property '﷐﷐' does not exist on type '{}'.
+a.ts(9,1): error TS2576: Property '�' does not exist on type 'C'. Did you mean to access the static member 'C["\uD800"]' instead?

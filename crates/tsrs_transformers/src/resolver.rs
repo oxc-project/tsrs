@@ -51,6 +51,11 @@ impl Resolver {
         self.lock(|c| self.r.is_implementation_of_overload(c, node))
     }
 
+    /// tsrs-only: whether a text of all that others see has the implementation `node` of a function with overloads.
+    pub fn shows_implementation(self, node: P<Node>) -> bool {
+        self.lock(|c| tsrs_checker::shapetext::shows_implementation(c, node))
+    }
+
     pub fn is_definitely_reference_to_global_symbol_object(self, node: P<Node>) -> bool {
         self.lock(|c| self.r.is_definitely_reference_to_global_symbol_object(c, node))
     }

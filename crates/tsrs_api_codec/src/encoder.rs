@@ -198,14 +198,32 @@ pub fn encode_node(
     encode_tree(node, source_file)
 }
 
-/// Walks `root` in exactly the order of the pinned encoder: Go `NodeVisitor.VisitEachChild` with the
-/// `VisitNodes` and `VisitModifiers` hooks overridden, then the node's `JSDoc`. `enter_node` gets each node,
-/// `enter_list` each `NodeList` (modifier lists only when non-empty); each returns the state that `leave`
-/// restores after the children.
+/// Walks `root` in exactly the order of the pinned encoder: Go `visitChildrenInEncodingOrder` (`VisitEachChild`
+/// except for `JSDocParameterTag` and `JSDocPropertyTag`) with the `VisitNodes` and `VisitModifiers` hooks
+/// overridden, then the node's `JSDoc`. `enter_node` gets each node, `enter_list` each `NodeList` (modifier lists
+/// only when non-empty); each returns the state that `leave` restores after the children.
 trait Walker {
     fn enter_node(&mut self, node: P<Node>) -> (u32, u32);
     fn enter_list(&mut self, list: &NodeList) -> (u32, u32);
     fn leave(&mut self, saved: (u32, u32));
+}
+
+/// Go `visitChildrenInEncodingOrder`: visits the children of node in the order of its child property mask bits,
+/// which is not always the order `VisitEachChild` uses.
+fn visit_children_in_encoding_order(v: &mut NodeVisitor, node: P<Node>) {
+    match node.kind() {
+        Kind::JSDocParameterTag | Kind::JSDocPropertyTag => {
+            let tag = node.as_jsdoc_parameter_or_property_tag();
+            v.visit_node(Some(tag.tag_name()));
+            v.visit_node(Some(tag.name()));
+            v.visit_node(tag.type_expression);
+            let visit_nodes = v.hooks.visit_nodes.clone().unwrap();
+            visit_nodes(tag.comment(), v);
+        }
+        _ => {
+            v.visit_each_child(Some(node));
+        }
+    }
 }
 
 fn walk_children<W: Walker + 'static>(
@@ -217,7 +235,7 @@ fn walk_children<W: Walker + 'static>(
         let state = Rc::clone(&state);
         Rc::new(move |v: &mut NodeVisitor, node: P<Node>| -> Option<P<Node>> {
             let saved = state.borrow_mut().enter_node(node);
-            v.visit_each_child(Some(node));
+            visit_children_in_encoding_order(v, node);
             if let Some(file) = file {
                 let visit = v.visit.clone().unwrap();
                 for &jsdoc in node.jsdoc(Some(file)) {
@@ -260,7 +278,7 @@ fn walk_children<W: Walker + 'static>(
         ..Default::default()
     };
     let mut visitor = new_node_visitor(Some(visit), None, hooks);
-    visitor.visit_each_child(Some(root));
+    visit_children_in_encoding_order(&mut visitor, root);
     if let Some(file) = file {
         let visit = visitor.visit.clone().unwrap();
         for &jsdoc in root.jsdoc(Some(file)) {
@@ -384,14 +402,27 @@ fn encode_tree(
     source_file: Option<&'static SourceFile>,
 ) -> Result<(Vec<u8>, NodeIndexTable), EncodeError> {
     let is_source_file = root.kind() == Kind::SourceFile;
-    let file_text: &'static str = if is_source_file { root.as_source_file().text() } else { "" };
-    let position_map = PositionMap::compute(source_file.map_or("", |f| f.text()));
+    let file_text = if is_source_file && root.as_source_file().text_has_lone_surrogates.get() {
+        tsrs_core::stringutil::js_string_as_wtf8(root.as_source_file().text())
+    } else {
+        std::borrow::Cow::Borrowed(if is_source_file {
+            root.as_source_file().text().as_bytes()
+        } else {
+            &[]
+        })
+    };
+    let position_map = PositionMap::for_source(
+        source_file.map_or("", |f| f.text()),
+        source_file.is_some_and(|f| f.text_has_lone_surrogates.get()),
+    );
     let initial = source_file.map_or(0, |f| f.node_count.get());
     let mut node_index_map = None;
     if is_source_file {
         let sf = root.as_source_file();
         let emi = sf.external_module_indicator.get();
+        let common_js = sf.common_js_module_indicator();
         let mut total = sf.imports.get().len() + sf.module_augmentations.get().len();
+        total += usize::from(common_js.is_some());
         if emi.is_some_and(|e| e != root) {
             total += 1;
         }
@@ -402,6 +433,9 @@ fn encode_tree(
             );
             if let Some(e) = emi.filter(|&e| e != root) {
                 map.insert(e, 0);
+            }
+            if let Some(indicator) = common_js {
+                map.insert(indicator, 0);
             }
             node_index_map = Some(map);
         }
@@ -480,6 +514,10 @@ fn encode_tree(
         };
         ext[sf_extended_data_offset + 44..sf_extended_data_offset + 48]
             .copy_from_slice(&emi_index.to_le_bytes());
+        let common_js_index =
+            sf.common_js_module_indicator().and_then(|node| map.get(&node)).copied().unwrap_or(0);
+        ext[sf_extended_data_offset + 48..sf_extended_data_offset + 52]
+            .copy_from_slice(&common_js_index.to_le_bytes());
     }
 
     let metadata = (PROTOCOL_VERSION as u32) << 24;
@@ -617,6 +655,7 @@ pub(crate) fn record_extended_data_source_file(
             NO_STRUCTURED_DATA, // moduleAugmentations (patched)
             NO_STRUCTURED_DATA, // ambientModuleNames (patched)
             0,                  // externalModuleIndicator (patched)
+            0,
             original_text_index,
             span_map_offset,
             supplemental_offset,
@@ -636,7 +675,7 @@ fn record_template_like(
     flags: TokenFlags,
     cx: &mut EncodeContext,
 ) {
-    let text_index = cx.strs.add(text, node.kind(), node.pos(), node.end());
+    let text_index = cx.strs.add_js_string(text, node.kind(), node.pos(), node.end());
     let raw_index = cx.strs.add(raw_text, node.kind(), node.pos(), node.end());
     append_u32s(&mut cx.extended_data, &[text_index, raw_index, flags.bits()]);
 }
@@ -681,7 +720,12 @@ pub(crate) fn record_extended_data_template_tail(
 }
 
 fn record_literal(node: P<Node>, text: &str, flags: TokenFlags, cx: &mut EncodeContext) {
-    let text_index = cx.strs.add(text, node.kind(), node.pos(), node.end());
+    let text_index =
+        if matches!(node.kind(), Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral) {
+            cx.strs.add_js_string(text, node.kind(), node.pos(), node.end())
+        } else {
+            cx.strs.add(text, node.kind(), node.pos(), node.end())
+        };
     append_u32s(&mut cx.extended_data, &[text_index, flags.bits()]);
 }
 

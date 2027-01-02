@@ -40,9 +40,19 @@ export class NotFoundError extends Error {}
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
+const CLOCK_REALTIME = 0;
+const CLOCK_MONOTONIC = 1;
+
+// The nanoseconds since the epoch are beyond the integers a number holds exactly, so whole milliseconds are scaled as
+// a BigInt.
+function msToNs(ms) {
+    const whole = Math.trunc(ms);
+    return BigInt(whole) * 1_000_000n + BigInt(Math.round((ms - whole) * 1e6));
+}
+
 function nowNs(realtime) {
-    const ms = realtime ? performance.timeOrigin + performance.now() : performance.now();
-    return BigInt(Math.round(ms * 1e6));
+    const elapsed = msToNs(performance.now());
+    return realtime ? msToNs(performance.timeOrigin) + elapsed : elapsed;
 }
 
 // The imports for one run, and `start(instance)`, which runs the request in that instance.
@@ -84,10 +94,16 @@ function prepare(module, request, host, io) {
             return ESUCCESS;
         },
         clock_time_get(id, _precision, out) {
-            setBigUint64(out, nowNs(id === 0));
+            if (id !== CLOCK_REALTIME && id !== CLOCK_MONOTONIC) {
+                return EINVAL;
+            }
+            setBigUint64(out, nowNs(id === CLOCK_REALTIME));
             return ESUCCESS;
         },
-        clock_res_get(_id, out) {
+        clock_res_get(id, out) {
+            if (id !== CLOCK_REALTIME && id !== CLOCK_MONOTONIC) {
+                return EINVAL;
+            }
             setBigUint64(out, 1000n);
             return ESUCCESS;
         },
@@ -265,6 +281,13 @@ export function makeRequest(args, { cwd, json = false, caseInsensitive = false, 
     return { cwd, args, flags };
 }
 
+// The start of every build info file the compiler writes (tsrs_incremental `BuildInfo::marshal`).
+const BUILD_INFO_START = encoder.encode('{"version":"');
+
+function startsWith(bytes, prefix) {
+    return bytes.length >= prefix.length && prefix.every((b, i) => bytes[i] === b);
+}
+
 function normalize(path) {
     const parts = [];
     for (const part of path.replace(/\\/g, "/").split("/")) {
@@ -280,14 +303,29 @@ function normalize(path) {
  * by the paths below them. `written` collects every file the compiler writes (decoded as UTF-8, BOM kept). With
  * `caseInsensitive`, lookups ignore case (as on macOS's default file system) and names keep the case they were
  * written with.
+ *
+ * Modification times: `--build` takes an input that is not newer than the project's build info as unchanged, and files
+ * passed in have no history to tell which changed after the build info passed with them was written. So every build
+ * info file passed in is older than every other file passed in, and `--build` checks the inputs by content. From
+ * oldest: `.tsbuildinfo` files, files with another name (`tsBuildInfoFile`) that start as build info does, the rest.
+ * Writes and `chtimes` follow the module's real-time clock, whose times the compiler compares with them.
  */
 export function memoryFileSystem(files = {}, { caseInsensitive = false } = {}) {
     const fold = caseInsensitive ? (p) => p.toLowerCase() : (p) => p;
-    const map = new Map(); // folded path -> { path, data }
-    const put = (p, data) => map.set(fold(p), { path: p, data });
+    const map = new Map(); // folded path -> { path, data, mtimeNs }
+    const put = (p, data, mtimeNs) => map.set(fold(p), { path: p, data, mtimeNs });
     for (const [path, data] of Object.entries(files)) {
-        put(normalize(path), typeof data === "string" ? encoder.encode(data) : data);
+        const p = normalize(path);
+        const bytes = typeof data === "string" ? encoder.encode(data) : data;
+        put(p, bytes, p.endsWith(".tsbuildinfo") ? 1n : startsWith(bytes, BUILD_INFO_START) ? 2n : 3n);
     }
+    // Strictly increasing, so a write is newer than every file passed in, every earlier write and every time set.
+    let clock = 3n;
+    const tick = () => {
+        const now = nowNs(true);
+        clock = now > clock ? now : clock + 1n;
+        return clock;
+    };
     const written = new Map();
     const isDir = (folded) => {
         if (folded === "/") return true;
@@ -308,7 +346,7 @@ export function memoryFileSystem(files = {}, { caseInsensitive = false } = {}) {
         stat(path) {
             const p = fold(normalize(path));
             const entry = map.get(p);
-            if (entry !== undefined) return { kind: "f", size: entry.data.length, mtimeNs: 0n };
+            if (entry !== undefined) return { kind: "f", size: entry.data.length, mtimeNs: entry.mtimeNs };
             if (isDir(p)) return { kind: "d", size: 0, mtimeNs: 0n };
             throw new NotFoundError(path);
         },
@@ -334,22 +372,22 @@ export function memoryFileSystem(files = {}, { caseInsensitive = false } = {}) {
             const fp = fold(p);
             // A write must not create a file below a regular file or replace an implicit directory.
             for (let i = p.lastIndexOf("/"); i > 0; i = p.lastIndexOf("/", i - 1)) {
-                const ancestor = fold(p.slice(0, i));
-                if (map.has(ancestor)) {
-                    throw new Error("File exists (os error 17)");
+                const ancestor = p.slice(0, i);
+                if (map.has(fold(ancestor))) {
+                    throw new Error(`mkdir ${ancestor}: not a directory`);
                 }
             }
             const prefix = fp + "/";
             for (const key of map.keys()) {
                 if (key.startsWith(prefix)) {
-                    throw new Error("Is a directory (os error 21)");
+                    throw new Error(`open ${p}: is a directory`);
                 }
             }
             const prev = append ? map.get(fp)?.data ?? new Uint8Array(0) : new Uint8Array(0);
             const next = new Uint8Array(prev.length + data.length);
             next.set(prev);
             next.set(data, prev.length);
-            put(map.get(fp)?.path ?? p, next);
+            put(map.get(fp)?.path ?? p, next, tick());
             written.set(map.get(fp).path, decoder.decode(next));
         },
         remove(path) {
@@ -361,7 +399,12 @@ export function memoryFileSystem(files = {}, { caseInsensitive = false } = {}) {
                 }
             }
         },
-        chtimes() {},
+        chtimes(path, _atimeNs, mtimeNs) {
+            const entry = map.get(fold(normalize(path)));
+            if (entry === undefined) throw new NotFoundError(path);
+            entry.mtimeNs = mtimeNs;
+            if (mtimeNs > clock) clock = mtimeNs;
+        },
     };
 }
 

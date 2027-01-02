@@ -1,0 +1,1 @@
+{"compilerOptions":{"strict":true,"noEmit":true,"explainFiles":true,"importHelpers":true,"jsx":"react-jsx","target":"es2015","module":"esnext","moduleResolution":"bundler","lib":["es5"],"types":["wired"],"skipLibCheck":true},"include":["src"],"references":[{"path":"./other"}]}

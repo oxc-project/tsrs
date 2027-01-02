@@ -1,0 +1,87 @@
+//// [tests/cases/compiler/checkOrderEmitBeforeCheckStealing.ts] ////
+
+=== a.ts ===
+export const a = [1, 2, 3].map(n => n * 2);
+>a : number[]
+>[1, 2, 3].map(n => n * 2) : number[]
+>[1, 2, 3].map : <U>(callbackfn: (value: number, index: number, array: number[]) => U, thisArg?: any) => U[]
+>[1, 2, 3] : number[]
+>1 : 1
+>2 : 2
+>3 : 3
+>map : <U>(callbackfn: (value: number, index: number, array: number[]) => U, thisArg?: any) => U[]
+>n => n * 2 : (n: number) => number
+>n : number
+>n * 2 : number
+>n : number
+>2 : 2
+
+=== b.ts ===
+export function b<T>(x: T): T[] { return [x]; }
+>b : <T>(x: T) => T[]
+>x : T
+>[x] : T[]
+>x : T
+
+=== c.ts ===
+export class C { m(): number { return 1; } }
+>C : C
+>m : () => number
+>1 : 1
+
+=== d.ts ===
+export const d = { x: [1], y: "y" };
+>d : { x: number[]; y: string; }
+>{ x: [1], y: "y" } : { x: number[]; y: string; }
+>x : number[]
+>[1] : number[]
+>1 : 1
+>y : string
+>"y" : "y"
+
+=== main.ts ===
+import { a } from "./a";
+>a : number[]
+
+import { b } from "./b";
+>b : <T>(x: T) => T[]
+
+import { C } from "./c";
+>C : typeof C
+
+import { d } from "./d";
+>d : { x: number[]; y: string; }
+
+export const all = [a, b, C, d];
+>all : (number[] | (<T>(x: T) => T[]) | typeof C | { x: number[]; y: string; })[]
+>[a, b, C, d] : (number[] | (<T>(x: T) => T[]) | typeof C | { x: number[]; y: string; })[]
+>a : number[]
+>b : <T>(x: T) => T[]
+>C : typeof C
+>d : { x: number[]; y: string; }
+
+type NonOptionalKeys<T> = { [P in keyof T]: undefined extends T[P] ? never : P }[keyof T];
+>NonOptionalKeys : NonOptionalKeys<T>
+
+type Child<T> = { [P in NonOptionalKeys<T>]: T[P] }
+>Child : Child<T>
+
+export interface ListWidget {
+    "type": "list",
+>"type" : "list"
+
+    "each": Child<ListWidget>;
+>"each" : any
+}
+
+type ListChild = Child<ListWidget>
+>ListChild : ListChild
+
+declare let x: ListChild;
+>x : ListChild
+
+x.type;
+>x.type : any
+>x : ListChild
+>type : any
+

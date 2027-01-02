@@ -8,13 +8,14 @@
 use std::fmt::Write as _;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_fswatch::{
     ERR_OVERFLOW, ERR_WATCH_TERMINATED, Error, Event, EventKind, IgnoreFunc, WatchCallback,
 };
 
 use crate::tsc::SyncWriter;
+use tsrs_compiler::Context;
 
 /// Go `WatchBackend`: fswatch, or the test harness's mock.
 pub trait WatchBackend: Send + Sync {
@@ -73,6 +74,8 @@ pub struct WatchState {
     backend: Option<Arc<dyn WatchBackend>>,
     watched_dirs: FxHashMap<String, WatchedDir>,
     next_id: u64,
+    // tsrs-only: ids of the closed watches whose directory was gone, for which `reconcile_watches` forced a rebuild.
+    rebuild_forced: FxHashSet<u64>,
 }
 
 #[derive(Default)]
@@ -87,7 +90,6 @@ pub struct WatchManager {
     // Go's `doCycleCh` (buffered, capacity 1): a pending signal coalesces with later ones.
     do_cycle: Mutex<bool>,
     do_cycle_cv: Condvar,
-    stopped: Mutex<bool>,
 
     /// Go `DebugLog` (`TS_WATCH_DEBUG`); set once, possibly after the manager is shared.
     debug_log: std::sync::OnceLock<SyncWriter>,
@@ -106,11 +108,11 @@ impl WatchManager {
                 backend: None,
                 watched_dirs: FxHashMap::default(),
                 next_id: 0,
+                rebuild_forced: FxHashSet::default(),
             }),
             changed: Mutex::new(ChangedState::default()),
             do_cycle: Mutex::new(false),
             do_cycle_cv: Condvar::new(),
-            stopped: Mutex::new(false),
             debug_log: std::sync::OnceLock::new(),
             warn_writer,
             dir_exists,
@@ -232,6 +234,9 @@ impl WatchManager {
         self.debug(|| format!("[watch] watch terminated: {dir}\n"));
         let stale = {
             let mut state = self.lock();
+            if state.rebuild_forced.remove(&id) {
+                return;
+            }
             match state.watched_dirs.get(dir) {
                 Some(wd) if wd.id == id => state.watched_dirs.remove(dir).and_then(|wd| wd.closer),
                 _ => None,
@@ -337,8 +342,19 @@ impl WatchManager {
             state.watched_dirs.keys().filter(|d| !desired_dirs.contains_key(*d)).cloned().collect();
         for dir in stale {
             self.debug(|| format!("[watch] closing stale dir watch: {dir}\n"));
-            if let Some(closer) = state.watched_dirs.remove(&dir).and_then(|wd| wd.closer) {
+            let Some(wd) = state.watched_dirs.remove(&dir) else { continue };
+            if let Some(closer) = wd.closer {
                 let _ = closer.close();
+            }
+            // tsrs-only: the Windows backend reports a deleted directory through the debounce. A cycle that the
+            // deletion of its files started can be faster and close the watch here first, and the report, which forces
+            // a full rebuild (`handle_watch_terminated`), is lost: `-b --watch` then never reports TS18003. Go has the
+            // same race, but its slower cycles seldom win it.
+            if cfg!(windows) && !(self.dir_exists)(&dir) {
+                self.debug(|| format!("[watch] watched directory is gone: {dir}\n"));
+                state.rebuild_forced.insert(wd.id);
+                self.changed().overflow = true;
+                self.signal_do_cycle();
             }
         }
         let mut desired: Vec<(&String, &bool)> = desired_dirs.iter().collect();
@@ -416,27 +432,51 @@ impl WatchManager {
         state.watched_dirs.keys().any(|dir| tspath::contains_path(dir, path, opts))
     }
 
-    /// Go `RunLoop`: runs `do_cycle` whenever events were signaled, until `stop` (Go: the context is cancelled).
-    pub(crate) fn run_loop(&self, mut do_cycle: impl FnMut()) {
+    /// Go `RunLoop`: runs `do_cycle` whenever events were signaled, until the context is cancelled.
+    pub(crate) fn run_loop(self: &Arc<Self>, ctx: &Context, mut do_cycle: impl FnMut(&Context)) {
+        // Go selects on ctx.Done(): the cancellation wakes the wait below (it holds the lock while it checks ctx), and
+        // a deadline ends the wait (expiry alone runs no `after_func`).
+        let wm = Arc::clone(self);
+        let wake = ctx.after_func(move || {
+            let _pending = wm.do_cycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            wm.do_cycle_cv.notify_all();
+        });
         loop {
             {
                 let mut pending =
                     self.do_cycle.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
                 while !*pending {
-                    if *self.stopped.lock().unwrap_or_else(std::sync::PoisonError::into_inner) {
+                    if ctx.is_canceled() {
                         drop(pending);
+                        wake.stop();
                         self.close_all_watches();
                         return;
                     }
-                    // No timeout: an idle watch must not wake up (Go selects on its channels too); `stop` notifies.
-                    pending = self
-                        .do_cycle_cv
-                        .wait(pending)
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    // No timeout otherwise: an idle watch must not wake up (Go selects on its channels too).
+                    pending = match ctx.deadline() {
+                        Some(deadline) => {
+                            self.do_cycle_cv
+                                .wait_timeout(
+                                    pending,
+                                    deadline.saturating_duration_since(std::time::Instant::now()),
+                                )
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .0
+                        }
+                        None => self
+                            .do_cycle_cv
+                            .wait(pending)
+                            .unwrap_or_else(std::sync::PoisonError::into_inner),
+                    };
                 }
                 *pending = false;
             }
-            do_cycle();
+            do_cycle(ctx);
+            if ctx.is_canceled() {
+                wake.stop();
+                self.close_all_watches();
+                return;
+            }
         }
     }
 }

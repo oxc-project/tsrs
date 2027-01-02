@@ -204,7 +204,11 @@ pub fn create_get_symbol_accessibility_diagnostic_for_node(
         wrap_simple_diagnostic_selector(node, |n, r| {
             Some(get_type_parameter_constraint_visibility_diagnostic_message(n, r))
         })
-    } else if ast::is_expression_with_type_arguments(node) {
+    } else if ast::is_expression_with_type_arguments(node)
+        || (ast::is_type_reference_node(node)
+            && ast::is_heritage_clause(node.parent().unwrap())
+            && !ast::is_class_expression(node.parent().unwrap().parent().unwrap()))
+    {
         // unique node selection behavior, inline closure
         Rc::new(move |_symbol_accessibility_result: &SymbolAccessibilityResult| {
             let diagnostic_message: &'static Message;
@@ -216,7 +220,12 @@ pub fn create_get_symbol_accessibility_diagnostic_for_node(
                 if ast::is_heritage_clause(parent)
                     && parent.as_heritage_clause().token == Kind::ImplementsKeyword
                 {
-                    diagnostic_message = &diagnostics::IMPLEMENTS_CLAUSE_OF_EXPORTED_CLASS_0_HAS_OR_IS_USING_PRIVATE_NAME_1;
+                    if grand_parent.name().is_some() {
+                        diagnostic_message = &diagnostics::IMPLEMENTS_CLAUSE_OF_EXPORTED_CLASS_0_HAS_OR_IS_USING_PRIVATE_NAME_1;
+                    } else {
+                        diagnostic_message =
+                            &diagnostics::DEFAULT_EXPORT_OF_THE_MODULE_HAS_OR_IS_USING_PRIVATE_NAME_0;
+                    }
                 } else if grand_parent.name().is_some() {
                     diagnostic_message = &diagnostics::X_EXTENDS_CLAUSE_OF_EXPORTED_CLASS_0_HAS_OR_IS_USING_PRIVATE_NAME_1;
                 } else {
@@ -847,4 +856,44 @@ pub fn create_get_isolated_declaration_errors(resolver: Resolver) -> GetIsolated
             _ => create_expression_error(node),
         }
     })
+}
+
+// diagnostics.go:747
+pub fn diagnostic_context_for_node(node: P<Node>) -> SymbolAccessibilityDiagnosticContext {
+    SymbolAccessibilityDiagnosticContext { node: Some(node), ..Default::default() }
+}
+
+// diagnostics.go:751
+pub fn diagnostic_context_for_node_name(node: P<Node>) -> SymbolAccessibilityDiagnosticContext {
+    SymbolAccessibilityDiagnosticContext { node: Some(node), for_node_name: true, custom: None }
+}
+
+// diagnostics.go:755
+pub fn custom_diagnostic_context(
+    f: GetSymbolAccessibilityDiagnostic,
+) -> SymbolAccessibilityDiagnosticContext {
+    SymbolAccessibilityDiagnosticContext { custom: Some(f), ..Default::default() }
+}
+
+impl SymbolAccessibilityDiagnosticContext {
+    // diagnostics.go:759
+    pub(crate) fn get_diagnostic(
+        &self,
+        symbol_accessibility_result: &SymbolAccessibilityResult,
+    ) -> Option<P<SymbolAccessibilityDiagnostic>> {
+        if let Some(custom) = &self.custom {
+            return custom(symbol_accessibility_result);
+        }
+        match self.node {
+            None => Some(throw_diagnostic(symbol_accessibility_result)),
+            Some(node) if self.for_node_name => {
+                create_get_symbol_accessibility_diagnostic_for_node_name(node)(
+                    symbol_accessibility_result,
+                )
+            }
+            Some(node) => create_get_symbol_accessibility_diagnostic_for_node(node)(
+                symbol_accessibility_result,
+            ),
+        }
+    }
 }

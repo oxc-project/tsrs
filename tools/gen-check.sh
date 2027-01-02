@@ -22,6 +22,7 @@ generators=(
   "node tools/gen-diagnostics/gen.mjs"
   "node tools/gen-libs/gen.mjs"
   "node tools/gen-lsproto/generate.mts"
+  "node tools/gen-contentmapper/gen.mjs"
 )
 
 for g in "${generators[@]}"; do

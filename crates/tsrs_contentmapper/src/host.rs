@@ -9,7 +9,7 @@ use tsrs_ipc as ipc;
 use tsrs_spanmap::{MappingError, SpanMap};
 use tsrs_tsoptions::{Mapper, OptionPathSegment};
 
-use crate::hostimpl::{DiagnosticDirectivePolicy, PositionEncoding};
+use crate::protocol_generated::{DiagnosticDirectivePolicy, PositionEncoding};
 
 // TransformErrorKind identifies the stage at which a content mapper transform failed.
 // host.go:14
@@ -237,7 +237,8 @@ impl InitializeError {
 pub struct TransformResultFiles {
     // Text is the virtual TypeScript source text that is parsed into the program.
     pub text: String,
-    // VirtualExtension determines how Text is parsed.
+    // VirtualExtension determines how Text is parsed. Its module format must match the declaration
+    // output determined by OutputExtensions and the declaration's package.json scope.
     pub virtual_extension: String,
     // Diagnostics are syntax errors in the original content.
     pub diagnostics: Vec<P<ast::Diagnostic>>,
@@ -383,6 +384,10 @@ pub trait Project: Send + Sync {
     // It returns an error if project configuration cannot be opened or validated.
     // host.go:284
     fn watched_files(&self) -> Result<Vec<String>, Error>;
+    fn collect_watched_files(&self, files: &mut Vec<String>) -> Result<(), Error> {
+        files.extend(self.watched_files()?);
+        Ok(())
+    }
     // Diagnostics returns option diagnostics cached by mapper projects that have already been opened.
     // host.go:286
     fn diagnostics(&self) -> Vec<OptionDiagnostic>;
@@ -557,9 +562,12 @@ impl Error {
     }
 
     // Go `errors.Is(err, ErrProjectUnavailable)`.
+    pub fn is_project_unavailable(&self) -> bool {
+        self.chain().any(|error| matches!(error, Self::ProjectUnavailable))
+    }
 
     // Go `errors.Is(err, sentinel)` for the sentinels of package ipc (io.EOF, ipc.ErrConnClosed,
-    // context.DeadlineExceeded).
+    // context.Canceled, context.DeadlineExceeded).
     pub(crate) fn is(&self, tag: ipc::ErrorTag) -> bool {
         self.chain().any(|err| matches!(err, Error::Ipc(err) if err.is(tag)))
     }

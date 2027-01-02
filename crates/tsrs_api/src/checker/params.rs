@@ -6,6 +6,7 @@
 
 use tsrs_core::json::{JsonMap, Value};
 use tsrs_lsproto::DocumentUri;
+use tsrs_project::Handle;
 
 use super::host::{CheckerError, CheckerResult};
 
@@ -177,9 +178,9 @@ impl<'a> Params<'a> {
             .collect()
     }
 
-    /// Go `project.ID` (a string; missing → "").
-    pub(crate) fn project(&self) -> CheckerResult<&'a str> {
-        self.string("project")
+    /// Go `project.Handle` (a uint64; missing → 0).
+    pub(crate) fn project(&self) -> CheckerResult<Handle> {
+        self.u64_typed("project", "project.Handle").map(Handle)
     }
 
     /// Go `DocumentIdentifier` field: a missing field is the zero value (empty file name), but an
@@ -254,8 +255,16 @@ impl DocumentIdentifier {
                     None => Err(CheckerError::invalid(format!(
                         "cannot unmarshal into Go api.DocumentIdentifier within \"{pointer}\": DocumentIdentifier: object must contain uri"
                     ))),
+                    // proto.go: the uri decodes as an lsproto.DocumentUri (its normalization and validation).
                     Some(Value::String(uri)) if !uri.is_empty() => {
-                        Ok(DocumentIdentifier { file_name: String::new(), uri: uri.clone() })
+                        match DocumentUri::from_json_string(uri) {
+                            Ok(uri) => {
+                                Ok(DocumentIdentifier { file_name: String::new(), uri: uri.0 })
+                            }
+                            Err(err) => Err(CheckerError::invalid(format!(
+                                "cannot unmarshal into Go lsproto.DocumentUri within \"{pointer}\": {err}"
+                            ))),
+                        }
                     }
                     Some(_) => Err(CheckerError::invalid(format!(
                         "cannot unmarshal into Go api.DocumentIdentifier within \"{pointer}\": DocumentIdentifier: uri must be a non-empty string"
@@ -298,7 +307,7 @@ pub struct SymbolReference<'a> {
     pub(crate) kind: u32,
     pub(crate) file: Option<&'a Value>,
     pub(crate) snapshot: u64,
-    pub(crate) project: &'a str,
+    pub(crate) project: Handle,
     pub(crate) id: u64,
 }
 
@@ -322,7 +331,7 @@ impl<'a> SymbolReference<'a> {
             kind: p.u32("kind")?,
             file,
             snapshot: p.u64_typed("snapshot", "api.SnapshotID")?,
-            project: p.string("project")?,
+            project: p.project()?,
             id: p.u64_typed("id", "api.SymbolID")?,
         })
     }

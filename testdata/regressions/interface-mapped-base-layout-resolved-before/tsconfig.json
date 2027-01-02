@@ -1,0 +1,1 @@
+{"compilerOptions":{"target":"es2018","strict":true,"noEmit":true,"types":[]},"files":["mapped-listed.ts","mapped-replaced.ts","literal-listed.ts","literal-replaced.ts"]}

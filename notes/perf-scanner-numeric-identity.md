@@ -17,3 +17,13 @@ noise-sized difference).
 Sorted AST-oracle hashes match the base for all 14,013 files. Scanner tests, workspace compilation,
 `tools/lint/ratchet.py`, `tools/lint/source.mjs`, and `git diff --check` pass. The allocation reduction is retained
 in this independent worktree; it is not combined with the arena-builder experiment.
+
+## Update (2026-12-17): the caches are removed
+
+With source slices no longer cached, the three maps held only non-canonical numbers (`0xFF`, `1_000`, `1.50`), while
+every other number still paid for a lookup and an uncommon entry pinned the arena, which stops the parser from
+discarding a rolled-back parse or a lazy member list. The scanner now computes those values each time. Seven catalog
+projects (Compiler, Compiler-Unions, date-fns, typeorm, webpack, drizzle-orm, vscode), single-threaded, default
+checkers and `--noCheck`: instructions -0.13% to +0.03% and peak RSS -0.90% to +0.12% (medians), within run-to-run
+variation, with identical output. Worst case for the caches, a file of 300,000 repeated non-canonical numbers,
+`--noCheck`: -1.45% instructions, +0.7 MB peak RSS.

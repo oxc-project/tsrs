@@ -81,8 +81,8 @@ impl PipeListener {
         for _ in 0..32 {
             let mut random = [0_u8; 16];
             entropy.read_exact(&mut random)?;
-            let directory =
-                std::env::temp_dir().join(format!("tsgo-api-{:032x}", u128::from_ne_bytes(random)));
+            let directory = std::env::temp_dir()
+                .join(format!("typescript-api-{:032x}", u128::from_ne_bytes(random)));
             match Self::bind(&directory) {
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
                 result => return result,

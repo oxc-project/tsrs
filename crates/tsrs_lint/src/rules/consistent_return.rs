@@ -3,16 +3,17 @@
 use rustc_hash::FxHashSet;
 
 use tsrs_ast::{self as ast, FunctionFlags, Kind, Node, NodeFlags, SourceFile};
-use tsrs_checker::{Checker, SignatureKind, Type, TypeFlags};
+use tsrs_checker::{Checker, ObjectFlags, SignatureKind, Type, TypeFlags};
 use tsrs_core::P;
 use tsrs_core::json::Value;
 
-use crate::protocol::RuleMessage;
+use crate::protocol::{Range, RuleMessage};
 use crate::rule::{Listener, Rule, RuleContext, trim_node_range};
 use crate::utils::{is_thenable_type, union_type_parts};
 
 #[derive(Clone, Copy)]
 enum MessageId {
+    MissingReturn,
     MissingReturnValue,
     UnexpectedReturnValue,
 }
@@ -20,6 +21,10 @@ enum MessageId {
 impl MessageId {
     fn message(self, function_name_with_kind: &str) -> RuleMessage {
         let (id, description) = match self {
+            Self::MissingReturn => (
+                "missingReturn",
+                format!("Expected to return a value at the end of {function_name_with_kind}."),
+            ),
             Self::MissingReturnValue => (
                 "missingReturnValue",
                 format!("{function_name_with_kind} expected a return value."),
@@ -38,7 +43,6 @@ struct FunctionState {
     upper: Option<Box<FunctionState>>,
     has_return: bool,
     has_return_value: bool,
-    has_mismatch: bool,
     allows_void_return: bool,
     function_name_with_kind: String,
     message_id: Option<MessageId>,
@@ -62,7 +66,70 @@ fn get_function_name_with_kind(source_file: P<SourceFile>, node: P<Node>) -> Str
     if name_text.is_empty() { prefix.into() } else { format!("{prefix} '{name_text}'") }
 }
 
-fn is_thenable_type_with_void_value(
+/// Reports whether the core consistent-return rule skips the implicit return check for `node`: class
+/// constructors and functions whose name starts with an uppercase letter.
+fn is_constructor(node: P<Node>) -> bool {
+    if node.kind() == Kind::Constructor {
+        return true;
+    }
+    if !matches!(node.kind(), Kind::FunctionDeclaration | Kind::FunctionExpression) {
+        return false;
+    }
+    let Some(name) = node.name() else {
+        return false;
+    };
+    name.text().chars().next().is_some_and(|first| first.to_lowercase().next() != Some(first))
+}
+
+fn token_range(source_file: P<SourceFile>, pos: u32) -> Range {
+    let range = tsrs_scanner::get_range_of_token_at_position(source_file, pos);
+    Range { pos: range.source_pos().unwrap(), end: range.source_end().unwrap() }
+}
+
+/// Returns where the core consistent-return rule reports a missing return at the end of `node`: the
+/// `=>` of an arrow function, the key of a method, or else the function's name or first token.
+fn get_implicit_return_range(source_file: P<SourceFile>, node: P<Node>) -> Range {
+    match node.kind() {
+        Kind::ArrowFunction => {
+            return trim_node_range(
+                source_file,
+                node.as_arrow_function().equals_greater_than_token.unwrap(),
+            );
+        }
+        Kind::MethodDeclaration | Kind::GetAccessor | Kind::SetAccessor => {
+            if node.kind() == Kind::MethodDeclaration
+                || node.parent().is_some_and(ast::is_class_like)
+            {
+                let mut name = node.name().unwrap();
+                if name.kind() == Kind::ComputedPropertyName {
+                    name = ast::skip_parentheses(name.expression().unwrap());
+                }
+                return trim_node_range(source_file, name);
+            }
+            let parameters = node.parameter_list().unwrap();
+            return token_range(
+                source_file,
+                parameters.pos().expect_source("parsed parameter list") - 1,
+            );
+        }
+        _ => {}
+    }
+    if let Some(name) = node.name() {
+        return trim_node_range(source_file, name);
+    }
+    let mut pos = node.pos().expect_source("parsed function");
+    if let Some(modifiers) = node.modifiers() {
+        if let Some(&modifier) =
+            modifiers.list.nodes().iter().find(|modifier| modifier.kind() == Kind::AsyncKeyword)
+        {
+            return trim_node_range(source_file, modifier);
+        }
+        pos = modifiers.end().expect_source("parsed modifiers");
+    }
+    token_range(source_file, pos)
+}
+
+fn is_promise_void(
     checker: &mut Checker,
     node: P<Node>,
     t: P<Type>,
@@ -71,25 +138,19 @@ fn is_thenable_type_with_void_value(
     if !visited.insert(t) {
         return false;
     }
-    if t.flags().intersects(TypeFlags::Void) {
-        return true;
-    }
-    if t.flags().intersects(TypeFlags::Union | TypeFlags::Intersection) {
-        return t
-            .types()
-            .iter()
-            .any(|&part| is_thenable_type_with_void_value(checker, node, part, visited));
-    }
-    if !is_thenable_type(checker, node, t) {
+    if !t.flags().intersects(TypeFlags::Object)
+        || !t.object_flags().intersects(ObjectFlags::Reference)
+        || !is_thenable_type(checker, node, t)
+    {
         return false;
     }
-    let Some(awaited) = checker.get_awaited_type(t) else {
+    let Some(&awaited) = checker.get_type_arguments(t).first() else {
         return false;
     };
-    if awaited == t {
-        return false;
+    if union_type_parts(&awaited).iter().any(|part| part.flags().intersects(TypeFlags::Void)) {
+        return true;
     }
-    is_thenable_type_with_void_value(checker, node, awaited, visited)
+    is_promise_void(checker, node, awaited, visited)
 }
 
 fn is_return_void_or_thenable_void(context: &mut RuleContext<'_>, node: P<Node>) -> bool {
@@ -99,12 +160,7 @@ fn is_return_void_or_thenable_void(context: &mut RuleContext<'_>, node: P<Node>)
     signatures.iter().any(|&signature| {
         let return_type = context.checker.get_return_type_of_signature(signature);
         if is_async {
-            is_thenable_type_with_void_value(
-                context.checker,
-                node,
-                return_type,
-                &mut FxHashSet::default(),
-            )
+            is_promise_void(context.checker, node, return_type, &mut FxHashSet::default())
         } else {
             union_type_parts(&return_type)
                 .iter()
@@ -128,6 +184,7 @@ fn get_has_return_value(
     if t.flags() == TypeFlags::Undefined {
         return false;
     }
+    let expression = ast::skip_parentheses(expression);
     !(expression.kind() == Kind::VoidExpression
         || expression.kind() == Kind::Identifier && expression.text() == "undefined")
 }
@@ -171,7 +228,6 @@ impl ConsistentReturn {
             upper: self.current_function.take(),
             has_return: false,
             has_return_value: false,
-            has_mismatch: false,
             allows_void_return: is_return_void_or_thenable_void(context, node),
             function_name_with_kind: get_function_name_with_kind(context.source_file, node),
             message_id: None,
@@ -180,15 +236,15 @@ impl ConsistentReturn {
 
     fn exit_function(&mut self, context: &mut RuleContext<'_>) {
         if let Some(state) = self.current_function.take() {
-            if !state.has_mismatch
-                && state.has_return
-                && state.has_return_value
-                && !state.allows_void_return
+            if state.has_return_value
                 && state.node.flags().intersects(NodeFlags::HasImplicitReturn)
+                && !is_constructor(state.node)
             {
-                context.report_node(
-                    state.node,
-                    MessageId::MissingReturnValue.message(&state.function_name_with_kind),
+                let mut name = state.function_name_with_kind;
+                name[..1].make_ascii_lowercase();
+                context.report_range(
+                    get_implicit_return_range(context.source_file, state.node),
+                    MessageId::MissingReturn.message(&name),
                 );
             }
             self.current_function = state.upper;
@@ -215,7 +271,6 @@ impl ConsistentReturn {
             return;
         }
         if current.has_return_value != has_return_value {
-            current.has_mismatch = true;
             report_mismatched_return_statement(context, node, current);
         }
     }

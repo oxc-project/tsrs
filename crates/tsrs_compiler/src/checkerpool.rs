@@ -1,16 +1,16 @@
 use std::ptr::NonNull;
-use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use rustc_hash::FxHashMap;
 use tsrs_ast::{self as ast, Diagnostic, SourceFile};
-use tsrs_core::P;
+use tsrs_core::{P, cores};
 
-use crate::program::{Program, sort_and_deduplicate_diagnostics};
+use crate::program::{Program, ProgramCore, sort_and_deduplicate_diagnostics};
 use crate::splitcheck;
 
 pub use tsrs_checker::{Checker, Context};
 
-fn new_checker(program: &'static Program) -> Box<Checker> {
+fn new_checker(program: Arc<ProgramCore>) -> Box<Checker> {
     tsrs_checker::new_checker(program)
 }
 
@@ -25,50 +25,83 @@ fn new_checker(program: &'static Program) -> Box<Checker> {
 // checker for the same file across calls.
 //
 // Go returns `(*checker.Checker, func())`; the Rust pool returns a `CheckerHandle` that derefs to the checker
-// and runs the release function when dropped (or on `release()`).
+// and runs the release function when dropped.
 pub trait CheckerPool: Send + Sync {
-    fn get_checker(&self, ctx: &Context, file: Option<P<SourceFile>>) -> CheckerHandle;
+    fn get_checker(&self, ctx: &Context, file: Option<P<SourceFile>>) -> CheckerHandle<'_>;
 }
 
-// Go's `(*checker.Checker, func())` pair. Dropping the handle is Go's `done()`; like Go's `sync.OnceFunc`
-// releases it runs exactly once.
-pub struct CheckerHandle {
-    kind: CheckerHandleKind,
+/// Go's `(*checker.Checker, func())` pair, borrowing its pool. Dropping the handle is Go's `done()`;
+/// like Go's `sync.OnceFunc` releases it runs exactly once.
+///
+/// An acquisition borrows the pool, not the request context:
+///
+/// ```no_run
+/// use tsrs_compiler::{CheckerHandle, CheckerPool, Context};
+/// fn acquire(pool: &dyn CheckerPool) -> CheckerHandle<'_> {
+///     pool.get_checker(&Context::background(), None)
+/// }
+/// ```
+///
+/// A handle cannot outlive that borrow:
+///
+/// ```compile_fail
+/// use tsrs_compiler::{CheckerHandle, CheckerPool, Context};
+/// fn escape(pool: &dyn CheckerPool) -> CheckerHandle<'static> {
+///     pool.get_checker(&Context::background(), None)
+/// }
+/// ```
+///
+/// Nor can an owned pool be dropped while its checker is held:
+///
+/// ```compile_fail
+/// use tsrs_compiler::{CheckerPool, Context};
+/// fn drop_pool(pool: Box<dyn CheckerPool>) {
+///     let checker = pool.get_checker(&Context::background(), None);
+///     drop(pool);
+///     let _ = checker.id;
+/// }
+/// ```
+///
+/// This borrow protects the acquisition only. Arena pointers returned by checker methods still follow the
+/// region and request-lease contracts, and unsafe program destruction must wait for every acquisition to end.
+pub struct CheckerHandle<'pool> {
+    kind: CheckerHandleKind<'pool>,
 }
 
-enum CheckerHandleKind {
+enum CheckerHandleKind<'pool> {
     // The built-in pool's checkers live behind a mutex per checker (Go `locks[i]`).
     // The scope makes the checker's region (`SlotChecker::region`) the allocation target while the handle is held.
-    Locked { guard: MutexGuard<'static, SlotChecker>, _scope: Option<CheckerScope> },
+    // Field order: restore allocation routing before unlocking the checker for another acquisition.
+    Locked { _scope: Option<CheckerScope>, guard: MutexGuard<'pool, SlotChecker> },
     // A checker owned by an external pool, which tracks exclusivity itself (Go project pool's `heldBy`).
-    External { checker: NonNull<Checker>, release: Option<Box<dyn FnOnce()>> },
+    External { checker: NonNull<Checker>, release: Option<Box<dyn FnOnce() + 'pool>> },
 }
 
-impl CheckerHandle {
-    fn locked(guard: MutexGuard<'static, SlotChecker>) -> CheckerHandle {
+impl<'pool> CheckerHandle<'pool> {
+    fn locked(guard: MutexGuard<'pool, SlotChecker>) -> CheckerHandle<'pool> {
         let scope = guard.enter();
         crate::sharedgraph::enter_checker(&guard);
-        CheckerHandle { kind: CheckerHandleKind::Locked { guard, _scope: scope } }
+        CheckerHandle { kind: CheckerHandleKind::Locked { _scope: scope, guard } }
     }
 
-    /// Hands out a checker owned by a pool outside this crate; `release` runs when the handle is dropped.
+    /// Hands out a checker owned by a pool outside this crate, borrowing `owner` until `release` runs.
     ///
     /// # Safety
     /// Until `release` runs, the caller guarantees that `checker` stays alive and that nothing else accesses it
-    /// (the pool has marked it held, Go `heldBy[i] = requestID`).
-    pub unsafe fn from_raw(
+    /// (the pool has marked it held, Go `heldBy[i] = requestID`). The owner borrow does not by itself prove
+    /// these conditions: interior-mutability-based pools must still prevent disposal and concurrent access.
+    pub unsafe fn from_raw<O: ?Sized>(
+        _owner: &'pool O,
         checker: NonNull<Checker>,
-        release: impl FnOnce() + 'static,
-    ) -> CheckerHandle {
+        release: impl FnOnce() + 'pool,
+    ) -> CheckerHandle<'pool> {
         CheckerHandle {
             kind: CheckerHandleKind::External { checker, release: Some(Box::new(release)) },
         }
     }
-
-    // Go `done()`.
 }
 
-impl std::ops::Deref for CheckerHandle {
+impl std::ops::Deref for CheckerHandle<'_> {
     type Target = Checker;
     fn deref(&self) -> &Checker {
         match &self.kind {
@@ -79,7 +112,7 @@ impl std::ops::Deref for CheckerHandle {
     }
 }
 
-impl std::ops::DerefMut for CheckerHandle {
+impl std::ops::DerefMut for CheckerHandle<'_> {
     fn deref_mut(&mut self) -> &mut Checker {
         match &mut self.kind {
             CheckerHandleKind::Locked { guard, .. } => &mut guard.checker,
@@ -89,7 +122,7 @@ impl std::ops::DerefMut for CheckerHandle {
     }
 }
 
-impl Drop for CheckerHandle {
+impl Drop for CheckerHandle<'_> {
     fn drop(&mut self) {
         if let CheckerHandleKind::External { release, .. } = &mut self.kind
             && let Some(release) = release.take()
@@ -302,11 +335,12 @@ pub struct CheckerScope {
 }
 
 impl SlotChecker {
-    fn new(program: &'static Program, in_region: bool) -> SlotChecker {
+    fn new(program: Arc<ProgramCore>, in_region: bool) -> SlotChecker {
         if !in_region {
             return SlotChecker { checker: new_checker(program), region: None, diagnostics: None };
         }
         let region = tsrs_core::arena::Region::new_scratch(1 << 20);
+        tsrs_core::memsplit::register_region("checker", &region);
         let diagnostics = program
             .checker_diagnostic_regions
             .then(|| tsrs_core::arena::Region::new_scratch(64 << 10));
@@ -323,7 +357,7 @@ impl SlotChecker {
     // seed's graph instead of rebuilding it), else a fresh checker; in a region of its own either way.
     // The retired checker's diagnostics stay with the slot: the pool's results refer to them.
     fn new_replacement(
-        program: &'static Program,
+        program: Arc<ProgramCore>,
         diagnostics: Option<tsrs_core::arena::Region>,
     ) -> SlotChecker {
         let region = tsrs_core::arena::Region::new_scratch(1 << 20);
@@ -372,6 +406,9 @@ impl std::ops::DerefMut for SlotChecker {
 pub struct RetiredCheckers {
     count: usize,
     global_diagnostics: Vec<P<Diagnostic>>,
+    /// What each retired checker reported in later files than the one it was checking
+    /// (`take_cross_file_diagnostics`).
+    cross_file_diagnostics: Vec<P<Diagnostic>>,
     pub(crate) symbol_count: u64,
     pub(crate) type_count: u64,
     pub(crate) instantiation_count: u64,
@@ -443,6 +480,13 @@ fn max_memory() -> usize {
     })
 }
 
+// `TSRS_CHECKER_REGIONS=1` (docs/DEBUGGING.md): every checker of the pool runs in a region of its own, as in watch mode
+// and the language server, also in a one-shot run, to measure what regions cost against the thread arenas.
+fn checker_regions_forced() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("TSRS_CHECKER_REGIONS").is_some_and(|v| v == "1"))
+}
+
 // A checker whose region holds less than this is never retired (`TSRS_RETIRE_MIN=<size>` overrides it, for tests):
 // a fresh checker rebuilds ~200-300 MiB of library and shared-module types on the 38k-file codebase, so retiring
 // smaller ones costs that again for little memory.
@@ -465,28 +509,66 @@ unsafe impl Send for CheckerSlot {}
 // SAFETY: every access to the checker holds its mutex, and no reference outlives the guard (see above).
 unsafe impl Sync for CheckerSlot {}
 
-// A pool is dropped only with its program (`free_program` / `free_unshared_program`: no checker handle is held
-// any more), so the leaked checkers can be freed with it. Programs that are never freed (the CLI) never get here.
 impl Drop for PoolState {
     fn drop(&mut self) {
-        // SAFETY: `checkers` came from `Box::leak` of a boxed slice in `create_checkers`, and no handle borrowing a
-        // checker outlives the pool's program.
-        unsafe {
-            drop(Box::from_raw(std::ptr::from_ref::<[CheckerSlot]>(self.checkers).cast_mut()));
-        };
+        use rayon::prelude::*;
+
+        // Otherwise the slots drop in order, as a field.
+        if self.parallel_drop && self.checkers.len() > 1 {
+            let slots = std::mem::take(&mut self.checkers).into_vec();
+            crate::program::worker_pool().install(|| slots.into_par_iter().for_each(drop));
+        }
+    }
+}
+
+/// Which files of the program have had their diagnostics collected by a pass.
+pub struct CollectedFiles {
+    // Program file index of each file.
+    indices: FxHashMap<P<SourceFile>, usize>,
+    // A checker that sees a file's diagnostics collected can resume publishing (sharedresults.rs).
+    collected: Box<[std::sync::atomic::AtomicBool]>,
+}
+
+impl CollectedFiles {
+    fn new(files: &[P<SourceFile>]) -> CollectedFiles {
+        CollectedFiles {
+            indices: files.iter().enumerate().map(|(i, &f)| (f, i)).collect(),
+            collected: files.iter().map(|_| std::sync::atomic::AtomicBool::new(false)).collect(),
+        }
+    }
+
+    fn note(&self, file: P<SourceFile>) {
+        if let Some(&i) = self.indices.get(&file) {
+            // Release: no import after this point can change the file's collected diagnostics.
+            self.collected[i].store(true, std::sync::atomic::Ordering::Release);
+        }
+    }
+
+    /// `file`'s index in the program and whether a pass has collected its diagnostics.
+    pub(crate) fn slot(&self, file: P<SourceFile>) -> Option<(usize, bool)> {
+        let i = *self.indices.get(&file)?;
+        // Acquire: see the store in `note`.
+        Some((i, self.collected[i].load(std::sync::atomic::Ordering::Acquire)))
     }
 }
 
 pub struct PoolState {
     /// The shared graph is on (sharedgraph.rs): the type-check pass starts the seed and turns its checkers into forks.
     shared_graph: bool,
-    // Leaked like the program that owns the pool, so a handle can hold a checker's lock without borrowing the pool.
-    checkers: &'static [CheckerSlot],
-    // Program file index of each file.
-    file_indices: FxHashMap<P<SourceFile>, usize>,
+    // Drop checker slots in parallel on the shared worker pool (`ProgramOptions::parallel_pool_drop`).
+    parallel_drop: bool,
+    // Owned by the pool; an acquired handle borrows a slot's lock through the pool.
+    checkers: Box<[CheckerSlot]>,
+    // Each file's index, and whether its diagnostics are collected; shared with the program, for its checkers.
+    files: Arc<CollectedFiles>,
     // The checker that runs each program file: the static assignment until stealing moves a file to the checker that
     // checks it, so later passes over the file (declaration diagnostics, emit) use the checker that has its state.
     owners: Vec<std::sync::atomic::AtomicU32>,
+    // Whether the checker in `owners` has done work on each program file: answered a query for it (get_checker_for_file)
+    // or run it in a pass. Stealing leaves such a file to that checker (`pin_touched`).
+    touched: Vec<std::sync::atomic::AtomicBool>,
+    // Per checker: whether it has checked pieces of split files (splitcheck.rs), which `owners` does not show.
+    checked_pieces: Vec<std::sync::atomic::AtomicBool>,
     // The static assignment `owners` started from, for a program that reuses this one (`inherited_associations`).
     pub associations: Vec<usize>,
     // Estimated work per program file (checked_file_weights), what stealing balances.
@@ -511,7 +593,7 @@ pub(crate) fn file_times_path() -> Option<&'static str> {
     PATH.get_or_init(|| std::env::var("TSRS_FILE_TIMES").ok().filter(|v| !v.is_empty())).as_deref()
 }
 
-pub(crate) fn write_file_times(program: &'static Program) {
+pub(crate) fn write_file_times(program: &Program) {
     fn count_kinds(node: P<tsrs_ast::Node>, counts: &mut [u32]) {
         counts[node.kind() as usize] += 1;
         node.for_each_child(&mut |child| {
@@ -564,23 +646,7 @@ struct FileTime {
 // CPU time of the calling thread: used by the per-file timing and checker-cost-cache tools.
 #[cfg(unix)]
 pub(crate) fn thread_cpu_seconds() -> f64 {
-    #[repr(C)]
-    struct Timespec {
-        tv_sec: i64,
-        tv_nsec: i64,
-    }
-    unsafe extern "C" {
-        fn clock_gettime(clock_id: i32, tp: *mut Timespec) -> i32;
-    }
-    #[cfg(target_os = "macos")]
-    const CLOCK_THREAD_CPUTIME_ID: i32 = 16;
-    #[cfg(not(target_os = "macos"))]
-    const CLOCK_THREAD_CPUTIME_ID: i32 = 3;
-    let mut ts = Timespec { tv_sec: 0, tv_nsec: 0 };
-    // SAFETY: clock_gettime writes one timespec through the valid pointer.
-    if unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &raw mut ts) } != 0 {
-        return 0.0;
-    }
+    let ts = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
     (ts.tv_nsec as f64).mul_add(1e-9, ts.tv_sec as f64)
 }
 
@@ -590,7 +656,7 @@ pub(crate) fn thread_cpu_seconds() -> f64 {
 }
 
 pub struct CheckerPoolImpl {
-    program: &'static Program,
+    program: Arc<ProgramCore>,
     checker_count: usize,
     single_threaded: bool,
     state: OnceLock<PoolState>,
@@ -598,6 +664,7 @@ pub struct CheckerPoolImpl {
     // deep files: the import graph is the same.
     pub inherited_associations: Option<Vec<usize>>,
     inherited_deep: Vec<u32>,
+    associations: Option<Vec<usize>>, // from ProgramFactories.AssignCheckers, if set
 }
 
 /*
@@ -820,36 +887,58 @@ fn get_checker_association_weights(base_weights: &[i64], import_counts: &[i64]) 
 
 impl CheckerPoolImpl {
     // checkerpool.go:305 newCheckerPool / checkerpool.go:309 newCheckerPoolWithTracing (tracing is not ported).
-    pub fn new(program: &'static Program, previous: Option<&CheckerPoolImpl>) -> CheckerPoolImpl {
-        // Go's default is a constant 4; tsrs picks it per machine and program (default_checker_count).
-        let checker_count: i64 = if program.single_threaded() {
-            1
-        } else if let Some(c) = program.options().checkers {
-            c
+    pub fn new(program: Arc<ProgramCore>, previous: Option<&CheckerPoolImpl>) -> CheckerPoolImpl {
+        CheckerPoolImpl::new_with_assignment(program, previous, None)
+    }
+
+    // checkerpool.go:316
+    // newCheckerPoolWithAssignment is newCheckerPoolWithTracing with the checker
+    // of each file given by assign, if set; see ProgramFactories.AssignCheckers.
+    pub fn new_with_assignment(
+        program: Arc<ProgramCore>,
+        previous: Option<&CheckerPoolImpl>,
+        assign: Option<&(dyn Fn(&[P<SourceFile>]) -> Vec<usize> + Send + Sync)>,
+    ) -> CheckerPoolImpl {
+        let mut associations = None;
+        let checker_count = if let Some(assign) = assign {
+            let assigned = assign(program.files);
+            let checker_count = assigned.iter().max().map_or(1, |&max| max + 1);
+            associations = Some(assigned);
+            checker_count
         } else {
-            default_checker_count(program)
+            // Go's default is a constant 4; tsrs picks it per machine and program (default_checker_count).
+            let checker_count: i64 = if program.single_threaded() {
+                1
+            } else if let Some(c) = program.options().checkers {
+                c
+            } else if program.build_checkers {
+                fast_build_checkers(cores::available() as i64, checked_file_count(&program))
+            } else {
+                default_checker_count(&program)
+            };
+            // Go `max(min(checkerCount, len(files), 256), 1)` on int: a negative or zero count is one checker.
+            checker_count.min(program.files.len() as i64).clamp(1, 256) as usize
         };
 
-        // Go `max(min(checkerCount, len(files), 256), 1)` on int: a negative or zero count is one checker.
-        let checker_count = checker_count.min(program.files.len() as i64).clamp(1, 256) as usize;
-
         let (inherited_associations, inherited_deep) = previous
-            .and_then(|previous| inherited_associations(program, checker_count, previous))
+            .filter(|_| associations.is_none())
+            .and_then(|previous| inherited_associations(&program, checker_count, previous))
             .map_or((None, Vec::new()), |(associations, deep)| (Some(associations), deep));
         CheckerPoolImpl {
+            single_threaded: program.single_threaded() || checker_count == 1,
             program,
             checker_count,
-            single_threaded: program.single_threaded() || checker_count == 1,
             state: OnceLock::new(),
             inherited_associations,
             inherited_deep,
+            associations,
         }
     }
 
     // checkerpool.go:331
     // GetChecker implements CheckerPool. When file is non-nil, returns the checker
     // associated with that file; otherwise returns the first checker.
-    fn get_checker_exclusive(&self, file: Option<P<SourceFile>>) -> CheckerHandle {
+    fn get_checker_exclusive(&self, file: Option<P<SourceFile>>) -> CheckerHandle<'_> {
         if let Some(file) = file {
             return self.get_checker_for_file_exclusive(file);
         }
@@ -862,27 +951,31 @@ impl CheckerPoolImpl {
     // This is only safe when the caller guarantees no concurrent access to the same checker,
     // e.g. for read-only operations like obtaining an emit resolver.
     // Rust hands out `&mut Checker` only under the checker's lock, so this locks like the exclusive variant.
-    pub(crate) fn get_checker_for_file_non_exclusive(&self, file: P<SourceFile>) -> CheckerHandle {
+    pub(crate) fn get_checker_for_file_non_exclusive(
+        &self,
+        file: P<SourceFile>,
+    ) -> CheckerHandle<'_> {
         self.get_checker_for_file_exclusive(file)
     }
 
     // checkerpool.go:351
-    pub(crate) fn get_checker_for_file_exclusive(&self, file: P<SourceFile>) -> CheckerHandle {
+    pub(crate) fn get_checker_for_file_exclusive(&self, file: P<SourceFile>) -> CheckerHandle<'_> {
         let state = self.create_checkers();
-        let idx = state.owner_of(file).expect("a file of the program");
-        CheckerHandle::locked(state.checkers[idx].0.lock().unwrap())
+        let i = *state.files.indices.get(&file).expect("a file of the program");
+        state.touch(i);
+        CheckerHandle::locked(state.checkers[state.owner_at(i)].0.lock().unwrap())
     }
 
     // checkerpool.go:362
     // getCheckerNonExclusive returns the first checker without locking (locks in Rust, see above).
-    pub(crate) fn get_checker_non_exclusive(&self) -> CheckerHandle {
+    pub(crate) fn get_checker_non_exclusive(&self) -> CheckerHandle<'_> {
         let state = self.create_checkers();
         CheckerHandle::locked(state.checkers[0].0.lock().unwrap())
     }
 
     // checkerpool.go:367
     fn create_checkers(&self) -> &PoolState {
-        let program = self.program;
+        let program = &self.program;
         self.state.get_or_init(|| {
             if tsrs_core::ptr::shared_check::enabled() {
                 // Debug aid: bind up front so every parser/binder allocation is recorded as shared.
@@ -900,34 +993,45 @@ impl CheckerPoolImpl {
                 }
                 crate::program::worker_pool().broadcast(|_| tsrs_core::ptr::release_own_arena());
             }
-            let recycle = program.checker_recycling && !self.single_threaded && max_memory() > 0;
+            // Also with one checker, which is what `--fast` starts on one core; not with `--singleThreaded`.
+            let recycle =
+                program.checker_recycling && !program.single_threaded() && max_memory() > 0;
             let shared = crate::sharedgraph::enabled() && !program.single_threaded();
             let create_and_assign = || {
                 let create_start =
                     tsrs_core::phases::Timer::new(program.options().diagnostics_enabled());
                 tsrs_checker::links::set_multiple_checkers(self.checker_count > 1);
+                tsrs_checker::Checker::note_shared_results_checker_count(
+                    &**program,
+                    self.checker_count,
+                );
                 let slots: Vec<Mutex<Option<CheckerSlot>>> =
                     std::iter::repeat_with(|| Mutex::new(None)).take(self.checker_count).collect();
                 // With the shared graph (sharedgraph.rs) the pool's checkers are plain until the type-check pass makes
                 // them forks of the seed.
                 run_work_group(self.single_threaded, self.checker_count, |i| {
-                    let c = SlotChecker::new(program, recycle || program.checker_regions);
+                    let c = SlotChecker::new(
+                        Arc::clone(program),
+                        recycle || program.checker_regions || checker_regions_forced(),
+                    );
                     if shared && i == 0 {
                         crate::sharedgraph::note_fresh_checker(&c.checker);
                     }
                     *slots[i].lock().unwrap() = Some(CheckerSlot(Mutex::new(c)));
                 });
-                let checkers: &'static [CheckerSlot] = Box::leak(
-                    slots
-                        .into_iter()
-                        .map(|s| s.into_inner().unwrap().unwrap())
-                        .collect::<Vec<_>>()
-                        .into_boxed_slice(),
-                );
+                let checkers = slots
+                    .into_iter()
+                    .map(|s| s.into_inner().unwrap().unwrap())
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice();
                 create_start.record("Checkers: create");
-                let (associations, deep) = match &self.inherited_associations {
-                    Some(associations) => (associations.clone(), self.inherited_deep.clone()),
-                    None => tsrs_core::phases::time(
+                let (associations, deep) = match (&self.associations, &self.inherited_associations)
+                {
+                    (Some(associations), _) => (associations.clone(), Vec::new()),
+                    (None, Some(associations)) => {
+                        (associations.clone(), self.inherited_deep.clone())
+                    }
+                    (None, None) => tsrs_core::phases::time(
                         program.options().diagnostics_enabled(),
                         "Checkers: assign files",
                         || compute_associations(program, self.checker_count),
@@ -950,19 +1054,31 @@ impl CheckerPoolImpl {
                     create_and_assign()
                 };
 
-            let files = &program.files;
-            let file_indices: FxHashMap<P<SourceFile>, usize> =
-                files.iter().enumerate().map(|(i, &f)| (f, i)).collect();
+            let files = Arc::clone(
+                program
+                    .collected_files
+                    .get_or_init(|| Arc::new(CollectedFiles::new(program.files))),
+            );
             let owners =
                 associations.iter().map(|&c| std::sync::atomic::AtomicU32::new(c as u32)).collect();
+            let touched = std::iter::repeat_with(|| std::sync::atomic::AtomicBool::new(false))
+                .take(associations.len())
+                .collect();
+            let checked_pieces =
+                std::iter::repeat_with(|| std::sync::atomic::AtomicBool::new(false))
+                    .take(checkers.len())
+                    .collect();
             let associations_for_reuse = associations;
             let weights =
                 if self.checker_count > 1 { checked_file_weights(program) } else { Vec::new() };
             PoolState {
                 shared_graph: shared,
+                parallel_drop: program.parallel_pool_drop,
                 checkers,
-                file_indices,
+                files,
                 owners,
+                touched,
+                checked_pieces,
                 associations: associations_for_reuse,
                 weights,
                 deep,
@@ -1006,6 +1122,24 @@ impl CheckerPoolImpl {
         sort_and_deduplicate_diagnostics(&all)
     }
 
+    /// Drain diagnostics from retired and live checkers after all workers have joined.
+    pub(crate) fn take_cross_file_diagnostics(&self) -> Vec<P<Diagnostic>> {
+        let Some(state) = self.state.get() else {
+            return Vec::new();
+        };
+        let mut all = std::mem::take(&mut state.retired.lock().unwrap().cross_file_diagnostics);
+        for slot in &state.checkers {
+            all.extend(slot.0.lock().unwrap().take_cross_file_diagnostics());
+        }
+        all
+    }
+
+    pub(crate) fn note_collected(&self, file: P<SourceFile>) {
+        if let Some(state) = self.state.get() {
+            state.files.note(file);
+        }
+    }
+
     // checkerpool.go:476
     // forEachCheckerGroupDo runs one task per checker in parallel. Each task iterates the provided files,
     // processing only those assigned to its checker. Within each checker's set, files are visited in their original
@@ -1014,45 +1148,85 @@ impl CheckerPoolImpl {
     // cases remain (notes/open-history-dependence.md). Program order preserves Go's history in the default mode.
     pub(crate) fn for_each_checker_group_do(
         &self,
+        ctx: &Context,
         files: &[P<SourceFile>],
         single_threaded: bool,
         cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
     ) {
-        self.for_each_checker_group_do_ex(files, single_threaded, false, None, cb);
+        self.for_each_checker_group_do_ex(ctx, files, single_threaded, false, None, cb);
     }
 
-    // `allow_steal`: the pass may move files between checkers (stealing_enabled). Only the type-check pass does: later
-    // passes over a file (declaration diagnostics, emit) must run on the checker that checked it, and the incremental
-    // pass records which checker found a global diagnostic first. `split_ctx`: with stealing, heavy declaration files
-    // may be checked in pieces on several checkers before `cb` runs for them (splitcheck.rs); only the type-check pass,
-    // whose `cb` collects the file's diagnostics from its checker, passes it.
+    // `allow_steal`: the pass may move files between checkers (stealing_enabled). Passes whose later stages rely on
+    // checker affinity (such as declaration diagnostics or emit) keep it off so files stay on the checker that checked
+    // them; `for_each_checker_group_do_with_post` lets the linter follow a stealing pass with per-checker work before
+    // releasing each checker. `split_ctx`: with stealing, heavy declaration files may be checked in pieces on several
+    // checkers before `cb` runs for them (splitcheck.rs); only passes whose `cb` collects semantic diagnostics pass it.
     pub(crate) fn for_each_checker_group_do_ex(
         &self,
+        ctx: &Context,
         files: &[P<SourceFile>],
         single_threaded: bool,
         allow_steal: bool,
         split_ctx: Option<&Context>,
         cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
     ) {
-        self.for_each_checker_group_do_inner(files, single_threaded, allow_steal, split_ctx, &cb);
+        self.for_each_checker_group_do_inner(
+            ctx,
+            files,
+            single_threaded,
+            allow_steal,
+            split_ctx,
+            &cb,
+            None,
+        );
+    }
+
+    pub(crate) fn for_each_checker_group_do_with_post(
+        &self,
+        ctx: &Context,
+        files: &[P<SourceFile>],
+        single_threaded: bool,
+        allow_steal: bool,
+        split_ctx: Option<&Context>,
+        cb: impl Fn(&mut Checker, usize, P<SourceFile>) + Sync,
+        after_checker: impl Fn(&mut Checker, &[(usize, P<SourceFile>)]) + Sync,
+    ) {
+        self.for_each_checker_group_do_inner(
+            ctx,
+            files,
+            single_threaded,
+            allow_steal,
+            split_ctx,
+            &cb,
+            Some(&after_checker),
+        );
     }
 
     // Share the scheduling body across callbacks; dispatch happens once per file, outside the checker walk.
     fn for_each_checker_group_do_inner(
         &self,
+        ctx: &Context,
         files: &[P<SourceFile>],
         single_threaded: bool,
         allow_steal: bool,
         split_ctx: Option<&Context>,
         cb: &(dyn Fn(&mut Checker, usize, P<SourceFile>) + Sync),
+        after_checker: Option<&(dyn Fn(&mut Checker, &[(usize, P<SourceFile>)]) + Sync)>,
     ) {
+        if ctx.is_canceled() {
+            return;
+        }
+        self.program.bind_source_files_ctx(ctx);
+        if ctx.is_canceled() {
+            return;
+        }
         let state = self.create_checkers();
         let n = state.checkers.len();
         let file_times = file_times_path().is_some();
         let cost_cache = checker_cost_cache_path().is_some() && n > 1;
         // Each checker's positions in `files`, in the order of `files` (visit_order).
         let index_of: Vec<Option<usize>> =
-            files.iter().map(|f| state.file_indices.get(f).copied()).collect();
+            files.iter().map(|f| state.files.indices.get(f).copied()).collect();
         let mut positions: Vec<Vec<u32>> = vec![Vec::new(); n];
         for i in visit_order(files.len()) {
             // Owners change only inside a work group (stealing); this pass starts after the last one joined.
@@ -1067,7 +1241,13 @@ impl CheckerPoolImpl {
         // runs on the calling thread instead of creating `checkers.len()` threads per file.
         let active: Vec<usize> = (0..n).filter(|&c| !positions[c].is_empty()).collect();
         let single = single_threaded || self.single_threaded || active.len() <= 1;
-        let steal = allow_steal && !single && stealing_enabled();
+        // tsrs-only: files stay with the checker an explicit assignment (ProgramFactories.AssignCheckers) gives them,
+        // and in a program made without work stealing (`ProgramOptions::work_stealing`).
+        let steal = allow_steal
+            && !single
+            && stealing_enabled()
+            && self.associations.is_none()
+            && self.program.work_stealing;
         // Like the module affinity (affinity.rs `applies`; steal_sticky).
         let sticky = steal && crate::affinity::applies(n, files.len()) && steal_sticky();
         let max_thieves = max_thieves_per_queue(n);
@@ -1075,10 +1255,17 @@ impl CheckerPoolImpl {
             index_of[i as usize]
                 .map_or(1, |fi| state.weights.get(fi).copied().unwrap_or(1).max(0) as u64)
         };
+        let touched = |i: u32| {
+            index_of.get(i as usize).copied().flatten().is_some_and(|fi| {
+                // Relaxed: set by earlier passes and queries, which this pass's caller saw end; a stale read only lets
+                // a file be stolen or split.
+                state.touched[fi].load(std::sync::atomic::Ordering::Relaxed)
+            })
+        };
         // Positions from `files.len()` on are the queued pieces of split files (`piece_items`).
         let split = match split_ctx {
             Some(_) if steal && splitcheck::split_config().enabled => {
-                plan_splits(self.program, files, &mut positions, &active, file_weight)
+                plan_splits(&self.program, files, &mut positions, &active, file_weight, touched)
             }
             _ => SplitPlan::default(),
         };
@@ -1120,6 +1307,23 @@ impl CheckerPoolImpl {
                     p.extend(rest);
                 }
             }
+            if after_checker.is_some() && split_ctx.is_some() {
+                // In check-then-lint passes, keep files that skip type checking pinned to their owner so one fast
+                // thread cannot steal nearly-free check callbacks and end up running `after_checker` (lint rules) for
+                // them alone.
+                let is_skipped = |i: u32| {
+                    (i as usize) < files.len()
+                        && self.program.skip_type_checking(files[i as usize], false)
+                };
+                for (p, pinned) in positions.iter_mut().zip(&mut pinned) {
+                    let tail = p.split_off(*pinned);
+                    let (skipped, rest): (Vec<u32>, Vec<u32>) =
+                        tail.into_iter().partition(|&i| is_skipped(i));
+                    *pinned += skipped.len();
+                    p.extend(skipped);
+                    p.extend(rest);
+                }
+            }
             if state.recycle && leaves_first() {
                 // With checkers retired under a memory target their memory stops growing, and what the front end holds sets
                 // the peak: the leaves' trees go once they are checked, so each checker checks its leaves first
@@ -1136,6 +1340,7 @@ impl CheckerPoolImpl {
                     p.extend(rest);
                 }
             }
+            pin_touched(&positions, &mut pinned, touched);
         }
         // The shared-graph seed starts with the type-check pass, after the leaf files are classified
         // (`fileregions::classify`): as for every checker, the leaf guard (`Checker::is_unreadable_check_leaf`) then
@@ -1144,7 +1349,11 @@ impl CheckerPoolImpl {
         if allow_steal && state.shared_graph {
             static SEED_STARTED: std::sync::Once = std::sync::Once::new();
             SEED_STARTED.call_once(|| {
-                crate::sharedgraph::start_seed(self.program, state.weights.clone(), state.recycle);
+                crate::sharedgraph::start_seed(
+                    Arc::clone(&self.program),
+                    state.weights.clone(),
+                    state.recycle,
+                );
             });
         }
         // TSRS_FILE_TIMES: the queue each position starts in, and the pass's start.
@@ -1193,6 +1402,7 @@ impl CheckerPoolImpl {
             crate::sharedgraph::enter_checker(&guard);
             let recycle = allow_steal && state.recycle;
             let (mut slot, mut last_victim) = (usize::MAX, usize::MAX);
+            let mut visited: Vec<(usize, P<SourceFile>)> = Vec::new();
             while let Some((i, from_other)) = queues_next(
                 &queues,
                 checker_idx,
@@ -1201,11 +1411,17 @@ impl CheckerPoolImpl {
                 &mut slot,
                 sticky.then_some(&mut last_victim),
             ) {
+                if ctx.is_canceled() {
+                    break;
+                }
                 if let Some(&(s, k, _)) = i.checked_sub(files.len()).map(|p| &split.piece_items[p])
                 {
                     let piece_start = file_times.then(std::time::Instant::now);
                     let cpu_start = if file_times { thread_cpu_seconds() } else { 0.0 };
                     split.files[s].run_queued_piece(&mut guard, split_ctx.unwrap(), k);
+                    // Relaxed: read by `renew_checkers`, after the work group joined.
+                    state.checked_pieces[checker_idx]
+                        .store(true, std::sync::atomic::Ordering::Relaxed);
                     if let Some(piece_start) = piece_start {
                         record_time(
                             split.files[s].file,
@@ -1231,8 +1447,22 @@ impl CheckerPoolImpl {
                 let split_file = split.split_of.get(&(i as u32)).map(|&s| &split.files[s]);
                 if let Some(split_file) = split_file {
                     split_file.run_owner(&mut guard, split_ctx.unwrap());
+                    // A checker cancelled while it checked a piece must not check the file's rest (its diagnostics
+                    // query would panic, as the next file's would: Go's loop stops before it).
+                    if ctx.is_canceled() {
+                        break;
+                    }
                 }
                 cb(&mut guard, i, file);
+                if let Some(fi) = index_of[i] {
+                    state.touch(fi);
+                }
+                if after_checker.is_some() {
+                    visited.push((i, file));
+                }
+                if ctx.is_canceled() {
+                    break;
+                }
                 if let Some(split_file) = split_file.filter(|f| f.is_shadow()) {
                     let whole = guard.file_diagnostics_so_far(file);
                     split_file.shadow_compare(&whole);
@@ -1268,6 +1498,11 @@ impl CheckerPoolImpl {
                     scope = guard.enter();
                     crate::sharedgraph::enter_checker(&guard);
                 }
+            }
+            if !ctx.is_canceled()
+                && let Some(after) = after_checker
+            {
+                after(&mut guard, &visited);
             }
             drop(scope);
             if cost_cache {
@@ -1310,16 +1545,20 @@ impl CheckerPoolImpl {
     // them (the CLI's `--noEmit` check, as for leaf freeing).
     fn retire_checker(&self, state: &PoolState, slot: &mut SlotChecker) {
         let diagnostics = slot.diagnostics.take();
-        let mut old =
-            std::mem::replace(slot, SlotChecker::new_replacement(self.program, diagnostics));
+        let mut old = std::mem::replace(
+            slot,
+            SlotChecker::new_replacement(Arc::clone(&self.program), diagnostics),
+        );
         {
             let _scope = old.enter();
             // Making the replacement left the thread's overlay (sharedgraph.rs): the old checker reads its own again.
             crate::sharedgraph::enter_checker(&old.checker);
             let globals = old.checker.get_global_diagnostics();
+            let cross_file = old.checker.take_cross_file_diagnostics();
             let mut retired = state.retired.lock().unwrap();
             retired.count += 1;
             retired.global_diagnostics.extend(globals);
+            retired.cross_file_diagnostics.extend(cross_file);
             retired.symbol_count += u64::from(old.checker.symbol_count);
             retired.type_count += u64::from(old.checker.type_count);
             retired.instantiation_count += u64::from(old.checker.total_instantiation_count);
@@ -1343,21 +1582,67 @@ impl CheckerPoolImpl {
         }
         drop(old.region);
     }
+
+    /// tsrs-only: replaces the checkers of `files` by fresh ones, without what the old ones reported, and those that
+    /// checked pieces of split files. The next pass can steal and split the files of a fresh checker again.
+    pub(crate) fn renew_checkers(&self, files: &[P<SourceFile>]) {
+        let Some(state) = self.state.get() else { return };
+        let mut slots: Vec<usize> =
+            files.iter().map(|file| state.owner_at(state.files.indices[file])).collect();
+        // Relaxed: the passes that write these have joined.
+        slots.extend((0..state.checkers.len()).filter(|&slot| {
+            state.checked_pieces[slot].swap(false, std::sync::atomic::Ordering::Relaxed)
+        }));
+        slots.sort_unstable();
+        slots.dedup();
+        for (i, touched) in state.touched.iter().enumerate() {
+            if slots.binary_search(&state.owner_at(i)).is_ok() {
+                // Relaxed: read by the next pass, which starts after this.
+                touched.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+        }
+        run_work_group(self.single_threaded, slots.len(), |i| {
+            let mut slot = state.checkers[slots[i]].0.lock().unwrap();
+            let in_region = slot.region.is_some();
+            let old = std::mem::replace(
+                &mut *slot,
+                SlotChecker::new(Arc::clone(&self.program), in_region),
+            );
+            let scope = old.enter();
+            drop(old.checker);
+            drop(scope);
+            drop(old.region);
+        });
+    }
 }
 
 impl PoolState {
-    // The checker that runs `file` now (see `owners`).
-    fn owner_of(&self, file: P<SourceFile>) -> Option<usize> {
-        // Written by stealing inside a work group, read after it joined.
-        self.file_indices
-            .get(&file)
-            .map(|&i| self.owners[i].load(std::sync::atomic::Ordering::Relaxed) as usize)
-    }
-
     // The checker that ran program file `i` (the static assignment unless the file was stolen).
     fn owner_at(&self, i: usize) -> usize {
-        // See owner_of.
+        // Written by stealing inside a work group, read after it joined.
         self.owners[i].load(std::sync::atomic::Ordering::Relaxed) as usize
+    }
+
+    // Program file `i`'s checker (`owner_at`) has done work on it (see `touched`).
+    fn touch(&self, i: usize) {
+        // Relaxed: read at the start of a later pass (`pin_touched`), after this work joined or returned.
+        self.touched[i].store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+// tsrs-only: a file its checker has already done work on stays with that checker. Go checks every file on the checker
+// its assignment gives it, so a query, emit or declaration diagnostics there come before that checker checks the file.
+// A thief would check the file on a checker that has not seen that work: with the `typesfirst` check order
+// bigintArbirtraryIdentifier's pre- and post-emit programs then reported 17 and 16 diagnostics, and checking after
+// emit moved checkOrderEmitBeforeCheck's TS2615 to where a fresh checker reports it (notes/typescript-7.1-nightly-ports.md,
+// entry 190). Each queue's positions up to its last touched file are therefore its owner's (`FileQueue::pinned`); the
+// queue keeps its order, and thieves take only from after them. The command line checks before anything else asks a
+// checker about a file, so nothing is pinned there.
+pub fn pin_touched(positions: &[Vec<u32>], pinned: &mut [usize], touched: impl Fn(u32) -> bool) {
+    for (p, pinned) in positions.iter().zip(pinned) {
+        if let Some(last) = p.iter().rposition(|&i| touched(i)) {
+            *pinned = (*pinned).max(last + 1);
+        }
     }
 }
 
@@ -1436,14 +1721,16 @@ impl SplitPlan {
 // Chooses the declaration files to check in pieces and queues each piece at another checker. A checked declaration
 // file that weighs at least `min_share_percent` of an average checker's share is cut into pieces of about 1/divisor of
 // a share (with `force:<k>`, every checked declaration file into k pieces); a file that would be one piece is not
-// split. Each queued piece goes to the active checker, other than the file's owner, with the least work in heavy items
-// so far, so the pieces start at once on different checkers.
+// split, nor is a file its checker has done work on (`touched`, pin_touched). Each queued piece goes to the active
+// checker, other than the file's owner, with the least work in heavy items so far, so the pieces start at once on
+// different checkers.
 fn plan_splits(
-    program: &Program,
+    program: &ProgramCore,
     files: &[P<SourceFile>],
     positions: &mut [Vec<u32>],
     active: &[usize],
     weight: impl Fn(u32) -> u64,
+    touched: impl Fn(u32) -> bool,
 ) -> SplitPlan {
     let config = splitcheck::split_config();
     let mut plan = SplitPlan::default();
@@ -1453,6 +1740,15 @@ fn plan_splits(
     let total: u64 = positions.iter().flatten().map(|&i| weight(i)).sum();
     let share = total / active.len() as u64;
     let piece_size = (share / config.divisor).max(1);
+    let mut decl_counts: FxHashMap<P<SourceFile>, u32> = FxHashMap::default();
+    for &owner in active {
+        for &i in &positions[owner] {
+            let file = files[i as usize];
+            if file.is_declaration_file() {
+                *decl_counts.entry(file).or_default() += 1;
+            }
+        }
+    }
     let mut owners: Vec<usize> = Vec::new();
     for &owner in active {
         for &i in &positions[owner] {
@@ -1470,7 +1766,9 @@ fn plan_splits(
             };
             if !file.is_declaration_file()
                 || w == 0
+                || decl_counts.get(&file).copied().unwrap_or(0) > 1
                 || (config.force.is_none() && w * 100 < share * min_share)
+                || touched(i)
             {
                 continue;
             }
@@ -1748,7 +2046,7 @@ pub fn queues_next(
 }
 
 impl CheckerPool for CheckerPoolImpl {
-    fn get_checker(&self, _ctx: &Context, file: Option<P<SourceFile>>) -> CheckerHandle {
+    fn get_checker(&self, _ctx: &Context, file: Option<P<SourceFile>>) -> CheckerHandle<'_> {
         self.get_checker_exclusive(file)
     }
 }
@@ -1777,7 +2075,7 @@ fn splitmix64(state: &mut u64) -> u64 {
 }
 
 // Go `createCheckers`' association step (FENNEL over the import graph, see above).
-fn go_associations(program: &Program, checker_count: usize, concurrent: bool) -> Vec<usize> {
+fn go_associations(program: &ProgramCore, checker_count: usize, concurrent: bool) -> Vec<usize> {
     go_associations_with_adjacency(
         program,
         checker_count,
@@ -1786,7 +2084,7 @@ fn go_associations(program: &Program, checker_count: usize, concurrent: bool) ->
 }
 
 fn go_associations_with_adjacency(
-    program: &Program,
+    program: &ProgramCore,
     checker_count: usize,
     adjacent_files: &[Vec<usize>],
 ) -> Vec<usize> {
@@ -1844,7 +2142,7 @@ fn go_associations_with_adjacency(
 // assignments are computed again: `go` keeps tsgo's assignment-dependent cache, and the debug ones should differ
 // per program.
 fn inherited_associations(
-    program: &Program,
+    program: &ProgramCore,
     checker_count: usize,
     previous: &CheckerPoolImpl,
 ) -> Option<(Vec<usize>, Vec<u32>)> {
@@ -1859,7 +2157,7 @@ fn inherited_associations(
 // checker's index and the file's index in the program, in whose order each checker visits its files
 // (`forEachCheckerGroupDo`). Files it does not type check are absent. Whatever tsrs's own checker count and assignment,
 // this is what tsgo's history-dependent checks saw (`Checker::reports_interface_check_errors`).
-pub fn tsgo_default_check_slots(program: &Program) -> FxHashMap<P<SourceFile>, (u32, u32)> {
+pub fn tsgo_default_check_slots(program: &ProgramCore) -> FxHashMap<P<SourceFile>, (u32, u32)> {
     let checker_count = GO_DEFAULT_CHECKERS.min(program.files.len() as i64).max(1) as usize;
     // Called while holding a checker and initializing a OnceLock: nested worker-pool jobs could re-enter either.
     // The import graph comes from the program this one reuses when there is one (`Program::tsgo_import_adjacency`):
@@ -1883,7 +2181,7 @@ pub fn tsgo_default_check_slots(program: &Program) -> FxHashMap<P<SourceFile>, (
 }
 
 // The static assignment, and with the locality assignment the deep files (deep_files).
-fn compute_associations(program: &Program, checker_count: usize) -> (Vec<usize>, Vec<u32>) {
+fn compute_associations(program: &ProgramCore, checker_count: usize) -> (Vec<usize>, Vec<u32>) {
     if checker_count <= 1 {
         return (vec![0; program.files.len()], Vec::new());
     }
@@ -1990,7 +2288,7 @@ fn read_cost_cache(path: &str) -> (FxHashMap<String, CostEntry>, usize) {
 
 // Writes the cost cache when it is enabled and more than one checker ran: per type-checked file, its thread CPU
 // seconds summed over the checker passes and its checker. Files of other runs are dropped.
-pub(crate) fn write_cost_cache(program: &'static Program) {
+pub(crate) fn write_cost_cache(program: &Program) {
     use std::fmt::Write;
     // Programs with an external checker pool (language server / API projects) have no cost state to write.
     let (Some(path), Some(state)) = (
@@ -2115,34 +2413,80 @@ const SMALL_MACHINE_CHECKERS: i64 = 16;
 static GO_DEFAULT_CHECKER_COUNT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
-/// Build mode runs up to 4 projects at once (Go's `--builders` default), each with its own pool, so it keeps Go's
-/// constant default instead of sizing every pool for the whole machine.
+/// Keeps pools from sizing themselves for the whole machine while several projects build at once.
+///
+/// A project program sizes itself for the build instead (`ProgramOptions::build_checkers`, `fast_build_checkers`),
+/// and any other program of the process keeps Go's constant default.
 pub fn use_go_default_checker_count() {
     GO_DEFAULT_CHECKER_COUNT.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
 // tsrs-only: --fast's checker count when neither --checkers nor --singleThreaded is given. The default is Go's 4. Fast mode uses half the
-// available parallelism but every core up to SMALL_MACHINE_CHECKERS, at least Go's 4 and at most MAX_DEFAULT_CHECKERS,
-// and no more than one checker per MIN_CHECKED_FILES_PER_DEFAULT_CHECKER type-checked files, so small programs keep
-// Go's 4: 4 checkers on 4 cores, 8 on 8, 16 on 16 to 33, 32 on 64 or more. TypeScript's own history-dependent cases can
+// available parallelism but every core up to SMALL_MACHINE_CHECKERS, at most MAX_DEFAULT_CHECKERS, and beyond Go's 4 no
+// more than one checker per MIN_CHECKED_FILES_PER_DEFAULT_CHECKER type-checked files: 1 checker on 1 core, 2 on 2, 4 on
+// 4, 8 on 8, 16 on 16 to 33, 32 on 64 or more. A checker without a core of its own only repeats work
+// (notes/perf-default-checkers-few-cores.md). TypeScript's own history-dependent cases can
 // change diagnostics with the count (notes/open-history-dependence.md). The --extendedDiagnostics Types / Symbols /
 // Instantiations counters also depend on the count (each checker counts what it creates), and therefore on the
 // machine unless --checkers is given.
-fn default_checker_count(program: &Program) -> i64 {
+fn default_checker_count(program: &ProgramCore) -> i64 {
     let by_machine = default_checker_count_by_machine();
     if by_machine <= GO_DEFAULT_CHECKERS {
-        return GO_DEFAULT_CHECKERS;
+        return by_machine;
     }
-    // The files a checker does work for (the same rule as checked_file_weights).
-    let checked = program
+    by_machine
+        .min(checked_file_count(program) / MIN_CHECKED_FILES_PER_DEFAULT_CHECKER)
+        .max(GO_DEFAULT_CHECKERS)
+}
+
+// The files a checker does work for (the same rule as checked_file_weights).
+fn checked_file_count(program: &ProgramCore) -> i64 {
+    program
         .files
         .iter()
         .filter(|&&f| {
             !((f.is_declaration_file.get() || ast::is_json_source_file(f))
                 && program.skip_type_checking(f, false))
         })
-        .count();
-    by_machine.min(checked as i64 / MIN_CHECKED_FILES_PER_DEFAULT_CHECKER).max(GO_DEFAULT_CHECKERS)
+        .count() as i64
+}
+
+// Go's `--builders` default.
+const GO_DEFAULT_BUILDERS: i64 = 4;
+// `-b --fast` runs a builder per core up to SMALL_MACHINE_BUILDERS, then one per GO_DEFAULT_CHECKERS cores (a small
+// project's checkers there), at most MAX_FAST_BUILDERS (notes/perf-build-fast-defaults.md). On 8 cores, Go's 4 builders
+// with one checker each left half the machine idle; on 16 and 32 cores, 16 builders instead of 8 were no faster on a
+// 62-project Vue monorepo and raised its peak memory by a quarter.
+const SMALL_MACHINE_BUILDERS: i64 = 8;
+const MAX_FAST_BUILDERS: i64 = 16;
+// A project of a `-b --fast` build gets a checker per this many cores (1 to GO_DEFAULT_CHECKERS) before its size adds
+// more. Each checker builds its own copy of the types its files share: on 4 and 8 cores, where the builders fill the
+// machine, one checker per small project took 9-17% less wall time and a quarter less CPU than Go's 4 x 4; on 32 cores,
+// where the chain of projects that wait for each other decides the wall time, 4 per project were fastest.
+const CORES_PER_BUILD_CHECKER: i64 = 8;
+
+/// tsrs-only: `-b --fast`'s builder count without `--builders` or `--singleThreaded`.
+///
+/// With each builder on a small project (`fast_build_checkers`), they use every core up to 64.
+pub fn fast_build_builders(parallelism: i64) -> i64 {
+    (parallelism / GO_DEFAULT_CHECKERS)
+        .max(parallelism.min(SMALL_MACHINE_BUILDERS))
+        .clamp(GO_DEFAULT_BUILDERS, MAX_FAST_BUILDERS)
+}
+
+/// tsrs-only: `-b --fast`'s checker count for one project without `--checkers` or `--singleThreaded`.
+///
+/// One checker per `MIN_CHECKED_FILES_PER_DEFAULT_CHECKER` type-checked files, at least one per
+/// `CORES_PER_BUILD_CHECKER` cores (1 to 4) and at most what the program would get checked alone
+/// (`default_checkers_for_parallelism`). A large project, which the projects after it
+/// usually wait for, is not held to a small project's count: a 1,500-file project in a build of 40 small ones took 34-60%
+/// less wall time at 8-32 cores than with 4 checkers. The build's checker budget (`tsrs_execute` orchestrator.rs
+/// `CheckerBudget`) bounds how many such projects build at once. As with `default_checker_count`, the count, and with it
+/// TypeScript's history-dependent diagnostics and the --extendedDiagnostics counters, depends on the machine.
+pub fn fast_build_checkers(parallelism: i64, checked_files: i64) -> i64 {
+    let floor = (parallelism / CORES_PER_BUILD_CHECKER).clamp(1, GO_DEFAULT_CHECKERS);
+    (checked_files / MIN_CHECKED_FILES_PER_DEFAULT_CHECKER)
+        .clamp(floor, default_checkers_for_parallelism(parallelism))
 }
 
 // `default_checker_count` before the program's files are known: what the machine allows (the file count only lowers it).
@@ -2152,17 +2496,13 @@ fn default_checker_count_by_machine() -> i64 {
     {
         return GO_DEFAULT_CHECKERS;
     }
-    default_checkers_for_parallelism(
-        std::thread::available_parallelism().map_or(1, std::num::NonZero::get) as i64,
-    )
+    default_checkers_for_parallelism(cores::available() as i64)
 }
 
 // The machine rule of `default_checker_count_by_machine` for a core count. Benchmark comparisons at default settings
 // leave the checker count unset so this rule applies.
 pub fn default_checkers_for_parallelism(parallelism: i64) -> i64 {
-    (parallelism / 2)
-        .max(parallelism.min(SMALL_MACHINE_CHECKERS))
-        .clamp(GO_DEFAULT_CHECKERS, MAX_DEFAULT_CHECKERS)
+    (parallelism / 2).max(parallelism.min(SMALL_MACHINE_CHECKERS)).clamp(1, MAX_DEFAULT_CHECKERS)
 }
 
 /// Determines the checker limit before program files are loaded.
@@ -2194,7 +2534,7 @@ pub fn checker_count_upper_bound(
 // edges between groups, 101% load cap) in descending weight order, largest first. Deterministic: paths are
 // sorted, groups are numbered in path order, ties are broken by index. Unchecked declaration files go to
 // checker 0 (no checker ever runs over them).
-fn locality_associations(program: &Program, checker_count: usize) -> (Vec<usize>, Vec<u32>) {
+fn locality_associations(program: &ProgramCore, checker_count: usize) -> (Vec<usize>, Vec<u32>) {
     // tsrs-only: the import graph (built on the worker pool) does not depend on the groups; it is built while they
     // are formed.
     if program.single_threaded() {
@@ -2209,7 +2549,7 @@ fn locality_associations(program: &Program, checker_count: usize) -> (Vec<usize>
 }
 
 fn locality_associations_with(
-    program: &Program,
+    program: &ProgramCore,
     checker_count: usize,
     import_targets: impl FnOnce() -> Vec<Vec<usize>>,
 ) -> (Vec<usize>, Vec<u32>) {
@@ -2485,7 +2825,7 @@ fn refine_group_associations(
 // unchecked files already weigh 0, so declaration files that are checked (no skipLibCheck) get it too. Measured
 // on webpack (642 checked declaration files): 393 ns of check CPU per base unit for declaration files, 536 for
 // sources; with 4 checkers the slowest checker (the one holding the lib files) went from 53% to 12% above the mean.
-fn checked_file_weights(program: &Program) -> Vec<i64> {
+fn checked_file_weights(program: &ProgramCore) -> Vec<i64> {
     let files = &program.files;
     let checked: Vec<bool> = files
         .iter()
@@ -2519,7 +2859,7 @@ fn checked_file_weights(program: &Program) -> Vec<i64> {
 // TSRS_ASSIGNMENT_DUMP=<path>: writes the assignment inputs for offline experiments: `<path>.files.tsv`
 // (index, checked, declaration, node count, text length, import count, association, file name) and
 // `<path>.edges.tsv` (directed resolved in-program imports, by file index).
-fn dump_assignment_inputs(program: &Program, associations: &[usize], path: &str) {
+fn dump_assignment_inputs(program: &ProgramCore, associations: &[usize], path: &str) {
     use std::fmt::Write;
     let files = &program.files;
     let mut out = String::new();
@@ -2560,12 +2900,12 @@ fn dump_assignment_inputs(program: &Program, associations: &[usize], path: &str)
 }
 
 // getImportAdjacency returns an undirected import graph represented by file index.
-fn get_import_adjacency(program: &Program, concurrent: bool) -> Vec<Vec<usize>> {
+fn get_import_adjacency(program: &ProgramCore, concurrent: bool) -> Vec<Vec<usize>> {
     undirected(&get_import_targets(program, concurrent))
 }
 
 // The in-program files each program file imports (resolved, other than itself), by file index.
-fn get_import_targets(program: &Program, concurrent: bool) -> Vec<Vec<usize>> {
+fn get_import_targets(program: &ProgramCore, concurrent: bool) -> Vec<Vec<usize>> {
     let files = &program.files;
     let mut file_indices: FxHashMap<P<SourceFile>, usize> = FxHashMap::default();
     file_indices.extend(files.iter().enumerate().map(|(i, &file)| (file, i)));

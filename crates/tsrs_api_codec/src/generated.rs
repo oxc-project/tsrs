@@ -33,7 +33,8 @@ pub fn node_data_type(node: P<Node>) -> u32 {
     }
 }
 
-/// Go `getChildrenPropertyMask`: one bit per encoded child property, in visitor order.
+/// Go `getChildrenPropertyMask`: one bit per encoded child property, in member order (the visitor order too,
+/// except for `JSDocParameterTag` and `JSDocPropertyTag`, whose visitor order depends on `IsNameFirst`).
 pub fn children_property_mask(node: P<Node>) -> u8 {
     match node.kind() {
         Kind::QualifiedName => {
@@ -100,9 +101,13 @@ pub fn children_property_mask(node: P<Node>) -> u8 {
             let n = node.as_case_block();
             present(n.clauses()) as u8
         }
-        Kind::CaseClause | Kind::DefaultClause => {
-            let n = node.as_case_or_default_clause();
+        Kind::CaseClause => {
+            let n = node.as_case_clause();
             (present(n.expression()) as u8) | ((present(n.statements()) as u8) << 1)
+        }
+        Kind::DefaultClause => {
+            let n = node.as_default_clause();
+            present(n.statements()) as u8
         }
         Kind::ThrowStatement => {
             let n = node.as_throw_statement();
@@ -1304,7 +1309,6 @@ impl Decoder<'_> {
             | Kind::ConstructorKeyword
             | Kind::DeclareKeyword
             | Kind::GetKeyword
-            | Kind::ImmediateKeyword
             | Kind::InferKeyword
             | Kind::IsKeyword
             | Kind::KeyOfKeyword
@@ -1408,11 +1412,15 @@ impl Decoder<'_> {
                 let clauses = from_list(self.single_node_list_child(child_indices))?;
                 f.new_case_block(clauses)
             }
-            Kind::CaseClause | Kind::DefaultClause => {
+            Kind::CaseClause => {
                 let mut it = ChildIter::new(child_indices);
                 let expression = from_node(self.node_at_opt(it.next_if(mask, 0)))?;
                 let statements = from_list(self.list_at(it.next_if(mask, 1)))?;
-                f.new_case_or_default_clause(kind, expression, statements)
+                f.new_case_clause(expression, statements)
+            }
+            Kind::DefaultClause => {
+                let statements = from_list(self.single_node_list_child(child_indices))?;
+                f.new_default_clause(statements)
             }
             Kind::ThrowStatement => {
                 let expression = from_node(self.single_child(child_indices))?;
@@ -2299,12 +2307,7 @@ impl Decoder<'_> {
                 f.new_jsx_expression(dot_dot_dot_token, expression)
             }
             Kind::SyntaxList => {
-                if !child_indices.is_empty() {
-                    return Err(DecodeError::GoDecoderPanic(
-                        "runtime error: index out of range [0] with length 0".to_string(),
-                    ));
-                }
-                let children: &'static [P<Node>] = &[];
+                let children = self.raw_node_list(child_indices)?;
                 f.new_syntax_list(children)
             }
             Kind::JSDoc => {
@@ -2573,12 +2576,7 @@ impl Decoder<'_> {
             }
             Kind::JSDocTypeLiteral => {
                 let is_array_type = common_data & 1 != 0;
-                if !child_indices.is_empty() {
-                    return Err(DecodeError::GoDecoderPanic(
-                        "runtime error: index out of range [0] with length 0".to_string(),
-                    ));
-                }
-                let jsdoc_property_tags: &'static [P<Node>] = &[];
+                let jsdoc_property_tags = self.raw_node_list(child_indices)?;
                 f.new_jsdoc_type_literal(jsdoc_property_tags, is_array_type)
             }
             Kind::JSDocParameterTag | Kind::JSDocPropertyTag => {

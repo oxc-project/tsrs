@@ -112,8 +112,10 @@ impl ResponseError {
     // jsonrpc.go:104
     pub fn string(&self) -> String {
         let data = tsrs_core::json::marshal(self.data.as_ref().unwrap_or(&Value::Null));
-        if data.is_err() {
-            return format!("[{}]: {}\n[]", self.code, self.message);
+        if let Ok(data) = data
+            && self.data.is_some()
+        {
+            return format!("[{}]: {}\n{}", self.code, self.message, data);
         }
         format!("[{}]: {}", self.code, self.message)
     }

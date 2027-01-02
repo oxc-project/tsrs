@@ -28,6 +28,40 @@ fn test_get_wildcard_directories_dot_prefixed_include_with_dot_dir_exclude() {
 }
 
 #[test]
+fn test_get_wildcard_directories_drive_root() {
+    let result = get_wildcard_directories(
+        &strings(&["*.ts"]),
+        &[],
+        &ComparePathsOptions {
+            current_directory: "c:/".to_string(),
+            use_case_sensitive_file_names: false,
+        },
+    );
+    let mut expected = OrderedMap::default();
+    expected.insert("c:/".to_string(), false);
+    assert_eq!(result, Some(expected));
+}
+
+// Not in the Go tests: a wildcard directly under the root takes the `path == ""` branch of getWildcardDirectories,
+// which watches the root itself. Expected values are what the pinned Go code returns.
+#[test]
+fn test_get_wildcard_directories_posix_root() {
+    for (include, recursive) in [("*.ts", false), ("**/*", true)] {
+        let result = get_wildcard_directories(
+            &strings(&[include]),
+            &[],
+            &ComparePathsOptions {
+                current_directory: "/".to_string(),
+                use_case_sensitive_file_names: true,
+            },
+        );
+        let mut expected = OrderedMap::default();
+        expected.insert("/".to_string(), recursive);
+        assert_eq!(result, Some(expected), "{include}");
+    }
+}
+
+#[test]
 fn test_get_wildcard_directories_non_ascii_characters() {
     let tests: &[(&str, &[&str], &[&str], &str, bool)] = &[
         (

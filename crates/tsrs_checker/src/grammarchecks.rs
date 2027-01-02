@@ -1,12 +1,10 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use std::fmt::Display;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_binder as binder;
 use tsrs_core::{TextRange, stringutil, tspath};
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 use tsrs_scanner as scanner;
 
 impl Checker {
@@ -88,6 +86,18 @@ impl Checker {
 }
 
 // grammarchecks.go:58
+#[expect(
+    clippy::redundant_pub_crate,
+    reason = "Only the public API is re-exported; implementation helpers remain crate-private."
+)]
+pub(crate) fn get_last_identifier_of_entity_name(name: P<Node>) -> P<Node> {
+    if ast::is_qualified_name(name) {
+        return name.as_qualified_name().right;
+    }
+    name
+}
+
+// grammarchecks.go:65
 #[expect(
     clippy::redundant_pub_crate,
     reason = "Only the public API is re-exported; implementation helpers remain crate-private."
@@ -772,6 +782,13 @@ impl Checker {
                                 modifier,
                                 &diagnostics::X_0_MODIFIER_ALREADY_SEEN,
                                 &[&"declare"],
+                            );
+                        } else if flags.intersects(ModifierFlags::Abstract) && modifier_not_reparsed
+                        {
+                            return self.grammar_error_on_node(
+                                modifier,
+                                &diagnostics::X_0_MODIFIER_MUST_PRECEDE_1_MODIFIER,
+                                &[&"declare", &"abstract"],
                             );
                         } else if flags.intersects(ModifierFlags::Async) {
                             return self.grammar_error_on_node(
@@ -1462,13 +1479,6 @@ impl Checker {
         if !every_type(self, t, super::checker::Checker::is_valid_index_key_type) {
             return self.grammar_error_on_node(parameter.name, &diagnostics::AN_INDEX_SIGNATURE_PARAMETER_TYPE_MUST_BE_STRING_NUMBER_SYMBOL_OR_A_TEMPLATE_LITERAL_TYPE, &[]);
         }
-        if index_signature.function_like_base.type_.get().is_none() {
-            return self.grammar_error_on_node(
-                node,
-                &diagnostics::AN_INDEX_SIGNATURE_MUST_HAVE_A_TYPE_ANNOTATION,
-                &[],
-            );
-        }
         false
     }
 
@@ -1763,11 +1773,20 @@ impl Checker {
         node: P<Node>,
         in_destructuring: bool,
     ) -> bool {
-        let mut seen: FxHashMap<String, DeclarationMeaning> = FxHashMap::default();
-
         let properties = node.as_object_literal_expression().properties.nodes();
+        if properties.is_empty() {
+            return false;
+        }
+        let use_small = properties.len() <= 8;
+        let mut small_seen: [Option<(std::borrow::Cow<'static, str>, DeclarationMeaning)>; 8] =
+            [const { None }; 8];
+        let mut small_len = 0usize;
+        let mut seen: FxHashMap<std::borrow::Cow<'static, str>, DeclarationMeaning> =
+            FxHashMap::default();
+
         for &prop in properties {
-            if prop.kind() == Kind::SpreadAssignment {
+            let prop_kind = prop.kind();
+            if prop_kind == Kind::SpreadAssignment {
                 let spread_assignment = prop.as_spread_assignment();
                 if in_destructuring {
                     // a rest property cannot be destructured any further
@@ -1784,13 +1803,17 @@ impl Checker {
                 }
                 continue;
             }
-            let name = prop.name().unwrap();
+            let name = match prop_kind {
+                Kind::PropertyAssignment => prop.as_property_assignment().name(),
+                Kind::ShorthandPropertyAssignment => prop.as_shorthand_property_assignment().name(),
+                _ => prop.name().unwrap(),
+            };
             if name.kind() == Kind::ComputedPropertyName {
                 // If the name is not a ComputedPropertyName, the grammar checking will skip it
                 self.check_grammar_computed_property_name(name);
             }
 
-            if prop.kind() == Kind::ShorthandPropertyAssignment && !in_destructuring {
+            if prop_kind == Kind::ShorthandPropertyAssignment && !in_destructuring {
                 let shorthand_prop = prop.as_shorthand_property_assignment();
                 if let Some(object_assignment_initializer) =
                     shorthand_prop.object_assignment_initializer.get()
@@ -1859,10 +1882,9 @@ impl Checker {
             //    d.IsAccessorDescriptor(previous) is true and IsAccessorDescriptor(propId.descriptor) is true
             // and either both previous and propId.descriptor have[[Get]] fields or both previous and propId.descriptor have[[Set]] fields
 
-            let current_kind: DeclarationMeaning = match prop.kind() {
+            let current_kind: DeclarationMeaning = match prop_kind {
                 Kind::ShorthandPropertyAssignment | Kind::PropertyAssignment => {
-                    let common_prop = if prop.kind() == Kind::ShorthandPropertyAssignment {
-                        prop.class_like_data();
+                    let common_prop = if prop_kind == Kind::ShorthandPropertyAssignment {
                         &prop.as_shorthand_property_assignment().named_member_base
                     } else {
                         &prop.as_property_assignment().named_member_base
@@ -1899,13 +1921,29 @@ impl Checker {
             };
 
             if !in_destructuring {
+                if properties.len() == 1 && name.kind() != Kind::ComputedPropertyName {
+                    continue;
+                }
                 let (effective_name, ok) =
                     self.get_effective_property_name_for_property_name_node(name);
-                if !ok {
+                if !ok || properties.len() == 1 {
                     continue;
                 }
 
-                let entry = seen.entry(effective_name).or_default();
+                let entry: &mut DeclarationMeaning = if use_small {
+                    if let Some(slot) = small_seen[..small_len]
+                        .iter_mut()
+                        .find(|slot| slot.as_ref().is_some_and(|(k, _)| *k == effective_name))
+                    {
+                        &mut slot.as_mut().unwrap().1
+                    } else {
+                        small_seen[small_len] = Some((effective_name, current_kind));
+                        small_len += 1;
+                        continue;
+                    }
+                } else {
+                    seen.entry(effective_name).or_default()
+                };
                 let existing_kind = *entry;
                 if existing_kind.is_empty() {
                     *entry = current_kind;
@@ -3328,6 +3366,10 @@ impl Checker {
 
     // grammarchecks.go:2059
     pub(crate) fn check_grammar_numeric_literal(&mut self, node: P<Node>) {
+        // tsrs: emits only suggestion diagnostics.
+        if !self.wants_suggestions {
+            return;
+        }
         let node_text = scanner::get_text_of_node(node);
         let numeric_literal = node.as_numeric_literal();
 

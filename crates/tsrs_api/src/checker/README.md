@@ -1,7 +1,7 @@
 # Node API checker lane
 
 Port of the checker / symbol / type / signature request handlers of the tsgo API
-(microsoft/TypeScript at the workspace Cargo pin `3e9236361fa97a9e6c685f4833ac457ae2d8c50a`,
+(microsoft/TypeScript at the workspace Cargo pin `75280642094620aaa7fa01077be1f456d0178655`,
 `tsc/internal/api/session.go` and `proto.go`). Wire shapes,
 id ownership and nullability follow the Go structs and handlers one to one;
 there is no separate "tsrs subset" API.
@@ -27,10 +27,13 @@ if let Some(result) = checker::handle(session, method, &params) { /* map result 
   * `source_file_descriptor(file)` / `source_file_node_id(file)` — Go `newSourceFileDescriptor` /
     `sourceFileNodeID` (must match what `getSourceFile` responses report).
   * `node_handle(node)` / `resolve_node_handle(program, handle)` — Go `nodeHandleFrom` /
-    `resolveNodeHandle` (`"<index>.<kind>.<path>"` over the encoder's node index table).
+    `resolveNodeHandle` over the encoder's node index table: responses carry
+    `"<index>.<kind>.#<sourceFileID>.<path>"`, requests send `"<index>.#<sourceFileID>"`, and the
+    source-file id (the file's node id) selects the exact AST in the program.
   * `encode_node(node)` — Go `encoder.EncodeNode(node, nil)` for `typeToTypeNode` /
-    `signatureToSignatureDeclaration`; the handler returns `CheckerResponse::EncodedNode(bytes)` and the
-    transport emits raw binary (msgpack) or `{ "data": base64 }` (JSON-RPC).
+    `signatureToSignatureDeclaration`; the handler returns `CheckerResponse::EncodedNode(Some(bytes))` and the
+    transport emits raw binary (msgpack) or `{ "data": base64 }` (JSON-RPC). With no node (`None`) it emits
+    an empty binary (msgpack) or `null` (JSON-RPC), like Go's `RawBinary(nil)` / `nil`.
 * `CheckerRegistry` (checker/registry.rs) — one per API snapshot handle, stored in core's snapshot data.
   Core must call `registry.release()` before releasing the snapshot's last API reference. After release
   every lookup is a client error; no raw pointer outlives its snapshot.
@@ -56,13 +59,13 @@ if let Some(result) = checker::handle(session, method, &params) { /* map result 
 ## Coverage
 
 `crates/tsrs_api/tests/integration/checker/coverage_table.rs` has one row per `Method` constant in ported `proto.go`
-(177 through source 29, same order as core's `methods.rs`). 119 are owned by this lane (the 115 checker/symbol/type/signature methods plus the four
+(211 at the pin, same order as core's `methods.rs`). 148 are owned by this lane (the 144 checker/symbol/type/signature methods plus the four
 language-service backed ones: `getCompletionsAtPosition`, `getReferencedSymbolsForNode`,
 `getSignatureUsages`, `getImportAdderEdits`). `crates/tsrs_api/tests/integration/checker_test.rs` checks the table
 against core's inventory and `ts-ref/tsc/internal/api/proto.go` (when checked out) and that every
 `Implemented`/`Tested` row is dispatched.
 
-Status today: all 119 are `Tested` = dispatched and exercised by a real-program Rust test (real
+Status today: all 148 are `Tested` = dispatched and exercised by a real-program Rust test (real
 `tsrs_project` snapshot of a tsconfig project + the program's persistent API checker; fixtures cover
 generics, unions, aliases, overloads, `.d.ts` imports, labeled tuples, mapped / conditional /
 substitution / template-literal types, enums, JSDoc, unicode identifiers and UTF-16 positions after
@@ -74,12 +77,21 @@ the node/declaration and parent methods may return `null`. A focused real-progra
 missing symbols, parent lookup, and late-bound symbols, and upstream sync/async API cases exercise the
 client path. These four methods are not in the pinned-base Go golden fixtures below.
 
+The 7.1.0-dev.20261106.1 pin adds `getNullableType`, `getStringLiteralType`, `getNumberLiteralType`,
+`getBigIntLiteralType`, `getFalseType`, `getTrueType`, `getJsxIntrinsicTagNamesAt`,
+`getPrivateIdentifierPropertyOfType`, `isImplementationOfOverload`, `getPropertySymbolOfDestructuringAssignment`
+and `getAmbientModules`. Repeating any of these requests but one leaves the API checker's arena as it was
+(`repeated_requests_leave_the_api_checker_arena_as_it_was`): Go collects what a request allocates, the arena
+would keep it. The exception is `getPropertySymbolOfDestructuringAssignment`: the checker's destructuring check,
+like Go's, builds a synthetic element access on every call, and the arena keeps those 88 bytes per request.
+
 What `Tested` does **not** mean yet (open gaps, for the integration lead):
 
-* `pinned_go_differential` compares 71 results with `testdata/go_probe/go_probe_b85298b6.jsonl`. The
-  file is recorded from pinned Go's `Session.HandleRequest` (built from b85298b6, go1.27.1). Regenerate
+* `pinned_go_differential` compares 71 results with `testdata/go_probe/go_probe_6b2907c5.jsonl`. The
+  file is recorded from Go's `Session.HandleRequest` (built from 6b2907c5, go1.27.0). Regenerate
   it with `testdata/go_probe/regen.sh`. The script checks that `ts-ref` is clean and at the commit pinned
-  in `Cargo.toml`, copies `zz_tsrs_probe_test.go` into it for the run only, and removes it again,
+  in `Cargo.toml` (or `TSRS_API_COMMIT` during a source upgrade), copies `zz_tsrs_probe_test.go` into it
+  for the run only, and removes it again,
   failing if the checkout is not clean afterwards. Fixture and needles are shared with the Rust side
   (`testdata/go_probe/fixture`, `needles.txt`).
 
@@ -99,19 +111,28 @@ What `Tested` does **not** mean yet (open gaps, for the integration lead):
 
   This is a Go-server comparison through tsrs' test-only node table. It is not a Node-client or
   `Session` run; the broad upstream client suite belongs to the parity lane.
-* `session_responses_match_pinned_go` (checker/session_tests.rs) runs through core's real `Session`, with
-  codec node handles, source-file descriptors and leases. It compares 84 full responses with
-  `testdata/go_probe/go_shapes_b85298b6.jsonl`, recorded by `TestTsrsCheckerShapes` in the same probe.
-  All 84 match after normalizing per-process counters: type, signature and symbol ids, source-file node
-  ids, and the symbol id embedded in `__@iterator@<id>` names. Node handles, content hashes, flags and
-  error texts are compared as is. It pins:
-  * **encoding/json v2 rules.** `omitempty` drops only null, "", [] and {}. So `objectFlags: 0`,
-    `isTupleType`, `isThisType` and `isReadonly: false` are always sent, nil slices are `[]` (not
-    `null`), and completion `kind: 0` is sent.
+* `session_responses_match_go_with_overrides` (checker/session_tests.rs) runs through core's real
+  `Session`, with codec node handles, source-file descriptors and leases. It compares 84 full responses
+  with `testdata/go_probe/go_shapes_2f9fd09a.jsonl`, recorded by `TestTsrsCheckerShapes` in the same
+  probe, with the responses later upstream commits change taken from exact-source recordings
+  (`go_shapes_ed4807212c_docid.jsonl`, `go_shapes_6b2907c5_handles.jsonl`, then
+  `go_shapes_f0accfdf_layouts.jsonl` for member order, `go_shapes_ead7bcee_libs.jsonl` for the lib files'
+  content hashes, `go_shapes_01f1a759_kinds.jsonl` for the renumbered syntax kinds in node handles and
+  `go_shapes_c4c1873e_cond.jsonl` for the conditional type root node). 15 of these recorded answers are not
+  pinned Go's: the malformed requests NODE_API.md lists as known differences keep their earlier answers. All 84
+  match after normalizing per-process counters: type, signature and symbol ids, source-file node ids (also inside node
+  handles), project handles, and the symbol id embedded in `__@iterator@<id>` names. The rest of node
+  handles, content hashes, flags and error texts are compared as is. It pins:
+  * **encoding/json v2 rules.** `omitempty` drops only null, "", [] and {}; `omitzero` also drops 0 and
+    false. `objectFlags`, `isTupleType`, `value` and `isThisType` of types, `checkFlags` of symbols
+    and `flags` of signatures are `omitzero`; `isReadonly: false` is always sent, nil slices are `[]`
+    (not `null`), and completion `kind: 0` is sent.
   * **Wrong-kind requests.** Pinned Go does not validate these; it panics and the connection reports
-    `panic: <value>`. tsrs returns the same first line as an error without panicking. Go answers some
-    of them normally (`getBaseTypes`, `getConstraintOfTypeParameter`, `getDefaultFromTypeParameter` on
-    a literal; `getSignaturesOfType` with an unknown kind), and so does tsrs.
+    `panic: <value>`. tsrs returns the first line recorded before upstream f3a9375b5 as an error without
+    panicking; since that commit Go's casts panic with `Invalid type cast`, a known difference for 14 of these
+    requests ([NODE_API.md](../../../../docs/NODE_API.md#session-boundary-core-tsrs_apihandler)) that the
+    goldens keep. Go answers some of them normally (`getBaseTypes`, `getConstraintOfTypeParameter`,
+    `getDefaultFromTypeParameter` on a literal; `getSignaturesOfType` with an unknown kind), and so does tsrs.
 * `testdata/node/identity.test.ts` is a probe for the pinned upstream **sync** client (not part of the
   parity suite). It checks cross-request object identity, symbols and types from a retained old snapshot
   after an update, disposal in both orders, and old-snapshot checker requests issued from inside a

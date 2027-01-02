@@ -70,11 +70,6 @@ impl<K: Hash + Eq + Clone, V> Based<FxHashMap<K, V>, K> {
     }
 
     #[inline]
-    pub(crate) fn contains_key(&self, key: &K) -> bool {
-        self.get(key).is_some()
-    }
-
-    #[inline]
     pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
         if !self.removed.is_empty() {
             self.removed.remove(&key);

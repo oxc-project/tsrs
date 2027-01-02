@@ -1,6 +1,4 @@
 use crate::*;
-use printer::{EmitFlags, GeneratedIdentifierFlags};
-use tsrs_core::collections::OrderedSet;
 
 use super::SuperAccessState;
 
@@ -51,11 +49,11 @@ pub fn new_async_transformer(opt: &TransformOptions) -> Option<P<Transformer>> {
         Some(opt.context),
     );
     tx.get().super_access_state.init_super_access_visitor(tx.emit_context(), tx.factory());
-    let _ = tx.async_body_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+    let _ = tx.async_body_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
         move |_: &mut NodeVisitor, n: P<Node>| tx.visit_async_body_node(n),
     )));
     let _ =
-        tx.fallback_node_visitor.set(tx.emit_context().new_node_visitor(Rc::new(
+        tx.fallback_node_visitor.set(tx.emit_context().get().new_node_visitor(Rc::new(
             move |_: &mut NodeVisitor, n: P<Node>| tx.visit_fallback(n),
         )));
     Some(result)

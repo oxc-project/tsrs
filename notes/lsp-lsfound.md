@@ -6,13 +6,18 @@ from Go that still hold.
 
 ## Format oracle
 
-`crates/tsrs_ls/src/format/oracle_test.rs` compares the formatter edit for edit with Go's (`tools/oracle/format`,
-opt-in via `TSRS_FORMAT_ORACLE` / `TSRS_FORMAT_ORACLE_PRESET`). Result at the time of the port: all 12,750
-compiler + conformance test files match Go for FormatDocument with default settings, with two non-default presets
-(`alt`: tabs, all optional spaces flipped, braces on new lines, semicolons=remove; `insert`: same + semicolons=insert,
-CRLF) and for `GetIndentation` at every line start (`indent`); checker.ts with the api_test settings matches. The
-astnav "go baseline json" tests reproduce `testdata/baselines/reference/astnav/*.baseline.json` byte for byte; the
-three TS-comparison baselines also match when `TSRS_TYPESCRIPT_JS=<path to typescript.js>` is set (skipped otherwise).
+`crates/tsrs_ls/tests/integration/format/oracle_test.rs` compares the formatter edit for edit with Go's
+(`tools/oracle/format`; ignored by default, run with `TSRS_FORMAT_ORACLE` / `TSRS_FORMAT_ORACLE_PRESET` and
+`--ignored` as its header says). It covers FormatDocument with default settings, the api_test settings (`api`), two
+non-default presets (`alt`: tabs, all optional spaces flipped, braces on new lines, semicolons=remove; `insert`: same
++ semicolons=insert, CRLF) and `GetIndentation` at every line start (`indent`). At TypeScript `752806420946`, of the
+13,201 compiler + conformance files, 3 are not UTF-8 and are not compared; `alt`, `insert` and `indent` match on all
+13,198, and `default` and `api` on 13,196. The other two (`compiler/es6ClassTest.ts`,
+`conformance/parser/ecmascript5/parserSyntaxWalker.generated.ts`) are listed known differences: tsrs trims each
+line's trailing whitespace once ([DEFAULTS.md](../docs/DEFAULTS.md#language-server)). The astnav "go baseline json"
+tests reproduce `testdata/baselines/reference/astnav/*.baseline.json` byte for byte; the three TS-comparison
+baselines are ignored by default and match when run with `--ignored` and TypeScript 6.0.3's typescript.js
+(`npm ci` in ts-ref, or `TSRS_TYPESCRIPT_JS=<path>`).
 
 ## Deviations that still hold
 

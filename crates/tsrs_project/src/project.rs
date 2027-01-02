@@ -1,10 +1,11 @@
 use std::fmt::Write as _;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use tsrs_ast::Diagnostic;
 use tsrs_compiler::{
-    CheckerPool, CreateCheckerPool, CreateModuleResolver, Program, ProgramOptions, new_program,
-    sort_and_deduplicate_diagnostics,
+    CheckerPool, CreateCheckerPool, CreateModuleResolver, Program, ProgramCore, ProgramOptions,
+    new_program, sort_and_deduplicate_diagnostics,
 };
 use tsrs_core::collections::{Set, SyncMap};
 use tsrs_core::context::Context;
@@ -42,6 +43,17 @@ pub(crate) const HR: &str = "-----------------------------------------------";
 
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub struct ID(pub String);
+
+// Handle identifies a project's lifetime across snapshot clones.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
+pub struct Handle(pub u64);
+
+static NEXT_PROJECT_HANDLE: AtomicU64 = AtomicU64::new(0);
+
+// Go `Handle(nextProjectHandle.Add(1))`.
+pub fn next_project_handle() -> Handle {
+    Handle(NEXT_PROJECT_HANDLE.fetch_add(1, Ordering::SeqCst) + 1)
+}
 
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug, Default)]
 pub struct ConfiguredProjectID(pub(crate) Path);
@@ -177,6 +189,7 @@ pub enum PendingReload {
 pub struct Project {
     pub kind: Kind,
     id: ID,
+    handle: Handle,
     pub(crate) current_directory: String,
     config_file_name: String,
     pub(crate) config_file_path: Path,
@@ -188,7 +201,7 @@ pub struct Project {
     pub command_line: Option<P<ParsedCommandLine>>,
     // Go: `commandLineWithTypingsFiles` + `commandLineWithTypingsFilesOnce`.
     command_line_with_typings_files: Arc<OnceLock<P<ParsedCommandLine>>>,
-    pub program: Option<&'static Program>,
+    pub program: Option<Arc<Program>>,
     // The kind of update that was performed on the program last time it was updated.
     pub program_update_kind: ProgramUpdateKind,
     // The ID of the snapshot that created the program stored in this project.
@@ -243,7 +256,7 @@ pub(crate) fn new_inferred_project(
     current_directory: &str,
     compiler_options: Option<P<CompilerOptions>>,
     root_file_names: Vec<String>,
-    project_references: Vec<ProjectReference>,
+    project_references: Option<Vec<ProjectReference>>,
     content_mappers: Vec<Mapper>,
     errors: Vec<P<Diagnostic>>,
     builder: &ProjectCollectionBuilder,
@@ -292,7 +305,7 @@ pub(crate) fn new_synthetic_project(
     current_directory: &str,
     compiler_options: P<CompilerOptions>,
     root_file_names: Vec<String>,
-    project_references: Vec<ProjectReference>,
+    project_references: Option<Vec<ProjectReference>>,
     content_mappers: Vec<Mapper>,
     errors: Vec<P<Diagnostic>>,
     builder: &ProjectCollectionBuilder,
@@ -319,17 +332,19 @@ pub(crate) fn new_synthetic_project(
 pub(crate) fn new_inferred_project_command_line(
     compiler_options: P<CompilerOptions>,
     root_file_names: Vec<String>,
-    project_references: Vec<ProjectReference>,
+    project_references: Option<Vec<ProjectReference>>,
     content_mappers: Vec<Mapper>,
     compare_paths_options: ComparePathsOptions,
     errors: Vec<P<Diagnostic>>,
 ) -> P<ParsedCommandLine> {
+    let project_references_is_nil = project_references.is_none();
     let mut command_line = tsoptions::new_parsed_command_line(
         compiler_options,
         root_file_names,
-        project_references,
+        project_references.unwrap_or_default(),
         compare_paths_options,
     );
+    command_line.parsed_config.project_references_is_nil = project_references_is_nil;
     command_line.parsed_config.content_mappers = content_mappers.into();
     command_line.errors = errors;
     P::new(command_line)
@@ -388,6 +403,7 @@ fn new_project(
     Project {
         kind,
         id,
+        handle: next_project_handle(),
         current_directory: current_directory.to_string(),
         config_file_name: String::new(),
         config_file_path: Path::default(),
@@ -415,7 +431,7 @@ fn new_project(
 
 // The result of `CreateProgram`.
 pub(crate) struct CreateProgramResult {
-    pub(crate) program: &'static Program,
+    pub(crate) program: Arc<Program>,
     pub(crate) update_kind: ProgramUpdateKind,
     // Go reads the pool back with `program.GetCheckerPool().(*checkerPool)`; the program keeps the pool behind
     // `dyn CheckerPool`, so the factory hands the concrete pool out here.
@@ -460,6 +476,11 @@ impl Project {
         &self.id
     }
 
+    // project.go:362
+    pub fn handle(&self) -> Handle {
+        self.handle
+    }
+
     // project.go:338
     // ConfigFileName panics if Kind() is not KindConfigured.
     pub fn config_file_name(&self) -> &str {
@@ -480,8 +501,8 @@ impl Project {
     }
 
     // project.go:357
-    pub fn get_program(&self) -> Option<&'static Program> {
-        self.program
+    pub fn get_program(&self) -> Option<&Arc<Program>> {
+        self.program.as_ref()
     }
 
     // project.go:361
@@ -498,7 +519,7 @@ impl Project {
         if let Some(checker_pool) = &self.checker_pool {
             global_diags = checker_pool.get_global_diagnostics();
         }
-        let program = self.program.unwrap();
+        let program = self.program.as_ref().unwrap();
         let mut all = program.get_config_file_parsing_diagnostics();
         all.extend(program.get_program_diagnostics());
         all.extend(global_diags);
@@ -506,18 +527,18 @@ impl Project {
     }
 
     // project.go:380
-    pub(crate) fn has_file(&self, file_name: &str) -> bool {
+    pub fn has_file(&self, file_name: &str) -> bool {
         self.contains_file(&self.to_path(file_name))
     }
 
     // project.go:384
     pub(crate) fn contains_file(&self, path: &Path) -> bool {
-        self.program.is_some_and(|program| program.get_source_file_by_path(path).is_some())
+        self.program.as_ref().is_some_and(|program| program.get_source_file_by_path(path).is_some())
     }
 
     // project.go:388
-    pub(crate) fn is_source_from_project_reference(&self, path: &Path) -> bool {
-        self.program.is_some_and(|program| program.is_source_from_project_reference(path))
+    pub fn is_source_from_project_reference(&self, path: &Path) -> bool {
+        self.program.as_ref().is_some_and(|program| program.is_source_from_project_reference(path))
     }
 
     // project.go:433
@@ -598,18 +619,21 @@ impl Project {
         false
     }
 
-    // project.go:499
-    pub(crate) fn create_program(&self) -> CreateProgramResult {
+    // project.go:529
+    pub(crate) fn create_program(&self, ctx: &Context) -> CreateProgramResult {
+        // Snapshot construction must finish so all acquired parse-cache entries have an owner.
+        // (Go `context.WithoutCancel(ctx)`: program creation reads nothing from the context but its cancellation.)
+        let program_ctx = Context::background();
         let host = self.host.clone().unwrap();
         let mut update_kind = ProgramUpdateKind::NewFiles;
         let mut program_cloned = false;
-        let new_program_result: &'static Program;
+        let new_program_result: Arc<Program>;
 
         let pool_slot: Arc<Mutex<Option<Arc<CheckerPoolImpl>>>> = Arc::new(Mutex::new(None));
         let create_checker_pool: CreateCheckerPool = {
             let options = host.session_options.checker_pool_options;
             let pool_slot = Arc::clone(&pool_slot);
-            Arc::new(move |program: &'static Program| -> Box<dyn CheckerPool> {
+            Arc::new(move |program: Arc<ProgramCore>| -> Box<dyn CheckerPool> {
                 let pool = new_checker_pool(options, program, None);
                 *pool_slot.lock().unwrap() = Some(Arc::clone(&pool));
                 Box::new(CheckerPoolHandle(pool))
@@ -620,7 +644,7 @@ impl Project {
         let create_module_resolver: CreateModuleResolver = {
             let factory = self.module_resolver_factory.clone();
             let cleanup_module_resolver = Arc::clone(&cleanup_module_resolver);
-            let ctx = host.builder_ctx();
+            let ctx = ctx.clone();
             Arc::new(move |options: ResolverOptions<'static>| -> Box<dyn Resolver> {
                 let Some(factory) = &factory else {
                     return Box::new(module::new_resolver(options));
@@ -634,20 +658,26 @@ impl Project {
         // Create the command line, potentially augmented with typing files
         let command_line = self.get_command_line_with_typings_files();
         // Memory regions: what the new program version allocates lives in its own region (memregions.rs). The
-        // command line above is memoized in the project and outlives the program, so it is made before.
-        let region = Region::new(1 << 20);
+        // command line above is memoized in the project and outlives the program, so it is made before. Building
+        // allocates mostly in the loader's regions (programregions.rs) and the files' own, and a first chunk over a
+        // quarter of a slab would take a slab of its own: 1 MiB of the compressed-pointer range per program (#1357).
+        let region = Region::new(64 << 10);
         let region_scope = region.enter();
         let reuse = !self.dirty_file_path.0.is_empty()
-            && self.program.is_some_and(|program| Some(program.command_line()) == command_line);
+            && self
+                .program
+                .as_ref()
+                .is_some_and(|program| Some(program.command_line()) == command_line);
         if reuse {
-            let old_program = self.program.unwrap();
+            let old_program = self.program.as_ref().unwrap();
             let (program, dirty_file, cloned) = old_program.update_program(
+                &program_ctx,
                 &self.dirty_file_path,
                 Arc::<CompilerHostImpl>::clone(&host),
                 Some(create_checker_pool),
                 Some(create_module_resolver),
             );
-            new_program_result = program;
+            new_program_result = program.unwrap_or_else(|err| panic!("{err}"));
             program_cloned = cloned;
             let (parse_cache, journal) = host.builder_parse_cache_journal();
             let content_mapped_parse_cache = host.builder_content_mapped_parse_cache();
@@ -707,8 +737,9 @@ impl Project {
             opts.create_checker_pool = Some(create_checker_pool);
             opts.create_module_resolver = Some(create_module_resolver);
             opts.regions = Some(Arc::default());
-            opts.reuse_synthetic_imports = true;
-            new_program_result = new_program(opts);
+            opts.size_load_pool = true;
+            new_program_result =
+                new_program(&program_ctx, opts).unwrap_or_else(|err| panic!("{err}"));
         }
         let cleanup = cleanup_module_resolver.lock().unwrap().take();
         if let Some(cleanup) = cleanup {
@@ -716,7 +747,10 @@ impl Project {
         }
 
         if !program_cloned
-            && self.program.is_some_and(|program| program.has_same_file_names(new_program_result))
+            && self
+                .program
+                .as_ref()
+                .is_some_and(|program| program.has_same_file_names(&new_program_result))
         {
             update_kind = ProgramUpdateKind::SameFileNames;
         }
@@ -730,11 +764,10 @@ impl Project {
             _ => region.clone(),
         };
         let owner = Arc::new(ProgramOwner::new(
-            new_program_result,
+            Arc::clone(&new_program_result),
             checker_pool.clone(),
             region,
             base,
-            !program_cloned,
         ));
         if let Some(pool) = &checker_pool {
             pool.set_owner(Arc::downgrade(&owner));
@@ -781,7 +814,7 @@ impl Project {
         builder: &mut String,
     ) -> String {
         let _ = write!(builder, "\nProject '{}'\n", self.id());
-        match self.program {
+        match &self.program {
             None => builder.push_str("\tFiles (0) NoProgram\n"),
             Some(program) => {
                 let source_files = program.get_source_files();
@@ -824,7 +857,7 @@ impl Project {
     // project.go:642
     // GetUnresolvedImports extracts unresolved imports from this project's program.
     fn get_unresolved_imports(&self) -> Option<Arc<Set<String>>> {
-        let program = self.program?;
+        let program = self.program.as_ref()?;
         Some(Arc::new(program.get_unresolved_imports().clone()))
     }
 
@@ -847,6 +880,7 @@ impl Cloneable for Project {
         Project {
             kind: self.kind,
             id: self.id.clone(),
+            handle: self.handle,
             current_directory: self.current_directory.clone(),
             config_file_name: self.config_file_name.clone(),
             config_file_path: self.config_file_path.clone(),
@@ -864,7 +898,7 @@ impl Cloneable for Project {
                 }
                 Arc::new(once)
             },
-            program: self.program,
+            program: self.program.clone(),
             program_update_kind: ProgramUpdateKind::None,
             program_last_update: self.program_last_update,
             potential_project_references: self.potential_project_references.clone(),
@@ -892,8 +926,8 @@ impl ls::Project for Project {
         self.id_string()
     }
 
-    fn get_program(&self) -> Option<&'static Program> {
-        self.program
+    fn get_program(&self) -> Option<&Program> {
+        self.program.as_deref()
     }
 
     fn has_file(&self, file_name: &str) -> bool {

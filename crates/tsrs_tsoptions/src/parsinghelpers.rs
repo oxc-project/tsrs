@@ -30,6 +30,9 @@ fn parse_tristate(value: &CompilerOptionsValue) -> Tristate {
 }
 
 fn parse_string_array(value: &CompilerOptionsValue) -> Option<Vec<String>> {
+    if let CompilerOptionsValue::StringArray(arr) = value {
+        return Some(arr.clone());
+    }
     if let CompilerOptionsValue::Array(arr) = value {
         let mut result = Vec::with_capacity(arr.len());
         result.extend(arr.iter().filter_map(|v| {
@@ -43,6 +46,8 @@ fn parse_string_array(value: &CompilerOptionsValue) -> Option<Vec<String>> {
 fn parse_string_map(
     value: &CompilerOptionsValue,
 ) -> Option<OrderedMap<String, Option<Vec<String>>>> {
+    // Go's typed `*OrderedMap[string, []string]` case: a typed `paths` value (`ToOptionsValue`) is an `Object` of
+    // `StringArray`s here, which `parse_string_array` returns as they are.
     if let CompilerOptionsValue::Object(m) = value {
         let mut result = OrderedMap::with_capacity_and_hasher(m.len(), rustc_hash::FxBuildHasher);
         result.extend(m.iter().map(|(k, v)| (k.clone(), parse_string_array(v))));
@@ -138,11 +143,16 @@ pub(crate) fn parse_content_mapper(
                 &[&"contentMapper.extensions", &"string[]"],
             ));
         }
-    } else {
-        errors.push(new_compiler_diagnostic(
-            &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
-            &[&"contentMapper.extensions", &"string[]"],
-        ));
+    }
+    if let Some(include) = v.get("include") {
+        if let Some(strs) = parse_string_array_strict(include) {
+            mapper.definition.include = Some(strs);
+        } else {
+            errors.push(new_compiler_diagnostic(
+                &diagnostics::COMPILER_OPTION_0_REQUIRES_A_VALUE_OF_TYPE_1,
+                &[&"contentMapper.include", &"string[]"],
+            ));
+        }
     }
     if let Some(output_extensions) = v.get("outputExtensions")
         && !matches!(output_extensions, CompilerOptionsValue::Null)
@@ -488,6 +498,9 @@ pub fn parse_compiler_options_worker(
         "rootDir" => all_options.root_dir = parse_string(value),
         "rootDirs" => all_options.root_dirs = parse_string_array(value),
         "removeComments" => all_options.remove_comments = parse_tristate(value),
+        "disableDynamicImportExtensionRewriting" => {
+            all_options.disable_dynamic_import_extension_rewriting = parse_tristate(value);
+        }
         "stableTypeOrdering" => all_options.stable_type_ordering = parse_tristate(value),
         "strict" => all_options.strict = parse_tristate(value),
         "strictBindCallApply" => all_options.strict_bind_call_apply = parse_tristate(value),
@@ -757,6 +770,7 @@ macro_rules! for_each_compiler_options_field {
             resolve_package_json_exports: "resolvePackageJsonExports",
             resolve_package_json_imports: "resolvePackageJsonImports",
             remove_comments: "removeComments",
+            disable_dynamic_import_extension_rewriting: "disableDynamicImportExtensionRewriting",
             rewrite_relative_import_extensions: "rewriteRelativeImportExtensions",
             react_namespace: "reactNamespace",
             root_dir: "rootDir",

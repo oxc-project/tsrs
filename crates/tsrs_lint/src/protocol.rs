@@ -12,38 +12,38 @@ pub enum MessageType {
     Timing = 2,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Range {
     pub pos: u32,
     pub end: u32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct RuleMessage {
     pub id: String,
     pub description: String,
     pub help: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Fix {
     pub text: String,
     pub range: Range,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Suggestion {
     pub message: RuleMessage,
     pub fixes: Vec<Fix>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LabeledRange {
     pub label: String,
     pub range: Range,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Diagnostic {
     pub range: Option<Range>,
     pub message: RuleMessage,
@@ -256,6 +256,26 @@ impl Diagnostic {
         }
         out.push('}');
     }
+}
+
+/// Splits the payload that `write_diagnostic` writes around its file path, a JSON string or `null`.
+pub fn split_file_path(payload: &str) -> Option<(&str, &str, &str)> {
+    // The message comes first, and none of its strings has this text: JSON escapes a quote inside a string.
+    const KEY: &str = "},\"file_path\":";
+    let start = payload.find(KEY)? + KEY.len();
+    let rest = &payload[start..];
+    let mut is_escaped = false;
+    let length = if rest.starts_with('"') {
+        let end = rest.bytes().skip(1).position(|byte| {
+            let is_end = byte == b'"' && !is_escaped;
+            is_escaped = byte == b'\\' && !is_escaped;
+            is_end
+        })?;
+        end + 2
+    } else {
+        rest.find([',', '}'])?
+    };
+    Some((&payload[..start], &rest[..length], &rest[length..]))
 }
 
 /// Writes a diagnostic frame directly from its borrowed fields.

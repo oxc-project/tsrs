@@ -1,9 +1,7 @@
 use crate::*;
-use rustc_hash::FxHashMap;
 use tsrs_ast as ast;
 use tsrs_ast::*;
 use tsrs_diagnostics as diagnostics;
-use tsrs_diagnostics::Message;
 
 // Non-function declarations in checker.go:1-2172 (hand-ported by checker-foundation):
 //   type CheckMode (checker.go:36)
@@ -718,6 +716,12 @@ impl Checker {
 
     // checker.go:1540
     pub(crate) fn symbol_referenced(&mut self, symbol: P<Symbol>, meaning: SymbolFlags) {
+        if !(self.reports_unused
+            || symbol.flags().intersects(SymbolFlags::Variable)
+                && symbol.value_declaration().is_some_and(ast::is_binding_element))
+        {
+            return;
+        }
         self.symbol_reference_links.add_reference_kinds(symbol, meaning);
     }
 
@@ -842,7 +846,7 @@ impl Checker {
         error_location: Option<P<Node>>,
         name: &str,
         meaning: SymbolFlags,
-        name_not_found_message: &'static Message,
+        name_not_found_message: tsrs_binder::NameNotFoundMessage,
     ) {
         // The `const` in a `const` assertion (`x as const`) is a syntactic marker, not a real
         // type reference, and must never be resolved or reported as an unresolvable name.
@@ -863,6 +867,12 @@ impl Checker {
         {
             return;
         }
+        let name_not_found_message = match name_not_found_message {
+            tsrs_binder::NameNotFoundMessage::Message(message) => message,
+            tsrs_binder::NameNotFoundMessage::ForName(node) => {
+                self.get_cannot_find_name_diagnostic_for_name(node)
+            }
+        };
         let mut declaration_name = name.to_string();
         if let Some(loc) = error_location
             && ast::is_identifier(loc)
@@ -1298,11 +1308,12 @@ impl Checker {
             }
             ""
         };
-        tsrs_core::get_spelling_suggestion(
+        tsrs_core::get_js_spelling_suggestion(
             name,
             symbols.iter().copied(),
             get_candidate_name,
             |a: &P<Symbol>, b: &P<Symbol>| c.borrow_mut().compare_symbols(Some(*a), Some(*b)),
+            0,
         )
     }
 
@@ -1535,18 +1546,94 @@ impl Checker {
         declaration: P<Node>,
         usage: P<Node>,
     ) -> bool {
-        let declaration_file = ast::get_source_file_of_node(declaration);
-        let use_file = ast::get_source_file_of_node(usage);
-        let decl_container = ast::get_enclosing_block_scope_container(declaration);
-        if declaration_file != use_file {
-            // nodes are in different files and order cannot be determined
+        let decl_loc = declaration.loc();
+        let usage_loc = usage.loc();
+        if decl_loc.pos() <= usage_loc.pos() {
+            match declaration.kind() {
+                Kind::VariableDeclaration => {
+                    if !decl_loc.end().is_synthetic()
+                        && let Some(grandparent) = declaration.parent().and_then(|p| p.parent())
+                    {
+                        match grandparent.kind() {
+                            Kind::VariableStatement | Kind::ForStatement => {
+                                if usage_loc.end() > decl_loc.end() {
+                                    return true;
+                                }
+                            }
+                            Kind::ForOfStatement => {
+                                if usage_loc.end() > decl_loc.end()
+                                    && grandparent.expression().is_none_or(|expr| {
+                                        let end = expr.end();
+                                        !end.is_synthetic() && usage_loc.end() > end
+                                    })
+                                {
+                                    return true;
+                                }
+                            }
+                            Kind::ForInStatement => {
+                                if grandparent.expression().is_none_or(|expr| {
+                                    let end = expr.end();
+                                    !end.is_synthetic() && usage_loc.end() > end
+                                }) {
+                                    return true;
+                                }
+                            }
+                            _ => return true,
+                        }
+                    }
+                }
+                Kind::ClassDeclaration | Kind::ClassExpression => {
+                    if !decl_loc.end().is_synthetic() && usage_loc.end() > decl_loc.end() {
+                        return true;
+                    }
+                }
+                Kind::PropertyDeclaration => {
+                    if !decl_loc.end().is_synthetic()
+                        && usage_loc.end() > decl_loc.end()
+                        && (declaration.initializer().is_some()
+                            || is_exclamation_token(declaration.postfix_token())
+                            || !usage.parent().is_some_and(is_this_property))
+                    {
+                        return true;
+                    }
+                }
+                Kind::BindingElement | Kind::Parameter => {}
+                _ => return true,
+            }
+        }
+        self.is_block_scoped_name_declared_before_use_slow(declaration, usage)
+    }
+
+    #[inline(never)]
+    fn is_block_scoped_name_declared_before_use_slow(
+        &mut self,
+        declaration: P<Node>,
+        usage: P<Node>,
+    ) -> bool {
+        // deferred usage in a type context is always OK regardless of the usage position:
+        if usage.flags().intersects(NodeFlags::JSDoc | NodeFlags::Ambient)
+            || is_in_type_query(usage)
+        {
             return true;
         }
-        // deferred usage in a type context is always OK regardless of the usage position:
-        if usage.flags().intersects(NodeFlags::JSDoc)
-            || is_in_type_query(usage)
-            || Self::is_in_ambient_or_type_node(usage)
-        {
+        let mut use_file = None;
+        let mut current = Some(usage);
+        while let Some(node) = current {
+            match node.kind() {
+                Kind::SourceFile => {
+                    use_file = Some(node.as_source_file_p());
+                    break;
+                }
+                Kind::InterfaceDeclaration
+                | Kind::TypeAliasDeclaration
+                | Kind::JSTypeAliasDeclaration
+                | Kind::TypeLiteral => return true,
+                _ => current = node.parent(),
+            }
+        }
+        let declaration_file = ast::get_source_file_of_node(declaration);
+        if declaration_file != use_file {
+            // nodes are in different files and order cannot be determined
             return true;
         }
         if declaration.pos() <= usage.pos()
@@ -1574,7 +1661,7 @@ impl Checker {
                 return !is_immediately_used_in_initializer_of_block_scoped_variable(
                     declaration,
                     usage,
-                    decl_container.unwrap(),
+                    ast::get_enclosing_block_scope_container(declaration).unwrap(),
                 );
             } else if ast::is_class_like(declaration) {
                 // still might be illegal if the usage is within a computed property name in the class (eg class A { static p = "a"; [A.p]() {} })
@@ -1642,7 +1729,7 @@ impl Checker {
                     && self.is_used_in_function_or_instance_property(
                         usage,
                         declaration,
-                        decl_container.unwrap(),
+                        ast::get_enclosing_block_scope_container(declaration).unwrap(),
                     ));
             }
             return true;
@@ -1669,7 +1756,7 @@ impl Checker {
         if self.is_used_in_function_or_instance_property(
             usage,
             declaration,
-            decl_container.unwrap(),
+            ast::get_enclosing_block_scope_container(declaration).unwrap(),
         ) {
             if self.emit_standard_class_fields
                 && ast::get_containing_class(declaration).is_some()

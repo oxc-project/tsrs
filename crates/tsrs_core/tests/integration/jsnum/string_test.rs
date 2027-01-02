@@ -1,8 +1,4 @@
 use std::f64::consts::PI;
-use tsrs_core::jsnum::jsnum::MIN_SAFE_INTEGER;
-use tsrs_core::jsnum::jsnum::NEGATIVE_ZERO;
-use tsrs_core::jsnum::jsnum::inf;
-use tsrs_core::jsnum::jsnum::nan;
 
 use crate::jsnum::jsnum_test::{assert_equal_number, number_from_bits};
 use crate::jsnum::ryu_test::ryu_tests;
@@ -187,6 +183,22 @@ fn test_from_string() {
     // fromStringTests
     for test in from_string_tests() {
         assert_equal_number(from_string(test.str), test.number);
+    }
+}
+
+#[test]
+fn from_string_does_not_decode_lone_surrogates() {
+    for surrogate in [0xD800, 0xDC00] {
+        let lone = tsrs_core::stringutil::encode_js_string_rune(surrogate);
+        for text in [
+            lone.clone(),
+            " ".to_string() + &lone + " ",
+            "1".to_string() + &lone,
+            lone.clone() + "1",
+        ] {
+            assert!(from_string(&text).is_nan());
+            assert!(!is_numeric_literal_name(&text));
+        }
     }
 }
 

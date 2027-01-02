@@ -147,7 +147,24 @@ impl Checker {
         symbols_to_array(Some(self.get_exports_of_module(symbol)))
     }
 
+    // services.go:161
+    pub fn is_optional_parameter_exported(&mut self, node: P<Node>) -> bool {
+        self.is_optional_parameter(node)
+    }
+
     // services.go:165
+    pub fn get_type_arguments_for_resolved_signature(
+        &mut self,
+        signature: P<Signature>,
+    ) -> Vec<P<Type>> {
+        if signature.mapper.get().is_none() {
+            return Vec::new();
+        }
+        let target = signature.target().unwrap_or(signature);
+        self.instantiate_types(target.type_parameters(), signature.mapper.get())
+    }
+
+    // services.go:173
     pub fn is_valid_property_access_exported(
         &mut self,
         node: P<Node>,
@@ -156,7 +173,7 @@ impl Checker {
         self.is_valid_property_access(node, property_name)
     }
 
-    // services.go:169
+    // services.go:181
     fn is_valid_property_access(&mut self, node: P<Node>, property_name: &str) -> bool {
         match node.kind() {
             Kind::PropertyAccessExpression => {
@@ -334,7 +351,7 @@ impl Checker {
                 }
             }
         }
-        self.get_named_members(Some(props_by_name), None)
+        self.get_named_members(Some(props_by_name))
     }
 
     // services.go:296
@@ -447,7 +464,7 @@ impl Checker {
         if ancestor_node.is_some() {
             let mut cached_resolved_signatures: Vec<(P<SignatureLinks>, Option<P<Signature>>)> =
                 Vec::new();
-            let mut cached_types: Vec<(P<ValueSymbolLinks>, Option<P<Type>>)> = Vec::new();
+            let mut cached_types: Vec<(&'static ValueSymbolLinks, Option<P<Type>>)> = Vec::new();
             while let Some(an) = ancestor_node {
                 let signature_links = self.signature_links.get(an);
                 cached_resolved_signatures
@@ -521,11 +538,9 @@ impl Checker {
                     return vec![left_spread, right_spread.unwrap()];
                 }
             }
-            if self.mapped_symbol_links.has(symbol) {
-                let synthetic_origin = self.mapped_symbol_links.get(symbol).synthetic_origin.get();
-                if let Some(synthetic_origin) = synthetic_origin {
-                    return vec![synthetic_origin];
-                }
+            let mapped_links = self.value_symbol_links.try_mapped(symbol);
+            if let Some(origin) = mapped_links.and_then(|links| links.synthetic_origin.get()) {
+                return vec![origin];
             }
             let target = self.try_get_target(symbol);
             if let Some(target) = target {
@@ -696,7 +711,7 @@ impl Checker {
         symbol: P<Symbol>,
     ) -> bool {
         let identifier_text = definition.text();
-        get_possible_symbol_reference_nodes(
+        astnav::get_possible_symbol_reference_nodes(
             source_file,
             identifier_text,
             Some(source_file.as_node()),
@@ -745,7 +760,7 @@ impl Checker {
         let identifier_text = symbol.name();
         let mut result = Vec::new();
         result.extend(
-            get_possible_symbol_reference_nodes(
+            astnav::get_possible_symbol_reference_nodes(
                 source_file,
                 identifier_text,
                 Some(source_file.as_node()),
@@ -820,84 +835,6 @@ pub fn is_export_specifier_alias(reference_location: P<Node>, export_specifier: 
     }
 }
 
-// services.go:646
-pub fn get_possible_symbol_reference_nodes(
-    source_file: P<SourceFile>,
-    symbol_name: &str,
-    container: Option<P<Node>>,
-) -> Vec<P<Node>> {
-    map_non_nil(
-        &get_possible_symbol_reference_positions(source_file, symbol_name, container),
-        |&pos| {
-            let reference_location = astnav::get_touching_property_name(source_file, pos);
-            if reference_location != source_file.as_node() {
-                return Some(reference_location);
-            }
-            None
-        },
-    )
-}
-
-// services.go:655
-pub fn get_possible_symbol_reference_positions(
-    source_file: P<SourceFile>,
-    symbol_name: &str,
-    container: Option<P<Node>>,
-) -> Vec<u32> {
-    let mut positions = Vec::new();
-
-    // TODO: Cache symbol existence for files to save text search
-    // Also, need to make this work for unicode escapes.
-
-    // Be resilient in the face of a symbol with no name or zero length name
-    if symbol_name.is_empty() {
-        return positions;
-    }
-
-    let text = source_file.text();
-    let bytes = text.as_bytes();
-    let source_length = text.len();
-    let symbol_name_length = symbol_name.len();
-
-    let container = container.unwrap_or(source_file.as_node());
-
-    let container_start =
-        container.pos().expect_source("parsed containers have source positions") as usize;
-    let Some(mut position) =
-        tsrs_core::index_bytes(&bytes[container_start..], symbol_name.as_bytes())
-    else {
-        return positions;
-    };
-    let end_pos = container.end().expect_source("parsed containers have source positions") as usize;
-    while position < end_pos {
-        // We found a match.  Make sure it's not part of a larger word (i.e. the char
-        // before and after it have to be a non-identifier char).
-        let end_position = position + symbol_name_length;
-
-        if (position == 0 || !tsrs_scanner::is_identifier_part(u32::from(bytes[position - 1])))
-            && (end_position == source_length
-                || !tsrs_scanner::is_identifier_part(u32::from(bytes[end_position])))
-        {
-            // Found a real match.  Keep searching.
-            positions.push(position.try_into().expect("source position fits in u32"));
-        }
-        let start_index = position + symbol_name_length + 1;
-        if start_index > text.len() {
-            break;
-        }
-        if let Some(found_index) =
-            tsrs_core::index_bytes(&bytes[start_index..], symbol_name.as_bytes())
-        {
-            position = start_index + found_index;
-        } else {
-            break;
-        }
-    }
-
-    positions
-}
-
-// Go strings.Index; Go slices strings at byte offsets that need not be character boundaries.
 impl Checker {
     // services.go:700
     pub fn get_type_argument_constraint_exported(&mut self, node: P<Node>) -> Option<P<Type>> {
@@ -1122,24 +1059,68 @@ impl Checker {
         self.get_contextual_type_for_jsx_attribute(attribute, ContextFlags::None)
     }
 
+    // A property lookup can only find a const enum member under its bound name. The symbol-only
+    // fallback can follow a renamed alias (`export import B = E.A`). If it finds a member, let
+    // the normal property check decide which symbol takes precedence.
+    fn needs_constant_value_check(&mut self, node: P<Node>) -> bool {
+        let Some(names) = self.program.js_emit_const_enum_names() else {
+            return true;
+        };
+        if names.is_empty() {
+            return false;
+        }
+        match node.kind() {
+            Kind::PropertyAccessExpression => {
+                names.contains(node.as_property_access_expression().name.text())
+                    || self
+                        .constant_value_fallback(node)
+                        .is_some_and(|s| s.flags().intersects(SymbolFlags::EnumMember))
+            }
+            Kind::ElementAccessExpression => {
+                let key = node.as_element_access_expression().argument_expression;
+                // The text of an old-style octal number above 2^53 is not rounded, its property name is.
+                !ast::is_string_or_numeric_literal_like(key)
+                    || key.kind() == Kind::NumericLiteral
+                        && key.as_numeric_literal().token_flags().intersects(TokenFlags::Octal)
+                    || names.contains(key.text())
+            }
+            _ => true,
+        }
+    }
+
+    fn constant_value_fallback(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+        if !ast::is_entity_name_expression(node) {
+            return None;
+        }
+        self.resolve_entity_name(
+            node,
+            SymbolFlags::Value,
+            true,  /*ignoreErrors*/
+            false, /*dontResolveAlias*/
+            None,  /*location*/
+        )
+    }
+
     // services.go:870
     pub fn get_constant_value(&mut self, node: P<Node>) -> Option<LiteralValue> {
         if node.kind() == Kind::EnumMember {
             return self.get_enum_member_value(node).value;
         }
 
-        if self.symbol_node_links.get(node).resolved_symbol.get().is_none() {
-            self.check_expression_cached(node); // ensure cached resolved symbol is set
-        }
-        let mut symbol = self.symbol_node_links.get(node).resolved_symbol.get();
-        if symbol.is_none() && ast::is_entity_name_expression(node) {
-            symbol = self.resolve_entity_name(
-                node,
-                SymbolFlags::Value,
-                true,  /*ignoreErrors*/
-                false, /*dontResolveAlias*/
-                None,  /*location*/
-            );
+        let mut symbol = self
+            .symbol_node_links
+            .try_get_if_id_assigned(node)
+            .and_then(|links| links.resolved_symbol.get());
+        if symbol.is_none() {
+            if !self.needs_constant_value_check(node) {
+                return None;
+            }
+            self.check_expression_cached(node);
+            symbol = self
+                .symbol_node_links
+                .try_get_if_id_assigned(node)
+                .and_then(|links| links.resolved_symbol.get())
+                .or_else(|| self.constant_value_fallback(node));
         }
         if let Some(symbol) = symbol
             && symbol.flags().intersects(SymbolFlags::EnumMember)
@@ -1384,7 +1365,6 @@ impl Checker {
         None
     }
 
-    // services.go:1090
     // Gets the type of object literal or array literal of destructuring assignment.
     // { a } from
     //
@@ -1394,7 +1374,13 @@ impl Checker {
     // [ a ] from
     //
     //	[a] = [ some array ...]
-    fn get_type_of_assignment_pattern(&mut self, expr: P<Node>) -> Option<P<Type>> {
+    // services.go:1043
+    pub fn get_type_of_assignment_pattern_exported(&mut self, expr: P<Node>) -> Option<P<Type>> {
+        self.get_type_of_assignment_pattern(expr)
+    }
+
+    // services.go:1047
+    pub(crate) fn get_type_of_assignment_pattern(&mut self, expr: P<Node>) -> Option<P<Type>> {
         let parent = expr.parent().unwrap();
         // If this is from "for of"
         //     for ( { a } of elems) {

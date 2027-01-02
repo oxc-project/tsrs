@@ -1,0 +1,10 @@
+literal-listed.ts(8,18): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+literal-listed.ts(8,41): error TS2339: Property 'x' does not exist on type 'Base<"a">'.
+literal-replaced.ts(8,18): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+literal-replaced.ts(8,40): error TS2339: Property 'x' does not exist on type 'Lit<"b">'.
+literal-replaced.ts(13,43): error TS2536: Type '"x"' cannot be used to index type 'this'.
+mapped-listed.ts(6,38): error TS2339: Property 'foo' does not exist on type 'Base<"a">'.
+mapped-listed.ts(10,3): error TS2339: Property 'foo' does not exist on type 'Box<"a">'.
+mapped-replaced.ts(5,16): error TS1268: An index signature parameter type must be 'string', 'number', 'symbol', or a template literal type.
+mapped-replaced.ts(5,39): error TS2339: Property 'foo' does not exist on type 'Base<"b">'.
+mapped-replaced.ts(9,7): error TS2322: Type '"foo"' is not assignable to type 'never'.

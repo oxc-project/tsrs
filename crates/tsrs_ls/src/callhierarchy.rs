@@ -9,6 +9,8 @@ use tsrs_checker::Checker;
 use tsrs_compiler::Program;
 use tsrs_core::collections::{OrderedMap, Set};
 use tsrs_core::context::Context;
+use tsrs_core::stringutil;
+use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_core::{P, TextPos, TextRange};
 use tsrs_lsproto as lsproto;
 use tsrs_printer::{self as printer, EmitTextWriter as _};
@@ -20,6 +22,7 @@ use crate::definition::lsp_range_contains;
 use crate::findallreferences::{
     EntryKind, ReferenceEntry, SymbolAndEntriesData, SymbolEntryTransformOptions,
 };
+use crate::host::WorkspaceFolder;
 use crate::languageservice::LanguageService;
 use crate::lsconv;
 use crate::spanmap::Feature;
@@ -177,10 +180,10 @@ fn get_symbol_of_call_hierarchy_declaration(c: &mut Checker, node: P<Node>) -> O
 
 // Gets the text and range for the name of a call hierarchy declaration.
 // callhierarchy.go:161
-fn get_call_hierarchy_item_name(program: &'static Program, node: P<Node>) -> (String, u32, u32) {
+fn get_call_hierarchy_item_name(program: &Program, node: P<Node>) -> (String, u32, u32) {
     if ast::is_source_file(node) {
         let source_file = node.as_source_file();
-        return (source_file.file_name().to_string(), 0, 0);
+        return (tspath::get_base_file_name(source_file.original_file_name()), 0, 0);
     }
 
     if (ast::is_function_declaration(node) || ast::is_class_declaration(node))
@@ -271,7 +274,7 @@ fn get_call_hierarchy_item_name(program: &'static Program, node: P<Node>) -> (St
 
 // callhierarchy.go:221
 fn get_text_of_call_hierarchy_name(
-    program: &'static Program,
+    program: &Program,
     source_node: P<Node>,
     name: P<Node>,
     print_node: P<Node>,
@@ -315,7 +318,7 @@ fn get_text_of_call_hierarchy_name(
 }
 
 // callhierarchy.go:250
-fn get_call_hierarchy_item_container_name(program: &'static Program, node: P<Node>) -> String {
+fn get_call_hierarchy_item_container_name(program: &Program, node: P<Node>) -> String {
     if is_assigned_expression(Some(node)) {
         let parent = node.parent().unwrap();
         let parent_parent = parent.parent().unwrap();
@@ -509,7 +512,7 @@ fn find_implementation_or_all_initial_declarations(
 // Resolves the call hierarchy declaration for a node.
 // callhierarchy.go:410
 pub fn resolve_call_hierarchy_declaration(
-    program: &'static Program,
+    program: &Program,
     location: P<Node>,
 ) -> Option<CallHierarchyDeclarations> {
     // A call hierarchy item must refer to either a SourceFile, Module Declaration, Class Static Block, or something intrinsically callable that has a name:
@@ -613,12 +616,38 @@ impl LanguageService {
     // callhierarchy.go:501
     fn create_call_hierarchy_item(
         &self,
-        program: &'static Program,
+        program: &Program,
         node: P<Node>,
     ) -> Option<lsproto::CallHierarchyItem> {
         let source_file = ast::get_source_file_of_node(node).unwrap();
         let (name_text, name_pos, name_end) = get_call_hierarchy_item_name(program, node);
-        let container_name = get_call_hierarchy_item_container_name(program, node);
+        let mut container_name = get_call_hierarchy_item_container_name(program, node);
+        if ast::is_source_file(node) {
+            let directory = tspath::get_directory_path(source_file.original_file_name());
+            let use_case_sensitive_file_names = self.use_case_sensitive_file_names();
+            let workspace_folders = self.host.get_workspace_folders();
+            let containing_folder = get_containing_workspace_folder(
+                &directory,
+                workspace_folders,
+                use_case_sensitive_file_names,
+            );
+            if let Some(containing_folder) = containing_folder {
+                let relative_path = tspath::relative_file_path_from_directory(
+                    &containing_folder.path,
+                    &directory,
+                    use_case_sensitive_file_names,
+                )
+                .unwrap_or_default();
+                container_name =
+                    if workspace_folders.len() > 1 && !containing_folder.name.is_empty() {
+                        format!("{}/{relative_path}", containing_folder.name)
+                    } else {
+                        relative_path.to_string()
+                    };
+            } else {
+                container_name = directory;
+            }
+        }
 
         let kind = get_symbol_kind_from_node(node);
 
@@ -650,7 +679,7 @@ impl LanguageService {
         }
 
         let mut item = lsproto::CallHierarchyItem {
-            name: name_text,
+            name: stringutil::js_string_for_json(&name_text).into_owned(),
             kind,
             uri: lsconv::file_name_to_document_uri(source_file.original_file_name()),
             range: span,
@@ -659,14 +688,47 @@ impl LanguageService {
         };
 
         if !container_name.is_empty() {
-            item.detail = Some(container_name);
+            item.detail = Some(stringutil::js_string_for_json(&container_name).into_owned());
         }
 
         Some(item)
     }
 }
 
-// callhierarchy.go:533
+// callhierarchy.go:549
+pub fn get_containing_workspace_folder<'a>(
+    directory: &str,
+    workspace_folders: &'a [WorkspaceFolder],
+    use_case_sensitive_file_names: bool,
+) -> Option<&'a WorkspaceFolder> {
+    let compare_options =
+        ComparePathsOptions { use_case_sensitive_file_names, ..Default::default() };
+    let contains_path = |parent: &str, child: &str| {
+        tspath::relative_file_path_from_directory(parent, child, use_case_sensitive_file_names)
+            .is_some()
+    };
+    let mut containing_folder: Option<&WorkspaceFolder> = None;
+    for folder in workspace_folders {
+        let mut search_directory = std::borrow::Cow::Borrowed(directory);
+        // Like workspace.asRelativePath, resolve a workspace directory through its parent.
+        if tspath::compare_paths(&folder.path, directory, &compare_options).is_eq() {
+            search_directory = tspath::get_directory_path_cow(directory);
+        }
+        if !contains_path(&folder.path, &search_directory) {
+            continue;
+        }
+        if let Some(containing) = containing_folder
+            && (tspath::compare_paths(&containing.path, &folder.path, &compare_options).is_eq()
+                || !contains_path(&containing.path, &folder.path))
+        {
+            continue;
+        }
+        containing_folder = Some(folder);
+    }
+    containing_folder
+}
+
+// callhierarchy.go:572
 struct CallSite {
     declaration: P<Node>,
     text_range: TextRange,
@@ -719,7 +781,7 @@ impl LanguageService {
     // callhierarchy.go:572
     fn convert_call_site_group_to_incoming_call(
         &self,
-        program: &'static Program,
+        program: &Program,
         entries: &[CallSite],
     ) -> Option<lsproto::CallHierarchyIncomingCall> {
         let mut from_ranges: Vec<lsproto::Range> = Vec::with_capacity(entries.len());
@@ -794,7 +856,7 @@ impl LanguageService {
     fn get_incoming_calls(
         &self,
         ctx: &Context,
-        _program: &'static Program,
+        _program: &Program,
         declaration: P<Node>,
         orchestrator: Option<&dyn CrossProjectOrchestrator>,
     ) -> Result<lsproto::CallHierarchyIncomingCallsResponse, lsproto::Error> {
@@ -903,12 +965,12 @@ impl LanguageService {
 }
 
 // callhierarchy.go:711
-struct CallSiteCollector {
-    program: &'static Program,
+struct CallSiteCollector<'a> {
+    program: &'a Program,
     call_sites: Vec<CallSite>,
 }
 
-impl CallSiteCollector {
+impl CallSiteCollector<'_> {
     // callhierarchy.go:716
     fn record_call_site(&mut self, node: P<Node>) {
         let target: Option<P<Node>> = if ast::is_tagged_template_expression(node) {
@@ -1066,7 +1128,7 @@ impl CallSiteCollector {
 }
 
 // callhierarchy.go:869
-fn collect_call_sites(program: &'static Program, c: &mut Checker, node: P<Node>) -> Vec<CallSite> {
+fn collect_call_sites(program: &Program, c: &mut Checker, node: P<Node>) -> Vec<CallSite> {
     let mut collector = CallSiteCollector { program, call_sites: Vec::new() };
 
     match node.kind() {
@@ -1154,7 +1216,7 @@ impl LanguageService {
     // callhierarchy.go:942
     fn convert_call_site_group_to_outgoing_call(
         &self,
-        program: &'static Program,
+        program: &Program,
         entries: &[CallSite],
     ) -> Option<lsproto::CallHierarchyOutgoingCall> {
         let mut from_ranges: Vec<lsproto::Range> = Vec::with_capacity(entries.len());
@@ -1183,7 +1245,7 @@ impl LanguageService {
     // callhierarchy.go:964
     fn get_outgoing_calls(
         &self,
-        program: &'static Program,
+        program: &Program,
         declaration: P<Node>,
     ) -> Vec<lsproto::CallHierarchyOutgoingCall> {
         if declaration.flags().intersects(NodeFlags::Ambient)
@@ -1356,7 +1418,7 @@ impl LanguageService {
         &self,
         file: P<SourceFile>,
         position: lsproto::Position,
-        program: &'static Program,
+        program: &Program,
         allow_source_file: bool,
     ) -> Vec<P<Node>> {
         let positions = self.converters.from_lsp_position_for_source_file(

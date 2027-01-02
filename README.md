@@ -36,16 +36,26 @@ runtime differences and unsupported features.
 
 ## Versioning
 
-Versions identify the supported TypeScript release and an unpadded tsrs revision. For TypeScript `7.1.0-beta`,
-`7.1.0-beta.tsrs1` is the first tsrs release and `7.1.0-beta.tsrs2` is the next fix. Stable TypeScript `7.1.0`
-uses `7.1.0-tsrs1`.
+tsrs takes its major and minor version from the TypeScript release it ports and keeps the patch number for itself.
+On a TypeScript beta or RC, a release adds a tsrs counter: `7.1.0-rc.1`, then `7.1.0-rc.2`. Once that TypeScript
+minor is stable, the first release is `7.1.0`, and each later one bumps the patch, whether it fixes tsrs or picks up a
+TypeScript patch. TypeScript numbers its RC `X.Y.1-rc` and its first stable `X.Y.2`, so the patch numbers differ:
 
-SemVer compares `tsrsN` as text, so `tsrs10` sorts before `tsrs9`; further sequential revisions require a new
-TypeScript version. These versions are tsrs prereleases, including those targeting stable TypeScript, and publish
-to npm's `next` tag (`pnpm add -D tsrs@next`). The compiler's TypeScript
-compatibility version and exact source commit remain available separately in `tsrs --version` and npm metadata.
-See [versioning and releases](https://github.com/oxc-project/tsrs/blob/main/docs/RELEASING_CRATES.md#versioning)
-for nightly versions and release ordering.
+| Event | TypeScript pin | tsrs release |
+| --- | --- | --- |
+| Last release in the earlier format | `7.1.0-beta` | `7.1.0-beta.tsrs9` |
+| TypeScript 7.1 RC | `7.1.1-rc` | `7.1.0-rc.1` |
+| tsrs fix | `7.1.1-rc` | `7.1.0-rc.2` |
+| TypeScript 7.1 ships | `7.1.2` | `7.1.0` |
+| tsrs fix | `7.1.2` | `7.1.1` |
+| TypeScript patch | `7.1.3` | `7.1.2` |
+| TypeScript 7.2 beta | `7.2.0-beta` | `7.2.0-beta.1` |
+| TypeScript 7.2 RC | `7.2.1-rc` | `7.2.0-rc.1` |
+| TypeScript 7.2 ships | `7.2.2` | `7.2.0` |
+
+Releases publish to npm's `latest` tag, and `tsrs --version` and npm metadata name the exact TypeScript version and
+commit. [Versioning and releases](https://github.com/oxc-project/tsrs/blob/main/docs/RELEASING_CRATES.md#versioning)
+has the release rules and the parts of the scheme that aren't built yet.
 
 ## Fast mode
 

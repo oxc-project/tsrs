@@ -130,8 +130,8 @@ impl Checker {
                 }
                 let source_type_node = tag.class_name();
                 let source_type = self.get_type_from_type_node(source_type_node);
-                let source_name = get_identifier_from_entity_name_expression(
-                    source_type_node.expression().unwrap(),
+                let source_name = get_last_identifier_of_entity_name(
+                    source_type_node.as_type_reference_node().type_name,
                 );
                 let base_expression = base_type_node.expression().unwrap();
                 if ast::is_entity_name_expression(base_expression) {
@@ -139,16 +139,14 @@ impl Checker {
                         continue;
                     }
                     let target_name = get_identifier_from_entity_name_expression(base_expression);
-                    if let (Some(target_name), Some(source_name)) = (target_name, source_name) {
+                    if let Some(target_name) = target_name {
                         self.error(
                             Some(source_name),
                             &diagnostics::JSDOC_0_1_DOES_NOT_MATCH_THE_EXTENDS_2_CLAUSE,
                             &[&tag.tag_name().text(), &source_name.text(), &target_name.text()],
                         );
                     }
-                } else if let Some(source_name) = source_name
-                    && !self.is_type_assignable_to(base_type, source_type)
-                {
+                } else if !self.is_type_assignable_to(base_type, source_type) {
                     self.error(
                         Some(source_name),
                         &diagnostics::JSDOC_0_1_DOES_NOT_MATCH_THE_EXTENDS_2_CLAUSE,

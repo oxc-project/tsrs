@@ -89,7 +89,7 @@ fn run(s: &Value) -> Value {
     };
     let mut opts = ProgramOptions::new(P::new(config), host);
     opts.single_threaded = Tristate::True;
-    let program = new_program(opts);
+    let program = new_program(&tsrs_compiler::Context::default(), opts).unwrap();
 
     let mut symlinks = Vec::new();
     program.get_symlink_cache().directories_by_realpath().range(|realpath, set| {
@@ -153,7 +153,7 @@ fn run(s: &Value) -> Value {
                 file,
                 &to,
                 &options,
-                program,
+                &**program,
                 &prefs,
                 modulespecifiers::ModuleSpecifierOptions { override_import_mode },
                 false,

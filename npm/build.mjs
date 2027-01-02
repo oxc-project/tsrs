@@ -130,8 +130,8 @@ function copyDir(src, dst) {
 }
 
 // Compiles npm/tsrs/src (the TypeScript 7 JS API) into npm/tsrs/dist with `tsc -b`, like upstream's
-// packages/typescript build. The output dir must stay npm/tsrs/dist: the `#enums/*` import map points its types at
-// dist, which tsc maps back to the sources of the project being built.
+// packages/typescript build. The output dir must stay npm/tsrs/dist: the sources import `enums/`, `lib/` and `vendor/`
+// by paths relative to the package root, which the emitted files keep, so dist must sit at the depth of src.
 function buildSdk(tscPath) {
     const pkgDir = path.join(npmDir, "tsrs");
     const tsc = tscPath ?? path.join(npmDir, "node_modules", "typescript", "bin", "tsc");

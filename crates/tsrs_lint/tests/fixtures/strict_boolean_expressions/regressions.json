@@ -335,32 +335,7 @@
     "name": "branded-primitives",
     "source": "export {}; declare const s: string & {brand: true}; declare const n: number & {brand: true}; declare const b: boolean & {brand: true}; if(s){} if(n){} if(b){}",
     "options": null,
-    "diagnostics": [
-      {
-        "kind": 0,
-        "range": {
-          "pos": 138,
-          "end": 139
-        },
-        "message": {
-          "id": "conditionErrorObject",
-          "description": "Unexpected object value in conditional. An object is always truthy."
-        },
-        "rule": "strict-boolean-expressions"
-      },
-      {
-        "kind": 0,
-        "range": {
-          "pos": 146,
-          "end": 147
-        },
-        "message": {
-          "id": "conditionErrorObject",
-          "description": "Unexpected object value in conditional. An object is always truthy."
-        },
-        "rule": "strict-boolean-expressions"
-      }
-    ]
+    "diagnostics": []
   },
   {
     "name": "assertion-union",
@@ -761,6 +736,481 @@
         "message": {
           "id": "conditionErrorObject",
           "description": "Unexpected object value in conditional. An object is always truthy."
+        },
+        "rule": "strict-boolean-expressions"
+      }
+    ]
+  },
+  {
+    "name": "branded-nullable",
+    "source": "export {}; declare const café: (string & { readonly __brand: 'L' }) | undefined; declare const n: (number & { readonly __brand: 'L' }) | null; declare const g: (bigint & { readonly __brand: 'L' }) | undefined; declare const b: (boolean & { readonly __brand: 'L' }) | null; if(café){} if(n){} if(g){} if(b){}",
+    "options": null,
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 277,
+          "end": 282
+        },
+        "message": {
+          "id": "conditionErrorNullableString",
+          "description": "Unexpected nullable string value in conditional.",
+          "help": "Handle the nullish and empty string cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 289,
+          "end": 290
+        },
+        "message": {
+          "id": "conditionErrorNullableNumber",
+          "description": "Unexpected nullable number value in conditional.",
+          "help": "Handle the nullish and zero cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 297,
+          "end": 298
+        },
+        "message": {
+          "id": "conditionErrorNullableNumber",
+          "description": "Unexpected nullable number value in conditional.",
+          "help": "Handle the nullish and zero cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 305,
+          "end": 306
+        },
+        "message": {
+          "id": "conditionErrorNullableBoolean",
+          "description": "Unexpected nullable boolean value in conditional.",
+          "help": "Handle the nullish case explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      }
+    ]
+  },
+  {
+    "name": "branded-nullable-object-disallowed",
+    "source": "export {}; declare const café: (string & { readonly __brand: 'L' }) | undefined; declare const n: (number & { readonly __brand: 'L' }) | null; declare const g: (bigint & { readonly __brand: 'L' }) | undefined; declare const b: (boolean & { readonly __brand: 'L' }) | null; if(café){} if(n){} if(g){} if(b){}",
+    "options": {
+      "allowNullableObject": false
+    },
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 277,
+          "end": 282
+        },
+        "message": {
+          "id": "conditionErrorNullableString",
+          "description": "Unexpected nullable string value in conditional.",
+          "help": "Handle the nullish and empty string cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 289,
+          "end": 290
+        },
+        "message": {
+          "id": "conditionErrorNullableNumber",
+          "description": "Unexpected nullable number value in conditional.",
+          "help": "Handle the nullish and zero cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 297,
+          "end": 298
+        },
+        "message": {
+          "id": "conditionErrorNullableNumber",
+          "description": "Unexpected nullable number value in conditional.",
+          "help": "Handle the nullish and zero cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 305,
+          "end": 306
+        },
+        "message": {
+          "id": "conditionErrorNullableBoolean",
+          "description": "Unexpected nullable boolean value in conditional.",
+          "help": "Handle the nullish case explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      }
+    ]
+  },
+  {
+    "name": "branded-nullable-allowed",
+    "source": "export {}; declare const café: (string & { readonly __brand: 'L' }) | undefined; declare const n: (number & { readonly __brand: 'L' }) | null; declare const g: (bigint & { readonly __brand: 'L' }) | undefined; declare const b: (boolean & { readonly __brand: 'L' }) | null; if(café){} if(n){} if(g){} if(b){}",
+    "options": {
+      "allowNullableString": true,
+      "allowNullableNumber": true,
+      "allowNullableBoolean": true
+    },
+    "diagnostics": []
+  },
+  {
+    "name": "branded-primitives-disabled",
+    "source": "export {}; declare const s: string & { readonly __brand: 'L' }; declare const n: number & { readonly __brand: 'L' }; declare const g: bigint & { readonly __brand: 'L' }; if(s){} if(n){} if(g){}",
+    "options": {
+      "allowString": false,
+      "allowNumber": false
+    },
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 173,
+          "end": 174
+        },
+        "message": {
+          "id": "conditionErrorString",
+          "description": "Unexpected string value in conditional. A string can be falsy (empty string) or truthy."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 181,
+          "end": 182
+        },
+        "message": {
+          "id": "conditionErrorNumber",
+          "description": "Unexpected number value in conditional. A number can be falsy (0, NaN) or truthy."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 189,
+          "end": 190
+        },
+        "message": {
+          "id": "conditionErrorNumber",
+          "description": "Unexpected number value in conditional. A number can be falsy (0, NaN) or truthy."
+        },
+        "rule": "strict-boolean-expressions"
+      }
+    ]
+  },
+  {
+    "name": "branded-literals",
+    "source": "export {}; declare const a: ('a' & { readonly __brand: 'L' }) | undefined; declare const e: ('' & { readonly __brand: 'L' }) | undefined; declare const o: (1 & { readonly __brand: 'L' }) | null; declare const z: (0 & { readonly __brand: 'L' }) | null; declare const t: (true & { readonly __brand: 'L' }) | undefined; if(a){} if(e){} if(o){} if(z){} if(t){}",
+    "options": null,
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 328,
+          "end": 329
+        },
+        "message": {
+          "id": "conditionErrorNullableString",
+          "description": "Unexpected nullable string value in conditional.",
+          "help": "Handle the nullish and empty string cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 344,
+          "end": 345
+        },
+        "message": {
+          "id": "conditionErrorNullableNumber",
+          "description": "Unexpected nullable number value in conditional.",
+          "help": "Handle the nullish and zero cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      }
+    ]
+  },
+  {
+    "name": "branded-literals-disabled",
+    "source": "export {}; declare const a: ('a' & { readonly __brand: 'L' }) | undefined; declare const e: ('' & { readonly __brand: 'L' }) | undefined; declare const o: (1 & { readonly __brand: 'L' }) | null; declare const z: (0 & { readonly __brand: 'L' }) | null; declare const t: (true & { readonly __brand: 'L' }) | undefined; if(a){} if(e){} if(o){} if(z){} if(t){}",
+    "options": {
+      "allowString": false,
+      "allowNumber": false
+    },
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 320,
+          "end": 321
+        },
+        "message": {
+          "id": "conditionErrorNullableString",
+          "description": "Unexpected nullable string value in conditional.",
+          "help": "Handle the nullish and empty string cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 328,
+          "end": 329
+        },
+        "message": {
+          "id": "conditionErrorNullableString",
+          "description": "Unexpected nullable string value in conditional.",
+          "help": "Handle the nullish and empty string cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 336,
+          "end": 337
+        },
+        "message": {
+          "id": "conditionErrorNullableNumber",
+          "description": "Unexpected nullable number value in conditional.",
+          "help": "Handle the nullish and zero cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 344,
+          "end": 345
+        },
+        "message": {
+          "id": "conditionErrorNullableNumber",
+          "description": "Unexpected nullable number value in conditional.",
+          "help": "Handle the nullish and zero cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      }
+    ]
+  },
+  {
+    "name": "branded-unions",
+    "source": "export {}; declare const s: (string & { readonly __brand: 'L' }) | (string & { readonly __c: 1 }) | undefined; declare const m: (string & { readonly __brand: 'L' }) | (number & { readonly __c: 1 }); declare const o: (string & { readonly __brand: 'L' }) | { x: 1 }; declare const p: 'a' | (string & {}); if(s){} if(m){} if(o){} if(p){}",
+    "options": null,
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 306,
+          "end": 307
+        },
+        "message": {
+          "id": "conditionErrorNullableString",
+          "description": "Unexpected nullable string value in conditional.",
+          "help": "Handle the nullish and empty string cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 314,
+          "end": 315
+        },
+        "message": {
+          "id": "conditionErrorOther",
+          "description": "Unexpected value in conditional. A union of different types has inconsistent truthiness."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 322,
+          "end": 323
+        },
+        "message": {
+          "id": "conditionErrorOther",
+          "description": "Unexpected value in conditional. A union of different types has inconsistent truthiness."
+        },
+        "rule": "strict-boolean-expressions"
+      }
+    ]
+  },
+  {
+    "name": "branded-enums",
+    "source": "export {}; enum S { A = '', B = 'b' } enum N { A, B } declare const s: (S & { readonly __brand: 'L' }) | undefined; declare const n: (N & { readonly __brand: 'L' }) | null; if(s){} if(n){}",
+    "options": null,
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 176,
+          "end": 177
+        },
+        "message": {
+          "id": "conditionErrorNullableEnum",
+          "description": "Unexpected nullable enum value in conditional.",
+          "help": "Handle the nullish and falsy enum cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 184,
+          "end": 185
+        },
+        "message": {
+          "id": "conditionErrorNullableEnum",
+          "description": "Unexpected nullable enum value in conditional.",
+          "help": "Handle the nullish and falsy enum cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      }
+    ]
+  },
+  {
+    "name": "branded-enums-allowed",
+    "source": "export {}; enum S { A = '', B = 'b' } enum N { A, B } declare const s: (S & { readonly __brand: 'L' }) | undefined; declare const n: (N & { readonly __brand: 'L' }) | null; if(s){} if(n){}",
+    "options": {
+      "allowNullableEnum": true
+    },
+    "diagnostics": []
+  },
+  {
+    "name": "branded-constraints",
+    "source": "export {}; function f<T extends string & { readonly __brand: 'L' }, U extends T | undefined, V extends string>(t: T, u: U, v: (V & { readonly __brand: 'L' }) | undefined) { if(t){} if(u){} if(v){} [u].some(x => x); }",
+    "options": null,
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 184,
+          "end": 185
+        },
+        "message": {
+          "id": "conditionErrorNullableString",
+          "description": "Unexpected nullable string value in conditional.",
+          "help": "Handle the nullish and empty string cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 192,
+          "end": 193
+        },
+        "message": {
+          "id": "conditionErrorNullableString",
+          "description": "Unexpected nullable string value in conditional.",
+          "help": "Handle the nullish and empty string cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 197,
+          "end": 213
+        },
+        "message": {
+          "id": "conditionErrorNullableString",
+          "description": "Unexpected nullable string value in conditional.",
+          "help": "Handle the nullish and empty string cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      }
+    ]
+  },
+  {
+    "name": "branded-template-literal",
+    "source": "export {}; declare const t: (`a${string}` & { readonly __brand: 'L' }) | undefined; if(t){}",
+    "options": null,
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 87,
+          "end": 88
+        },
+        "message": {
+          "id": "conditionErrorNullableString",
+          "description": "Unexpected nullable string value in conditional.",
+          "help": "Handle the nullish and empty string cases explicitly."
+        },
+        "rule": "strict-boolean-expressions"
+      }
+    ]
+  },
+  {
+    "name": "intersected-objects",
+    "source": "export {}; declare const o: { readonly __brand: 'L' } & { readonly __c: 1 }; declare const u: ({ readonly __brand: 'L' } & { readonly __c: 1 }) | undefined; if(o){} if(u){}",
+    "options": null,
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 160,
+          "end": 161
+        },
+        "message": {
+          "id": "conditionErrorObject",
+          "description": "Unexpected object value in conditional. An object is always truthy."
+        },
+        "rule": "strict-boolean-expressions"
+      }
+    ]
+  },
+  {
+    "name": "intersected-objects-disallowed",
+    "source": "export {}; declare const o: { readonly __brand: 'L' } & { readonly __c: 1 }; declare const u: ({ readonly __brand: 'L' } & { readonly __c: 1 }) | undefined; if(o){} if(u){}",
+    "options": {
+      "allowNullableObject": false
+    },
+    "diagnostics": [
+      {
+        "kind": 0,
+        "range": {
+          "pos": 160,
+          "end": 161
+        },
+        "message": {
+          "id": "conditionErrorObject",
+          "description": "Unexpected object value in conditional. An object is always truthy."
+        },
+        "rule": "strict-boolean-expressions"
+      },
+      {
+        "kind": 0,
+        "range": {
+          "pos": 168,
+          "end": 169
+        },
+        "message": {
+          "id": "conditionErrorNullableObject",
+          "description": "Unexpected nullable object value in conditional.",
+          "help": "Handle the nullish case explicitly."
         },
         "rule": "strict-boolean-expressions"
       }

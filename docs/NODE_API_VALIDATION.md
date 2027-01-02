@@ -1,9 +1,10 @@
 # Node API validation (parity lane)
 
 How the `tsrs --api` server is validated against the pinned TypeScript 7 native API
-(microsoft/TypeScript `3e9236361fa97a9e6c685f4833ac457ae2d8c50a`, the commit in `Cargo.toml`). The
-contract itself is [NODE_API.md](NODE_API.md); this file covers the independent evidence. The
-[beta SDK inventory](../npm/sdk/METHODS.md) records 968/968 passing tests on both servers at the current pin.
+(microsoft/TypeScript `715a8bf8d11b6ffac48be74167ea8caefa09e7a7`, the commit in `Cargo.toml`, published as
+`typescript@7.1.2`). The contract itself is [NODE_API.md](NODE_API.md); this file covers the
+independent evidence. The [SDK inventory](../npm/sdk/METHODS.md) records 1,254/1,254 passing tests on both servers
+at the current pin.
 Historical runs below used the earlier `b85298b6a81f` pin; the
 [port log](../notes/typescript-623-ports.md) records the source-upgrade runs.
 
@@ -61,7 +62,7 @@ On Linux the binary is wrapped by `proxy.mjs`, a byte-transparent tap that recor
 JSON-RPC, including method names inside `batchRequests` and per-entry batch errors. `preload.mjs` wraps
 `node:test` so each spawned server records the full name of the test that started it.
 
-`inventory.mjs` reads the 177 `Method` constants from the pinned `proto.go` and, per method, reports
+`inventory.mjs` reads the 212 `Method` constants from the pinned `proto.go` and, per method, reports
 oracle and candidate sends, answers, errors, explicit unsupported errors, and the tests that sent it with
 their outcome. Candidate status is one of:
 
@@ -111,6 +112,8 @@ More gates, all oracle-recorded:
 - Methods no upstream test sends (`gaps.test.ts`): `getExportSymbolOfSymbol`,
   `getOuterTypeParametersOfType`, `getConstraintOfType`, `getCurrentLanguageServerSnapshot` and the profiling
   methods.
+- Literal types (`literal-types.test.ts`): Go's exact error for number literal values the client sends
+  unencoded, including a value exactly between two shortest decimals, and repeated bigint requests.
 
 ### Upstream defects found (tests marked todo, reported as failing, never counted as passes)
 

@@ -1,4 +1,5 @@
 use tsrs_ast::{self as ast, Kind, Node};
+use tsrs_checker::TypeFlags;
 use tsrs_core::P;
 
 use crate::protocol::RuleMessage;
@@ -67,8 +68,9 @@ fn check_function(context: &mut RuleContext<'_>, function: P<Node>, original_cla
             }
             if interface_type.this_type() == Some(ty) {
                 has_return_this = true;
+                return false;
             }
-            false
+            ty.flags().intersects(TypeFlags::Union) && ty.types().contains(&class_type)
         });
         if has_return_class_type || !has_return_this {
             return;

@@ -9,6 +9,7 @@
 
 pub mod dispatch;
 mod handlers_ls;
+mod handlers_serialization;
 mod handlers_symbols;
 mod handlers_types;
 pub mod host;
@@ -66,7 +67,14 @@ pub(crate) fn handle(
     let result = dispatch::handle(&host, method, params)?;
     Some(result.map_err(to_api_error).and_then(|response| match response {
         CheckerResponse::Json(value) => json_response(&value),
-        CheckerResponse::EncodedNode(bytes) => {
+        CheckerResponse::EncodedNode(None) => {
+            if session.binary_responses() {
+                Ok(Response::Binary(Vec::new()))
+            } else {
+                Ok(Response::null())
+            }
+        }
+        CheckerResponse::EncodedNode(Some(bytes)) => {
             if session.binary_responses() {
                 Ok(Response::Binary(bytes))
             } else {
@@ -149,11 +157,7 @@ impl CheckerHost for SessionHost<'_> {
         self.session.node_handle_from(node).map_err(from_api_error)
     }
 
-    fn resolve_node_handle(
-        &self,
-        program: &'static Program,
-        handle: &str,
-    ) -> CheckerResult<P<Node>> {
+    fn resolve_node_handle(&self, program: &Program, handle: &str) -> CheckerResult<P<Node>> {
         self.session.resolve_node_handle(program, handle).map_err(from_api_error)
     }
 

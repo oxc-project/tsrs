@@ -1,5 +1,4 @@
 use tsrs_ast::*;
-use tsrs_core::stringutil;
 use tsrs_core::*;
 use tsrs_scanner as scanner;
 
@@ -97,10 +96,7 @@ fn escape_string_worker(
         if (0xD800..=0xDFFF).contains(&ch) {
             escape = true;
         } else if ch == 0xFFFD && size == 1 {
-            // A stray byte that is not valid UTF-8 (for example, a fragment of a
-            // surrogate sentinel left behind by code that sliced the string by
-            // byte). Escape it as the Unicode replacement character so the output
-            // is always well-formed rather than containing raw invalid bytes.
+            // Go escapes stray bytes, including the internal symbol prefix, as U+FFFD.
             escape = true;
         }
 
@@ -179,6 +175,10 @@ fn escape_string_worker(
             } else {
                 encode_utf16_escape_sequence(b, ch);
             }
+            pos = i + size;
+        } else if (0xFDD0..=0xFDEF).contains(&ch) {
+            b.push_str(&s[pos..i]);
+            stringutil::push_rune(b, ch);
             pos = i + size;
         }
 
@@ -794,10 +794,43 @@ pub(crate) fn is_new_expression_without_arguments(node: P<Node>) -> bool {
     node.kind() == Kind::NewExpression && node.argument_list().is_none()
 }
 
+/// Determines whether the expression of a `NewExpression` would be emitted with an unparenthesized `CallExpression` at
+/// the start of its member chain, such as `C()` in `C().D`. Such an expression must be parenthesized when used as the
+/// expression of a `NewExpression`, since `new C().D()` would be parsed as `(new C()).D()` rather than `new (C().D)()`.
+pub(crate) fn has_unparenthesized_call_at_start_of_member_chain(node: P<Node>) -> bool {
+    let mut node = node;
+    loop {
+        node = skip_partially_emitted_expressions(node);
+        if get_expression_precedence(node) < OperatorPrecedence::Member {
+            // Each expression in the member chain is emitted with member precedence, so this expression will already
+            // be parenthesized, which ends the member chain.
+            return false;
+        }
+        match node.kind() {
+            Kind::CallExpression => return true,
+            Kind::PropertyAccessExpression
+            | Kind::ElementAccessExpression
+            | Kind::ExpressionWithTypeArguments => {
+                node = node.expression().unwrap();
+            }
+            Kind::TaggedTemplateExpression => {
+                node = node.as_tagged_template_expression().tag();
+            }
+            _ => return false,
+        }
+    }
+}
+
 pub(crate) fn is_binary_operation(node: P<Node>, token: Kind) -> bool {
     let node = skip_partially_emitted_expressions(node);
     node.kind() == Kind::BinaryExpression
         && node.as_binary_expression().operator_token.kind() == token
+}
+
+/// Reports whether a node was not produced by the parser, either because it has no source position or because a
+/// factory marked it as synthesized.
+pub(crate) fn is_synthesized_for_emit(node: P<Node>) -> bool {
+    node_is_synthesized(node) || node.flags().intersects(NodeFlags::Synthesized)
 }
 
 pub(crate) fn mixing_binary_operators_requires_parentheses(a: Kind, b: Kind) -> bool {

@@ -1,8 +1,8 @@
 use super::{
     EncodedRootLength, get_encoded_root_length, get_normalized_absolute_path,
-    get_path_from_path_components, get_root_length, has_trailing_directory_separator,
-    is_encoded_dynamic_file_name, path_components, path_components_relative_to, path_is_absolute,
-    trim_file_path_prefix,
+    get_path_from_path_components, get_root_length, has_relative_path_segment,
+    has_trailing_directory_separator, is_encoded_dynamic_file_name, path_components,
+    path_components_relative_to, path_is_absolute, trim_file_path_prefix,
 };
 use crate::stringutil::equate_string_case_insensitive;
 
@@ -33,8 +33,11 @@ pub fn to_rooted_path(path: &str, current_directory: &str) -> String {
     ensure_rooted_path_root_separator(get_normalized_absolute_path(path, current_directory))
 }
 
-// rooted_path.go:727 `RootedDirectoryPath.ResolveFile`. Go first tries two shortcuts for a relative path; with a
-// normalized directory they give the same result as `ToRootedFilePath`, so they are not ported. `ToRootedFilePath`,
+// rooted_path.go:727 `RootedDirectoryPath.ResolveFile`. Go first tries shortcuts for a relative path: appending it as
+// text when it needs no normalization, and `appendPathWithLeadingDotSegments` (rooted_path.go:863), which walks up the
+// directory for leading `./` and `../` segments. With a normalized rooted directory they give the same result as
+// `ToRootedFilePath`, so they are not ported: this function takes any directory string, and from a relative one the
+// walk would ascend past its start (`a/b` with `../../x` would give `/x`, not `x`). `ToRootedFilePath`,
 // `ToRootedDirectoryPath`, and `ResolveDirectory` differ from these functions only in the Go type.
 pub fn resolve_file(directory: &str, path: &str) -> String {
     if path.is_empty() {
@@ -43,7 +46,7 @@ pub fn resolve_file(directory: &str, path: &str) -> String {
     to_rooted_path(path, directory)
 }
 
-// rooted_path.go:746 `RootedDirectoryPath.ResolveRelativeFile`. Unlike `resolve_file`, it appends `path` as text, so a
+// rooted_path.go:749 `RootedDirectoryPath.ResolveRelativeFile`. Unlike `resolve_file`, it appends `path` as text, so a
 // first segment such as `c:` or `^` stays below `directory`. Go also panics for an empty directory and for a URL query
 // or fragment; those assertions are not ported.
 pub fn resolve_relative_file(directory: &str, path: &str) -> String {
@@ -57,7 +60,20 @@ pub fn resolve_relative_file(directory: &str, path: &str) -> String {
     append_path_to_directory(directory, path)
 }
 
-// rooted_path.go:853
+// rooted_path.go:811 `RootedDirectoryPath.TryResolveDirectory`: `resolve_file`, or `None` where Go's `ResolveDirectory`
+// would panic because `path` resolves to a URL with a query or fragment.
+pub fn try_resolve_directory(directory: &str, path: &str) -> Option<String> {
+    if has_rooted_url_suffix(path)
+        || (get_encoded_root_length(path) == EncodedRootLength::Relative
+            && has_url_root(directory)
+            && path.contains(['?', '#']))
+    {
+        return None;
+    }
+    Some(resolve_file(directory, path))
+}
+
+// rooted_path.go:886
 fn append_path_to_directory(directory: &str, path: &str) -> String {
     if has_trailing_directory_separator(directory) {
         format!("{directory}{path}")
@@ -66,7 +82,23 @@ fn append_path_to_directory(directory: &str, path: &str) -> String {
     }
 }
 
-fn has_rooted_url_suffix(path: &str) -> bool {
+// rooted_path.go:86 `TryRootedPathFromNormalized`
+pub fn is_rooted_and_normalized(path: &str) -> bool {
+    if has_rooted_url_suffix(path) {
+        return false;
+    }
+    let root_length = get_root_length(path);
+    !(path.is_empty()
+        || root_length == 0
+        || path.contains('\\')
+        || root_length < path.len() && path.as_bytes()[root_length] == b'/'
+        || has_relative_path_segment(&path[root_length..])
+        || path.len() == root_length && !has_trailing_directory_separator(path)
+        || path.len() > root_length && has_trailing_directory_separator(path))
+}
+
+// rooted_path.go:106
+pub fn has_rooted_url_suffix(path: &str) -> bool {
     if !has_url_root(path) {
         return false;
     }
@@ -74,7 +106,8 @@ fn has_rooted_url_suffix(path: &str) -> bool {
     after_scheme.contains(['?', '#'])
 }
 
-fn has_url_root(path: &str) -> bool {
+// rooted_path.go:114
+pub fn has_url_root(path: &str) -> bool {
     matches!(get_encoded_root_length(path), EncodedRootLength::Url(_)) && path.contains("://")
 }
 

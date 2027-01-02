@@ -580,60 +580,60 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 12,
                 "end": 19
               },
+              "kind": 0
+            },
+            {
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 37,
                 "end": 44
               },
+              "kind": 0
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 63,
                 "end": 70
-              },
-              "message": {
-                "id": "noImpliedEvalError",
-                "description": "Implied eval.",
-                "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             },
             {
               "kind": 0,
-              "range": {
-                "pos": 84,
-                "end": 91
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 84,
+                "end": 91
+              }
             }
           ]
         },
@@ -684,59 +684,59 @@
           "Diagnostics": [
             {
               "kind": 0,
-              "range": {
-                "pos": 12,
-                "end": 21
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "end": 21,
+                "pos": 12
+              }
             },
             {
               "kind": 0,
-              "range": {
-                "pos": 39,
-                "end": 48
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "end": 48,
+                "pos": 39
+              }
             },
             {
-              "kind": 0,
+              "file_path": "file.ts",
               "range": {
                 "pos": 67,
                 "end": 76
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             },
             {
-              "kind": 0,
+              "file_path": "file.ts",
               "range": {
                 "pos": 90,
                 "end": 99
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             }
           ]
         },
@@ -787,59 +787,59 @@
           "Diagnostics": [
             {
               "kind": 0,
-              "range": {
-                "pos": 12,
-                "end": 31
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 12,
+                "end": 31
+              }
             },
             {
-              "kind": 0,
               "range": {
                 "pos": 49,
                 "end": 68
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "file_path": "file.ts"
             },
             {
-              "kind": 0,
               "range": {
                 "pos": 87,
                 "end": 106
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "file_path": "file.ts"
             },
             {
               "kind": 0,
-              "range": {
-                "pos": 120,
-                "end": 139
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 120,
+                "end": 139
+              }
             }
           ]
         },
@@ -889,60 +889,60 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 34,
                 "end": 37
               },
+              "kind": 0
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 55,
                 "end": 58
-              },
-              "message": {
-                "id": "noImpliedEvalError",
-                "description": "Implied eval.",
-                "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             },
             {
-              "kind": 0,
+              "file_path": "file.ts",
               "range": {
                 "pos": 77,
                 "end": 80
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             },
             {
-              "kind": 0,
               "range": {
                 "pos": 94,
                 "end": 97
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "file_path": "file.ts"
             }
           ]
         },
@@ -993,59 +993,59 @@
           "Diagnostics": [
             {
               "kind": 0,
-              "range": {
-                "pos": 60,
-                "end": 65
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 60,
+                "end": 65
+              }
             },
             {
-              "kind": 0,
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 83,
                 "end": 88
               },
+              "kind": 0
+            },
+            {
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 107,
                 "end": 112
               },
-              "message": {
-                "id": "noImpliedEvalError",
-                "description": "Implied eval.",
-                "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
+              "kind": 0,
               "rule": "no-implied-eval"
             },
             {
               "kind": 0,
-              "range": {
-                "pos": 126,
-                "end": 131
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 126,
+                "end": 131
+              }
             }
           ]
         },
@@ -1096,59 +1096,59 @@
           "Diagnostics": [
             {
               "kind": 0,
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 66,
                 "end": 73
-              },
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 91,
                 "end": 98
-              },
-              "message": {
-                "id": "noImpliedEvalError",
-                "description": "Implied eval.",
-                "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             },
             {
-              "kind": 0,
               "range": {
                 "pos": 117,
                 "end": 124
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "file_path": "file.ts"
             },
             {
               "kind": 0,
-              "range": {
-                "pos": 138,
-                "end": 145
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 138,
+                "end": 145
+              }
             }
           ]
         },
@@ -1199,59 +1199,59 @@
           "Diagnostics": [
             {
               "kind": 0,
-              "range": {
-                "pos": 40,
-                "end": 47
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 40,
+                "end": 47
+              }
             },
             {
-              "kind": 0,
+              "file_path": "file.ts",
               "range": {
                 "pos": 65,
                 "end": 72
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             },
             {
-              "kind": 0,
+              "file_path": "file.ts",
               "range": {
                 "pos": 91,
                 "end": 98
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             },
             {
               "kind": 0,
-              "range": {
-                "pos": 112,
-                "end": 119
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 112,
+                "end": 119
+              }
             }
           ]
         },
@@ -1301,60 +1301,60 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 42,
                 "end": 45
               },
+              "kind": 0
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 63,
                 "end": 66
-              },
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 85,
                 "end": 88
-              },
-              "message": {
-                "id": "noImpliedEvalError",
-                "description": "Implied eval.",
-                "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             },
             {
-              "kind": 0,
               "range": {
                 "pos": 102,
                 "end": 105
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1404,60 +1404,60 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 46,
                 "end": 49
               },
+              "kind": 0,
+              "rule": "no-implied-eval"
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 67,
                 "end": 70
-              },
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 89,
                 "end": 92
-              },
-              "message": {
-                "id": "noImpliedEvalError",
-                "description": "Implied eval.",
-                "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             },
             {
-              "kind": 0,
               "range": {
                 "pos": 106,
                 "end": 109
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "file_path": "file.ts"
             }
           ]
         },
@@ -1508,59 +1508,59 @@
           "Diagnostics": [
             {
               "kind": 0,
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 34,
                 "end": 44
-              },
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
-                "pos": 62,
-                "end": 72
-              },
+                "end": 72,
+                "pos": 62
+              }
+            },
+            {
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 91,
                 "end": 101
               },
-              "message": {
-                "id": "noImpliedEvalError",
-                "description": "Implied eval.",
-                "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "kind": 0
             },
             {
               "kind": 0,
-              "range": {
-                "pos": 115,
-                "end": 125
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 115,
+                "end": 125
+              }
             }
           ]
         },
@@ -1611,59 +1611,59 @@
           "Diagnostics": [
             {
               "kind": 0,
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 50,
                 "end": 53
-              },
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 73,
                 "end": 76
-              },
-              "message": {
-                "id": "noImpliedEvalError",
-                "description": "Implied eval.",
-                "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             },
             {
-              "kind": 0,
+              "file_path": "file.ts",
               "range": {
                 "pos": 97,
                 "end": 100
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             },
             {
               "kind": 0,
-              "range": {
-                "pos": 116,
-                "end": 119
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 116,
+                "end": 119
+              }
             }
           ]
         },
@@ -1689,18 +1689,18 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "range": {
-                "pos": 54,
-                "end": 84
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 54,
+                "end": 84
+              },
+              "kind": 0
             }
           ]
         },
@@ -1782,115 +1782,115 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
               "range": {
                 "pos": 19,
                 "end": 21
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "file_path": "file.ts"
             },
             {
-              "kind": 0,
               "range": {
                 "pos": 48,
                 "end": 50
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 76,
                 "end": 78
-              },
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 106,
                 "end": 108
-              },
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 135,
                 "end": 137
-              },
+              }
+            },
+            {
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
-                "pos": 163,
-                "end": 165
+                "end": 165,
+                "pos": 163
               },
+              "kind": 0,
+              "rule": "no-implied-eval"
+            },
+            {
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 187,
                 "end": 189
               },
+              "kind": 0,
+              "rule": "no-implied-eval"
+            },
+            {
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 213,
                 "end": 215
               },
-              "message": {
-                "id": "noImpliedEvalError",
-                "description": "Implied eval.",
-                "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
+              "kind": 0,
               "rule": "no-implied-eval"
             }
           ]
@@ -1974,115 +1974,115 @@
           "Diagnostics": [
             {
               "kind": 0,
-              "range": {
-                "pos": 19,
-                "end": 21
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 19,
+                "end": 21
+              }
             },
             {
-              "kind": 0,
               "range": {
                 "pos": 48,
                 "end": 50
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts"
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 76,
                 "end": 78
-              },
+              }
+            },
+            {
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 106,
                 "end": 108
               },
+              "kind": 0
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 135,
                 "end": 137
-              },
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 163,
                 "end": 165
-              },
+              }
+            },
+            {
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 187,
                 "end": 189
               },
-              "message": {
-                "id": "noImpliedEvalError",
-                "description": "Implied eval.",
-                "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "kind": 0
             },
             {
               "kind": 0,
-              "range": {
-                "pos": 213,
-                "end": 215
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 213,
+                "end": 215
+              }
             }
           ]
         },
@@ -2165,115 +2165,115 @@
           "Diagnostics": [
             {
               "kind": 0,
-              "range": {
-                "pos": 23,
-                "end": 25
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 23,
+                "end": 25
+              }
             },
             {
-              "kind": 0,
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts",
               "range": {
                 "pos": 56,
                 "end": 58
               },
+              "kind": 0,
+              "rule": "no-implied-eval"
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 88,
                 "end": 90
-              },
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 122,
                 "end": 124
-              },
+              }
+            },
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
                 "pos": 155,
                 "end": 157
-              },
+              }
+            },
+            {
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
-            },
-            {
-              "kind": 0,
               "range": {
-                "pos": 187,
-                "end": 189
+                "end": 189,
+                "pos": 187
               },
-              "message": {
-                "id": "noImpliedEvalError",
-                "description": "Implied eval.",
-                "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "kind": 0
             },
             {
-              "kind": 0,
               "range": {
                 "pos": 215,
                 "end": 217
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "file_path": "file.ts"
             },
             {
-              "kind": 0,
+              "file_path": "file.ts",
               "range": {
                 "pos": 245,
                 "end": 247
               },
+              "kind": 0,
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
-              },
-              "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              }
             }
           ]
         },
@@ -2299,18 +2299,18 @@
           "Files": {},
           "Diagnostics": [
             {
-              "kind": 0,
-              "range": {
-                "pos": 76,
-                "end": 86
-              },
+              "rule": "no-implied-eval",
               "message": {
                 "id": "noImpliedEvalError",
                 "description": "Implied eval.",
                 "help": "Consider passing a function."
               },
               "file_path": "file.ts",
-              "rule": "no-implied-eval"
+              "range": {
+                "pos": 76,
+                "end": 86
+              },
+              "kind": 0
             }
           ]
         },
@@ -2372,17 +2372,17 @@
           "Files": {},
           "Diagnostics": [
             {
+              "range": {
+                "pos": 11,
+                "end": 49
+              },
               "kind": 0,
               "rule": "no-implied-eval",
               "message": {
                 "id": "noFunctionConstructor",
                 "description": "Implied eval. Do not use the Function constructor to create functions."
               },
-              "file_path": "file.ts",
-              "range": {
-                "pos": 11,
-                "end": 49
-              }
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2444,17 +2444,17 @@
           "Files": {},
           "Diagnostics": [
             {
-              "message": {
-                "id": "noFunctionConstructor",
-                "description": "Implied eval. Do not use the Function constructor to create functions."
-              },
-              "file_path": "file.ts",
               "range": {
                 "pos": 11,
                 "end": 32
               },
               "kind": 0,
-              "rule": "no-implied-eval"
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noFunctionConstructor",
+                "description": "Implied eval. Do not use the Function constructor to create functions."
+              },
+              "file_path": "file.ts"
             }
           ]
         },
@@ -2516,17 +2516,171 @@
           "Files": {},
           "Diagnostics": [
             {
-              "range": {
-                "pos": 11,
-                "end": 35
-              },
               "kind": 0,
               "rule": "no-implied-eval",
               "message": {
                 "id": "noFunctionConstructor",
                 "description": "Implied eval. Do not use the Function constructor to create functions."
               },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 11,
+                "end": 35
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\n(window.setTimeout)('1 + 1', 0);\n(window).setTimeout('1 + 1', 0);\nwindow[('setTimeout')]('1 + 1', 0);\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noImpliedEvalError",
+              "Line": 2,
+              "Column": 21,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "noImpliedEvalError",
+              "Line": 3,
+              "Column": 21,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            },
+            {
+              "MessageId": "noImpliedEvalError",
+              "Line": 4,
+              "Column": 24,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 21,
+                "end": 28
+              },
+              "kind": 0
+            },
+            {
+              "range": {
+                "pos": 54,
+                "end": 61
+              },
+              "kind": 0,
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
               "file_path": "file.ts"
+            },
+            {
+              "file_path": "file.ts",
+              "range": {
+                "pos": 90,
+                "end": 97
+              },
+              "kind": 0,
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              }
+            }
+          ]
+        },
+        {
+          "Code": "const fn = new (Function)('return 1');",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noFunctionConstructor",
+              "Line": 1,
+              "Column": 12,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "kind": 0,
+              "rule": "no-implied-eval",
+              "message": {
+                "id": "noFunctionConstructor",
+                "description": "Implied eval. Do not use the Function constructor to create functions."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 11,
+                "end": 37
+              }
+            }
+          ]
+        },
+        {
+          "Code": "\nexport {};\nconst window = { setTimeout: (text: string) => text.length };\nwindow.setTimeout('1 + 1');\nfunction setTimeout(text: string) {}\nsetTimeout('1 + 1');\n      ",
+          "Only": false,
+          "Skip": false,
+          "FileName": "",
+          "Output": [],
+          "Errors": [
+            {
+              "MessageId": "noImpliedEvalError",
+              "Line": 4,
+              "Column": 19,
+              "EndLine": 0,
+              "EndColumn": 0,
+              "Suggestions": []
+            }
+          ],
+          "TSConfig": "",
+          "Options": null,
+          "Tsx": false,
+          "Files": {},
+          "Diagnostics": [
+            {
+              "message": {
+                "id": "noImpliedEvalError",
+                "description": "Implied eval.",
+                "help": "Consider passing a function."
+              },
+              "file_path": "file.ts",
+              "range": {
+                "pos": 92,
+                "end": 99
+              },
+              "kind": 0,
+              "rule": "no-implied-eval"
             }
           ]
         }

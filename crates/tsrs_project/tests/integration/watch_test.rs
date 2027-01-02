@@ -4,9 +4,77 @@ use tsrs_core::collections::SyncMap;
 use tsrs_core::tspath::{self, Path};
 
 use tsrs_project::watch::{
-    create_resolution_lookup_glob_mapper, file_system_watcher_glob_string,
-    new_watched_files_for_paths,
+    self, create_resolution_lookup_glob_mapper, file_system_watcher_glob_string,
+    new_recursive_directory_watcher, new_watched_files_for_paths,
 };
+
+// watch_test.go:13 TestGetPathComponentsForWatching
+#[test]
+fn get_path_components_for_watching() {
+    // Go's tspath.ToRootedDirectoryPath(path, "").
+    let components = |path: &str| {
+        watch::get_path_components_for_watching(&tspath::get_normalized_absolute_path(path, ""), "")
+    };
+    assert_eq!(components("/project"), ["/", "project"]);
+    assert_eq!(components("C:\\project"), ["C:/", "project"]);
+    assert_eq!(
+        components("//server/share/project/tsconfig.json"),
+        ["//server/share", "project", "tsconfig.json"]
+    );
+    assert_eq!(
+        components(r"\\server\share\project\tsconfig.json"),
+        ["//server/share", "project", "tsconfig.json"]
+    );
+    assert_eq!(components("C:\\Users"), ["C:/Users"]);
+    assert_eq!(components("C:\\Users\\andrew\\project"), ["C:/Users/andrew", "project"]);
+    assert_eq!(components("/home"), ["/home"]);
+    assert_eq!(components("/home/andrew/project"), ["/home/andrew", "project"]);
+    assert_eq!(components("/Users"), ["/Users"]);
+    assert_eq!(components("/Users/andrew"), ["/Users/andrew"]);
+    assert_eq!(components("/Users/andrew/project"), ["/Users/andrew", "project"]);
+}
+
+// watch_test.go:29 TestResolutionLookupWatcherOmitsMacOSHomeDirectories
+#[test]
+fn resolution_lookup_watcher_omits_macos_home_directories() {
+    for case_sensitive in [true, false] {
+        let users_directory = if case_sensitive { "/Users" } else { "/users" };
+
+        let file_names = [
+            format!("{users_directory}/package.json"),
+            format!("{users_directory}/andrew/package.json"),
+            format!("{users_directory}/andrew/project/package.json"),
+            format!("{users_directory}/andrew/other/package.json"),
+        ];
+        let files = Some(watched_files(&file_names.each_ref().map(String::as_str), case_sensitive));
+
+        let result = create_resolution_lookup_glob_mapper(
+            &format!("{users_directory}/andrew/project"),
+            "/lib",
+            "/dev/null",
+            case_sensitive,
+        )(&files);
+
+        assert_eq!(
+            result.patterns_inside_workspace,
+            [format!("{users_directory}/andrew/project/**/*")]
+        );
+        assert_eq!(
+            result.directories_outside_workspace,
+            [format!("{users_directory}/andrew/other")]
+        );
+        let mut ignored: Vec<&str> = result.ignored.iter().map(String::as_str).collect();
+        ignored.sort_unstable();
+        assert_eq!(ignored, [users_directory.to_string(), format!("{users_directory}/andrew")]);
+        let watcher = new_recursive_directory_watcher(
+            &result.directories_outside_workspace[0],
+            tsrs_lsproto::WatchKind::CREATE,
+            true,
+        );
+        let base_uri = watcher.glob_pattern.relative_pattern.unwrap().base_uri.uri.unwrap();
+        assert_eq!(base_uri.0, format!("file://{users_directory}/andrew/other"));
+    }
+}
 
 // watch_test.go:33 TestWatchedFilesOmitsNetworkPaths
 #[test]

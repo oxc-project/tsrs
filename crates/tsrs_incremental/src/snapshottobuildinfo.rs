@@ -20,13 +20,14 @@ use crate::snapshot::{
 // snapshottobuildinfo.go:18
 pub fn snapshot_to_build_info(
     snapshot: &Snapshot,
-    program: &'static CompilerProgram,
+    program: &CompilerProgram,
     build_info_file_name: &str,
 ) -> Result<BuildInfo, tsrs_contentmapper::Error> {
     let content_mapper_identities =
         content_mapper_identities(program.content_mapper_project().as_deref())?;
     let mut build_info = BuildInfo {
         version: tsrs_core::version().to_string(),
+        tsrs_version: crate::buildinfo::TSRS_VERSION.to_string(),
         content_mapper_identities,
         tsrs_performance: BuildInfo::performance_mode(program.uses_canonical_diagnostics())
             .to_string(),
@@ -89,7 +90,7 @@ fn relative_to_build_info(
 
 struct ToBuildInfo<'a> {
     snapshot: &'a Snapshot,
-    program: &'static CompilerProgram,
+    program: &'a CompilerProgram,
     build_info: &'a mut BuildInfo,
     build_info_directory: String,
     compare_paths_options: ComparePathsOptions,
@@ -262,7 +263,7 @@ impl ToBuildInfo<'_> {
                     source: d.source().to_string(),
                     message_text: d.message_text().to_string(),
                     message_key: d.message_key().0.to_string(),
-                    message_args: d.message_args().to_vec(),
+                    message_args: d.serialized_message_args(),
                     message_chain: self
                         .to_build_info_diagnostics_from_diagnostics(file_path, d.message_chain()),
                     related_information: self.to_build_info_diagnostics_from_diagnostics(
@@ -498,6 +499,15 @@ impl ToBuildInfo<'_> {
                 .options
                 .get_or_insert_with(JsonMap::new)
                 .insert(name.to_string(), option_value_to_json(&value));
+        }
+        // The inherited paths base is derived, not a declared compiler option.
+        let paths_base_path = options.get_paths_base_path("");
+        if !paths_base_path.is_empty() {
+            let value = Value::String(self.relative_to_build_info(&paths_base_path));
+            self.build_info
+                .options
+                .get_or_insert_with(JsonMap::new)
+                .insert("pathsBasePath".to_string(), value);
         }
     }
 

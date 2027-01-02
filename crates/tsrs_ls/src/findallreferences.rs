@@ -24,8 +24,8 @@ use crate::crossproject::{
 use crate::hover::get_quick_info_and_declaration_at_location;
 use crate::import_tracker::{
     ExportInfo, ExportKind, ImpExpKind, ImportTracker, ImportsResult, ModuleReference,
-    ModuleReferenceKind, create_import_tracker, find_module_references, get_export_info,
-    get_import_or_export_symbol,
+    ModuleReferenceKind, create_import_tracker, find_module_references, get_direct_imports_map,
+    get_export_info, get_import_or_export_symbol,
 };
 use crate::languageservice::LanguageService;
 use crate::lsconv;
@@ -147,6 +147,12 @@ pub struct ReferenceEntry {
 }
 
 impl ReferenceEntry {
+    pub(crate) fn set_range(&self, file: P<SourceFile>, range: TextRange) {
+        self.source_file.set(Some(file));
+        self.text_range.set(Some(range));
+        self.lsp_range.take();
+    }
+
     fn new(kind: EntryKind, node: Option<P<Node>>, context: Option<P<Node>>) -> ReferenceEntry {
         ReferenceEntry {
             kind,
@@ -918,7 +924,7 @@ impl LanguageService {
     pub(crate) fn provide_symbols_and_entries_at_position(
         &self,
         ctx: &Context,
-        program: &'static Program,
+        program: &Program,
         source_file: P<SourceFile>,
         position: u32,
         is_rename: bool,
@@ -935,8 +941,18 @@ impl LanguageService {
             return None;
         }
 
-        let entries =
-            self.get_symbol_and_entries(ctx, position, node, program, is_rename, implementations);
+        // One cache for every search of this request: the implementation searches below share its file set and
+        // direct imports map.
+        let search_cache = SearchCache::default();
+        let entries = self.get_symbol_and_entries(
+            ctx,
+            position,
+            node,
+            program,
+            is_rename,
+            implementations,
+            &search_cache,
+        );
         if !implementations {
             return Some(SymbolAndEntriesData {
                 original_node: Some(node),
@@ -986,6 +1002,7 @@ impl LanguageService {
                     program,
                     is_rename,
                     implementations,
+                    &search_cache,
                 );
                 add_to_queue(entries, &mut queue);
             }
@@ -1003,9 +1020,10 @@ impl LanguageService {
         ctx: &Context,
         position: u32,
         node: P<Node>,
-        program: &'static Program,
+        program: &Program,
         is_rename: bool,
         implementations: bool,
+        search_cache: &SearchCache,
     ) -> Vec<SymbolAndEntries> {
         let mut options = RefOptions::default();
         if is_rename {
@@ -1025,6 +1043,7 @@ impl LanguageService {
             program,
             program.get_source_files(),
             options,
+            search_cache,
         )
     }
 
@@ -1589,7 +1608,7 @@ impl LanguageService {
     // findallreferences.go:1149
     fn merge_references(
         &self,
-        program: &'static Program,
+        program: &Program,
         references_to_merge: Vec<Vec<SymbolAndEntries>>,
     ) -> Vec<SymbolAndEntries> {
         let mut result: Vec<SymbolAndEntries> = Vec::new();
@@ -1664,6 +1683,7 @@ impl LanguageService {
             self.get_program(),
             source_files,
             RefOptions { use_: ReferenceUse::References, ..Default::default() },
+            &SearchCache::default(),
         )
     }
 }
@@ -1747,14 +1767,15 @@ impl LanguageService {
         ctx: &Context,
         position: u32,
         node: P<Node>,
-        program: &'static Program,
+        program: &Program,
         source_files: &[P<SourceFile>],
         options: RefOptions,
+        search_cache: &SearchCache,
     ) -> Vec<SymbolAndEntries> {
         let mut node = node;
         // !!! cancellationToken
-        let mut source_files_set: Set<String> = new_set_with_size_hint(source_files.len());
-        source_files_set.m.extend(source_files.iter().map(|file| file.file_name().to_string()));
+        let source_files_set = search_cache.source_files_set(source_files);
+        let source_files_set: &Set<String> = &source_files_set;
 
         if options.use_ == ReferenceUse::References || options.use_ == ReferenceUse::Rename {
             node = get_adjusted_location(
@@ -1786,7 +1807,7 @@ impl LanguageService {
                     module_symbol,
                     false, /*excludeImportTypeOfExportEquals*/
                     source_files,
-                    &source_files_set,
+                    source_files_set,
                 );
             }
 
@@ -1859,7 +1880,7 @@ impl LanguageService {
                 parent,
                 false, /*excludeImportTypeOfExportEquals*/
                 source_files,
-                &source_files_set,
+                source_files_set,
             );
         }
 
@@ -1870,7 +1891,8 @@ impl LanguageService {
             source_files,
             checker,
             options,
-            &source_files_set,
+            source_files_set,
+            search_cache,
         );
         if let Some(module_references) = &module_references
             && !symbol.flags().intersects(SymbolFlags::Transient)
@@ -1888,7 +1910,8 @@ impl LanguageService {
                 source_files,
                 checker,
                 options,
-                &source_files_set,
+                source_files_set,
+                search_cache,
             );
 
         let references = get_referenced_symbols_for_symbol(
@@ -1897,9 +1920,10 @@ impl LanguageService {
             symbol,
             Some(node),
             source_files,
-            &source_files_set,
+            source_files_set,
             checker,
             options,
+            search_cache,
         );
         self.merge_references(
             program,
@@ -1924,7 +1948,7 @@ impl LanguageService {
             if ctx.err().is_some() {
                 continue;
             }
-            let possible_references = get_possible_symbol_reference_nodes(
+            let possible_references = astnav::get_possible_symbol_reference_nodes(
                 source_file,
                 node.text(),
                 None, /*container*/
@@ -1988,11 +2012,12 @@ impl LanguageService {
         &self,
         ctx: &Context,
         symbol: Option<P<Symbol>>,
-        program: &'static Program,
+        program: &Program,
         source_files: &[P<SourceFile>],
         checker: &mut Checker,
         options: RefOptions,
         source_files_set: &Set<String>,
+        search_cache: &SearchCache,
     ) -> Option<Vec<SymbolAndEntries>> {
         let module_source_file_name: &str;
         let symbol = symbol?;
@@ -2038,6 +2063,7 @@ impl LanguageService {
                     source_files_set,
                     checker, /*, cancellationToken*/
                     options,
+                    search_cache,
                 ),
             ],
         ))
@@ -2126,7 +2152,7 @@ pub fn get_label_references_in_node(
     let source_file = ast::get_source_file_of_node(container).unwrap();
     let label_name = target_label.text();
     let references: Vec<Rc<ReferenceEntry>> =
-        get_possible_symbol_reference_nodes(source_file, label_name, Some(container))
+        astnav::get_possible_symbol_reference_nodes(source_file, label_name, Some(container))
             .into_iter()
             .filter_map(|node| {
                 // Only pick labels that are either the target label, or have a target that is the target label
@@ -2208,7 +2234,7 @@ pub fn get_references_for_this_keyword(
             search_space_node
         };
         references.extend(
-            get_possible_symbol_reference_nodes(source_file, "this", Some(container))
+            astnav::get_possible_symbol_reference_nodes(source_file, "this", Some(container))
                 .into_iter()
                 .filter_map(|node| {
                     let keep = (|| {
@@ -2295,7 +2321,7 @@ pub fn get_references_for_super_keyword(super_keyword: P<Node>) -> Option<Vec<Sy
 
     let source_file = ast::get_source_file_of_node(search_space_node).unwrap();
     let references: Vec<Rc<ReferenceEntry>> =
-        get_possible_symbol_reference_nodes(source_file, "super", Some(search_space_node))
+        astnav::get_possible_symbol_reference_nodes(source_file, "super", Some(search_space_node))
             .into_iter()
             .filter_map(|node| {
                 if node.kind() != Kind::SuperKeyword {
@@ -2334,7 +2360,7 @@ pub fn get_all_references_for_import_meta(
         source_files
             .iter()
             .flat_map(|&source_file| {
-                get_possible_symbol_reference_nodes(
+                astnav::get_possible_symbol_reference_nodes(
                     source_file,
                     "meta",
                     Some(source_file.as_node()),
@@ -2373,7 +2399,7 @@ pub fn get_all_references_for_keyword(
             .iter()
             .flat_map(|&source_file| {
                 // cancellationToken.throwIfCancellationRequested();
-                get_possible_symbol_reference_nodes(
+                astnav::get_possible_symbol_reference_nodes(
                     source_file,
                     scanner::token_to_string(keyword_kind),
                     Some(source_file.as_node()),
@@ -2391,91 +2417,6 @@ pub fn get_all_references_for_keyword(
     }
     let first = references[0].node;
     Some(vec![new_symbol_and_entries(DefinitionKind::Keyword, first, None, references)])
-}
-
-// findallreferences.go:1637
-pub fn get_possible_symbol_reference_nodes(
-    source_file: P<SourceFile>,
-    symbol_name: &str,
-    container: Option<P<Node>>,
-) -> Vec<P<Node>> {
-    get_possible_symbol_reference_positions(source_file, symbol_name, container)
-        .into_iter()
-        .filter_map(|pos| {
-            let reference_location = astnav::get_touching_property_name(source_file, pos);
-            if reference_location != source_file.as_node() {
-                return Some(reference_location);
-            }
-            None
-        })
-        .collect()
-}
-
-// Go `strings.Index(text[start:], needle)`.
-fn index_from(text: &str, start: usize, needle: &str) -> Option<usize> {
-    tsrs_core::index_bytes(&text.as_bytes()[start..], needle.as_bytes())
-}
-
-// findallreferences.go:1646
-pub fn get_possible_symbol_reference_positions(
-    source_file: P<SourceFile>,
-    symbol_name: &str,
-    container: Option<P<Node>>,
-) -> Vec<u32> {
-    let mut positions: Vec<u32> = Vec::new();
-
-    // TODO: Cache symbol existence for files to save text search
-    // Also, need to make this work for unicode escapes.
-
-    // Be resilient in the face of a symbol with no name or zero length name
-    if symbol_name.is_empty() {
-        return positions;
-    }
-
-    let text_str = source_file.text();
-    let text = text_str.as_bytes();
-    let source_length = text.len();
-    let symbol_name_length = symbol_name.len();
-
-    let container = container.unwrap_or_else(|| source_file.as_node());
-
-    // Go quirk kept: the first index is relative to container.Pos() but is used as an absolute position.
-    let container_pos = usize::try_from(
-        container.pos().expect_source("reference-search containers have source positions"),
-    )
-    .expect("source position exceeds usize");
-    let Some(mut position) = index_from(text_str, container_pos, symbol_name) else {
-        return positions;
-    };
-    let end_pos = usize::try_from(
-        container.end().expect_source("reference-search containers have source positions"),
-    )
-    .expect("source position exceeds usize");
-    while position < end_pos {
-        // We found a match.  Make sure it's not part of a larger word (i.e. the char
-        // before and after it have to be a non-identifier char).
-        let p = position;
-        let end_position = p + symbol_name_length;
-
-        if (p == 0 || !scanner::is_identifier_part(u32::from(text[p - 1])))
-            && (end_position == source_length
-                || !scanner::is_identifier_part(u32::from(text[end_position])))
-        {
-            // Found a real match.  Keep searching.
-            positions.push(u32::try_from(p).expect("source position exceeds u32"));
-        }
-        let start_index = p + symbol_name_length + 1;
-        if start_index > text.len() {
-            break;
-        }
-        if let Some(found_index) = index_from(text_str, start_index, symbol_name) {
-            position = start_index + found_index;
-        } else {
-            break;
-        }
-    }
-
-    positions
 }
 
 // findFirstJsxNode recursively searches for the first JSX element, self-closing element, or fragment
@@ -2510,7 +2451,7 @@ pub fn find_first_jsx_node(root: P<Node>) -> Option<P<Node>> {
 // findallreferences.go:1718
 pub fn get_references_for_non_module(
     _referenced_file: P<SourceFile>,
-    _program: &'static Program,
+    _program: &Program,
 ) -> Vec<Rc<ReferenceEntry>> {
     // !!! not implemented
     Vec::new()
@@ -2537,7 +2478,7 @@ impl LanguageService {
     // findallreferences.go:1735
     fn get_referenced_symbols_for_module(
         checker: &mut Checker,
-        program: &'static Program,
+        program: &Program,
         symbol: P<Symbol>,
         exclude_import_type_of_export_equals: bool,
         source_files: &[P<SourceFile>],
@@ -2690,13 +2631,14 @@ pub fn get_special_search_kind(node: Option<P<Node>>) -> &'static str {
 // findallreferences.go:1853
 pub fn get_referenced_symbols_for_symbol(
     ctx: &Context,
-    program: &'static Program,
+    program: &Program,
     original_symbol: P<Symbol>,
     node: Option<P<Node>>,
     source_files: &[P<SourceFile>],
     source_files_set: &Set<String>,
     checker: &mut Checker,
     options: RefOptions,
+    search_cache: &SearchCache,
 ) -> Vec<SymbolAndEntries> {
     // Core find-all-references algorithm for a normal symbol.
 
@@ -2723,6 +2665,7 @@ pub fn get_referenced_symbols_for_symbol(
         checker,
         search_meaning,
         options,
+        search_cache,
     );
 
     let mut export_specifier: Option<P<Node>> = None;
@@ -2807,6 +2750,87 @@ impl RefSearch {
     }
 }
 
+type DirectImportsMap = FxHashMap<P<Symbol>, Vec<P<Node>>>;
+
+/// Values every search of one request computes alike, built once instead of once per search (not in Go, which
+/// rebuilds both). Find Implementations runs a search for each implementation it finds, and each search built the
+/// source file set and, on reaching an export, walked every import of the program for the direct imports map
+/// (#1470). Both depend only on the files searched and, for the map, the checker whose symbols key it, so a hit
+/// returns what a rebuild would.
+#[derive(Default)]
+pub struct SearchCache {
+    source_files_set: RefCell<Option<(*const [P<SourceFile>], Rc<Set<String>>)>>,
+    /// Keyed by the checker's id too: symbol keys differ between checkers.
+    direct_imports: RefCell<Option<(*const [P<SourceFile>], u32, Rc<DirectImportsMap>)>>,
+    /// The node touching each text match of a name in a container. Find Implementations on a member runs a global
+    /// search per implementation, and each scanned every file's text for the member's name and looked up the node
+    /// at every match again. Both depend only on the syntax tree, and tokens come from the file's token cache, so a
+    /// hit returns the same nodes.
+    reference_locations: RefCell<FxHashMap<(P<Node>, String), Rc<[P<Node>]>>>,
+}
+
+impl SearchCache {
+    // The set built by getReferencedSymbolsForNode (findallreferences.go:1270).
+    fn source_files_set(&self, source_files: &[P<SourceFile>]) -> Rc<Set<String>> {
+        if let Some((files, set)) = &*self.source_files_set.borrow()
+            && std::ptr::eq(*files, source_files)
+        {
+            return Rc::clone(set);
+        }
+        let mut set: Set<String> = new_set_with_size_hint(source_files.len());
+        set.m.extend(source_files.iter().map(|file| file.file_name().to_string()));
+        let set = Rc::new(set);
+        *self.source_files_set.borrow_mut() = Some((source_files, Rc::clone(&set)));
+        set
+    }
+
+    // The map built by createImportTracker (importTracker.go:75).
+    pub fn direct_imports(
+        &self,
+        ctx: &Context,
+        program: &Program,
+        source_files: &[P<SourceFile>],
+        checker: &mut Checker,
+    ) -> Rc<DirectImportsMap> {
+        if let Some((files, checker_id, map)) = &*self.direct_imports.borrow()
+            && std::ptr::eq(*files, source_files)
+            && *checker_id == checker.id
+        {
+            return Rc::clone(map);
+        }
+        let map = Rc::new(get_direct_imports_map(ctx, program, source_files, checker));
+        // A canceled walk returns a partial map; the search that asked may use it, but no later one.
+        if ctx.err().is_none() {
+            *self.direct_imports.borrow_mut() = Some((source_files, checker.id, Rc::clone(&map)));
+        }
+        map
+    }
+
+    // The positions getReferencesInContainer finds (findallreferences.go:2195) and the node getReferencesAtLocation
+    // looks up at each (findallreferences.go:2219).
+    fn reference_locations(
+        &self,
+        source_file: P<SourceFile>,
+        container: P<Node>,
+        text: &str,
+    ) -> Rc<[P<Node>]> {
+        if let Some(locations) =
+            self.reference_locations.borrow().get(&(container, text.to_string()))
+        {
+            return Rc::clone(locations);
+        }
+        let locations: Rc<[P<Node>]> =
+            astnav::get_possible_symbol_reference_positions(source_file, text, Some(container))
+                .into_iter()
+                .map(|position| astnav::get_touching_property_name(source_file, position))
+                .collect();
+        self.reference_locations
+            .borrow_mut()
+            .insert((container, text.to_string()), Rc::clone(&locations));
+        locations
+    }
+}
+
 // findallreferences.go:1903
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct InheritKey {
@@ -2821,7 +2845,7 @@ pub struct RefState<'a> {
     special_search_kind: &'static str, // "none", "constructor", or "class"
     checker: &'a mut Checker,
     ctx: &'a Context,
-    program: &'static Program,
+    program: &'a Program,
     search_meaning: SemanticMeaning,
     options: RefOptions,
     result: Vec<SymbolAndEntries>,
@@ -2829,6 +2853,7 @@ pub struct RefState<'a> {
     seen_containing_type_references: FxHashSet<P<Node>>, // node seen tracker
     seen_re_export_rhs: FxHashSet<P<Node>>,              // node seen tracker
     import_tracker: Option<ImportTracker<'a>>,
+    search_cache: &'a SearchCache,
     // Go maps a symbol to its `*SymbolAndEntries` in `result`; the port keeps the index into `result`.
     symbol_to_references: FxHashMap<P<Symbol>, usize>,
     source_file_to_seen_symbols: FxHashMap<P<SourceFile>, FxHashSet<P<Symbol>>>,
@@ -2837,15 +2862,17 @@ pub struct RefState<'a> {
 // findallreferences.go:1926
 pub fn new_state<'a>(
     ctx: &'a Context,
-    program: &'static Program,
+    program: &'a Program,
     source_files: &'a [P<SourceFile>],
     source_files_set: &'a Set<String>,
     node: Option<P<Node>>,
     checker: &'a mut Checker,
     search_meaning: SemanticMeaning,
     options: RefOptions,
+    search_cache: &'a SearchCache,
 ) -> RefState<'a> {
     RefState {
+        search_cache,
         source_files,
         source_files_set,
         special_search_kind: get_special_search_kind(node),
@@ -2883,6 +2910,7 @@ impl RefState<'_> {
                 self.source_files,
                 self.source_files_set,
                 self.checker,
+                self.search_cache,
             ));
         }
         let is_for_rename = self.options.use_ == ReferenceUse::Rename;
@@ -3244,10 +3272,10 @@ impl RefState<'_> {
             return;
         }
 
-        for position in
-            get_possible_symbol_reference_positions(source_file, &search.text, Some(container))
-        {
-            self.get_references_at_location(source_file, position, search, add_references_here);
+        let reference_locations =
+            self.search_cache.reference_locations(source_file, container, &search.text);
+        for &reference_location in reference_locations.iter() {
+            self.get_references_at_location(reference_location, search, add_references_here);
         }
     }
 
@@ -3266,15 +3294,14 @@ impl RefState<'_> {
     }
 
     // findallreferences.go:2218
+    // Go takes the source file and match position and looks up `referenceLocation` here; the port takes the node,
+    // which the caller gets from the request's SearchCache.
     fn get_references_at_location(
         &mut self,
-        source_file: P<SourceFile>,
-        position: u32,
+        reference_location: P<Node>,
         search: &RefSearch,
         add_references_here: bool,
     ) {
-        let reference_location = astnav::get_touching_property_name(source_file, position);
-
         if !is_valid_reference_position(reference_location, &search.text) {
             // This wasn't the start of a token.  Check to see if it might be a
             // match in a comment or string if that's what the caller is asking

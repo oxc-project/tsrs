@@ -222,6 +222,8 @@ impl GoJson for Option<Vec<PluginImport>> {
             Value::Array(items) => items
                 .iter()
                 .map(|item| match item {
+                    // A null element is the zero PluginImport, as in Go.
+                    Value::Null => Ok(PluginImport { name: String::new() }),
                     Value::Object(o) => Ok(PluginImport {
                         name: String::from_go_json(o.get("name").unwrap_or(&Value::Null), field)?,
                     }),

@@ -394,8 +394,9 @@ pub fn get_compiler_options_with_redirect(
     compiler_options
 }
 
-// `'h`: how long a borrowed host lives. The file loader's resolver shares its host instead, and the
-// language service's resolvers hold a `'static` one; config parsing builds short-lived resolvers on a host that lives on the caller's stack (issue #646).
+// `'h`: how long a borrowed host lives. The file loader's resolver shares its host instead, and the language service's
+// resolvers hold a `'static` one; config parsing builds short-lived resolvers on a host that lives on the caller's
+// stack (issue #646).
 pub struct DefaultResolver<'h> {
     pub(crate) resolution_data: P<ResolutionData>,
     host: ResolutionHostRef<'h>,
